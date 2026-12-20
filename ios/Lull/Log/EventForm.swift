@@ -53,6 +53,32 @@ struct EventDraft: Equatable {
 
     var hasEnd: Bool { Self.typesWithEnd.contains(type) }
 
+    // MARK: The times card (LUL-78)
+
+    /// The switch in the times card, as on the Log sheet: on means it is still going (no end yet).
+    static func stillLabel(type: String) -> String { type == EventKind.sleep ? "Still asleep" : "Still feeding" }
+    /// The end's label, under the switch while it is off.
+    static func endLabel(type: String) -> String { type == EventKind.sleep ? "Woke up" : "Ended" }
+    var isStillGoing: Bool { end == nil }
+    /// On: no end. Off: it ended now, or at the start when that is later.
+    mutating func setStillGoing(_ on: Bool, now: Date) { end = on ? nil : max(now, start) }
+
+    /// The line under the times card: "Slept 1 h 27 min" or "Asleep for 11 h 26 min"; a breast feed's "Feeding 22 min" (with its
+    /// pauses) when it has minutes per side. Nil otherwise.
+    func timesSummary(now: Date) -> String? {
+        switch type {
+        case EventKind.sleep:
+            if let end { return "Slept \(HomeModel.durationText(end.timeIntervalSince(start)))" }
+            return "Asleep for \(HomeModel.durationText(now.timeIntervalSince(start)))"
+        case EventKind.breast:
+            guard let f = feedingMinutes else { return nil }
+            let paused = pausedMinutes.map { $0 > 0 ? " · paused \($0) min" : "" } ?? ""
+            return "Feeding \(f) min\(paused)"
+        default:
+            return nil
+        }
+    }
+
     /// The types that carry a note.
     static func takesNote(_ type: String) -> Bool { [EventKind.bottle, EventKind.breast, EventKind.diaper, EventKind.sleep].contains(type) }
 
@@ -246,21 +272,30 @@ struct EventForm: View {
             }
             fields
             // LUL-55: the times in a glass card, as on the Log sheets: flush with the section's rounded clip, it cut the "W" of "When"
+            // LUL-78: one card, as the Log sheet's sleep: the start, the "Still asleep" / "Still feeding" switch, and the end while it
+            // is off; a line under the card says how long
             Section {
-                GlassSection { TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
-                                            date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start") }
-            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            if draft.hasEnd {
-                Section {
-                    Toggle("Has an end", isOn: Binding(get: { draft.end != nil }, set: { draft.end = $0 ? max(now, draft.start) : nil }))
-                        .accessibilityIdentifier("hasEnd")
-                    if draft.end != nil {
-                        GlassSection { TimeSelector(label: draft.type == EventKind.sleep ? "Woke up" : "Ended", date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
-                                                    now: { now }, earliest: draft.start, id: "end") }
-                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                VStack(alignment: .leading, spacing: 8) {
+                    GlassSection { TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
+                                                date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start")
+                        if draft.hasEnd {
+                            SectionDivider()
+                            Toggle(EventDraft.stillLabel(type: draft.type), isOn: Binding(get: { draft.isStillGoing }, set: { draft.setStillGoing($0, now: now) }))
+                                .tint(draft.type == EventKind.sleep ? Theme.lavender : Theme.mint).font(Theme.ui(17)).foregroundStyle(Theme.text)
+                                .accessibilityIdentifier("editStill")
+                            if !draft.isStillGoing {
+                                SectionDivider()
+                                TimeSelector(label: EventDraft.endLabel(type: draft.type), date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
+                                             now: { now }, earliest: draft.start, id: "end")
+                            }
+                        }
+                    }
+                    if let summary = draft.timesSummary(now: now) {
+                        Text(summary).font(Theme.ui(13)).foregroundStyle(Theme.textDim).padding(.horizontal, 16)
+                            .accessibilityIdentifier(draft.type == EventKind.breast ? "feedSummary" : "sleepSummary")
                     }
                 }
-            }
+            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             if EventDraft.takesNote(draft.type) {
                 Section {
                     NoteField(text: $draft.note, id: "editNote")
@@ -291,7 +326,7 @@ struct EventForm: View {
                     BottleStepper(title: draft.showsUnfinished ? "Taken" : "Amount", text: unit.format(Double(draft.ml) ?? 0), idPrefix: "editTaken", unit: unit) { draft.stepTaken(byDelta: $0, unit: unit) }
                 }
                 // without an amount there is nothing to compare offered with (and it would not be saved): the switch is off and dim
-                Toggle("Did not finish", isOn: Binding(get: { draft.showsUnfinished }, set: { on in
+                Toggle("They didn't finish", isOn: Binding(get: { draft.showsUnfinished }, set: { on in
                     draft.unfinished = on
                     if on, draft.offered.trimmingCharacters(in: .whitespaces).isEmpty { draft.offered = draft.ml }
                 })).tint(Theme.accent).disabled(!draft.canMarkUnfinished).accessibilityIdentifier("editUnfinished")
@@ -311,11 +346,8 @@ struct EventForm: View {
                 }
             }
             Section {
+                // the feeding time is the line under the times card (LUL-78)
                 ForEach(draft.sides, id: \.self) { s in minutesRow(s) }
-                if let f = draft.feedingMinutes {
-                    let paused = draft.pausedMinutes.map { $0 > 0 ? " · paused \($0) min" : "" } ?? ""
-                    Text("Feeding \(f) min\(paused)").font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feedSummary")
-                }
             } header: { Text("Minutes on each side") }
         case EventKind.sleep:
             Section("Where") { segmented(["crib", "contact", "stroller", "car"], $draft.location, id: "location") }
