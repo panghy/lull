@@ -14,7 +14,7 @@ import { snapMlToHalfOz } from "../planner/volume";
 import type { Gradient, PlanRow } from "../planner/types";
 import type { EventRow } from "../serialize";
 
-import type { LiveActivityContentState } from "./types";
+import type { LiveActivityContentState, LiveActivityPhase } from "./types";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -498,11 +498,46 @@ function evaluateContext(input: LiveActivityProjectionInput): EvaluatedContext {
   };
 }
 
+/** LUL-70: the awake phases whose card shows "Awake <elapsed>" next to its target. */
+const AWAKE_SINCE_PHASES: ReadonlySet<LiveActivityPhase> = new Set([
+  "put_down_soon",
+  "put_down_ideal",
+  "put_down_overdue",
+  "feed_upcoming",
+  "feed_due",
+  "feed_overdue",
+]);
+/** A wake older than this is not shown (the card's count-up runs over a bounded range). */
+export const AWAKE_SINCE_MAX_MS = 18 * HOUR_MS;
+
+/** When the baby last woke: the latest end of a live sleep that has ended by `now`, unless a sleep is still running. */
+export function lastWakeAt(events: EventRow[], nowMs: number): Date | undefined {
+  let last: Date | undefined;
+  for (const ev of events) {
+    if (ev.type !== "sleep" || !isLiveAt(ev, nowMs)) continue;
+    const end = activeEndAt(ev, nowMs);
+    if (end === null) return undefined;
+    if (!last || end.getTime() > last.getTime()) last = end;
+  }
+  return last;
+}
+
 /**
  * Pure Live Activity state projection matching §3 and §4 of the iOS Live Activities spec.
  * Returns `null` when no Live Activity should be active for this baby at `now`.
  */
 export function projectLiveActivityState(
+  input: LiveActivityProjectionInput,
+): LiveActivityContentState | null {
+  const state = projectLiveActivityStateBase(input);
+  if (!state || !AWAKE_SINCE_PHASES.has(state.phase) || state.asleepSinceAt !== undefined) return state;
+  const nowMs = input.now.getTime();
+  const since = lastWakeAt(input.events, nowMs);
+  if (!since || nowMs - since.getTime() > AWAKE_SINCE_MAX_MS) return state;
+  return { ...state, awakeSinceAt: unixSec(since) };
+}
+
+function projectLiveActivityStateBase(
   input: LiveActivityProjectionInput,
 ): LiveActivityContentState | null {
   const ctx = evaluateContext(input);

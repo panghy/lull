@@ -154,6 +154,15 @@ describe.skipIf(!out)("dump live activity contract fixtures", () => {
         now: dt("06:40", "2026-12-09"),
       })!,
       put_down_soon: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [awakeNap], logRev: 1 }, events: [], now: dt("15:15") })!,
+      // LUL-70: awake after a nap that ended at 13:25: the card's "Awake 2 hr, 5 min" count-up starts at awakeSinceAt
+      put_down_soon_awake_since: projectLiveActivityState({
+        baby,
+        familyBabyCount: 1,
+        timeZone: TZ,
+        plan: { rows: [awakeNap], logRev: 1 },
+        events: [ev("sleep", dt("12:05"), { endAt: dt("13:25") })],
+        now: dt("15:30"),
+      })!,
       put_down_ideal: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [awakeNap], logRev: 1 }, events: [], now: dt("16:05") })!,
       put_down_overdue: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [awakeNap], logRev: 1 }, events: [], now: dt("16:20") })!,
       feed_upcoming: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [predBottle], logRev: 1 }, events: [], now: dt("14:40") })!,

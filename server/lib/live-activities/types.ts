@@ -54,5 +54,7 @@ export interface LiveActivityContentState {
   targetKind?: LiveActivityTargetKind;
   targetTimeAt?: number;
   asleepSinceAt?: number;
+  /** LUL-70: awake put-down and feed states: when the baby last woke (the last ended sleep, within 18 h). Absent while asleep. */
+  awakeSinceAt?: number;
   staleAt?: number;
 }
