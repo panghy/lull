@@ -39,16 +39,16 @@ const card = (extra: Partial<DecisionRecord> = {}): DecisionRecord => ({
 
 describe("LUL-74 decisionHolds", () => {
   it("holds while the row's times are unchanged, even when its text changes", () => {
-    expect(decisionHolds(card({ basis: rowBasis(before) }), [nap(SHOULD, "New why.")])).toBe(true);
+    expect(decisionHolds(card({ basis: rowBasis(before, "should_wake_by") }), [nap(SHOULD, "New why.")])).toBe(true);
   });
 
   it("does not hold once the row's wake time moved, or the row is gone", () => {
-    expect(decisionHolds(card({ basis: rowBasis(before) }), [moved])).toBe(false);
-    expect(decisionHolds(card({ basis: rowBasis(before) }), [])).toBe(false);
+    expect(decisionHolds(card({ basis: rowBasis(before, "should_wake_by") }), [moved])).toBe(false);
+    expect(decisionHolds(card({ basis: rowBasis(before, "should_wake_by") }), [])).toBe(false);
   });
 
   it("treats the same instant in another offset as unchanged", () => {
-    expect(decisionHolds(card({ basis: rowBasis(before) }), [nap("2026-12-08T09:40:00-05:00")])).toBe(
+    expect(decisionHolds(card({ basis: rowBasis(before, "should_wake_by") }), [nap("2026-12-08T09:40:00-05:00")])).toBe(
       true,
     );
   });
@@ -97,7 +97,7 @@ describe("LUL-74 liveDecision / openDecision", () => {
     ({ now: new Date(now), timeZone: TZ, state: { decision }, plan: { rows } }) as unknown as PlanningContext;
 
   it("hides a card whose row moved in the plan in force", () => {
-    const decision = card({ basis: rowBasis(before) });
+    const decision = card({ basis: rowBasis(before, "should_wake_by") });
     expect(openDecision(context([before], decision, "2026-12-08T14:10:00Z"))).toMatchObject({
       id: decision.id,
     });
@@ -105,13 +105,13 @@ describe("LUL-74 liveDecision / openDecision", () => {
   });
 
   it("hides a card with no deadline once its point's limit passed, and sends the capped deadline", () => {
-    const decision = card({ basis: rowBasis(before) });
+    const decision = card({ basis: rowBasis(before, "should_wake_by") });
     expect(openDecision(context([before], decision, "2026-12-08T15:00:00Z"))?.deadline).toBe(MUST);
     expect(openDecision(context([before], decision, MUST))).toBeUndefined();
   });
 
   it("caps a deadline later than the limit", () => {
-    const decision = card({ basis: rowBasis(before), deadline: "2026-12-08T20:00:00.000Z" });
+    const decision = card({ basis: rowBasis(before, "should_wake_by"), deadline: "2026-12-08T20:00:00.000Z" });
     expect(liveDecision(decision, { now: new Date("2026-12-08T14:10:00Z"), rows: [before] })?.deadline).toBe(MUST);
   });
 
@@ -140,5 +140,70 @@ describe("LUL-74 cardTimes", () => {
   it("reads a time that could be either side of noon as the one nearer the card's time", () => {
     expect(cardTimes("Wake him by 9:40", TZ, new Date(SHOULD))).toBe("Wake him by 9:40 AM");
     expect(cardTimes("Wake him by 9:40", TZ, new Date("2026-12-09T02:00:00Z"))).toBe("Wake him by 9:40 PM");
+  });
+});
+
+describe("LUL-74 review: what a card's basis covers", () => {
+  const basis = rowBasis(before, "should_wake_by");
+
+  it("keeps a should-wake card when only the row's likely/latest/canWakeFrom changed", () => {
+    const sameWake: PlanRow = {
+      ...before,
+      likely: "2026-12-08T14:00:00.000Z",
+      latest: "2026-12-08T14:20:00.000Z",
+      hardLimit: "2026-12-08T14:30:00.000Z",
+      sleepEventId: "another-sleep",
+      gradient: { ...before.gradient!, canWakeFrom: "2026-12-08T14:20:00.000Z" },
+    };
+    expect(decisionHolds(card({ basis }), [sameWake])).toBe(true);
+  });
+
+  it("withdraws a should-wake card when the must-wake time moved", () => {
+    expect(decisionHolds(card({ basis }), [nap(SHOULD, "x", "2026-12-08T16:00:00.000Z")])).toBe(false);
+  });
+
+  it("a must-wake card depends on the must-wake time only", () => {
+    const mustCard = card({ point: "must_wake_by", basis: rowBasis(before, "must_wake_by") });
+    expect(decisionHolds(mustCard, [moved])).toBe(true);
+    expect(decisionHolds(mustCard, [nap(SHOULD, "x", "2026-12-08T16:00:00.000Z")])).toBe(false);
+  });
+
+  it("a card about a row with no point depends on the row's start times", () => {
+    const rowCard = card({ point: undefined, basis: rowBasis(before, undefined) });
+    expect(decisionHolds(rowCard, [moved])).toBe(true);
+    expect(decisionHolds(rowCard, [{ ...before, likely: "2026-12-08T14:05:00.000Z" }])).toBe(false);
+  });
+});
+
+describe("LUL-74 review: 12:xx is noon or midnight", () => {
+  it.each([
+    ["2026-12-09T04:50:00Z", "Dream feed at 12:10", "Dream feed at 12:10 AM"], // 11:50 PM reference
+    ["2026-12-09T05:00:00Z", "Feed at 12:00", "Feed at 12:00 AM"], // midnight reference
+    ["2026-12-08T16:50:00Z", "Nap at 12:10", "Nap at 12:10 PM"], // 11:50 AM reference
+    ["2026-12-08T11:00:00Z", "Nap at 12:00", "Nap at 12:00 PM"], // 6:00 AM: a tie, noon
+    ["2026-12-08T11:00:00Z", "Feed at 12:30", "Feed at 12:30 AM"], // 6:00 AM: midnight nearer
+  ])("reference %s: %s", (reference, input, expected) => {
+    expect(cardTimes(input, TZ, new Date(reference))).toBe(expected);
+  });
+
+  it("the legacy check reads a bare 12:10 as either", () => {
+    const midnight = { ...before, gradient: { ...before.gradient!, shouldWakeBy: "2026-12-09T05:10:00.000Z" } };
+    expect(decisionHolds(card({ text: "Wake by 12:10" }), [midnight], { timeZone: TZ })).toBe(true);
+  });
+});
+
+describe("LUL-74 review: only real clock times are rewritten", () => {
+  const afternoon = new Date("2026-12-08T21:55:00Z");
+  it.each([
+    ["See https://lull.family/x?t=12:30 now", "See https://lull.family/x?t=12:30 now"],
+    ["Ask 4:55 AMANDA", "Ask 4:55 AMANDA"],
+    ["id=16:55", "id=16:55"],
+    ["Wake by 4:55 a.m.", "Wake by 4:55 a.m."],
+    ["(16:55)", "(4:55 PM)"],
+    ["16:55.", "4:55 PM."],
+    ["9:00-10:00", "9:00 PM-10:00 PM"],
+    ["At 16:55, wake him", "At 4:55 PM, wake him"],
+  ])("%s", (input, expected) => {
+    expect(cardTimes(input, TZ, afternoon)).toBe(expected);
   });
 });

@@ -565,8 +565,10 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
     const endedAt = timeZone ? clock(dreamFeedEnd, timeZone) : dreamFeedEnd.toISOString();
     return fail(`The dream feed reminder for ${dreamFeedRow.id} ended at ${endedAt}; don't show it.`);
   }
-  // LUL-74: a card about a gradient point goes soon after its point (or at the must-wake time
-  // for a should-wake card): by then the time it states has passed.
+  // LUL-74: a card about a gradient point has a cap: its point + DECISION_GRACE_MS, or the
+  // must-wake time for a should-wake card when that is later. The deadline defaults to the cap,
+  // and a later deadline from the model is brought down to it. (Not the point itself: the
+  // nudges job makes the card at the point.)
   const limit = cardRow ? deadlineLimit(cardRow, args.point) : undefined;
   if (limit && limit.getTime() <= draft.context.now.getTime()) {
     const { timeZone } = draft.context;
@@ -599,8 +601,8 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
     ...(args.rowId ? { rowId: args.rowId } : {}),
     ...(args.point ? { point: args.point } : {}),
     ...(pointAt ? { pointAt } : {}),
-    // LUL-74: the row's times now. A later plan that moves them withdraws the card.
-    ...(cardRow ? { basis: rowBasis(cardRow) } : {}),
+    // LUL-74: what the card states of its row now. A later plan that moves it withdraws the card.
+    ...(cardRow ? { basis: rowBasis(cardRow, args.point) } : {}),
     shownAt: draft.context.now.toISOString(),
   };
   return done({ shown: true });

@@ -35,10 +35,10 @@ function scenario() {
     row("nap-2", "nap", at("11:50"), at("12:15"), at("12:30"), "Midday nap."),
     row("bedtime", "bedtime", at("18:45"), at("19:00"), at("19:15"), "Bedtime."),
   ];
-  const zones = (shouldWakeBy: string, mustWakeBy: string) =>
+  const zones = (shouldWakeBy: string, mustWakeBy: string, canWakeFrom = at("09:30")) =>
     gradient("nap-1", {
       sleepEventId: nap.id,
-      canWakeFrom: at("09:30"),
+      canWakeFrom,
       shouldWakeBy,
       mustWakeBy,
     });
@@ -351,6 +351,25 @@ describe("LUL-74: stale wake decision cards", () => {
     expect(undo.status).toBe(200);
     expect(undo.body.update.plan.rows.find((r: any) => r.id === "nap-2").likely).toBe(utc("12:15"));
     expect(undo.body.update.decision).toMatchObject({ text: "Put Milo down by 12:30 PM for the midday nap." });
+  });
+
+  it("review 1: a stir and a re-plan with the same wake times keep the card", async () => {
+    const { session, s } = await withCard();
+
+    ctx.setNow(utc("09:20"));
+    const stir = event("stir", at("09:20"), { level: "stirring", sleepId: s.nap.id });
+    const rows = s.rows.map((r) =>
+      r.id === "bedtime" ? { ...r, latest: at("19:30") } : r,
+    );
+    ctx.openrouter.script(
+      calls(plan(rows), s.zones(at("09:40"), at("10:30"), at("09:35"))),
+      say("He stirred; give him a few minutes."),
+    );
+    const res = await push(session.token, [stir]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.update.decision).toMatchObject({ id: "nap-1:should_wake_by" });
+    expect(await savedDecision(session.baby.id)).toMatchObject({ id: "nap-1:should_wake_by" });
   });
 
   it("a card past its deadline is not served by GET /api/plan", async () => {
