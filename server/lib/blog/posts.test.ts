@@ -98,3 +98,30 @@ describe("formatPostDate", () => {
     expect(formatPostDate("2026-12-19")).toBe("December 19, 2026");
   });
 });
+
+describe("published post: iPhone baby sleep planners under $15", () => {
+  const PLANNERS = "best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared";
+
+  // Pins the article text: the 2026-12-20 agency download plus a final newline, with exactly one
+  // edit Clement asked for: `?utm_source=openai` stripped from the 9 links that had it. The article
+  // never uses the full app name (only "Lull" / "Lull Standard"), so no name edit was needed.
+  it("keeps the agency article text as supplied, apart from the approved tracking-tag removal", () => {
+    const source = POST_SOURCES[PLANNERS] ?? "";
+    expect(createHash("sha256").update(source).digest("hex")).toBe(
+      "ea90c44661c4b8cfe7851436f9d4ed1a3dced09ebf02b4e37c36cbf1f4d8ac50",
+    );
+    expect(source).not.toMatch(/utm_[a-z]+=/);
+  });
+
+  it("parses with its title, date, table, and only https links", () => {
+    const post = getPost(PLANNERS);
+    expect(post).toBeDefined();
+    expect(post!.title).toBe("Best iPhone Baby Sleep Planners Under $15 a Month: Naps and Bedtime Compared");
+    expect(post!.date).toBe("2026-12-19");
+    expect(post!.blocks.map((block) => block.type)).toContain("table");
+
+    const hrefs = links(post!.blocks);
+    expect(hrefs.length).toBeGreaterThan(15);
+    for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
+  });
+});

@@ -14,7 +14,13 @@ function imageUrls(images: unknown): string[] {
 
 describe("/blog pages", () => {
   it("prerenders exactly the published posts", () => {
-    expect(generateStaticParams()).toEqual([{ slug: SLUG }]);
+    expect(generateStaticParams()).toEqual(
+      expect.arrayContaining([
+        { slug: SLUG },
+        { slug: "best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared" },
+      ]),
+    );
+    expect(generateStaticParams()).toHaveLength(2);
   });
 
   it("gives the post a share image for its large-image card (child openGraph replaces the root's)", async () => {
