@@ -1,6 +1,6 @@
 // Article text is kept exactly as supplied, except two edits Clement approved on 2026-12-19:
 // `utm_source=openai` removed from links, and "Lull: Nap Planner" renamed to
-// "Lull: Baby Sleep Tracker" (the 1.0.2 App Store name). Only this wrapper is code.
+// "Lull: Baby Sleep & Nap Tracker" (the live App Store name). Only this wrapper is code.
 // Source: agency article for lull.family, published 2026-12-19.
 export default `---
 title: "Best Free Baby Sleep Trackers for iPhone: Which Include Nap Advice?"
@@ -23,7 +23,7 @@ Below, we separate ongoing free features from paid planning and temporary trials
 | **Napper** | Yes | An age-based sleep schedule | Personalized sleep analysis is part of Unlimited |
 | **Huckleberry** | Yes | No ongoing SweetSpot predictions | SweetSpot requires Plus or Premium |
 | **Naptime — Baby sleep tracker**, by Luca Kaufmann | Yes; listed as free | Wake-window tracking and nap reminders; automatic predictions are not clearly documented | Better treated as a tracking aid than a verified nap-advice app |
-| **Lull: Baby Sleep Tracker** | Yes | No ongoing free adaptive planning | AI planning and chat require a paid plan |
+| **Lull: Baby Sleep & Nap Tracker** | Yes | No ongoing free adaptive planning | AI planning and chat require a paid plan |
 
 Sources: [Sofi’s prediction guide](https://www.sofibabytracker.com/baby-sleep-predictions), [Napper’s plan comparison](https://napper.app/en/pricing/), [Huckleberry’s membership comparison](https://huckleberrycare.com/product/premium), [Naptime’s US App Store listing](https://apps.apple.com/us/app/naptime-baby-sleep-tracker/id6445921857), and [Lull’s pricing](https://lull.family/).
 

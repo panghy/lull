@@ -65,12 +65,15 @@ describe("getAllPosts", () => {
 describe("published posts in content/blog", () => {
   // Pins the article text: the 2026-12-19 agency download plus a final newline, with exactly
   // two edits Clement approved: `?utm_source=openai` stripped from the 4 links that had it, and
-  // "Lull: Nap Planner" renamed to "Lull: Baby Sleep Tracker" (the 1.0.2 App Store name).
+  // "Lull: Nap Planner" renamed to "Lull: Baby Sleep & Nap Tracker" (the live App Store name;
+  // Apple refused "Lull: Baby Sleep Tracker" because another developer uses it).
   it("keeps the agency article text as supplied, apart from the two approved edits", () => {
     const digest = createHash("sha256").update(POST_SOURCES[SLUG] ?? "").digest("hex");
-    expect(digest).toBe("30b53f699d3a82632f0a812e02f3a3782f378b536c95907ecfda29da02f43fcd");
+    expect(digest).toBe("9d6981d64bf1a65714649a15fb45018f80cdb29a2898ecf1462801cf732d8ab8");
     expect(POST_SOURCES[SLUG]).not.toContain("utm_source=openai");
     expect(POST_SOURCES[SLUG]).not.toContain("Lull: Nap Planner");
+    expect(POST_SOURCES[SLUG]).not.toContain("Lull: Baby Sleep Tracker");
+    expect(POST_SOURCES[SLUG]).toContain("Lull: Baby Sleep & Nap Tracker");
   });
 
   it("includes the free baby sleep trackers article with its title and safe links", () => {
