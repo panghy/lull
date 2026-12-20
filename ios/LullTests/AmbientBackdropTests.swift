@@ -136,6 +136,7 @@ import XCTest
 
     static let profiles: [Profile] = [
         Profile(name: "iPhone 17 Pro", w: 402, h: 874, mode: .compact, safeTop: 62, safeBottom: 34),
+        Profile(name: "iPhone 17 Pro Max", w: 440, h: 956, mode: .compact, safeTop: 62, safeBottom: 34),
         Profile(name: "iPhone SE", w: 375, h: 667, mode: .compact, safeTop: 20),
         Profile(name: "folded Duo", w: 466, h: 1020, mode: .compact, trailingInset: 100, safeTop: 0, safeTrailing: 100, safeBottom: 20, verticalBar: true),
         Profile(name: "Duo portrait", w: 669, h: 951, mode: .rail, safeTop: 54, safeBottom: 21),
@@ -209,7 +210,7 @@ import XCTest
                 XCTAssertGreaterThanOrEqual(d, dome.outer + 15, "\(tag): outside the dome (\(d) from its centre, track to \(dome.outer))")
             }
         }
-        XCTAssertEqual(cases, 48)
+        XCTAssertEqual(cases, 52)
     }
 
     /// LUL-2 review (Clement): on iPad mini portrait the nap sun's disc touched the ring track's outer edge at the upper right. Beside the
