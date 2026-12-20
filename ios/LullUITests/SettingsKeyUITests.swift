@@ -107,7 +107,8 @@ final class SettingsKeyUITests: LullUITestCase {
     /// Settings → Debug: each call says when it ran (today's time, Yesterday, then the date), which kind of timeout timed out, and its
     /// cached tokens.
     @MainActor func testDebugCallsShowTheirTimeAndTheTimeoutKind() {
-        let app = launch(now: "2026-12-08T14:10")
+        // the flat list (an older server without turns); testDebugGroupsAPlanTurnWithItsCorrection checks the same on turns
+        let app = launch(now: "2026-12-08T14:10", extra: ["LULL_DEBUG_TURNS": "off"])
         tap(app, "tab.settings")
         // the key is one row that leads to Change key and Debug; neither is on the main list (from
         // testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug, LUL-62 P9)
@@ -126,6 +127,49 @@ final class SettingsKeyUITests: LullUITestCase {
         // the newest call's numbers, with the tokens read from the prompt cache
         let tokens = app.staticTexts.matching(identifier: "debugCall.tokens").firstMatch
         XCTAssertTrue(tokens.label.hasPrefix("2,400 tok · 1,800 cached · $0.0040"), tokens.label)
+    }
+
+    /// LUL-68: Settings → Debug shows one row per planner turn. A turn that needed a correction reads "Plan · 2 model calls (…)" and
+    /// opens in place on its two calls; single-call turns read like the calls did.
+    @MainActor func testDebugGroupsAPlanTurnWithItsCorrection() {
+        let app = launch(now: "2026-12-08T14:10")
+        tap(app, "tab.settings"); settingsRow(app, "keyRow").tap(); tap(app, "debugLink")
+        // a button for VoiceOver, saying whether it is open
+        let plan = app.buttons["Plan · 2 model calls (correction: feed inside nap)"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 5), "the corrected plan is one row, a button")
+        XCTAssertEqual(plan.identifier, "debugTurn.label")
+        XCTAssertEqual(plan.value as? String, "Collapsed")
+        XCTAssertTrue(app.staticTexts.matching(identifier: "debugTurn.tokens").firstMatch.exists, "with its summed numbers")
+        XCTAssertFalse(app.staticTexts.matching(identifier: "debugTurn.step").firstMatch.exists, "closed until tapped")
+        // as on the flat list: the newest turn's time and numbers, the timeout's kind, and yesterday's turn
+        let whens = app.staticTexts.matching(identifier: "debugCall.when")
+        XCTAssertTrue(whens.firstMatch.label.hasPrefix("2:10"), whens.firstMatch.label)
+        XCTAssertTrue(app.staticTexts["timeout · idle"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Yesterday 12:10'")).firstMatch.exists)
+        let tokens = app.staticTexts.matching(identifier: "debugCall.tokens").firstMatch
+        XCTAssertTrue(tokens.label.hasPrefix("2,400 tok · 1,800 cached · $0.0040"), tokens.label)
+        plan.tap()
+        let steps = app.staticTexts.matching(identifier: "debugTurn.step")
+        XCTAssertTrue(steps.firstMatch.waitForExistence(timeout: 5), "tapping opens the turn in place")
+        XCTAssertEqual(plan.value as? String, "Expanded")
+        XCTAssertEqual(steps.count, 2)
+        XCTAssertTrue(app.staticTexts["Step 1"].exists)
+        XCTAssertTrue(app.staticTexts["Step 2 · correction"].exists)
+        plan.tap()
+        let deadline = Date().addingTimeInterval(5)
+        while steps.firstMatch.exists && Date() < deadline { usleep(200_000) }
+        XCTAssertFalse(steps.firstMatch.exists, "and tapping again closes it")
+        XCTAssertEqual(plan.value as? String, "Collapsed")
+    }
+
+    /// LUL-68: a server without `?group=turn` (404) still gets the flat list of calls.
+    @MainActor func testDebugFallsBackToTheFlatListOnAnOlderServer() {
+        let app = launch(now: "2026-12-08T14:10", extra: ["LULL_DEBUG_TURNS": "off"])
+        tap(app, "tab.settings"); settingsRow(app, "keyRow").tap(); tap(app, "debugLink")
+        XCTAssertTrue(app.staticTexts.matching(identifier: "debugCall.when").firstMatch.waitForExistence(timeout: 5), "the flat rows show")
+        XCTAssertGreaterThanOrEqual(app.staticTexts.matching(identifier: "debugCall.tokens").count, 3, "one row per call")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "debugTurn.label").firstMatch.exists, "no turns")
+        XCTAssertFalse(app.descendants(matching: .any)["Plan · 2 model calls (correction: feed inside nap)"].exists)
     }
 
     // MARK: Home: pinned header, ring higher, swipe to today's feed
