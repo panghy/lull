@@ -83,18 +83,20 @@ PAD_TESTS="IPadUITests DuoLayoutUITests
 # Stamps, so that --resume keeps only results of this code, this build and these options (LUL-62 review):
 #   CODE_ID  the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume), plus a hash of
 #            uncommitted changes there and of untracked files' contents. OUT_DIR/head; OUT_DIR/sha records the commit for the report.
-#   OPTS_ID  the options that decide what is tested: OUT_DIR/opts. A resume with other options is refused.
+#   OPTS_ID  the options that decide what is tested, and a hash of the gate's own scripts (how tests are selected and what counts
+#            as green): OUT_DIR/opts. A resume with other options or other gate scripts is refused.
 #   dd/head  the build's stamp: CODE_ID, what was built and a build nonce, written only after build-for-testing succeeded.
 #   RD/head  each run directory's stamp, written when it is made: the build it tested (dd/head) and OPTS_ID. A result is kept only
 #            if its run directory's stamp is this run's.
 ios_tree() { git -C "$IOS_DIR" ls-tree HEAD -- . 2>/dev/null | grep -v "	scripts$" || true; }
+# Ignored files (the generated Xcode project, build output) are left out on purpose: they come from the tracked ones.
 ios_dirty() {
-  { git -C "$IOS_DIR" diff HEAD -- . ":(exclude)scripts"
+  { git -C "$IOS_DIR" diff --binary HEAD -- . ":(exclude)scripts"
     git -C "$IOS_DIR" ls-files -z --others --exclude-standard -- . ":(exclude)scripts" | (cd "$IOS_DIR" && xargs -0 shasum)
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -103,7 +105,7 @@ done
 if [ "$RESUME" = 1 ]; then
   [ -f "$OUT_DIR/head" ] && [ -f "$OUT_DIR/opts" ] || { echo "--resume: no $OUT_DIR/head (not a gate's output directory)" >&2; exit 2; }
   [ "$(cat "$OUT_DIR/head")" = "$CODE_ID" ] || { echo "--resume: $OUT_DIR was started on $(cat "$OUT_DIR/head"), this tree is $CODE_ID" >&2; exit 2; }
-  [ "$(cat "$OUT_DIR/opts")" = "$OPTS_ID" ] || { echo "--resume: $OUT_DIR was started with other options ($(cat "$OUT_DIR/opts")), these are $OPTS_ID" >&2; exit 2; }
+  [ "$(cat "$OUT_DIR/opts")" = "$OPTS_ID" ] || { echo "--resume: $OUT_DIR was started with other options or gate scripts ($(cat "$OUT_DIR/opts")), these are $OPTS_ID" >&2; exit 2; }
   # the build is reused only if it is this code's finished build; otherwise it is built again and no earlier result is kept
   case "$(cat "$DD/head" 2>/dev/null)" in "$BUILD_WANT "*) SKIP_BUILD=1 ;; *) SKIP_BUILD=0 ;; esac
 else

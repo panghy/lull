@@ -231,4 +231,29 @@ sed -i.bak 's/HomeRetapUITests/HomeRetapUITestz/' "$tmp/r10/ios/scripts/test-gat
 rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --resume --only HomeUITests)" || rc=$?
 [ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "10: a changed iPad test list is refused: $out"
 
+# 11. two different uncommitted edits of a binary file are two different codes (a plain diff says only "Binary files differ")
+make_repo "$tmp/r11"
+printf 'PNG\0one' > "$tmp/r11/ios/Lull/I.png"; git -C "$tmp/r11" add -A; git -C "$tmp/r11" -c user.name=t -c user.email=t@t commit -qm png
+printf 'PNG\0two' > "$tmp/r11/ios/Lull/I.png"
+rc=0; out="$(gate_in "$tmp/r11" "$tmp/o11")" || rc=$?
+[ "$rc" -eq 0 ] || fail "11: the first run passes: $out"
+printf 'PNG\0six' > "$tmp/r11/ios/Lull/I.png"
+rc=0; out="$(gate_in "$tmp/r11" "$tmp/o11" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "was started on" || fail "11: another binary edit is another code: $out"
+
+# 12. any change to the gate's own scripts (what is selected and what counts as green) needs a fresh run
+make_repo "$tmp/r12"
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12")" || rc=$?
+[ "$rc" -eq 0 ] || fail "12: the first run passes: $out"
+echo "# changed" >> "$tmp/r12/ios/scripts/test_gate.py"
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "12: a changed test_gate.py is refused: $out"
+git -C "$tmp/r12" checkout -q -- ios/scripts/test_gate.py
+printf '\n# changed\n' >> "$tmp/r12/ios/scripts/test-gate.sh"
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "12: a changed test-gate.sh is refused: $out"
+git -C "$tmp/r12" checkout -q -- ios/scripts/test-gate.sh
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
+[ "$rc" -eq 0 ] || fail "12: the same scripts resume: $out"
+
 echo "test-gate.test.sh: all passed"
