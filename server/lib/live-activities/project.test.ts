@@ -285,6 +285,54 @@ describe("projectLiveActivityState", () => {
     }
   });
 
+  // LUL-70: the Lock Screen card says "Awake 2 hr, 5 min · Ideal 3:35" with a self-updating count-up,
+  // so awake put-down and feed states carry when the baby last woke (the last ended sleep).
+  it("sets awakeSinceAt on awake put-down and feed states from the last ended sleep, and never while asleep", () => {
+    const nap1 = ev("sleep", dt("10:00"), { id: "00000000-0000-4000-8000-000000000311", endAt: dt("11:25") });
+    const nap = napRow("nap-2", { earliest: "13:45", likely: "14:00", latest: "14:15", idealDown: "14:00", mustDownBy: "14:15", shouldWakeBy: "15:15" });
+    const feed = feedRow("feed-2", "feed", "14:40", { earliestHHMM: "14:30", latestHHMM: "14:50", method: "bottle", volumeMl: { min: 110, max: 130 } });
+    const plan = { rows: [nap, feed], logRev: 5 };
+
+    for (const [at, phase] of [["13:30", "put_down_soon"], ["14:05", "put_down_ideal"], ["14:20", "put_down_overdue"]] as const) {
+      expect(project({ now: dt(at), plan, events: [nap1] })).toMatchObject({ phase, awakeSinceAt: unixSec(dt("11:25")) });
+    }
+    const feedOnly = { rows: [feed], logRev: 5 };
+    for (const [at, phase] of [["14:15", "feed_upcoming"], ["14:45", "feed_due"], ["15:00", "feed_overdue"]] as const) {
+      expect(project({ now: dt(at), plan: feedOnly, events: [nap1] })).toMatchObject({ phase, awakeSinceAt: unixSec(dt("11:25")) });
+    }
+
+    // the latest ended sleep wins; a sleep still running is not a wake
+    const nap2 = ev("sleep", dt("12:00"), { id: "00000000-0000-4000-8000-000000000312", endAt: dt("12:40") });
+    expect(project({ now: dt("13:30"), plan, events: [nap1, nap2] })).toMatchObject({ awakeSinceAt: unixSec(dt("12:40")) });
+
+    // nothing logged: no awakeSinceAt (the card keeps its target line)
+    const none = project({ now: dt("13:30"), plan });
+    expect(none?.phase).toBe("put_down_soon");
+    expect(none).not.toHaveProperty("awakeSinceAt");
+
+    // asleep phases (startedAt already says since when) and a breast feed never carry it
+    const asleep = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000000313" });
+    expect(project({ now: dt("13:20"), plan, events: [nap1, asleep] })).not.toHaveProperty("awakeSinceAt");
+    const breast = ev("feed_breast", dt("13:10"), { id: "00000000-0000-4000-8000-000000000314" });
+    expect(project({ now: dt("13:20"), plan, events: [nap1, breast] })).not.toHaveProperty("awakeSinceAt");
+
+    // a wake more than 18 h ago is stale (the count-up's range would run out): left off
+    const old = ev("sleep", dt("17:00", "2026-12-07"), { id: "00000000-0000-4000-8000-000000000315", endAt: dt("19:00", "2026-12-07") });
+    expect(project({ now: dt("13:30"), plan, events: [old] })).not.toHaveProperty("awakeSinceAt");
+  });
+
+  it("does not set awakeSinceAt on a night feed while the night's sleep runs (asleepSinceAt says it)", () => {
+    const night = ev("sleep", dt("19:00"), { id: "00000000-0000-4000-8000-000000000321" });
+    const feed = feedRow("feed-n", "feed", "23:00", { method: "bottle", volumeMl: { min: 110, max: 130 } });
+    const s = project({
+      now: dt("22:40"),
+      plan: { rows: [feed], logRev: 1, night: { sleepEventId: night.id, startedAt: night.startAt.toISOString() } },
+      events: [ev("sleep", dt("15:00"), { id: "00000000-0000-4000-8000-000000000322", endAt: dt("16:00") }), night],
+    });
+    expect(s).toMatchObject({ phase: "feed_upcoming", asleepSinceAt: unixSec(dt("19:00")) });
+    expect(s).not.toHaveProperty("awakeSinceAt");
+  });
+
   it("tracks active breast feed day and night, overlapping open sleep with asleepSinceAt", () => {
     const nightSleep = ev("sleep", dt("20:00"), { id: "00000000-0000-4000-8000-000000000201" });
     const feed = ev("feed_breast", dt("22:30"), {
