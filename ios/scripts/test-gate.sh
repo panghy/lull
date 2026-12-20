@@ -65,15 +65,20 @@ for rt, devs in json.load(sys.stdin)["devices"].items():
             print(d["udid"])' | while read -r u; do xcrun simctl delete "$u" 2>/dev/null || true; done
 fi
 
-CREATED=()
-cleanup() {
-  for u in "${CREATED[@]:-}"; do
-    [ -n "$u" ] || continue
+cleanup() { # every simulator this run made (by name), and any test run still going
+  pkill -f "test-without-building.*$OUT_DIR" 2>/dev/null || true
+  xcrun simctl list devices -j | python3 -c '
+import json, sys
+for rt, devs in json.load(sys.stdin)["devices"].items():
+    for d in devs:
+        if d["name"].startswith(sys.argv[1] + "-"):
+            print(d["udid"])' "$TAG" | while read -r u; do
     xcrun simctl shutdown "$u" >/dev/null 2>&1 || true
     xcrun simctl delete "$u" >/dev/null 2>&1 || true
   done
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT
 
 runtime_id() { # "26.5" -> com.apple.CoreSimulator.SimRuntime.iOS-26-5
   local platform="$1" ver="$2"
@@ -89,10 +94,7 @@ else:
 }
 
 make_sim() { # name devicetype runtime -> udid
-  local udid
-  udid="$(xcrun simctl create "$1" "$2" "$3")"
-  CREATED+=("$udid")
-  echo "$udid"
+  xcrun simctl create "$1" "$2" "$3"
 }
 
 # --- build once ---------------------------------------------------------------------------------------------------------------
@@ -114,20 +116,6 @@ fi
 T_BUILD1="$(now)"
 IOS_XCTESTRUN="$(ls "$DD"/Build/Products/Lull_*iphonesimulator*.xctestrun 2>/dev/null | head -1 || true)"
 WATCH_XCTESTRUN="$(ls "$DD"/Build/Products/LullWatch_*watchsimulator*.xctestrun 2>/dev/null | head -1 || true)"
-
-# --- simulators -----------------------------------------------------------------------------------------------------------------
-declare -a JOBS=()   # "suite os udid xctestrun"
-for os in $OSES; do
-  rt="$(runtime_id iOS "$os")"
-  [ -n "$rt" ] || { echo "no iOS $os runtime" >&2; exit 1; }
-  has_suite phone && JOBS+=("phone $os $(make_sim "$TAG-iphone-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt")")
-  has_suite pad && JOBS+=("pad $os $(make_sim "$TAG-ipad-$os" com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M4 "$rt")")
-  has_suite unit && JOBS+=("unit $os $(make_sim "$TAG-unit-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt")")
-done
-if has_suite watch; then
-  wrt="$(runtime_id watchOS newest)"
-  JOBS+=("watch $(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$wrt") $(make_sim "$TAG-watch" com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm "$wrt")")
-fi
 
 PAD_TESTS="IPadUITests DuoLayoutUITests
   LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
@@ -167,25 +155,71 @@ run_job() { # suite os udid rundir
   echo "$suite $os $rc $t0 $t1" > "$rd/$suite-$os.time"
 }
 
+sim_for() { # suite os -> udid (a fresh simulator)
+  local suite="$1" os="$2" rt
+  if [ "$suite" = watch ]; then
+    rt="$(runtime_id watchOS newest)"
+    make_sim "$TAG-watch" com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm "$rt"; return
+  fi
+  rt="$(runtime_id iOS "$os")"
+  [ -n "$rt" ] || { echo "no iOS $os runtime" >&2; exit 1; }
+  case "$suite" in
+    phone) make_sim "$TAG-iphone-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" ;;
+    pad) make_sim "$TAG-ipad-$os" com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M4 "$rt" ;;
+    unit) make_sim "$TAG-unit-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" ;;
+  esac
+}
+
+mem_sampler() { # free memory and swap every 15 s, to see whether the Mac keeps up
+  while true; do
+    printf "%s free_gb=%s swap_used=%s load=%s\n" "$(date +%H:%M:%S)" \
+      "$(vm_stat | awk '/Pages free/ {gsub(/\./,"",$3); printf "%.1f", $3*16384/1e9}')" \
+      "$(sysctl -n vm.swapusage | awk '{print $6}')" "$(sysctl -n vm.loadavg | awk '{print $2}')"
+    sleep 15
+  done
+}
+
+# The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
+# runs at the same time. The watch suite rides with the first version.
 overall=0
 for k in $(seq 1 "$REPEAT"); do
-  RD="$OUT_DIR/run-$k"
-  rm -rf "$RD"; mkdir -p "$RD"
-  T0="$(now)"
-  pids=()
-  for j in "${JOBS[@]}"; do
-    set -- $j
-    run_job "$1" "$2" "$3" "$RD" &
-    pids+=($!)
+  first_os=1
+  for os in $OSES; do
+    RD="$OUT_DIR/run-$k/$os"
+    rm -rf "$RD"; mkdir -p "$RD"
+    mem_sampler > "$RD/mem.log" 2>&1 &
+    MEM_PID=$!
+    JOBS=()
+    for suite in phone pad unit; do has_suite "$suite" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    if [ "$first_os" = 1 ] && has_suite watch; then
+      wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
+      JOBS+=("watch $wv $(sim_for watch "$wv")")
+    fi
+    first_os=0
+    T0="$(now)"
+    # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
+    for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
+    for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done
+    T_BOOTED="$(now)"
+    pids=()
+    for j in "${JOBS[@]}"; do
+      set -- $j
+      run_job "$1" "$2" "$3" "$RD" &
+      pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p" || true; done
+    T1="$(now)"
+    kill "$MEM_PID" 2>/dev/null || true
+    {
+      echo "== run $k, iOS $os"
+      python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
+      python3 "$IOS_DIR/scripts/test-gate-summary.py" "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1"
+      awk '{split($2,a,"="); if (min=="" || a[2]+0<min) min=a[2]+0} END {print "lowest free memory: " min " GB"}' "$RD/mem.log"
+    } | tee "$RD/summary.txt"
+    grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
+    T_BUILD0="$T_BUILD1"  # the build is counted once
+    # free the memory before the next version
+    for j in "${JOBS[@]}"; do set -- $j; xcrun simctl shutdown "$3" >/dev/null 2>&1 || true; xcrun simctl delete "$3" >/dev/null 2>&1 || true; done
   done
-  for p in "${pids[@]}"; do wait "$p" || true; done
-  T1="$(now)"
-  python3 "$IOS_DIR/scripts/test-gate-summary.py" "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1" | tee "$RD/summary.txt"
-  grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
-  T_BUILD0="$T_BUILD1"  # the build is counted once, in run-1
-  # reset the sims between repeats so every run starts clean
-  if [ "$k" -lt "$REPEAT" ]; then
-    for j in "${JOBS[@]}"; do set -- $j; xcrun simctl shutdown "$3" >/dev/null 2>&1 || true; xcrun simctl erase "$3" >/dev/null 2>&1 || true; done
-  fi
 done
 exit "$overall"
