@@ -56,8 +56,22 @@ final class WatchAsleepAndHoldTests: XCTestCase {
     func testShouldWakeReachedIsTimeToWake() {
         let s = asleep(rows: [wakeRow(should: -5, must: 25)])
         XCTAssertEqual(s.phaseLabel, "Time to wake"); XCTAssertEqual(s.tint, .sand); XCTAssertFalse(s.isOverdue)
-        XCTAssertEqual(s.clock, .countUp(from: at(-120))); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(at(25)))
+        // LUL-54: counts down to the must-wake, as the Live Activity does (it counted up from the put-down)
+        XCTAssertEqual(s.clock, .countDown(to: at(25))); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(at(25)))
         XCTAssertEqual(s.track, .progress(at(-120)...at(25)))
+    }
+
+    /// LUL-54: "Time to wake" counts down to the must-wake on the Watch too (Live Activity parity); with no must-wake it counts up from the put-down.
+    func testTimeToWakeCountsDownToMustWakeBy() {
+        let s = asleep(rows: [wakeRow(should: -5, must: 25)])
+        XCTAssertEqual(s.phaseLabel, "Time to wake"); XCTAssertEqual(s.tint, .sand)
+        XCTAssertEqual(s.clock, .countDown(to: at(25)))
+        XCTAssertEqual(s.complication(now: now).targetDate, at(25), "the complication's timer runs to the must-wake")
+        XCTAssertEqual(WatchBabySummary.text(s, now: now), "Time to wake 25m")
+        let noMust = asleep(rows: [wakeRow(should: -5)])
+        XCTAssertEqual(noMust.phaseLabel, "Time to wake")
+        XCTAssertEqual(noMust.clock, .countUp(from: at(-120)), "no must-wake: how long it has slept")
+        XCTAssertEqual(noMust.track, .solid)
     }
 
     func testMustWakeReachedIsWakeNowCountingUpFromIt() {
@@ -105,7 +119,9 @@ final class WatchAsleepAndHoldTests: XCTestCase {
         XCTAssertEqual(text([wakeRow(should: 240)]), "Asleep 2h 15m")
         XCTAssertEqual(text([wakeRow(should: 25)]), "Wake in 25m")
         XCTAssertEqual(text([dreamRow(18)]), "Dream feed in 18m")
-        XCTAssertEqual(text([wakeRow(should: -5, must: 25)]), "Asleep 2h 15m", "Time to wake: how long it has slept")
+        // LUL-54: "Time to wake" now counts down to the must-wake
+        XCTAssertEqual(text([wakeRow(should: -5, must: 25)]), "Time to wake 25m", "Time to wake: the time left to the must-wake")
+        XCTAssertEqual(text([wakeRow(should: -5)]), "Asleep 2h 15m", "Time to wake with no must-wake: how long it has slept")
         XCTAssertEqual(text([wakeRow(should: -20, must: -10)]), "Wake now 10m", "minutes since the must-wake, not the sleep length")
         XCTAssertEqual(text([dreamRow(-20)]), "Dream feed overdue 20m")
         XCTAssertEqual(text([dreamRow(-5)]), "Asleep 2h 15m", "Dream feed now")
