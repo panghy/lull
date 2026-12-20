@@ -1677,6 +1677,12 @@ import SwiftUI
         XCTAssertLessThanOrEqual(pin, 52, "the widest case fits the compact trailing slot (\(pin))")
         let w45 = fittedWidth(LullIslandCompactTrailing(p: soon)), w2h = fittedWidth(LullIslandCompactTrailing(p: long))
         XCTAssertEqual(w45, w2h, accuracy: 0.5, "45:12 and 2:14:05 take the same width: no jump at the hour")
+        var fresh = base(.nap); fresh.startedAt = sec(Date().addingTimeInterval(-5 * 60))
+        let w5 = fittedWidth(LullIslandCompactTrailing(p: LullActivityPresentation(babyId: "b", state: fresh, calendar: cal)))
+        XCTAssertEqual(w5, w45, accuracy: 0.5, "a count-up at 5:00 is as wide as the 45-minute countdown (no zero padding)")
+        XCTAssertGreaterThanOrEqual(LullIslandTimerText.countUpSpan, LiveActivityProjection.activeStale,
+                                    "the count-up's cap is never reached before the card goes stale")
+        XCTAssertLessThan(LullIslandTimerText.countUpSpan, 10 * 3600, "under ten hours, so it never reserves more than \"0:00:00\"")
         for (name, p) in faces {
             let w = fittedWidth(LullIslandCompactTrailing(p: p))
             XCTAssertEqual(w, pin, accuracy: 1, "\(name): pinned to \"0:00:00\" (\(w) vs \(pin))")
