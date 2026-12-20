@@ -71,12 +71,13 @@ final class SettingsModel {
     /// The server has no turns for Debug (LUL-68): `?group=turn` is unknown (404) or answers a shape this build cannot read.
     private static func noTurns(_ error: Error) -> Bool { notBuilt(error) || (error as? APIError) == .undecodable }
 
-    /// The turns first; on a 404 (an older server) or an answer that does not decode, the flat list of calls. Any other error (offline,
-    /// a 500) keeps what is shown, and a 401 signs out.
+    /// The turns first. A 401 signs out. The first load falls back to the flat list of calls on any other error; a refresh does only on a
+    /// 404 (an older server) or an answer that does not decode, and otherwise (offline, a 500) keeps the turns on screen.
     func loadCalls() async {
         let e = store.currentEpoch
         do { turns = Array(try await api.debugTurns().prefix(50)); return } catch {
-            if expired(error, epoch: e) || !Self.noTurns(error) { return }
+            if expired(error, epoch: e) { return }
+            if !Self.noTurns(error), turns != nil { return }   // a failed refresh keeps the turns on screen
         }
         turns = nil
         do { calls = Array(try await api.debugCalls().prefix(50)) } catch { _ = expired(error, epoch: e) }

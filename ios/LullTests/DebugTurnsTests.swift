@@ -75,13 +75,24 @@ final class DebugTurnsTests: XCTestCase {
         XCTAssertNotNil(session.token)
     }
 
-    @MainActor func testAServerErrorOtherThan404DoesNotFallBack() async throws {
+    @MainActor func testA500OnTheFirstLoadFallsBackToTheFlatList() async throws {
         let (store, mock, _) = try makeStore()
         mock.failAlways["debugTurns"] = .server(500, "boom")
         let model = SettingsModel(api: mock, store: store)
         await model.loadCalls()
         XCTAssertNil(model.turns)
-        XCTAssertTrue(model.calls.isEmpty, "only a 404 or an undecodable answer falls back")
+        XCTAssertFalse(model.calls.isEmpty, "nothing shown yet: any error but a 401 falls back to the flat list")
+    }
+
+    @MainActor func testA500OnRefreshKeepsTheTurns() async throws {
+        let (store, mock, _) = try makeStore()
+        let model = SettingsModel(api: mock, store: store)
+        await model.loadCalls()
+        let before = try XCTUnwrap(model.turns)
+        mock.failAlways["debugTurns"] = .server(500, "boom")
+        await model.loadCalls()
+        XCTAssertEqual(model.turns, before, "a failed refresh keeps the turns on screen")
+        XCTAssertTrue(model.calls.isEmpty, "and does not switch to the flat list")
     }
 
     @MainActor func testA401StillSignsOut() async throws {
