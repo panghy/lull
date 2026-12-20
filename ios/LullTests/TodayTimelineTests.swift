@@ -349,8 +349,10 @@ import SwiftUI
     // MARK: The header (LUL-71)
 
     /// A section header's height, laid out at `width`.
-    func headerHeight<T: View>(_ section: TodayTimeline.Section, width: CGFloat, @ViewBuilder toggle: () -> T) -> CGFloat {
-        let host = UIHostingController(rootView: TimelineSectionHeader(section: section, toggle: toggle).frame(width: width))
+    func headerHeight<T: View>(_ section: TodayTimeline.Section, width: CGFloat, size: DynamicTypeSize = .large,
+                               @ViewBuilder toggle: () -> T) -> CGFloat {
+        let host = UIHostingController(rootView: TimelineSectionHeader(section: section, toggle: toggle).frame(width: width)
+            .environment(\.dynamicTypeSize, size))
         return host.sizeThatFits(in: CGSize(width: width, height: 2000)).height
     }
     func earlierSection(summary: String?) -> TodayTimeline.Section {
@@ -378,5 +380,19 @@ import SwiftUI
         let headingOnly = headerHeight(up, width: 375) { EmptyView() }
         let withToggle = headerHeight(up, width: 375) { Text("Show all 10").font(Theme.ui(15, weight: .semibold)).fixedSize() }
         XCTAssertLessThan(withToggle, headingOnly + 10, "one line: the toggle beside the heading")
+        // at xxxLarge on a 320 pt column the heading shrinks a little rather than wrap
+        let toggle = { Text("Show all 10").font(Theme.ui(15, weight: .semibold)).fixedSize() }
+        let bigHeading = headerHeight(up, width: 320, size: .xxxLarge) { EmptyView() }
+        let bigWithToggle = headerHeight(up, width: 320, size: .xxxLarge, toggle: toggle)
+        XCTAssertLessThan(bigWithToggle, bigHeading + 12, "one line at xxxLarge on 320 pt")
+    }
+
+    /// The summary wraps only between its parts, except at accessibility sizes, where a part ("breast 16 min") can be wider than the line:
+    /// there it breaks between words, not inside one.
+    func testAtAccessibilitySizesTheSummaryCanBreakInsideAPart() {
+        let s = "230 ml taken · breast 16 min · 3 diapers"
+        let kept = TimelineSectionHeader<EmptyView>.summaryLine(s, accessibilitySize: false)
+        XCTAssertEqual(kept, "230\u{00A0}ml\u{00A0}taken · breast\u{00A0}16\u{00A0}min · 3\u{00A0}diapers")
+        XCTAssertEqual(TimelineSectionHeader<EmptyView>.summaryLine(s, accessibilitySize: true), s, "plain spaces at accessibility sizes")
     }
 }
