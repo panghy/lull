@@ -29,6 +29,9 @@ import XCTest
         // a wake more than 18 hours ago (a sleep never logged): none, as the server's `AWAKE_SINCE_MAX_MS`
         XCTAssertNotNil(home([sleep("s1", t(1), t(2))], now: t(20)).elapsed(now: t(20)), "18 hours: still shown")
         XCTAssertNil(home([sleep("s1", t(1), t(2))], now: t(20, 1)).elapsed(now: t(20, 1)), "past 18 hours: none")
+        // a sleep running more than 24 hours (a wake never logged): none, bad data
+        XCTAssertEqual(home([sleep("s1", t(1), nil)], now: t(1, day: 12)).elapsed(now: t(1, day: 12))?.word, "Asleep", "24 hours: still shown")
+        XCTAssertNil(home([sleep("s1", t(1), nil)], now: t(1, 1, day: 12)).elapsed(now: t(1, 1, day: 12)), "past 24 hours: none")
     }
 
     func testElapsedHMFormatter() {

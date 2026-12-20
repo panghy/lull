@@ -111,6 +111,13 @@ extension DynamicTypeUITests {
             app.terminate()
             app = launch(cat, extra: ["LULL_ONBOARDING": "1"]); tap(app, "mockSignIn"); XCTAssertTrue(app.textFields["babyName"].waitForExistence(timeout: 10)); shot(app, "\(tag)-6-onboarding")
             app.terminate()
+            // LUL-70: the ring's elapsed pill in the nap's last hour (2:40, the nap at 3:35): "☀ Awake 1h 15m", "☀ 1h 15m" when it does not fit
+            app = XCUIApplication()
+            app.launchArguments = ["-UIPreferredContentSizeCategoryName", cat]
+            app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:40"]
+            app.launch()
+            XCTAssertTrue(el(app, "stateTitle").waitForExistence(timeout: 10)); shot(app, "\(tag)-7-elapsed-pill")
+            app.terminate()
         }
     }
 }

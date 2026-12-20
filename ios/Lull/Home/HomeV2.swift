@@ -573,16 +573,19 @@ extension HomeModel {
     }
 
     /// How long awake or asleep (LUL-70), for the ring's pill and the timeline's Now row: asleep, since the sleep began; awake, since the
-    /// last wake (or the plan's day start). Nil when nothing says when the day began, or awake for more than 18 hours (the server's
-    /// `AWAKE_SINCE_MAX_MS` for the Live Activity: a sleep never logged).
+    /// last wake (or the plan's day start). Nil when nothing says when the day began, awake for more than 18 hours (the server's
+    /// `AWAKE_SINCE_MAX_MS` for the Live Activity: a sleep never logged), or asleep for more than 24 hours (a wake never logged).
+    /// With no wake logged, awake counts from the plan's day start, as the ring's "Awake for" does; the Lock Screen (the server's
+    /// `awakeSinceAt`, from ended sleeps only) may then show none.
     func elapsed(now: Date) -> (word: String, since: Date)? {
         guard sinceKnown, since <= now else { return nil }
         switch phase {
-        case .asleep: return ("Asleep", since)
+        case .asleep: return now.timeIntervalSince(since) <= Self.asleepSinceMax ? ("Asleep", since) : nil
         case .awake: return now.timeIntervalSince(since) <= Self.awakeSinceMax ? ("Awake", since) : nil
         }
     }
     static let awakeSinceMax: TimeInterval = 18 * 3600
+    static let asleepSinceMax: TimeInterval = 24 * 3600
 
     var centerLabel: String {
         switch phase {
