@@ -3,7 +3,7 @@ import Foundation
 /// The Live Activity a baby should show now, worked out on the phone with the same rules as the server's `projectLiveActivityState`
 /// (`server/lib/live-activities/project.ts`): an active breast feed, then an active daytime nap (must wake > should wake > stirring >
 /// wake soon > can wake > asleep), then the calm night with its two exceptions (a night or dream feed 30 minutes before, the morning wake
-/// 30 minutes before), then awake: the put-down from 60 minutes before its ideal time and predicted feeds from 30 minutes before. A
+/// 60 minutes before), then awake: the put-down from 60 minutes before its ideal time and predicted feeds from 30 minutes before. A
 /// put-down turns overdue (coral) at its down-by, or 15 minutes past its time, and shows for 2 hours more; a feed turns overdue 15 minutes
 /// after it was due (never before its likely time) and ends an hour after it was due. A `ten_more` in the last 10 minutes holds its card
 /// back. Nil: no card.
@@ -15,7 +15,8 @@ enum LiveActivityProjection {
 
     static let putDownLead: TimeInterval = 60 * 60
     static let feedLead: TimeInterval = 30 * 60
-    static let wakeLead: TimeInterval = 30 * 60
+    /// LUL-54: an hour, as Home, the Watch and the widgets ("Wake in").
+    static let wakeLead: TimeInterval = 60 * 60
     static let snooze: TimeInterval = 10 * 60
     static let stirLasts: TimeInterval = 60 * 60
     static let activeStale: TimeInterval = 7 * 3600 + 45 * 60
@@ -47,6 +48,19 @@ enum LiveActivityProjection {
     }
 
     static func sec(_ d: Date) -> Double { floor(d.timeIntervalSince1970) }
+
+    /// `local` with the window start of the card it would replace (`shown`, possibly a server push) when that card is the same one: the same
+    /// phase, open event, plan row and target (kind and time). A phone and a server a few seconds (or, before #306, a wake lead) apart then
+    /// send no update and the bar does not jump. Never across a phase change, nor a stirring nap's "wake by" turning "wake in" (its bar starts
+    /// over at the lead).
+    static func keepingShownWindow(_ local: State, shown: State?) -> State {
+        guard let shown, let start = shown.windowStartAt, shown.phase == local.phase, shown.openEventId == local.openEventId,
+              shown.planRowId == local.planRowId, shown.targetKind == local.targetKind, shown.targetTimeAt == local.targetTimeAt
+        else { return local }
+        var s = local
+        s.windowStartAt = start
+        return s
+    }
 
     // MARK: Anchors
 

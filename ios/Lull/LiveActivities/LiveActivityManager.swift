@@ -172,7 +172,9 @@ import UIKit
         let state = enabled ? projectedState(forBaby: baby) : nil
         if let h = handle(for: baby) {
             guard let state else { await h.end(immediately: true); return }
-            if h.state != state { await h.update(state, staleDate: state.staleDate) }
+            // the same card as shown (a server push, say) keeps its window start: no update for a few seconds' (or a wake lead's) difference
+            let merged = LiveActivityProjection.keepingShownWindow(state, shown: h.state)
+            if h.state != merged { await h.update(merged, staleDate: merged.staleDate) }
         } else if let state, host.areActivitiesEnabled, canStart() {
             _ = try? host.request(babyId: baby.lowercased(), state: state, staleDate: state.staleDate)
         }

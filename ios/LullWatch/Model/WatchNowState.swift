@@ -163,7 +163,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         // 2. Past the should-wake time
         if let wakeBy, now >= wakeBy {
             let must = mustWake.flatMap { $0 > now ? $0 : nil }
-            return make("Time to wake", "sun.horizon.fill", .sand, clock: .countUp(from: s.startAt),
+            // LUL-54: counts down to the must-wake, as the Live Activity does; with no must-wake, how long it has slept
+            return make("Time to wake", "sun.horizon.fill", .sand, clock: must.map { .countDown(to: $0) } ?? .countUp(from: s.startAt),
                         track: must.map { .progress(s.startAt...$0) } ?? .solid, subline: (mustWake ?? wakeBy).map(wakeBySubline))
         }
         // 3. A dream feed that is due: only in the night's sleep (a 9 AM nap never says "dream feed 10:30p")

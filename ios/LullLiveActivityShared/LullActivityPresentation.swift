@@ -112,7 +112,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         switch p {
         case .nap: return "Asleep"
         case .napStirring: return "Stirring"
-        case .napWakeSoon, .nightWakeSoon: return "Wake soon"
+        case .napWakeSoon, .nightWakeSoon: return "Wake in"
         case .napWakeOpen: return "Can wake"
         case .napShouldWake: return "Time to wake"
         case .napMustWake: return "Wake now"
@@ -137,6 +137,8 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .wakeIn, .feedAt: if let target { return .countDown(to: target) }
         case .idealDown where p == .putDownSoon: if let target { return .countDown(to: target) }
         case .downBy: if let target { return .countDown(to: target) }
+        // LUL-54: "Time to wake" (or a can-wake) with a must-wake counts down to it; asleep and stirring keep counting up
+        case .wakeBy where (p == .napShouldWake || p == .napWakeOpen) && s.windowEnd != nil: if let target { return .countDown(to: target) }
         default: break
         }
         switch p {
@@ -254,6 +256,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         if let name { parts.append(name) }
         let label = phaseLabel.replacingOccurrences(of: " · ", with: ", ")
         switch clock {
+        case .countDown(let to) where phaseLabel == "Time to wake":
+            // LUL-54: "Time to wake, 25 minutes left" (never "Time to wake in 25 minutes")
+            parts.append("\(label), \(minutes(to.timeIntervalSince(now))) left")
         case .countDown(let to):
             // "Nap soon" reads "Nap in 52 minutes"; "Next nap in" already has its "in".
             let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) + " in" : (label.hasSuffix(" in") ? label : label + " in")
