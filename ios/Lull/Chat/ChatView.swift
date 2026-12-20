@@ -20,9 +20,10 @@ struct ChatView: View {
     @State private var returnGate = ChatComposer.ReturnGate()
     /// Until then, just after a send, the field takes the focus back if anything takes it, so the keyboard stays up. It is a guard:
     /// measured on the iOS 26.5 simulator (Dec 2026), neither the button's tap, nor the keyboard's Send, nor the reply arriving took the
-    /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap or scroll on the messages, when the
-    /// tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the keyboard.
-    @State private var keepFocusUntil = Date.distantPast
+    /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap, long-press or scroll on the messages,
+    /// when the tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the
+    /// keyboard. It takes the focus back once at most (see ChatComposer.FocusHold).
+    @State private var hold = ChatComposer.FocusHold()
     /// The thread follows the reply while pinned to the bottom (see ChatPin).
     @State private var pin = ChatPin()
     @State private var position = ScrollPosition(edge: .bottom)
@@ -70,9 +71,11 @@ struct ChatView: View {
                 .defaultScrollAnchor(pin.pinned ? .bottom : nil, for: .sizeChanges)
                 // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
                 .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { keepFocusUntil = .distantPast; focused = false })
+                .simultaneousGesture(TapGesture().onEnded { hold.end(); focused = false })
+                // a long-press opens a message's Copy menu, which takes the focus: the hold ends before the menu shows (LUL-62)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.25).onEnded { _ in hold.end() })
                 .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { keepFocusUntil = .distantPast }
+                    if phase == .interacting { hold.end() }
                     updatePin { $0.phase(phase) }
                 }
                 .accessibilityIdentifier("chatScroll")
@@ -100,11 +103,11 @@ struct ChatView: View {
                 .onChange(of: tabActive) { _, active in if active && pin.pinned { toBottom(animated: false) } }
                 // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
                 .onChange(of: focused) { _, f in
-                    if f { if pin.pinned { toBottom() } } else if Date() < keepFocusUntil {
+                    if f { if pin.pinned { toBottom() } } else if hold.holds(at: Date()) {
                         DispatchQueue.main.async {
                             // another field (a question card's "Or type") took the keyboard: leave it there
-                            if FirstResponder.current is UITextInput { keepFocusUntil = .distantPast; return }
-                            if Date() < keepFocusUntil { focused = true }
+                            if FirstResponder.current is UITextInput { hold.end(); return }
+                            if hold.takeBack(at: Date()) { focused = true }
                         }
                     }
                 }
@@ -139,10 +142,10 @@ struct ChatView: View {
         }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
         .onChange(of: tabActive) { _, active in
-            if active { Task { await store.refreshChat() } } else { keepFocusUntil = .distantPast; focused = false }
+            if active { Task { await store.refreshChat() } } else { hold.end(); focused = false }
         }
         // the hold after a send ends with the page: it must not bring the keyboard back on another tab or over another sheet
-        .onDisappear { keepFocusUntil = .distantPast }
+        .onDisappear { hold.end() }
     }
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
@@ -189,7 +192,7 @@ struct ChatView: View {
             Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if !inTab { Button("Done") { keepFocusUntil = .distantPast; dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
+            if !inTab { Button("Done") { hold.end(); dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
         }
         // whose chat this is: the same chip and switcher as Home, and the baby's state
         // the pill beside the chip; when it does not fit (the large text sizes), under it, whole: never "Awake 45…"
@@ -371,8 +374,8 @@ struct ChatView: View {
     private func send() {
         guard canSend else { return }
         let t = input; input = ""
-        // if anything takes the focus in the next two seconds, it comes back (see keepFocusUntil), so the keyboard stays up
-        keepFocusUntil = Date().addingTimeInterval(2)
+        // if anything takes the focus in the next two seconds, it comes back once (see hold), so the keyboard stays up
+        hold.start(at: Date())
         focused = true
         Task { await store.send(t) }
     }
@@ -398,6 +401,25 @@ enum ChatComposer {
         var out = n
         out.remove(at: n.count - q - 1)
         return String(out)
+    }
+
+    /// The two seconds just after a send when the field takes the focus back if something takes it. It takes it back ONCE: a second
+    /// loss is something that wants the keyboard, and fighting it froze the app. A long-pressed message's Copy menu took the focus, the
+    /// field took it back, the menu took it again..., and UIKit queued a keyboard reload each round (695 deep on the main thread, the
+    /// iOS 26.5 simulator under load; LUL-62).
+    struct FocusHold {
+        static let length: TimeInterval = 2
+        private var until = Date.distantPast
+        private var tookBack = false
+        mutating func start(at now: Date) { until = now.addingTimeInterval(Self.length); tookBack = false }
+        mutating func end() { until = .distantPast }
+        func holds(at now: Date) -> Bool { now < until }
+        /// The field lost the focus: take it back (true) the first time within the hold; after that the hold ends.
+        mutating func takeBack(at now: Date) -> Bool {
+            guard holds(at: now), !tookBack else { end(); return false }
+            tookBack = true
+            return true
+        }
     }
 
     /// Decides each change of the field's text: a hardware Shift+Return lets the next change through once (its new line stays).

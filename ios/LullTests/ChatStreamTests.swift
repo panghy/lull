@@ -272,6 +272,18 @@ import SwiftData
         XCTAssertNil(store.chatStream)
     }
 
+    /// LUL-62: once the saved reply is pulled, the dots are gone while the turn's events and plan are pulled (they showed together).
+    func testAfterADropTheDotsGoAsSoonAsTheSavedReplyIsThere() async throws {
+        let (store, mock) = try make()
+        mock.streamScript = [.delta("Today ")]
+        mock.streamEnd = .dropped
+        var seen: [String] = []
+        mock.onSync = { if store.chat.contains(where: { $0.kind == "model" }) { seen.append(store.chatStream == nil ? "no dots" : "dots") } }
+        await store.send("how is the day going?")
+        XCTAssertFalse(seen.isEmpty, "the pull after the reply ran")
+        XCTAssertEqual(Set(seen), ["no dots"], "the reply never shows with the dots under it")
+    }
+
     func testAnErrorEventAlsoPullsTheSavedTurn() async throws {
         let (store, mock) = try make()
         mock.streamScript = [.delta("Today ")]

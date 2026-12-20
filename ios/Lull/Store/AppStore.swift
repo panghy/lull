@@ -1876,6 +1876,8 @@ final class AppStore {
             // a reply to this message: newer than it (an earlier turn's reply that was only pulled now does not count)
             let fresh = chat.filter { !before.contains($0.id) && $0.kind != "parent" && $0.createdAt >= parentAt.addingTimeInterval(-Self.replySkew) }
             if fresh.contains(where: { $0.kind == "model" || $0.kind == "question" }) {
+                // the reply is there: the dots go now, not after the pull below (the reply and the dots showed together, LUL-62)
+                chatStream = nil
                 announceReply(fresh.filter { $0.kind == "model" }.map(\.text))
                 // the turn also logged events, changed the plan and set its status: the normal pull brings them in (through the logRev barrier)
                 await refresh()
