@@ -98,7 +98,30 @@ final class WatchReplanParityTests: XCTestCase {
         XCTAssertEqual(state(p, events: [woke(), fed]).phaseLabel, "Awake", "a bottle the plan did not see covers its row")
         let seen = plan(row("f", kind: PlanKind.feed, likely: -5 * 60, spread: 600), createdAt: now)
         XCTAssertEqual(state(seen, events: [woke(), fed]).phaseLabel, "Feed now", "a plan that saw the bottle still lists the row")
-        XCTAssertEqual(state(plan(row("f", kind: PlanKind.feed, likely: -3 * 3600)), events: [woke()]).phaseLabel, "Awake", "two hours past its window it is gone")
+        XCTAssertEqual(state(plan(row("f", kind: PlanKind.feed, likely: -3 * 3600)), events: [woke()]).phaseLabel, "Awake", "an hour after it was due it is gone")
+    }
+
+    /// LUL-64, as the iPhone's `LiveActivityProjection.feedEnd`: a predicted feed is overdue 15 minutes after it was due and gone an hour
+    /// after, anchored at the server's `dueAt` (else likely), never 2 hours past its latest time.
+    func testAPredictedFeedIsOverdueAtDuePlusFifteenAndGoneAtDuePlusSixty() throws {
+        XCTAssertEqual(WatchNowState.feedWindowEnd, 3600); XCTAssertEqual(WatchNowState.feedOverdueAfter, 15 * 60)
+        func feeds(_ p: PlanDTO, at offset: TimeInterval) -> [WatchNowState.PredictedFeed] {
+            WatchNowState.predictedFeeds(plan: p, live: [], now: now.addingTimeInterval(offset), lastWake: nil, dreamFeedOn: true)
+        }
+        let p = plan(row("f", kind: PlanKind.feed, likely: 0, spread: 900))
+        XCTAssertFalse(try XCTUnwrap(feeds(p, at: 14 * 60).first).isOverdue)
+        XCTAssertTrue(try XCTUnwrap(feeds(p, at: 15 * 60).first).isOverdue)
+        XCTAssertTrue(try XCTUnwrap(feeds(p, at: 59 * 60).first).isOverdue)
+        XCTAssertTrue(feeds(p, at: 60 * 60).isEmpty, "likely + 60 min: gone (it was latest + 2 h)")
+        // promoted to "Feed now": the first due time anchors it; never overdue before likely
+        var promoted = row("f", kind: PlanKind.feed, likely: 20 * 60, spread: 900)
+        promoted.dueNow = true; promoted.dueAt = now
+        let q = plan(promoted)
+        let early = try XCTUnwrap(feeds(q, at: 16 * 60).first)
+        XCTAssertTrue(early.isDueNow); XCTAssertFalse(early.isOverdue, "dueAt + 15 has passed, but not before likely")
+        XCTAssertTrue(try XCTUnwrap(feeds(q, at: 20 * 60).first).isOverdue)
+        XCTAssertFalse(feeds(q, at: 59 * 60).isEmpty)
+        XCTAssertTrue(feeds(q, at: 60 * 60).isEmpty, "dueAt + 60 min, not likely + 60")
     }
 
     // MARK: Writes carry the re-plan

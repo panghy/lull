@@ -991,17 +991,17 @@ import SwiftUI
         let up = try XCTUnwrap(project([feed], at: t(14, 35)))
         XCTAssertEqual(up.phaseKind, .feedUpcoming); XCTAssertEqual(up.feedAmountMl, 120); XCTAssertEqual(up.feedMethod, "bottle")
         XCTAssertEqual(up.windowStartAt, sec(t(14, 30))); XCTAssertEqual(up.windowEndAt, sec(t(15)))
-        XCTAssertEqual(up.staleAt, sec(t(17, 10)), "feedEnd: 2 hours past its latest time")
+        XCTAssertEqual(up.staleAt, sec(t(16)), "feedEnd: an hour after it was due (LUL-64)")
         let due = try XCTUnwrap(project([feed], at: t(15, 5)))
         XCTAssertEqual(due.phaseKind, .feedDue); XCTAssertEqual(due.target, .feedNow); XCTAssertNil(due.windowStartAt)
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: due, calendar: cal).tint, .sand, "due: amber")
         XCTAssertEqual(project([feed], at: t(15, 14))?.phaseKind, .feedDue)
         let over = try XCTUnwrap(project([feed], at: t(15, 20)))
         XCTAssertEqual(over.phaseKind, .feedOverdue, "15 minutes past due")
-        XCTAssertEqual(over.target, .feedNow); XCTAssertEqual(over.targetTimeAt, sec(t(15))); XCTAssertEqual(over.staleAt, sec(t(17, 10)))
+        XCTAssertEqual(over.target, .feedNow); XCTAssertEqual(over.targetTimeAt, sec(t(15))); XCTAssertEqual(over.staleAt, sec(t(16)))
         XCTAssertNil(over.windowStartAt); XCTAssertNil(over.windowEndAt)
-        XCTAssertNotNil(project([feed], at: t(17, 9)))
-        XCTAssertNil(project([feed], at: t(17, 10)), "2 hours past its latest time: the card ends")
+        XCTAssertNotNil(project([feed], at: t(15, 59)))
+        XCTAssertNil(project([feed], at: t(16)), "an hour after it was due: the card ends (LUL-64)")
         // a bottle the plan did not see covers it
         XCTAssertNil(project([feed], [ev(EventKind.bottle, t(14, 50), ["takenMl": 120])], at: t(14, 55)))
         XCTAssertNotNil(project([feed], [ev(EventKind.bottle, t(10), ["takenMl": 120])], at: t(14, 55), planCreated: t(11)), "a feed the plan saw does not")
@@ -1010,6 +1010,42 @@ import SwiftUI
         XCTAssertEqual(project([dream], at: t(21, 40))?.isDreamFeed, true)
         XCTAssertNil(project([dream], [ev(EventKind.decision, t(21, 35), FeedPrediction.skipDecision(rowID: "dream"))], at: t(21, 40)))
         XCTAssertNil(LiveActivityProjection.project(input(rows: [dream], events: [], now: t(21, 40), dreamFeedOn: false)))
+    }
+
+    /// LUL-64: a feed reminder ends an hour after it was due (`(dueAt ?? likely) + 60 min`), as the server's `feedEndOf`, never 2 hours
+    /// past its latest time.
+    func testAFeedReminderEndsAnHourAfterItWasDue() throws {
+        let feed = feedRow(likely: t(15), latest: t(15, 10))
+        let last = try XCTUnwrap(project([feed], at: t(15, 59)))
+        XCTAssertEqual(last.phaseKind, .feedOverdue)
+        XCTAssertEqual(last.staleAt, sec(t(16)), "likely + 60 min")
+        XCTAssertNil(project([feed], at: t(16)), "an hour after it was due: gone (it was 17:10)")
+    }
+
+    /// A missed feed the server promoted to "Feed now" keeps its first due time (`dueAt`): its reminder ends an hour after that, not
+    /// after its new likely time.
+    func testAPromotedFeedEndsFromItsDueAt() throws {
+        var feed = feedRow(likely: t(14, 20), latest: t(14, 30))
+        feed.dueNow = true; feed.dueAt = t(14)
+        let due = try XCTUnwrap(project([feed], at: t(14, 20)))
+        XCTAssertEqual(due.phaseKind, .feedOverdue, "14:00 + 15 min has passed and it is due")
+        XCTAssertEqual(due.staleAt, sec(t(15)), "dueAt + 60 min")
+        XCTAssertNotNil(project([feed], at: t(14, 59)))
+        XCTAssertNil(project([feed], at: t(15)), "gone at 15:00, not 15:20")
+    }
+
+    /// `dueNow` alone never makes a feed overdue before its time (the late-hour case): overdue at `max(likely, (dueAt ?? likely) + 15)`.
+    func testNoOverdueBeforeTheDueTime() throws {
+        var feed = feedRow(likely: t(23, 40), latest: t(23, 50))
+        feed.dueNow = true
+        XCTAssertEqual(project([feed], at: t(23, 30))?.phaseKind, .feedDue, "due (dueNow), not overdue before its time")
+        XCTAssertEqual(project([feed], at: t(23, 54))?.phaseKind, .feedDue)
+        XCTAssertEqual(project([feed], at: t(23, 55))?.phaseKind, .feedOverdue, "likely + 15 min")
+        var promoted = feed
+        promoted.dueAt = t(23, 10)
+        XCTAssertEqual(project([promoted], at: t(23, 30))?.phaseKind, .feedDue, "dueAt + 15 has passed, but never overdue before likely")
+        XCTAssertEqual(project([promoted], at: t(23, 40))?.phaseKind, .feedOverdue)
+        XCTAssertEqual(project([promoted], at: t(23, 40))?.staleAt, sec(t(0, 10, day: 12)), "dueAt + 60 min")
     }
 
     func testAwakeTieBreaks() throws {
