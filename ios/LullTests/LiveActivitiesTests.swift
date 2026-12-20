@@ -1291,7 +1291,10 @@ import SwiftUI
         var row = shown; row.planRowId = "n2"
         var target = shown; target.targetTimeAt = sec(t(14, 45))
         var noStart = shown; noStart.windowStartAt = nil
-        for (name, other) in [("phase", phase), ("openEventId", event), ("planRowId", row), ("targetTimeAt", target), ("no shown start", noStart)] {
+        // a stirring nap entering the lead: same phase and time, but "wake by" (bar from the put-down) turns "wake in" (bar from the lead)
+        var kind = shown; kind.targetKind = "wake_by"; kind.windowStartAt = sec(t(13))
+        for (name, other) in [("phase", phase), ("openEventId", event), ("planRowId", row), ("targetTimeAt", target), ("no shown start", noStart),
+                              ("targetKind", kind)] {
             XCTAssertEqual(LiveActivityProjection.keepingShownWindow(local, shown: other), local, name)
         }
     }
