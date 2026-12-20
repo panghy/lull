@@ -112,14 +112,25 @@ import XCTest
         XCTAssertLessThan(Date().timeIntervalSince(start), 1, "one frame, not a stall")
     }
 
-    /// LUL-60: with no frame coming (no display link: the app in the background, the screen off) the wait still ends, at its fallback.
+    /// LUL-60: with no frame coming (no display link: the app in the background, the screen off) the wait still ends, at its fallback
+    /// (the default, 250 ms).
     func testNextFrameNeverHangs() async {
         let start = Date()
-        await ChatComposer.nextFrame(fallback: .milliseconds(50), linked: false)
+        let byFrame = await ChatComposer.nextFrame(linked: false)
         let waited = Date().timeIntervalSince(start)
-        XCTAssertGreaterThanOrEqual(waited, 0.04, "it waited for the fallback (no frame was asked for)")
-        // the fallback is 50 ms; 1 s, not 100 ms, so a loaded Mac does not flake: a hang is what this catches
+        XCTAssertFalse(byFrame, "no frame was asked for: the fallback ended it")
+        XCTAssertGreaterThanOrEqual(waited, 0.2, "it waited for the fallback, long enough for a frame to win over a stall")
+        // 1 s, not the fallback's own 250 ms, so a loaded Mac does not flake: a hang is what this catches
         XCTAssertLessThan(waited, 1, "and came back, not stuck waiting for a frame")
+    }
+
+    /// LUL-60 (Mac run under load): a main thread blocked past the old 50 ms fallback made the fallback and the frame due together, and
+    /// the fallback ran first: the send's work ran before the emptied box was drawn. With a display there, the frame ends the wait.
+    func testABlockedMainThreadStillWaitsForTheFrame() async {
+        // runs once the wait is armed (its link and its fallback set up, synchronously in nextFrame) and the test has suspended
+        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.12) }
+        let byFrame = await ChatComposer.nextFrame()
+        XCTAssertTrue(byFrame, "a 120 ms stall: the display link's frame, not the fallback, ended the wait")
     }
 
     /// LUL-60: the send's work starts a frame after the tap, before the store's chatBusy is set. A second tap (or the suggestion chip) in

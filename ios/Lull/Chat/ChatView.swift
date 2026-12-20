@@ -461,10 +461,13 @@ enum ChatComposer {
     /// An input method is composing in this text input (marked text, e.g. kana before conversion).
     @MainActor static func composing(_ input: UITextInput?) -> Bool { input?.markedTextRange != nil }
 
-    /// Returns at the next frame, once what is already changed (the emptied field) is on screen. Never later than `fallback`: with no
-    /// frame coming (the app in the background, the screen off) it returns then. `linked: false` (tests) waits for the fallback only.
-    @MainActor static func nextFrame(fallback: Duration = .milliseconds(50), linked: Bool = true) async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in OneFrame.wait(fallback: fallback, linked: linked) { c.resume() } }
+    /// Returns at the next frame, once what is already changed (the emptied field) is on screen: true. Never later than `fallback`
+    /// (false): with no frame coming (the app in the background, the screen off) it returns then. The fallback is long (250 ms) so the
+    /// frame wins a main-thread stall: at 50 ms, a stall of 200-300 ms (the Mac under load) made both due together and the fallback ran
+    /// first, the send's work before the emptied box was drawn. `linked: false` (tests) waits for the fallback only.
+    @discardableResult
+    @MainActor static func nextFrame(fallback: Duration = .milliseconds(250), linked: Bool = true) async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in OneFrame.wait(fallback: fallback, linked: linked) { c.resume(returning: $0) } }
     }
 
     /// One send at a time from its tap until the store has it (a frame later, see nextFrame), when the store's chatBusy takes over.
@@ -490,20 +493,20 @@ enum ChatComposer {
     static func canSend(_ text: String, busy: Bool) -> Bool { !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
-/// Calls back once: at the next display frame, or after `fallback` if no frame comes first.
+/// Calls back once: at the next display frame (true), or after `fallback` if no frame comes first (false).
 @MainActor private final class OneFrame: NSObject {
-    private var done: (() -> Void)?
+    private var done: ((Bool) -> Void)?
     private var link: CADisplayLink?
-    static func wait(fallback: Duration, linked: Bool, _ done: @escaping () -> Void) {
+    static func wait(fallback: Duration, linked: Bool, _ done: @escaping (Bool) -> Void) {
         let f = OneFrame(); f.done = done
         if linked {
             // the link holds its target until invalidated
             let l = CADisplayLink(target: f, selector: #selector(tick)); f.link = l; l.add(to: .main, forMode: .common)
         }
-        Task { try? await Task.sleep(for: fallback); f.fire() }
+        Task { try? await Task.sleep(for: fallback); f.fire(byFrame: false) }
     }
-    @objc private func tick() { fire() }
-    private func fire() { link?.invalidate(); link = nil; let d = done; done = nil; d?() }
+    @objc private func tick() { fire(byFrame: true) }
+    private func fire(byFrame: Bool) { link?.invalidate(); link = nil; let d = done; done = nil; d?(byFrame) }
 }
 
 /// The parent's message in its bubble, with Copy on a long-press. A view of its own, compared by its text and sender: built inline in
