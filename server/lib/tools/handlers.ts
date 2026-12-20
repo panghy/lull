@@ -18,6 +18,7 @@ import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
+import { cardTimes, deadlineLimit, pointTimeOf, rowBasis } from "../planner/decision-card";
 import { decideNight, storedNightState } from "../planner/night";
 import {
   carryFeedDueAt,
@@ -547,9 +548,11 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
   const choices = args.actions.map((action) => action.choice);
   if (new Set(choices).size !== choices.length) return fail("actions: each choice may appear once");
-  if (args.rowId && !draft.rows?.some((row) => row.id === args.rowId)) {
+  const cardRow = args.rowId ? draft.rows?.find((row) => row.id === args.rowId) : undefined;
+  if (args.rowId && !cardRow) {
     return fail(`rowId: the plan has no row "${args.rowId}"`);
   }
+  const pointAt = cardRow ? pointTimeOf(cardRow, args.point) : undefined;
   // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until one hour
   // after it is due, likely + FEED_REMINDER_WINDOW_MS (LUL-64; the Live Activity's `feed_end`).
   const dreamFeedRow =
@@ -562,18 +565,31 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
     const endedAt = timeZone ? clock(dreamFeedEnd, timeZone) : dreamFeedEnd.toISOString();
     return fail(`The dream feed reminder for ${dreamFeedRow.id} ended at ${endedAt}; don't show it.`);
   }
+  // LUL-74: a card about a gradient point has a cap: its point + DECISION_GRACE_MS, or the
+  // must-wake time for a should-wake card when that is later. The deadline defaults to the cap,
+  // and a later deadline from the model is brought down to it. (Not the point itself: the
+  // nudges job makes the card at the point.)
+  const limit = cardRow ? deadlineLimit(cardRow, args.point) : undefined;
+  if (limit && limit.getTime() <= draft.context.now.getTime()) {
+    const { timeZone } = draft.context;
+    const at = timeZone ? clock(new Date(pointAt!), timeZone) : pointAt;
+    return fail(`${args.point} of ${cardRow!.id} was at ${at}, too long ago; don't show it.`);
+  }
+  const given = args.deadline ? iso(args.deadline) : undefined;
   const deadline = dreamFeedEnd
     ? dreamFeedEnd.toISOString()
-    : args.deadline
-      ? iso(args.deadline)
-      : undefined;
+    : limit && (!given || limit.getTime() < Date.parse(given))
+      ? limit.toISOString()
+      : given;
   if (deadline && Date.parse(deadline) <= draft.context.now.getTime()) {
     return fail("deadline: must be in the future");
   }
   draft.decision = {
     // A decision about a gradient point shares its id with the push for that point.
     id: args.rowId && args.point ? `${args.rowId}:${args.point}` : randomUUID(),
-    text: args.text,
+    text: draft.context.timeZone
+      ? cardTimes(args.text, draft.context.timeZone, new Date(pointAt ?? draft.context.now))
+      : args.text,
     ...(args.reason ? { reason: args.reason } : {}),
     ...(args.recommended ? { recommended: args.recommended } : {}),
     actions: args.actions.map((action) => ({
@@ -584,6 +600,9 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
     ...(deadline ? { deadline } : {}),
     ...(args.rowId ? { rowId: args.rowId } : {}),
     ...(args.point ? { point: args.point } : {}),
+    ...(pointAt ? { pointAt } : {}),
+    // LUL-74: what the card states of its row now. A later plan that moves it withdraws the card.
+    ...(cardRow ? { basis: rowBasis(cardRow, args.point) } : {}),
     shownAt: draft.context.now.toISOString(),
   };
   return done({ shown: true });

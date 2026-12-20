@@ -21,6 +21,7 @@ import { pronounForms } from "../pronoun";
 import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../time";
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
+import { liveDecision } from "./decision-card";
 import { decisionPhrase, stirDetails } from "./guards";
 import { decideNight, publicNight, storedNightState, type Night } from "./night";
 import { latestPlanRow } from "./plans";
@@ -145,12 +146,18 @@ export function activeStatusKinds(context: PlanningContext): string[] {
   return [...new Set(context.activeStatuses.map((status) => String(status.payload.kind)))];
 }
 
-/** The open decision card, or undefined once its deadline has passed. */
+/**
+ * The open decision card as the app may show it, or undefined once its deadline has passed,
+ * or once the plan in force has moved the times of the row it is about (LUL-74).
+ */
 export function openDecision(context: PlanningContext): DecisionRecord | undefined {
   const decision = context.state?.decision as DecisionRecord | null | undefined;
   if (!decision) return undefined;
-  if (decision.deadline && Date.parse(decision.deadline) <= context.now.getTime()) return undefined;
-  return decision;
+  return liveDecision(decision, {
+    now: context.now,
+    timeZone: context.timeZone,
+    rows: context.plan?.rows as PlanRow[] | undefined,
+  });
 }
 
 function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit = "ml") {

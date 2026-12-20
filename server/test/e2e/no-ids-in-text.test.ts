@@ -206,12 +206,12 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
 
     const res = await chat(token, "Should I wake him?");
     expect(res.status).toBe(200);
-    expect(res.body.update.decision.text).toBe("Wake Milo by 4:00?");
+    expect(res.body.update.decision.text).toBe("Wake Milo by 4:00 PM?");
     expect(res.body.update.decision.text).not.toContain(PROMPT_UUID);
     expect(res.body.update.decision.text).not.toContain("promptId");
     const [state] = await ctx.db.select().from(plannerState);
     expect(state!.decision).toMatchObject({
-      text: "Wake Milo by 4:00?",
+      text: "Wake Milo by 4:00 PM?",
       reason: "Protects bedtime after putting down.",
       recommended: "let_sleep",
       point: "should_wake_by",

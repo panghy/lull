@@ -222,8 +222,9 @@ describe("scenario replay", () => {
     const card = await rec.send("the app pulls after the push", "GET", "/api/plan", { token });
     expect(card.body.decision).toEqual({
       id: "nap-3:should_wake_by",
-      text: "Wake him by 4:00 to protect bedtime.",
+      text: "Wake him by 4:00 PM to protect bedtime.",
       deadline: utc("16:20"),
+      pointAt: utc("16:00"),
       actions: [
         { id: "WAKING_NOW", label: "Wake now", choice: "waking_now" },
         { id: "TEN_MORE", label: "10 more minutes", choice: "ten_more" },

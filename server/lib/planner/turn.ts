@@ -143,6 +143,7 @@ import {
   syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
+import { decisionHolds } from "./decision-card";
 import { babyNamingPrompt, SYSTEM_PROMPT, volumeUnitPrompt } from "./prompt";
 import { saveStatus } from "./state";
 import { dayState } from "./summaries";
@@ -1492,6 +1493,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           now,
         )
       : undefined;
+    // LUL-74: a new plan withdraws a card whose row it moved or removed: the card kept from
+    // before, and a card this turn sent before a later call moved its row.
+    const staleDecision =
+      planRow !== undefined &&
+      ((draft.decision && !decisionHolds(draft.decision, planRows!)) ||
+        (!draft.decision &&
+          lockedState?.decision &&
+          !decisionHolds(lockedState.decision as DecisionRecord, planRows!, {
+            previousRows: (latest?.rows ?? context.plan?.rows) as PlanRow[] | undefined,
+            timeZone: context.timeZone,
+          })));
     // The status line and the decision card of a superseded turn describe a plan nobody sees.
     if (!superseded) {
       await saveStatus(tx, babyId, {
@@ -1500,7 +1512,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           : clearStatusLine
             ? { statusLine: null }
             : {}),
-        ...(draft.decision ? { decision: draft.decision } : {}),
+        ...(staleDecision
+          ? { decision: null }
+          : draft.decision
+            ? { decision: draft.decision }
+            : {}),
       });
     }
 
