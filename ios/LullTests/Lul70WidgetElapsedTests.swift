@@ -52,6 +52,17 @@ import SwiftUI
         XCTAssertNotNil(disp(awake(started: t(21, 30, day: 10)), t(15, 30), updated: t(15)).elapsed, "18 hours exactly is kept")
     }
 
+    /// The live elapsed text never carries a sign: a start in the past rendered "+2 hours, 5 minutes" (or "−") with the default sign.
+    func testTheElapsedTextHasNoSign() {
+        let since = t(13, 25)
+        for now in [t(15, 30), t(13, 26), t(13, 25), t(13, 24)] {
+            let text = String(Fmt.elapsedStyle(since: since).format(now).characters)
+            XCTAssertFalse(text.isEmpty)
+            for sign in ["+", "\u{2212}", "-"] { XCTAssertFalse(text.contains(sign), "\(text) at \(now)") }
+        }
+        XCTAssertTrue(String(Fmt.elapsedStyle(since: since).format(t(15, 30)).characters).contains("2"), "hours and minutes: 2 h 5 min")
+    }
+
     /// Inline: "Nap 3:35p · awake 2 hr, 5 min", and when that does not fit (or the phone is locked) just "Awake 2 hr, 5 min".
     func testTheInlineLineDropsTheNapTimeFirst() {
         let d = disp(awake(), t(15, 30))
