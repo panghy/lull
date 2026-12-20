@@ -513,7 +513,22 @@ describe("LUL-68: the bounds check answers in the tool result", () => {
     questions: [{ text: "Did Milo finish his bottle?", options: ["Yes", "No"] }],
   });
 
-  it("review 6a: a decision card and a question from the rejected step are not saved", async () => {
+  /** A card about the row the check flags in the scenario (feed-2, inside the nap). */
+  const feedCard = tool("show_decision", {
+    text: "Feed Milo as soon as he wakes.",
+    actions: [
+      { label: "Feeding", choice: "feeding" },
+      { label: "Skip", choice: "skip" },
+    ],
+    rowId: "feed-2",
+  });
+  const DROP_NOTICE =
+    "Your decision card was not kept because it refers to feed-2; send it again if it still " +
+    "applies after your fix.";
+  const savedState = async (babyId: string) =>
+    (await ctx.db.select().from(plannerState).where(eq(plannerState.babyId, babyId)))[0]!;
+
+  it("review 6a: a card and a question that do not refer to the flagged row survive a correction that ends early", async () => {
     const s = scenario();
     const session = await ctx.signInReady();
     ctx.setNow(utc("09:00"));
@@ -524,31 +539,91 @@ describe("LUL-68: the bounds check answers in the tool result", () => {
 
     await push(session.token, s.events);
 
+    // The step that answered the correction ended the turn (the first step had finished it).
     expect(ctx.openrouter.chats).toHaveLength(2);
-    const [state] = await ctx.db
-      .select()
-      .from(plannerState)
-      .where(eq(plannerState.babyId, session.baby.id));
-    expect(state!.decision).toBeNull();
-    expect(await ctx.db.select().from(question).where(eq(question.babyId, session.baby.id))).toEqual([]);
+    const check = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "update_plan")!);
+    expect(check.check).toBe("failed");
+    expect(check.error).not.toMatch(/not kept/);
+    expect(JSON.parse(toolResult(ctx.openrouter.chats[1]!, "show_decision")!)).toEqual({ shown: true });
+    expect((await savedState(session.baby.id)).decision).toMatchObject({ id: "nap-1:should_wake_by" });
+    expect(await ctx.db.select().from(question).where(eq(question.babyId, session.baby.id))).toHaveLength(1);
   });
 
-  it("review 6b: a decision card sent again with the correction is saved", async () => {
+  it("review 6b: a card about the flagged row is dropped, the model is told, and a resent card is kept", async () => {
     const s = scenario();
     const session = await ctx.signInReady();
     ctx.setNow(utc("09:00"));
     ctx.openrouter.script(
-      { calls: [...s.firstStep.calls, card] },
-      calls(tool("edit_plan_rows", { edits: [{ rowId: "feed-2", ...s.fixed }] }), card),
+      { calls: [...s.firstStep.calls, feedCard] },
+      calls(tool("edit_plan_rows", { edits: [{ rowId: "feed-2", ...s.fixed }] }), feedCard),
     );
 
     await push(session.token, s.events);
 
-    const [state] = await ctx.db
-      .select()
-      .from(plannerState)
-      .where(eq(plannerState.babyId, session.baby.id));
-    expect(state!.decision).toMatchObject({ id: "nap-1:should_wake_by" });
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const check = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "update_plan")!);
+    expect(check.error).toContain(DROP_NOTICE);
+    const shown = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "show_decision")!);
+    expect(shown).toMatchObject({ shown: true, kept: false });
+    expect(shown.note).toContain(DROP_NOTICE);
+    expect((await savedState(session.baby.id)).decision).toMatchObject({ rowId: "feed-2" });
+  });
+
+  it("review 6c: a dropped card that is not sent again is not saved", async () => {
+    const s = scenario();
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("09:00"));
+    ctx.openrouter.script(
+      { calls: [...s.firstStep.calls, feedCard] },
+      calls(tool("edit_plan_rows", { edits: [{ rowId: "feed-2", ...s.fixed }] })),
+    );
+
+    await push(session.token, s.events);
+
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect((await savedState(session.baby.id)).decision).toBeNull();
+  });
+
+  it.each([
+    ["keeps a card about another row", "other"],
+    ["drops a card about the flagged row, and says so", "flagged"],
+  ] as const)("review 6d: a chat turn %s", async (_name, which) => {
+    const s = scenario();
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("09:00"));
+    ctx.openrouter.script(calls(plan(s.rows(s.fixed)), s.zones, reply("Milo is napping.")));
+    await push(session.token, s.events);
+
+    ctx.setNow(utc("09:02"));
+    ctx.openrouter.chats.length = 0;
+    ctx.openrouter.script(
+      calls(
+        tool("edit_plan_rows", { edits: [{ rowId: "feed-2", ...s.wrong }] }),
+        which === "other" ? card : feedCard,
+      ),
+      calls(tool("edit_plan_rows", { edits: [{ rowId: "feed-2", ...s.fixed }] })),
+      say("Feed stays after the nap."),
+    );
+    const res = await request("POST", "/api/chat", {
+      token: session.token,
+      body: { text: "Can we feed him at 9:10?" },
+    });
+    expect(res.status).toBe(200);
+
+    expect(ctx.openrouter.chats.length).toBeGreaterThanOrEqual(2);
+    const check = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "edit_plan_rows")!);
+    expect(check.check).toBe("failed");
+    const shown = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "show_decision")!);
+    const state = await savedState(session.baby.id);
+    if (which === "other") {
+      expect(check.error).not.toMatch(/not kept/);
+      expect(shown).toEqual({ shown: true });
+      expect(state.decision).toMatchObject({ id: "nap-1:should_wake_by" });
+    } else {
+      expect(check.error).toContain(DROP_NOTICE);
+      expect(shown.note).toContain(DROP_NOTICE);
+      expect(state.decision).toBeNull();
+    }
   });
 
   it("10. a normal push makes exactly one model call, logged with its turn", async () => {

@@ -14,7 +14,9 @@ import {
 import { referenceRow } from "./age";
 import { eventForModel } from "./context";
 import {
+  boundsErrorText,
   checkBounds,
+  checkedCallIndex,
   decisionActionLabel,
   decisionPhrase,
   doctorLine,
@@ -1368,5 +1370,46 @@ describe("inspectBounds details for the model (LUL-68)", () => {
     expect(report.details[0]!.detail).toContain("feed-old at 5:30 is more than 3 h in the past");
     expect(report.details[1]!.detail).toContain("Set volumeMl within 0–500 ml with min <= max");
     expect(report.details[2]!.detail).toContain("Move its likely time to 9:30 or earlier");
+  });
+});
+
+describe("where the bounds check is answered (LUL-68)", () => {
+  const WRITES = ["log_event", "edit_event", "delete_event"];
+  const call = (name: string, done: boolean, offered = true) => ({ name, done, offered });
+
+  it("prefers the last plan call that went through, then zones, then a write", () => {
+    expect(
+      checkedCallIndex(
+        [call("update_plan", true), call("set_sleep_gradient", true), call("update_plan", false)],
+        WRITES,
+      ),
+    ).toBe(0);
+    expect(checkedCallIndex([call("set_sleep_gradient", true), call("log_event", true)], WRITES)).toBe(0);
+    expect(checkedCallIndex([call("log_event", true), call("reply", true)], WRITES)).toBe(0);
+  });
+
+  it("never picks a refused (repair) call, even as the last resort", () => {
+    expect(checkedCallIndex([call("reply", true), call("show_decision", false)], WRITES)).toBe(0);
+    expect(checkedCallIndex([call("show_decision", false), call("reply", false)], WRITES)).toBe(-1);
+  });
+
+  it("prefers a call that was offered over an unknown tool's answer", () => {
+    expect(
+      checkedCallIndex([call("reply", true), call("nope", true, false)], WRITES),
+    ).toBe(0);
+  });
+});
+
+describe("the bounds error names a dropped decision card (LUL-68)", () => {
+  it("says the card was not kept and how to bring it back", () => {
+    const text = boundsErrorText([{ kind: "feed_inside_nap", rowId: "feed-2", detail: "D." }], {
+      editTool: true,
+      replyTool: true,
+      droppedCardRowId: "feed-2",
+    });
+    expect(text).toContain(
+      "Your decision card was not kept because it refers to feed-2; send it again if it still " +
+        "applies after your fix.",
+    );
   });
 });

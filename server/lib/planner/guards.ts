@@ -115,7 +115,7 @@ export const MISSING_FEEDS_DETAIL =
  */
 export function boundsErrorText(
   problems: BoundsProblem[],
-  options: { editTool: boolean; replyTool: boolean },
+  options: { editTool: boolean; replyTool: boolean; droppedCardRowId?: string },
 ): string {
   const fix = options.editTool
     ? "Fix only these rows with edit_plan_rows (new times or volumeMl, or remove: true); " +
@@ -127,8 +127,51 @@ export function boundsErrorText(
     ...(options.replyTool
       ? ["If your reply or status line mentions the changed times, send reply again."]
       : []),
+    ...(options.droppedCardRowId !== undefined
+      ? [droppedCardNotice(options.droppedCardRowId)]
+      : []),
     "If today truly needs this, keep it and say why.",
   ].join(" ");
+}
+
+/**
+ * What the model is told when its decision card from the checked step is not kept: the card
+ * refers to a row the check flagged, so it may no longer hold once the row is fixed (LUL-68).
+ */
+export function droppedCardNotice(rowId: string): string {
+  return (
+    `Your decision card was not kept because it refers to ${rowId}; send it again if it ` +
+    "still applies after your fix."
+  );
+}
+
+/** The rows a failed bounds check names (plan-wide problems name none). */
+export function flaggedRowIds(problems: BoundsProblem[]): Set<string> {
+  return new Set(
+    problems.flatMap((problem) => (problem.rowId !== undefined ? [problem.rowId] : [])),
+  );
+}
+
+/**
+ * Which call of a step carries the bounds check in its tool result: the last plan call that
+ * went through (update_plan or edit_plan_rows), else the last set_sleep_gradient, else the
+ * last write, else the last call that went through. Never a refused call, whose answer is a
+ * repair or a drop: the check would be lost in it. -1 when no call went through (LUL-68).
+ */
+export function checkedCallIndex(
+  calls: { name: string; done: boolean; offered: boolean }[],
+  writeTools: readonly string[],
+): number {
+  const last = (names?: readonly string[]) =>
+    calls.findLastIndex(
+      (call) => call.done && call.offered && (names === undefined || names.includes(call.name)),
+    );
+  for (const names of [["update_plan", "edit_plan_rows"], ["set_sleep_gradient"], writeTools]) {
+    const index = last(names);
+    if (index !== -1) return index;
+  }
+  const offered = last();
+  return offered !== -1 ? offered : calls.findLastIndex((call) => call.done);
 }
 
 type NapSpan = {

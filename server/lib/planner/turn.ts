@@ -100,6 +100,9 @@ import { contextForModel, loadContext, type PlanningContext } from "./context";
 import {
   boundsErrorText,
   canonicalizeDecisionActions,
+  checkedCallIndex,
+  droppedCardNotice,
+  flaggedRowIds,
   doctorLine,
   findInternalLeak,
   holdsNamePlaceholder,
@@ -785,7 +788,6 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     let askedCorrection = false;
     const rowsAtStart = draft.rows;
     const decisionAtStart = draft.decision;
-    const questionAtStart = draft.question;
 
     /** Runs one call. A refusal is not answered yet: repair or drop is decided for the step. */
     type Attempt = { done: string } | { refused: string; name: ToolName };
@@ -919,18 +921,21 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         (draft.rows !== rowsAtStart || wroteEvents)
       ) {
         const problems = stepProblems();
-        if (problems.length > 0) {
-          const went = (names: string[]) =>
-            calls.findLastIndex(
-              (call, index) =>
-                names.includes(call.function.name) &&
-                offered.includes(call.function.name as ToolName) &&
-                "done" in attempts[index]!,
-            );
-          checkedIndex = went(["update_plan", "edit_plan_rows"]);
-          if (checkedIndex === -1) checkedIndex = went(["set_sleep_gradient"]);
-          if (checkedIndex === -1) checkedIndex = went(WRITE_TOOLS);
-          if (checkedIndex === -1) checkedIndex = calls.length - 1;
+        // The check goes only into the answer of a call that went through: a refused call's
+        // answer is a repair or a drop, and the check would be lost in it.
+        const target =
+          problems.length > 0
+            ? checkedCallIndex(
+                calls.map((call, index) => ({
+                  name: call.function.name,
+                  done: "done" in attempts[index]!,
+                  offered: offered.includes(call.function.name as ToolName),
+                })),
+                WRITE_TOOLS,
+              )
+            : -1;
+        if (target !== -1) {
+          checkedIndex = target;
           boundsRetried = true;
           askedCorrection = true;
           mustContinue = true;
@@ -941,35 +946,54 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
             (input.purpose === "plan" && acted > 1);
           draft.correctionPending = true;
-          // The check is added to what the call returned (totals, notes, an event id), never
-          // put in its place.
-          let original: Record<string, unknown> = {};
-          try {
-            const parsed: unknown = JSON.parse(answers[checkedIndex]!);
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              original = parsed as Record<string, unknown>;
+          // A note is added to what a call returned (totals, notes, an event id), never put
+          // in its place.
+          const addTo = (index: number, extra: Record<string, unknown>) => {
+            let original: Record<string, unknown> = {};
+            try {
+              const parsed: unknown = JSON.parse(answers[index]!);
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                original = parsed as Record<string, unknown>;
+              }
+            } catch {
+              // Every answer is JSON; keep the note alone if one is not.
             }
-          } catch {
-            // Every answer is JSON; keep the check alone if one is not.
-          }
-          answers[checkedIndex] = JSON.stringify({
-            ...original,
+            answers[index] = JSON.stringify({ ...original, ...extra });
+          };
+          // A decision card sent in this step stands unless it is about a row the check
+          // flagged: that row is about to change, so the card may no longer hold. The model is
+          // told, in the check and in the card's own result, and may send it again. A question
+          // names no row (ids never reach the parent), so it always stands.
+          const flagged = flaggedRowIds(problems);
+          const cardRowId =
+            draft.decision !== decisionAtStart ? draft.decision?.rowId : undefined;
+          const droppedCardRowId =
+            cardRowId !== undefined && flagged.has(cardRowId) ? cardRowId : undefined;
+          addTo(checkedIndex, {
             check: "failed",
             error: boundsErrorText(problems, {
               editTool: offered.includes("edit_plan_rows"),
               replyTool: offered.includes("reply"),
+              ...(droppedCardRowId !== undefined ? { droppedCardRowId } : {}),
             }),
             rows: (draft.rows ?? []).map((row) => row.id),
           });
+          if (droppedCardRowId !== undefined) {
+            draft.decision = decisionAtStart;
+            const cardIndex = calls.findLastIndex(
+              (call, index) => call.function.name === "show_decision" && "done" in attempts[index]!,
+            );
+            if (cardIndex !== -1) {
+              addTo(cardIndex, { kept: false, note: droppedCardNotice(droppedCardRowId) });
+            }
+            validation.push("show_decision: dropped_by_check");
+          }
           validation.push(`bounds: ${[...new Set(problems.map((p) => p.kind))].join(", ")}`);
-          // What the model said and showed about the plan it now has to fix is stale: the
-          // reply, the status line, and a decision card or question sent in this step. They
-          // stand only if the model sends them again.
+          // What the model said about the plan it now has to fix is stale: the reply and the
+          // status line. They stand only if the model sends them again.
           draft.reply = undefined;
           draft.statusLine = undefined;
           staleStatusDropped = true;
-          draft.decision = decisionAtStart;
-          draft.question = questionAtStart;
         }
       }
 
