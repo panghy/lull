@@ -117,10 +117,11 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the on-screen keyboard is up")
         for c in "first" { key(app, String(c)).tap() }
         sendKey(app).tap()
-        // "First": the field capitalizes a sentence's first letter, and the on-screen keys follow it (typeText does not). Only here: the
-        // shared sent() stays case-exact
+        // either case: the field may capitalize the first letter under the keys, or not (26.5 sent "first" in full9, 27.3 "First").
+        // Only here: the shared sent() stays case-exact
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] 'first'")).firstMatch
         // 8 s as in testTheFieldKeepsFocusAfterASend: under load (a 78 s launch on 27.3, LUL-62 full run) the bubble took longer than 5
-        XCTAssertTrue(sent(app, "First").waitForExistence(timeout: 8))
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app))
         tapTheMessagesAndCheckTheKeyboardStaysAway(app)
     }
@@ -143,7 +144,7 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(focusSoon(app))
         tapTheMessagesAndCheckTheKeyboardStaysAway(app)
         // failures above do not stop the test (continueAfterFailure), so the trace is printed either way
-        print("LUL62-FOCUS-TRACE: \((app.descendants(matching: .any)["chatTrace"].firstMatch.value as? String) ?? "none")")
+        print("LUL62-FOCUS-TRACE: \((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "none")")
     }
 
     /// Within the two seconds of the hold, a tap near the top of the thread (its centre may hold a message): the keyboard goes away and

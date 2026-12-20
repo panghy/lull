@@ -134,6 +134,8 @@ struct ChatView: View {
             if ChatTrace.enabled {
                 Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("chat trace")
                     .accessibilityValue(ChatTrace.shared.text).accessibilityIdentifier("chatTrace")
+                Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("chat focus trace")
+                    .accessibilityValue(ChatTrace.shared.focusText).accessibilityIdentifier("chatFocusTrace")
             }
         }
         .background(Backdrop())
