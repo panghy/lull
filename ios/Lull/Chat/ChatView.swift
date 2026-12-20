@@ -61,7 +61,7 @@ struct ChatView: View {
                         let retries = ChatFailureRetry.retries(store.chat, now: store.now)
                         ForEach(rows) { m in row(m, retry: retries[m.id]).id(m.id) }
                         // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
-                        if store.chatBusy { StreamingBubble(state: store.chatStream ?? ChatStreamState()) }
+                        if let shown = store.shownReply { StreamingBubble(state: shown) }
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
                     }
                     .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)

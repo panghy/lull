@@ -234,6 +234,7 @@ final class OnboardingUITests: LullUITestCase {
         tap(app, "bedtime.minus5")
         XCTAssertNotEqual(hint.label, hintBefore, "the first nudge was kept")
         XCTAssertTrue(app.descendants(matching: .any)["backfillText"].waitForNonExistence(timeout: 2), "a time was entered: the box is gone")
+        XCTAssertFalse(app.descendants(matching: .any)["backfillText"].waitForExistence(timeout: 1), "and it does not come back")
     }
 
     @MainActor func testBabyStepNeedsAPronounAndReturnClosesTheKeyboard() {

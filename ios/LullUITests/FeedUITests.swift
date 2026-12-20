@@ -109,6 +109,7 @@ final class FeedUITests: LullUITestCase {
         XCTAssertTrue(app.staticTexts["feed.paused"].waitForExistence(timeout: 5))
         tap(app, "side.right")   // go on
         XCTAssertTrue(app.staticTexts["feed.paused"].waitForNonExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts["feed.paused"].waitForExistence(timeout: 1), "and it does not come back")
         tap(app, "feed.done")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")

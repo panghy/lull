@@ -278,10 +278,27 @@ import SwiftData
         mock.streamScript = [.delta("Today ")]
         mock.streamEnd = .dropped
         var seen: [String] = []
-        mock.onSync = { if store.chat.contains(where: { $0.kind == "model" }) { seen.append(store.chatStream == nil ? "no dots" : "dots") } }
+        // what the page shows (store.shownReply), not only the stream state: the review found the dots drawn from chatBusy
+        mock.onSync = { if store.chat.contains(where: { $0.kind == "model" }) { seen.append(store.shownReply == nil ? "no dots" : "dots") } }
         await store.send("how is the day going?")
         XCTAssertFalse(seen.isEmpty, "the pull after the reply ran")
         XCTAssertEqual(Set(seen), ["no dots"], "the reply never shows with the dots under it")
+    }
+
+    /// Answering a question shows the dots until the turn is back, and none after.
+    func testAnsweringAQuestionShowsTheDotsUntilTheTurnIsBack() async throws {
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false, question: true)
+        mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
+        await store.refresh()
+        let q = try XCTUnwrap(store.question)
+        var during: ChatStreamState?
+        mock.onAnswer = { during = store.shownReply }
+        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)])
+        XCTAssertEqual(during?.text, "", "the dots while the answer is on its way")
+        XCTAssertNil(store.shownReply, "and no bubble once it is back")
     }
 
     func testAnErrorEventAlsoPullsTheSavedTurn() async throws {

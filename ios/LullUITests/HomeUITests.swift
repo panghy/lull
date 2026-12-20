@@ -13,7 +13,7 @@ final class HomeUITests: LullUITestCase {
         tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
         // online, several seconds in: no offline line (from testOnlineHomeHasNoOfflineLine, LUL-62 P9; the rules are in OfflineLineTests)
-        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
+        XCTAssertFalse(app.staticTexts["offlineLine"].waitForExistence(timeout: 2), "never shown while online")
     }
 
     @MainActor func testWithLastNightInTheLogTheAfternoonIsTheDayRing() {
@@ -280,6 +280,7 @@ final class HomeUITests: LullUITestCase {
         expectation(for: nap, evaluatedWith: probe); waitForExpectations(timeout: 5)
         tap(app, "tab.settings")
         XCTAssertTrue(probe.waitForNonExistence(timeout: 5), "only Home has the ambient sky")
+        XCTAssertFalse(probe.waitForExistence(timeout: 1), "and it does not come back")
     }
 
     /// At night the feed shows tonight, then the day the night belongs to ("Earlier today" before midnight, "Yesterday" after), each

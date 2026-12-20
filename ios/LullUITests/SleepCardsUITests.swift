@@ -133,6 +133,7 @@ final class SleepCardsUITests: LullUITestCase {
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 5), "cancel leaves the banner")
         tap(app, "decision.putting_down"); tap(app, "confirm.asleep")
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForNonExistence(timeout: 2), "answered once the sleep is confirmed")
+        XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 1), "and it does not come back")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5)); XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
         // the sleep it logged shows in History; the decision row would only repeat it
         tap(app, "tab.history")

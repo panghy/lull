@@ -45,6 +45,7 @@ final class BabiesUITests: LullUITestCase {
         XCTAssertTrue(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 10))
         tap(app, "pronounCard.she")
         XCTAssertTrue(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForNonExistence(timeout: 3), "the card goes once chosen")
+        XCTAssertFalse(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 1), "and it does not come back")
         // the pronoun is in the baby's card now: Settings → Babies → Mika
         tap(app, "tab.settings")
         tap(app, "babyRow.Mika")
@@ -88,6 +89,7 @@ final class BabiesUITests: LullUITestCase {
         confirm.tap()
         // the row goes once the removal is through (it can still be leaving just after the confirm, LUL-61), and does not come back
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForNonExistence(timeout: 3), "Theo is removed")
+        XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 1), "and it does not come back")
         XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.exists)
     }
@@ -109,6 +111,7 @@ final class BabiesUITests: LullUITestCase {
         confirm.tap()
         // the row goes once the removal is through (it can still be leaving just after the confirm, LUL-61), and does not come back
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForNonExistence(timeout: 3), "Theo is removed")
+        XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 1), "and it does not come back")
         XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
         tap(app, "tab.home")
         let chip = app.buttons["babyChip"].firstMatch

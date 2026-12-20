@@ -129,14 +129,12 @@ final class VerticalBarUITests: XCTestCase {
         let app = try launch()
         defer { XCUIDevice.shared.orientation = .portrait }
         // one round: landscape, a tab, portrait, Home (LUL-62 P9: it was three; LayoutModeTests covers the layout rule)
-        for round in 1...1 {
-            XCUIDevice.shared.orientation = .landscapeLeft; sleep(2)
-            assertOnePlus(app, "rotating to landscape (\(round))")
-            tab(app, round % 2 == 0 ? "settings" : "history").tap(); assertOnePlus(app, "a tab in landscape (\(round))")
-            XCUIDevice.shared.orientation = .portrait; sleep(2)
-            assertOnePlus(app, "rotating back to portrait (\(round))")
-            tab(app, "home").tap(); assertOnePlus(app, "Home again (\(round))")
-        }
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(2)
+        assertOnePlus(app, "rotating to landscape")
+        tab(app, "history").tap(); assertOnePlus(app, "a tab in landscape")
+        XCUIDevice.shared.orientation = .portrait; sleep(2)
+        assertOnePlus(app, "rotating back to portrait")
+        tab(app, "home").tap(); assertOnePlus(app, "Home again")
     }
 
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.

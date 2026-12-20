@@ -15,6 +15,7 @@ final class NightUITests: LullUITestCase {
         XCTAssertEqual(app.buttons["settled.log"].label, "Back asleep · 1:26 AM")
         tap(app, "settled.log")
         XCTAssertTrue(app.staticTexts["nightLine"].waitForNonExistence(timeout: 3), "back asleep: the line goes")
+        XCTAssertFalse(app.staticTexts["nightLine"].waitForExistence(timeout: 1), "and it does not come back")
         tap(app, "tab.history")
         XCTAssertTrue(app.buttons["logRow.settled"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["logRow.settled"].label.contains("Back asleep"), app.buttons["logRow.settled"].label)
@@ -73,6 +74,7 @@ final class NightUITests: LullUITestCase {
         XCTAssertTrue(app.otherElements["card.dayStart"].waitForExistence(timeout: 5))
         tap(app, "dayStart.log")
         XCTAssertTrue(app.staticTexts["nightLine"].waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["nightLine"].waitForExistence(timeout: 1), "and it does not come back")
         tap(app, "tab.history")
         let row = app.buttons["logRow.day_start"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))

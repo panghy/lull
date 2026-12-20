@@ -31,6 +31,17 @@ final class UndoCapsuleUITests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png"))
     }
 
+    /// The capsule over the night sky, Home's darkest background (P&D's check of the iOS 27 darker glass, LUL-62): a shot only, with
+    /// LULL_SHOT_DIR; skipped otherwise.
+    @MainActor func testShotTheCapsuleOverTheNightSky() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        let app = launch(["LULL_NOW": "2026-12-08T23:30"])
+        logDiaper(app)
+        XCTAssertTrue(app.descendants(matching: .any)["undoCapsule"].firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "iphone-night")
+    }
+
     /// The capsule's shape: it hugs its content, 44 pt tall, never wider than 360.
     @MainActor func assertShape(_ app: XCUIApplication, _ capsule: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertGreaterThanOrEqual(capsule.frame.height, 43.5, "44 pt tall: \(capsule.frame)", file: file, line: line)
@@ -54,6 +65,7 @@ final class UndoCapsuleUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Diaper saved", "the same VoiceOver text")
         tap(app, "undo")
         XCTAssertTrue(app.staticTexts["savedLine"].waitForNonExistence(timeout: 2), "Undo removes it")
+        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 1), "and it does not come back")
     }
 
     @MainActor func testTheBabyToastIsTheSameCapsuleInTheSamePlace() throws {

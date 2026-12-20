@@ -8,6 +8,7 @@ final class SettingsKeyUITests: LullUITestCase {
         XCTAssertFalse(app.buttons["btn.asleep"].exists)
         tap(app, "decision.let_sleep")
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForNonExistence(timeout: 2))
+        XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 1), "and it does not come back")
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
         // a non-redundant answer stays in History as a read-only detail with one action
         tap(app, "tab.history")
@@ -28,6 +29,7 @@ final class SettingsKeyUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["confirmDelete"].firstMatch.waitForExistence(timeout: 5), "asks first")
         tap(app, "confirmDelete")
         XCTAssertTrue(app.buttons["logRow.decision"].waitForNonExistence(timeout: 5), "deleted")
+        XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 1), "and it does not come back")
         tap(app, "tab.settings")
         settingsRow(app, "keyRow")
         // slow swipes until the cost shows: one fast swipe flings a small screen (the SE) past it

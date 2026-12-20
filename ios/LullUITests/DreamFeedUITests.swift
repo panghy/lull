@@ -45,11 +45,13 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertTrue(saveEnabled(app))
         app.buttons["babySave"].tap()
         XCTAssertTrue(el(app, "dreamFeedRow").waitForNonExistence(timeout: 3), "the card closed")
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 1), "and it does not come back")
         openTheoCard(app)
         XCTAssertTrue(on(app), "saved as open")
         XCTAssertFalse(saveEnabled(app))
         flip(app); app.buttons["babySave"].tap()
         XCTAssertTrue(el(app, "dreamFeedRow").waitForNonExistence(timeout: 3))
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 1), "and it does not come back")
         openTheoCard(app)
         XCTAssertFalse(on(app), "saved as off")
     }
