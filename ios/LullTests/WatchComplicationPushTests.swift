@@ -87,8 +87,11 @@ import XCTest
     /// LUL-70: the rectangular face's colour dot: the iPhone sends each baby's colour slot (never its name on the face).
     func testThePhoneSendsEachBabysColourSlot() throws {
         let woke = EventDTO(type: EventKind.sleep, start: now.addingTimeInterval(-7200), end: now.addingTimeInterval(-3600), source: "tap", updatedAt: now)
-        let baby = ComplicationPayloadBuilder.Baby(id: a, name: "Theo", events: [woke], plan: nil, colorIndex: 4)
+        let row = PlanRow(id: "n", kind: PlanKind.nap, earliest: now.addingTimeInterval(-1200), likely: now.addingTimeInterval(600), latest: now.addingTimeInterval(1800))
+        let plan = PlanDTO(rows: [row], dayStart: now.addingTimeInterval(-7200), createdAt: now.addingTimeInterval(-7200))
+        let baby = ComplicationPayloadBuilder.Baby(id: a, name: "Theo", events: [woke], plan: plan, colorIndex: 4)
         let entry = try XCTUnwrap(ComplicationPayloadBuilder.entry(baby, now: now, isFree: false))
+        XCTAssertEqual(entry.phaseLabel, "Nap soon")
         XCTAssertEqual(entry.snapshot.babyColorIndex, 4)
         XCTAssertEqual(entry.snapshot.elapsedSince, now.addingTimeInterval(-3600)); XCTAssertEqual(entry.snapshot.elapsedWord, "Awake")
         let path = #filePath.replacingOccurrences(of: "LullTests/WatchComplicationPushTests.swift", with: "Lull/Watch/WatchComplicationBuilder.swift")

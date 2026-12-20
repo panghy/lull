@@ -1844,8 +1844,19 @@ import SwiftUI
         nap.startedAt = sec(t(14, 48)); nap.targetKind = LullActivityTargetKind.wakeIn.rawValue; nap.targetTimeAt = sec(t(15, 45))
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, now: t(15, 30), calendar: cal).elapsed,
                        LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)))
+        // P&D option A: a plain nap's timer already counts up from the sleep's start: no second line saying the same
         var asleep = base(.nap); asleep.startedAt = sec(t(14, 48))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: asleep, calendar: cal).elapsed?.since, t(14, 48))
+        let plain = LullActivityPresentation(babyId: "b", state: asleep, calendar: cal)
+        XCTAssertEqual(plain.clock, .countUp(from: t(14, 48)))
+        XCTAssertNil(plain.elapsed, "a plain nap: the line is hidden")
+        // an awake prompt that counts up from its due time (Nap now with no down-by, Feed now) still says how long the baby has been up
+        var due = base(.feedDue)
+        due.targetKind = LullActivityTargetKind.feedNow.rawValue; due.targetTimeAt = sec(t(15)); due.awakeSinceAt = sec(t(13, 25))
+        let feedNow = LullActivityPresentation(babyId: "b", state: due, now: t(15, 10), calendar: cal)
+        XCTAssertEqual(feedNow.clock, .countUp(from: t(15)))
+        XCTAssertEqual(feedNow.elapsed, LullActivityPresentation.Elapsed(word: "Awake", since: t(13, 25)))
+        XCTAssertNil(LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)), clock: .countUp(from: t(14, 48))))
+        XCTAssertNotNil(LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)), clock: .countDown(to: t(15, 45))))
 
         var breast = base(.feedBreast); breast.startedAt = sec(t(15)); breast.awakeSinceAt = sec(t(13))
         XCTAssertNil(LullActivityPresentation(babyId: "b", state: breast, calendar: cal).elapsed, "nursing: none (LUL-53)")

@@ -52,15 +52,38 @@ import SwiftUI
         XCTAssertNotNil(disp(awake(started: t(21, 30, day: 10)), t(15, 30), updated: t(15)).elapsed, "18 hours exactly is kept")
     }
 
-    /// The live elapsed text never carries a sign: a start in the past rendered "+2 hours, 5 minutes" (or "−") with the default sign.
-    func testTheElapsedTextHasNoSign() {
-        let since = t(13, 25)
-        for now in [t(15, 30), t(13, 26), t(13, 25), t(13, 24)] {
-            let text = String(Fmt.elapsedStyle(since: since).format(now).characters)
-            XCTAssertFalse(text.isEmpty)
-            for sign in ["+", "\u{2212}", "-"] { XCTAssertFalse(text.contains(sign), "\(text) at \(now)") }
-        }
-        XCTAssertTrue(String(Fmt.elapsedStyle(since: since).format(t(15, 30)).characters).contains("2"), "hours and minutes: 2 h 5 min")
+    /// P&D: abbreviated units ("2 hr, 5 min", "42 min, 13 sec"), never "2 hours, 5 minutes" and never a sign: the system's relative date
+    /// style, not `.offset` (spelled-out units, and a "+" or "−" for a past start). Digital ("2:05:13") where a line is too narrow.
+    func testTheElapsedTextIsAbbreviatedAndUnsignedAndDigitalOnTheNarrowSurfaces() throws {
+        let root = #filePath.replacingOccurrences(of: "LullTests/Lul70WidgetElapsedTests.swift", with: "")
+        func src(_ f: String) throws -> String { try String(contentsOfFile: root + f, encoding: .utf8) }
+        let fmt = try src("LullLiveActivityShared/Fmt.swift")
+        XCTAssertTrue(fmt.contains("Text(since, style: .relative)"))
+        XCTAssertTrue(fmt.contains("Text(timerInterval: since...since.addingTimeInterval(elapsedMax), countsDown: false)"))
+        XCTAssertFalse(fmt.contains(".offset("))
+        let views = try src("LullLiveActivityShared/LullActivityViews.swift")
+        let card = try XCTUnwrap(views.range(of: "struct LullWatchCard: View {"))
+        XCTAssertTrue(views[card.upperBound...].prefix(4000).contains("LullElapsedText.digital("), "the Smart Stack's half-width line")
+        XCTAssertTrue(views.contains("LullElapsedText.text(e) + Text(p.targetLabel"), "the Lock Screen line: abbreviated")
+        XCTAssertTrue(try src("LullWatch/Views/NowView.swift").contains("LullElapsedText.digital("), "Watch Now's narrow subline")
+        XCTAssertFalse(try src("LullWidgetShared/LullWidgetViews.swift").contains("LullElapsedText.digital("), "widgets: abbreviated")
+    }
+
+    /// P&D option A: hidden where the timer already counts up from the same start (a plain nap, the plain awake face); shown on awake
+    /// prompts and countdowns.
+    func testTheLineIsHiddenWhereTheTimerAlreadyCountsUpFromTheSameStart() {
+        let plainNap = WidgetBabySnapshot(id: theo, name: "Theo", colorIndex: 2, phase: "asleep", isNight: false, startedAt: sec(t(14, 48)), idealAt: sec(t(17)))
+        let nap = disp(plainNap, t(15, 30))
+        XCTAssertEqual(nap.clock, .countUp(from: t(14, 48)))
+        XCTAssertNil(nap.elapsed)
+        let wakeIn = disp(asleep(), t(15, 30))
+        XCTAssertEqual(wakeIn.clock, .countDown(to: t(16)))
+        XCTAssertEqual(wakeIn.elapsed?.word, "Asleep", "a countdown: shown")
+        let plainAwake = WidgetBabySnapshot(id: theo, name: "Theo", colorIndex: 2, phase: "awake", isNight: false, startedAt: sec(t(13, 25)))
+        XCTAssertEqual(disp(plainAwake, t(15, 30)).clock, .countUp(from: t(13, 25)))
+        XCTAssertNil(disp(plainAwake, t(15, 30)).elapsed)
+        XCTAssertEqual(disp(awake(), t(15, 40)).phaseLabel, "Nap now")
+        XCTAssertEqual(disp(awake(), t(15, 40)).elapsed?.word, "Awake", "an awake prompt: shown")
     }
 
     /// Inline: "Nap 3:35p · awake 2 hr, 5 min", and when that does not fit (or the phone is locked) just "Awake 2 hr, 5 min".

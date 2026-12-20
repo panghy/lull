@@ -27,7 +27,8 @@ final class Lul70RectangularComplicationTests: XCTestCase {
 
     func testTheFaceCarriesTheElapsedTimeAndTheColourSlotButNoName() throws {
         let woke = Fixture.sleep(open: false, start: now.addingTimeInterval(-7200))
-        let baby = ComplicationPayloadBuilder.Baby(id: a, name: "Arden", events: [woke], plan: nil, colorIndex: 3)
+        let soon = PlanRow(id: "n", kind: PlanKind.nap, earliest: now.addingTimeInterval(-180), likely: now.addingTimeInterval(720), latest: now.addingTimeInterval(1800))
+        let baby = ComplicationPayloadBuilder.Baby(id: a, name: "Arden", events: [woke], plan: PlanDTO(rows: [soon]), colorIndex: 3)
         let entry = try XCTUnwrap(ComplicationPayloadBuilder.entry(baby, now: now, isFree: false))
         XCTAssertEqual(entry.snapshot.elapsedSince, now.addingTimeInterval(-6000))
         XCTAssertEqual(entry.snapshot.elapsedWord, "Awake")
@@ -36,7 +37,7 @@ final class Lul70RectangularComplicationTests: XCTestCase {
         let data = try XCTUnwrap(ComplicationStore.encodePayload(ComplicationPayload(activeBabyId: a, updatedAt: now, babies: [entry])))
         XCTAssertTrue(ComplicationStore.hasOnlyAllowedKeys(data))
         XCTAssertEqual(ComplicationStore.decodePayload(data)?.babies.first?.snapshot, entry.snapshot, "round trip")
-        XCTAssertEqual(ComplicationAccessibility.label(entry.snapshot), "Lull, Awake", "VoiceOver: still the generic phase only")
+        XCTAssertEqual(ComplicationAccessibility.label(entry.snapshot), "Lull, Nap soon", "VoiceOver: still the generic phase only")
         XCTAssertFalse(Mirror(reflecting: entry.snapshot).children.contains { ($0.label ?? "").lowercased().contains("name") })
         // no colour known (an older phone): no slot, no dot
         let plain = ComplicationPayloadBuilder.Baby(id: a, name: "Arden", events: [woke], plan: nil)
@@ -72,6 +73,6 @@ final class Lul70RectangularComplicationTests: XCTestCase {
         store.publishComplication()
         let p = try XCTUnwrap(store.complication.loadPayload())
         XCTAssertEqual(p.babies.map(\.snapshot.babyColorIndex), [0, 5])
-        XCTAssertEqual(p.babies[1].snapshot.elapsedWord, "Asleep")
+        XCTAssertNil(p.babies[1].snapshot.elapsedWord, "a plain nap: the timer already counts up from its start")
     }
 }
