@@ -1,7 +1,7 @@
 import XCTest
 
 /// The one time picker (option B) in every log form, and the Liquid Glass log sheets.
-extension LullUITests {
+final class LogGlassUITests: LullUITestCase {
     /// The picker's parts: the time (opens the wheel, large), the line, and the whole nudge row with Now, which shows even at now.
     @MainActor private func assertPicker(_ app: XCUIApplication, _ id: String, _ form: String, file: StaticString = #filePath, line: UInt = #line) {
         let open = app.buttons["\(id).open"]
@@ -54,7 +54,7 @@ extension LullUITests {
         XCTAssertTrue(app.staticTexts["Only up to now (2:10 PM)"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["card.asleep"].exists, "the card stays under it")
         tap(app, "start.wheelDone")
-        XCTAssertFalse(app.buttons["start.wheelDone"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["start.wheelDone"].waitForNonExistence(timeout: 2))
         XCTAssertEqual(app.staticTexts["start.hint"].label, "5 min ago", "Done keeps the time")
     }
 
@@ -73,7 +73,7 @@ extension LullUITests {
         XCTAssertTrue(app.buttons["end.open"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["sleep.save"].label, "Log sleep · 20 min")
         tap(app, "sleep.save")
-        XCTAssertFalse(app.descendants(matching: .any)["card.sleep"].waitForExistence(timeout: 3), "logged and closed")
+        XCTAssertTrue(app.descendants(matching: .any)["card.sleep"].waitForNonExistence(timeout: 3), "logged and closed")
     }
 
     @MainActor func testTheBottleSaysWhatItLogs() {

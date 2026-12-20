@@ -85,7 +85,7 @@ import SwiftUI
     }
 
     /// The times sit in a glass card (as on the Log sheets). The on-screen inset (the "W" of "When" clear of the clip) is checked by
-    /// LullUITests.testTheEditorsTrashSitsBesideTheCloseAndAsksBeforeDeleting.
+    /// HistoryEditUITests.testTheEditorsTrashSitsBesideTheCloseAndAsksBeforeDeleting.
     func testTheTimesSitInsideAGlassSection() throws {
         let s = try source("Lull/Log/EventForm.swift")
         let body = try section(s, from: "var body: some View", to: "@ViewBuilder private var fields")

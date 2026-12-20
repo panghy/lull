@@ -20,9 +20,15 @@ final class ChatRetryUITests: XCTestCase {
     /// reading the pasteboard waits on iOS's "Allow Paste" prompt, which hung this test), then the box is cleared.
     @MainActor func pasted(_ app: XCUIApplication) -> String {
         let input = app.textFields["chatInput"]
-        input.tap(); input.press(forDuration: 1.2)
         let item = app.menuItems["Paste"], button = app.buttons["Paste"]
-        if item.waitForExistence(timeout: 3) { item.tap() } else if button.waitForExistence(timeout: 2) { button.tap() } else { XCTFail("no Paste in the menu"); return "" }
+        // iOS offers Paste only once it sees text on the pasteboard, which on 27.3 can come a moment after the Copy: the first menu then
+        // has only AutoFill (LUL-62). Close it and ask again, up to three times; what was pasted is checked as before.
+        var pasted = false
+        for _ in 0..<3 where !pasted {
+            input.tap(); input.press(forDuration: 1.2)
+            if item.waitForExistence(timeout: 2) { item.tap(); pasted = true } else if button.exists { button.tap(); pasted = true } else { input.tap() }
+        }
+        guard pasted else { XCTFail("no Paste in the menu"); return "" }
         let text = (input.value as? String) ?? ""
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
         return text

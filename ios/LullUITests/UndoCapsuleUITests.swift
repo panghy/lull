@@ -53,7 +53,7 @@ final class UndoCapsuleUITests: XCTestCase {
         shot(app, "iphone-saved")
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Diaper saved", "the same VoiceOver text")
         tap(app, "undo")
-        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2), "Undo removes it")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForNonExistence(timeout: 2), "Undo removes it")
     }
 
     @MainActor func testTheBabyToastIsTheSameCapsuleInTheSamePlace() throws {
@@ -127,7 +127,7 @@ final class UndoCapsuleUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(capsule.frame.minX, chip.frame.maxX + 7, "clear of the chip")
         shot(app, "\(tag)-saved")
         tap(app, "undo")
-        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForNonExistence(timeout: 2))
         switchToMia(app)
         XCTAssertEqual(el(app, "undoCapsule").frame.midX, ring.frame.midX, accuracy: 6, "the toast too")
         shot(app, "\(tag)-toast")

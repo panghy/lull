@@ -24,7 +24,10 @@ final class DynamicTypeUITests: XCTestCase {
     @MainActor func assertTextInsideTheScreen(_ app: XCUIApplication, _ where_: String, file: StaticString = #filePath, line: UInt = #line) {
         let w = app.windows.firstMatch.frame
         var off: [String] = []
-        for t in app.staticTexts.allElementsBoundByIndex where t.exists && !t.frame.isEmpty {
+        // one snapshot (LUL-62 P5); element by element only if the snapshot fails
+        let texts: [(frame: CGRect, label: String)] = app.scan([.staticText])?.map { ($0.frame, $0.label) }
+            ?? app.staticTexts.allElementsBoundByIndex.filter(\.exists).map { ($0.frame, $0.label) }
+        for t in texts where !t.frame.isEmpty {
             let f = t.frame
             guard f.minX >= w.minX - 1, f.minX < w.maxX else { continue }
             if f.maxX > w.maxX + 1 { off.append("\"\(t.label.prefix(40))\" ends at \(Int(f.maxX)) of \(Int(w.maxX))") }

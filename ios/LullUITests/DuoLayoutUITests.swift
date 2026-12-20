@@ -136,9 +136,29 @@ final class DuoLayoutUITests: XCTestCase {
     }
 
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
+    /// One snapshot (LUL-62 P5): `isHittable` is asked only of the elements that could be the leftmost or the rightmost, in that order.
     @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
+        guard let scanned = app.scan(contentTypes) else { return contentBoundsElementByElement(app, railRight: railRight) }
+        let candidates = scanned.filter {
+            !$0.frame.isEmpty && !($0.identifier.hasPrefix("tab.") || $0.identifier == "logButton" || $0.frame.maxX <= railRight + 1)
+        }
+        /// The first hittable one in that order; `stale` if one is not the same element any more (the screen changed since the scan).
+        func first(_ sorted: [ScannedElement]) -> (found: ScannedElement?, stale: Bool) {
+            for c in sorted {
+                guard let e = app.element(for: c) else { return (nil, true) }
+                if e.isHittable { return (c, false) }
+            }
+            return (nil, false)
+        }
+        let l = first(candidates.sorted { $0.frame.minX < $1.frame.minX }), r = first(candidates.sorted { $0.frame.maxX > $1.frame.maxX })
+        if l.stale || r.stale { return contentBoundsElementByElement(app, railRight: railRight) }
+        return (l.found?.frame.minX ?? .infinity, r.found?.frame.maxX ?? -.infinity)
+    }
+    let contentTypes: [XCUIElement.ElementType] = [.staticText, .textField, .button, .switch, .image]
+
+    @MainActor func contentBoundsElementByElement(_ app: XCUIApplication, railRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
         var left = CGFloat.infinity, right = -CGFloat.infinity
-        for type in [XCUIElement.ElementType.staticText, .textField, .button, .switch, .image] {
+        for type in contentTypes {
             for e in app.descendants(matching: type).allElementsBoundByIndex where e.exists && !e.frame.isEmpty && e.isHittable {
                 let id = e.identifier
                 if id.hasPrefix("tab.") || id == "logButton" || e.frame.maxX <= railRight + 1 { continue }   // the rail itself

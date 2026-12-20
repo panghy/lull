@@ -50,8 +50,9 @@ final class ChatComposerUITests: XCTestCase {
         // 52 pt against a 50 pt measured box: exactly at the 2 pt edge, so a float's rounding (52.0000015, the disabled look) tipped it over
         XCTAssertEqual(send.frame.height, box.height, accuracy: 2.5, "send \(send.frame) one-line field \(box)")
         XCTAssertEqual(send.frame.maxY, box.maxY, accuracy: 2, "bottom aligned")
-        // three lines (a hardware Shift+Return is not available here: long text wraps)
-        input(app).tap(); input(app).typeText(String(repeating: "Is a long nap after a short night fine for him today? ", count: 2))
+        // three lines or more (a hardware Shift+Return is not available here: long text wraps). Four repeats: on the
+        // iPad's wider field two repeats wrap to only two lines, so the field grew 19 pt, not 20 (LUL-62 baseline, 69 vs 70)
+        input(app).tap(); input(app).typeText(String(repeating: "Is a long nap after a short night fine for him today? ", count: 4))
         sleep(1)
         let grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding)
         XCTAssertGreaterThan(grown.height, box.height + 20, "the field grew")
