@@ -97,6 +97,7 @@ import {
 } from "../tools/schemas";
 
 import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { refusalLogLine, type Refusal } from "./refusal-log";
 import {
   boundsErrorText,
   canonicalizeDecisionActions,
@@ -791,7 +792,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const decisionAtStart = draft.decision;
 
     /** Runs one call. A refusal is not answered yet: repair or drop is decided for the step. */
-    type Attempt = { done: string } | { refused: string; name: ToolName };
+    type Attempt = { done: string } | { refused: Refusal; name: ToolName };
     const attempt = async (call: ToolCall): Promise<Attempt> => {
       const name = call.function.name;
       if (!isToolName(name) || !offered.includes(name)) {
@@ -807,11 +808,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // not get through must not leave the old plan looking fresh.
       if (name === "update_plan") draft.planAttempted = true;
       const parsed = parseArguments(name, call.function.arguments);
-      if (!parsed.ok) return { refused: parsed.error, name };
+      if (!parsed.ok) {
+        const kind = parsed.issues.length > 0 ? "schema" : "json";
+        return { refused: { kind, error: parsed.error, issues: parsed.issues }, name };
+      }
       if (parsed.unquoted) validation.push(`${name}: unquoted`);
       if (findUnstorableText(parsed.args) !== undefined) {
         return {
-          refused: `The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`,
+          refused: {
+            kind: "unstorable",
+            error: `The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`,
+          },
           name,
         };
       }
@@ -826,18 +833,24 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         // The prompt writes its examples with <name>. A text for the parent must not.
         if (holdsNamePlaceholder(parsed.args)) {
           return {
-            refused:
-              `The text holds "${NAME_PLACEHOLDER}". Write the baby's name itself (it is in ` +
-              "the Baby field), or the pronoun.",
+            refused: {
+              kind: "placeholder",
+              error:
+                `The text holds "${NAME_PLACEHOLDER}". Write the baby's name itself (it is in ` +
+                "the Baby field), or the pronoun.",
+            },
             name,
           };
         }
         const unsafe = unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
         if (unsafe) {
           return {
-            refused:
-              `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
-              "medicines, no unsafe feeding, no sleep positions, props or loose bedding.",
+            refused: {
+              kind: "unsafe",
+              error:
+                `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
+                "medicines, no unsafe feeding, no sleep positions, props or loose bedding.",
+            },
             name,
           };
         }
@@ -845,18 +858,24 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         if (leak) {
           if ((owed.get(name) ?? 0) === 0) {
             return {
-              refused:
-                `The parent-facing text holds an internal identifier ("${leak}"). Rewrite it in ` +
-                "plain everyday words with no ids, UUIDs, field names, or snake_case keys.",
+              refused: {
+                kind: "leak",
+                error:
+                  `The parent-facing text holds an internal identifier ("${leak}"). Rewrite it ` +
+                  "in plain everyday words with no ids, UUIDs, field names, or snake_case keys.",
+              },
               name,
             };
           }
           const cleaned = stripInternalLeaksInTool(name, parsed.args);
           if (!cleaned.ok) {
             return {
-              refused:
-                `The parent-facing text holds an internal identifier ("${leak}") and nothing is ` +
-                "left once it is removed. Rewrite it in plain everyday words.",
+              refused: {
+                kind: "leak",
+                error:
+                  `The parent-facing text holds an internal identifier ("${leak}") and nothing ` +
+                  "is left once it is removed. Rewrite it in plain everyday words.",
+              },
               name,
             };
           }
@@ -865,7 +884,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         }
       }
       const outcome = await runTool(draft, name, parsed.args);
-      if (!outcome.ok) return { refused: outcome.error, name };
+      if (!outcome.ok) return { refused: { kind: "tool", error: outcome.error }, name };
       if (READ_TOOLS.includes(name)) {
         mustContinue = true;
         sawRead = true;
@@ -888,9 +907,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // repair turn. Which is which cannot be known, so the earlier ones count as the second.
       const answers = attempts.map((tried) => {
         if ("done" in tried) return tried.done;
-        const { name, refused: error } = tried;
+        const { name, refused } = tried;
+        const { error } = refused;
         const secondFailures = owed.get(name) ?? 0;
+        // Which tool, field and value shape was refused, never the value or the message.
+        const logRefusal = (outcome: "repair" | "dropped") =>
+          console.warn(
+            "planner tool refused",
+            refusalLogLine({ turnId, step: step + 1, tool: name, outcome, refusal: refused }),
+          );
         if (secondFailures > 0) {
+          logRefusal("dropped");
           owed.set(name, secondFailures - 1);
           validation.push(`${name}: dropped`);
           mustContinue = true;
@@ -901,6 +928,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             note: "This call was dropped. Do not send it again in this turn; go on without it.",
           });
         }
+        logRefusal("repair");
         repaired.set(name, (repaired.get(name) ?? 0) + 1);
         validation.push(`${name}: repair`);
         wantsRepair = true;

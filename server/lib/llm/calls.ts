@@ -71,6 +71,8 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
         turnId: record.turnId ?? null,
         step: record.step ?? null,
         retryReason: record.retryReason ?? null,
+        // What the checks said ("update_plan: repair"): server-made words, no user content.
+        validation: record.validation,
       });
     }
     const [inserted] = await db

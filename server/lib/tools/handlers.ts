@@ -109,6 +109,56 @@ export function describeIssues(error: z.ZodError): string {
     .join("; ");
 }
 
+/**
+ * The shape of one schema problem, for the runtime log: where it is, what kind it is, and the
+ * type of what came. Never the value, and never the message (a message can echo the value).
+ */
+export interface IssueShape {
+  path: string;
+  code: string;
+  /** The type the schema wanted, for a wrong type. */
+  expected?: string;
+  /** The string format that was not met, for example "regex" or "datetime". */
+  format?: string;
+  /** What came: a JSON type, "array", "null", or "missing". */
+  received: string;
+}
+
+/** A path segment that is the schema's own (a field name or an index), else "?". */
+const safeSegment = (segment: PropertyKey): string =>
+  typeof segment === "number"
+    ? String(segment)
+    : typeof segment === "string" && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(segment)
+      ? segment
+      : "?";
+
+function typeAt(value: unknown, path: readonly PropertyKey[]): string {
+  let here: unknown = value;
+  for (const segment of path) {
+    if (here === null || typeof here !== "object") return "missing";
+    here = (here as Record<PropertyKey, unknown>)[segment];
+  }
+  if (here === undefined) return "missing";
+  if (here === null) return "null";
+  if (Array.isArray(here)) return "array";
+  return typeof here;
+}
+
+/** The first problems of a failed schema check, as shapes for the log (see `IssueShape`). */
+export function issueShapes(error: z.ZodError, value: unknown): IssueShape[] {
+  return error.issues.slice(0, 4).map((issue) => {
+    const expected = "expected" in issue ? issue.expected : undefined;
+    const format = "format" in issue ? issue.format : undefined;
+    return {
+      path: issue.path.length > 0 ? issue.path.map(safeSegment).join(".") : "arguments",
+      code: issue.code,
+      ...(typeof expected === "string" ? { expected } : {}),
+      ...(typeof format === "string" ? { format } : {}),
+      received: typeAt(value, issue.path),
+    };
+  });
+}
+
 function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | undefined {
   if (id === undefined) return undefined;
   const known =
@@ -1015,17 +1065,20 @@ function unquoted(value: unknown): unknown {
 export function parseArguments(
   name: ToolName,
   raw: string,
-): { ok: true; args: unknown; unquoted?: true } | { ok: false; error: string } {
+):
+  | { ok: true; args: unknown; unquoted?: true }
+  | { ok: false; error: string; issues: IssueShape[] } {
   let value: unknown;
   try {
     value = raw.trim() === "" ? {} : JSON.parse(raw);
   } catch {
-    return { ok: false, error: "The arguments are not valid JSON." };
+    return { ok: false, error: "The arguments are not valid JSON.", issues: [] };
   }
   const parsed = TOOL_ARGS[name].safeParse(value);
   if (parsed.success) return { ok: true, args: parsed.data };
-  const second = TOOL_ARGS[name].safeParse(unquoted(value));
+  const bare = unquoted(value);
+  const second = TOOL_ARGS[name].safeParse(bare);
   if (second.success) return { ok: true, args: second.data, unquoted: true };
   // The problems that are left without the quotes are the real ones.
-  return { ok: false, error: describeIssues(second.error) };
+  return { ok: false, error: describeIssues(second.error), issues: issueShapes(second.error, bare) };
 }
