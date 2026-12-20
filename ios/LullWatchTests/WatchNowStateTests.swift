@@ -35,6 +35,41 @@ final class WatchNowStateTests: XCTestCase {
         XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), expected, accuracy: 0.001)
     }
 
+    /// LUL-70: the Now screen's elapsed line: awake since the last wake (within 18 hours, as the server's `awakeSinceAt`), asleep since the
+    /// sleep began; none while nursing (LUL-53's) or with no wake logged. The Watch face carries the same, with no name.
+    func testElapsedSincePerState() {
+        let woke = Fixture.sleep(open: false, start: now.addingTimeInterval(-7200))   // ended 100 minutes ago
+        let wake = now.addingTimeInterval(-6000)
+        let awake = WatchNowState.compute(events: [woke], plan: nil, now: now)
+        XCTAssertEqual(awake.mode, .awake)
+        XCTAssertEqual(awake.elapsedSince, wake); XCTAssertEqual(awake.elapsedWord, "Awake")
+        let soon = WatchNowState.compute(events: [woke], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)
+        XCTAssertEqual(soon.phaseLabel, "Nap soon")
+        XCTAssertEqual(soon.elapsedSince, wake, "a nap soon still says how long the baby has been up")
+        XCTAssertEqual(soon.subline, "ideal " + WatchFmt.short(now.addingTimeInterval(720)), "the subline stays, for VoiceOver")
+
+        let open = Fixture.sleep(open: true, start: now.addingTimeInterval(-2520))
+        let asleep = WatchNowState.compute(events: [woke, open], plan: nil, now: now)
+        XCTAssertEqual(asleep.mode, .asleep)
+        XCTAssertEqual(asleep.elapsedSince, open.startAt); XCTAssertEqual(asleep.elapsedWord, "Asleep")
+
+        let feed = EventDTO(id: UUID().uuidString, type: EventKind.breast, start: now.addingTimeInterval(-600), end: nil, payload: [:], source: "tap", updatedAt: now)
+        let nursing = WatchNowState.compute(events: [woke, feed], plan: nil, now: now)
+        XCTAssertEqual(nursing.mode, .nursing)
+        XCTAssertNil(nursing.elapsedSince); XCTAssertNil(nursing.elapsedWord)
+
+        XCTAssertNil(WatchNowState.compute(events: [], plan: nil, now: now).elapsedSince, "no wake logged")
+        let exactly = Fixture.sleep(open: false, start: now.addingTimeInterval(-(18 * 3600 + 1200)))
+        XCTAssertEqual(WatchNowState.compute(events: [exactly], plan: nil, now: now).elapsedSince, now.addingTimeInterval(-18 * 3600), "18 hours is kept")
+        let older = Fixture.sleep(open: false, start: now.addingTimeInterval(-(18 * 3600 + 1260)))
+        XCTAssertNil(WatchNowState.compute(events: [older], plan: nil, now: now).elapsedSince, "over 18 hours: none")
+
+        let face = soon.complication(now: now)
+        XCTAssertEqual(face.elapsedSince, wake); XCTAssertEqual(face.elapsedWord, "Awake")
+        XCTAssertEqual(asleep.complication(now: now).elapsedWord, "Asleep")
+        XCTAssertNil(nursing.complication(now: now).elapsedSince)
+    }
+
     func testAwakeInTheCueZoneSaysNapSoonAndCountsDownToTheIdealTime() {
         let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)   // earliest (cueFrom) = 3 min ago
         XCTAssertEqual(s.phaseLabel, "Nap soon"); XCTAssertEqual(s.clock, .countDown(to: now.addingTimeInterval(720))); XCTAssertFalse(s.isOverdue)

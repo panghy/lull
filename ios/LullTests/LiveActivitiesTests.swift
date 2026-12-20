@@ -1782,6 +1782,118 @@ import SwiftUI
         XCTAssertEqual(mustWake.islandTrack, .halo)
     }
 
+    // MARK: LUL-70: the elapsed time awake or asleep on the Lock Screen
+
+    /// As the server's `projectLiveActivityState` (`lastWakeAt`, `AWAKE_SINCE_MAX_MS`): the put-down and feed prompts carry the last wake
+    /// within 18 hours, while no sleep runs; nothing else does.
+    func testTheProjectionSetsAwakeSinceOnAwakeStates() throws {
+        let nap = napRow(ideal: t(14), must: t(14, 15), should: t(15, 30))
+        let woke = sleep("s0", t(11), t(12, 5))
+        let soon = try XCTUnwrap(project([nap], [woke], at: t(13, 15)))
+        XCTAssertEqual(soon.phaseKind, .putDownSoon)
+        XCTAssertEqual(soon.awakeSinceAt, sec(t(12, 5)))
+        XCTAssertEqual(project([nap], [woke], at: t(14, 5))?.phaseKind, .putDownIdeal)
+        XCTAssertEqual(project([nap], [woke], at: t(14, 5))?.awakeSinceAt, sec(t(12, 5)))
+        XCTAssertEqual(project([nap], [woke], at: t(14, 20))?.phaseKind, .putDownOverdue)
+        XCTAssertEqual(project([nap], [woke], at: t(14, 20))?.awakeSinceAt, sec(t(12, 5)))
+        XCTAssertEqual(project([nap], [sleep("s-1", t(8), t(9)), woke], at: t(13, 15))?.awakeSinceAt, sec(t(12, 5)), "the latest wake")
+        XCTAssertNil(try XCTUnwrap(project([nap], at: t(13, 15))).awakeSinceAt, "no wake logged: no key, as the server")
+
+        // a feed prompt while awake
+        let feed = feedRow(likely: t(13, 30), latest: t(14))
+        let due = try XCTUnwrap(project([feed], [woke], at: t(13, 35)))
+        XCTAssertEqual(due.phaseKind?.isFeedPrompt, true)
+        XCTAssertEqual(due.awakeSinceAt, sec(t(12, 5)))
+
+        // 18 hours exactly is kept; a minute more is not
+        let late = sleep("s-y", t(17, day: 10), t(19, 15, day: 10))
+        XCTAssertEqual(project([nap], [late], at: t(13, 15))?.awakeSinceAt, sec(t(19, 15, day: 10)))
+        let older = sleep("s-y", t(17, day: 10), t(19, 14, day: 10))
+        XCTAssertEqual(project([nap], [older], at: t(13, 15))?.phaseKind, .putDownSoon)
+        XCTAssertNil(project([nap], [older], at: t(13, 15))?.awakeSinceAt, "over 18 hours: none")
+
+        // asleep: the nap's own start carries it, never awakeSinceAt
+        XCTAssertNil(try XCTUnwrap(project([], [woke, sleep("s1", t(13))], at: t(13, 20))).awakeSinceAt)
+        // a night feed while the night's sleep runs: "Asleep · <timer>" stays, no awake time
+        let dream = feedRow("dream", likely: t(23, 30), latest: t(23, 59))
+        let night = try XCTUnwrap(project([dream], [sleep("w", t(17), t(18, 30)), sleep("night", t(19, 5))], at: t(23, 10), isNight: true,
+                                          nightStartedAt: t(19, 5)))
+        XCTAssertEqual(night.phaseKind?.isFeedPrompt, true)
+        XCTAssertNotNil(night.asleepSinceAt)
+        XCTAssertNil(night.awakeSinceAt)
+        // a breast feed: never
+        var nursing = ev(EventKind.breast, t(13, 30)); nursing.end = nil
+        XCTAssertNil(try XCTUnwrap(project([], [woke, nursing], at: t(13, 40))).awakeSinceAt)
+    }
+
+    /// The Lock Screen target line: "Awake 2 hr, 5 min · Ideal 3:35" from `awakeSinceAt`, "Asleep 42 min · …" from the sleep's start. The plain
+    /// target stays for VoiceOver; a feed during a sleep keeps "Asleep · <timer>".
+    func testTheLockScreenTargetLineCarriesTheElapsedTime() throws {
+        var soon = base(.putDownSoon)
+        soon.targetKind = LullActivityTargetKind.idealDown.rawValue; soon.targetTimeAt = sec(t(15, 35)); soon.awakeSinceAt = sec(t(13, 25))
+        let p = LullActivityPresentation(babyId: "b", state: soon, now: t(15, 30), calendar: cal)
+        XCTAssertEqual(p.elapsed, LullActivityPresentation.Elapsed(word: "Awake", since: t(13, 25)))
+        XCTAssertEqual(p.targetLabel, "Ideal 3:35", "the plain target stays")
+        XCTAssertTrue(p.accessibilityLabel.hasSuffix("awake for 2 hours 5 minutes"), p.accessibilityLabel)
+        soon.awakeSinceAt = nil
+        let none = LullActivityPresentation(babyId: "b", state: soon, now: t(15, 30), calendar: cal)
+        XCTAssertNil(none.elapsed, "no wake known: the target line as before")
+        XCTAssertFalse(none.accessibilityLabel.contains("awake for"))
+
+        var nap = base(.napWakeSoon)
+        nap.startedAt = sec(t(14, 48)); nap.targetKind = LullActivityTargetKind.wakeIn.rawValue; nap.targetTimeAt = sec(t(15, 45))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, now: t(15, 30), calendar: cal).elapsed,
+                       LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)))
+        var asleep = base(.nap); asleep.startedAt = sec(t(14, 48))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: asleep, calendar: cal).elapsed?.since, t(14, 48))
+
+        var breast = base(.feedBreast); breast.startedAt = sec(t(15)); breast.awakeSinceAt = sec(t(13))
+        XCTAssertNil(LullActivityPresentation(babyId: "b", state: breast, calendar: cal).elapsed, "nursing: none (LUL-53)")
+        var nightFeed = base(.feedDue)
+        nightFeed.targetKind = LullActivityTargetKind.feedNow.rawValue; nightFeed.targetTimeAt = sec(t(23)); nightFeed.asleepSinceAt = sec(t(19))
+        nightFeed.awakeSinceAt = sec(t(18, 30))
+        let night = LullActivityPresentation(babyId: "b", state: nightFeed, calendar: cal)
+        XCTAssertNil(night.elapsed, "a feed during a sleep keeps Asleep · <timer>")
+        XCTAssertEqual(night.asleepSince, t(19))
+
+        // the Smart Stack card: the elapsed time in place of the target, never over "Paused"
+        XCTAssertEqual(LullWatchCard.elapsedLine(p), p.elapsed)
+        var paused = base(.feedBreast); paused.localFeedPausedSec = 60
+        XCTAssertNil(LullWatchCard.elapsedLine(LullActivityPresentation(babyId: "b", state: paused, calendar: cal)))
+    }
+
+    func testTheFixtureDecodesAwakeSinceAt() throws {
+        let (babyId, states) = try fixture()
+        let raw = try XCTUnwrap(states["put_down_soon_awake_since"] as? [String: Any])
+        let s = try decode(raw)
+        XCTAssertEqual(s.phaseKind, .putDownSoon)
+        XCTAssertEqual(s.awakeSinceAt, 1_796_754_300)
+        XCTAssertEqual(s.awakeSince, Date(timeIntervalSince1970: 1_796_754_300))
+        XCTAssertEqual(LullActivityPresentation(babyId: babyId, state: s, calendar: cal).elapsed,
+                       LullActivityPresentation.Elapsed(word: "Awake", since: Date(timeIntervalSince1970: 1_796_754_300)))
+        for (name, other) in states where name != "put_down_soon_awake_since" { XCTAssertNil(try decode(other).awakeSinceAt, name) }
+        // optional on the wire: a payload with no key still decodes, and the phone keeps what the server sent
+        var bare = raw; bare["awakeSinceAt"] = nil
+        XCTAssertNil(try decode(bare).awakeSinceAt)
+        XCTAssertEqual(try JSONDecoder().decode(State.self, from: JSONEncoder().encode(s)).awakeSinceAt, 1_796_754_300)
+    }
+
+    /// The Island (compact and minimal) is LUL-57's: the elapsed time leaves its ring, timer and widths as they were.
+    func testTheIslandIsUnchangedByTheElapsedTime() throws {
+        let (babyId, states) = try fixture()
+        let with = Self.shifted(try decode(XCTUnwrap(states["put_down_soon_awake_since"])), to: Date())
+        var without = with; without.awakeSinceAt = nil
+        let a = LullActivityPresentation(babyId: babyId, state: with, calendar: cal)
+        let b = LullActivityPresentation(babyId: babyId, state: without, calendar: cal)
+        XCTAssertNotNil(a.elapsed); XCTAssertNil(b.elapsed)
+        XCTAssertEqual(a.islandTimer, b.islandTimer); XCTAssertEqual(a.islandTrack, b.islandTrack)
+        XCTAssertEqual(a.clock, b.clock); XCTAssertEqual(a.track, b.track); XCTAssertEqual(a.symbol, b.symbol); XCTAssertEqual(a.tint, b.tint)
+        XCTAssertEqual(a.phaseLabel, b.phaseLabel); XCTAssertEqual(a.targetLabel, b.targetLabel)
+        XCTAssertEqual(fittedWidth(LullIslandCompactLeading(p: a)), fittedWidth(LullIslandCompactLeading(p: b)), accuracy: 0.5)
+        XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: a)), fittedWidth(LullIslandCompactTrailing(p: b)), accuracy: 0.5)
+        XCTAssertEqual(fittedWidth(LullIslandMinimal(p: a)), fittedWidth(LullIslandMinimal(p: b)), accuracy: 0.5)
+    }
+
     // MARK: Screenshots (an artifact, written only when asked)
 
     /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, the
@@ -1848,7 +1960,7 @@ import SwiftUI
         func m(_ x: Double?) -> Double? { x.map { $0 + d } }
         var o = s
         o.startedAt = m(s.startedAt); o.windowStartAt = m(s.windowStartAt); o.windowEndAt = m(s.windowEndAt); o.targetTimeAt = m(s.targetTimeAt)
-        o.asleepSinceAt = m(s.asleepSinceAt); o.staleAt = m(s.staleAt)
+        o.asleepSinceAt = m(s.asleepSinceAt); o.staleAt = m(s.staleAt); o.awakeSinceAt = m(s.awakeSinceAt)
         return o
     }
 

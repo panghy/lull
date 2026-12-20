@@ -5,7 +5,8 @@ final class ComplicationTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     func snap(_ tint: ComplicationTint? = .cue, start: TimeInterval? = -600, end: TimeInterval? = 600, label: String = "Nap soon") -> ComplicationSnapshot {
         ComplicationSnapshot(phaseIcon: "moon.stars.fill", targetDate: now.addingTimeInterval(600), phaseLabel: label, updatedAt: now, tint: tint,
-                             trackStart: start.map { now.addingTimeInterval($0) }, trackEnd: end.map { now.addingTimeInterval($0) })
+                             trackStart: start.map { now.addingTimeInterval($0) }, trackEnd: end.map { now.addingTimeInterval($0) },
+                             elapsedSince: now.addingTimeInterval(-7500), elapsedWord: "Awake", babyColorIndex: 2)
     }
 
     func testLegacyFourFieldJSONDecodes() throws {
@@ -16,12 +17,15 @@ final class ComplicationTests: XCTestCase {
         XCTAssertEqual(c.mouthLabel, "LULL"); XCTAssertNil(c.progress(at: now))
     }
 
-    func testFullSnapshotSerializesExactlyTheSevenKeys() throws {
+    /// LUL-70 adds the elapsed time (a time and the generic word) and the baby's colour slot for the rectangular face: still no name.
+    func testFullSnapshotSerializesExactlyTheTenKeys() throws {
         let data = try JSONEncoder().encode(snap())
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(Set(json.keys), ["phaseIcon", "targetDate", "phaseLabel", "updatedAt", "tint", "trackStart", "trackEnd"])
+        XCTAssertEqual(Set(json.keys), ["phaseIcon", "targetDate", "phaseLabel", "updatedAt", "tint", "trackStart", "trackEnd",
+                                        "elapsedSince", "elapsedWord", "babyColorIndex"])
         XCTAssertEqual(Set(json.keys), ComplicationSnapshot.allowedKeys)
-        XCTAssertEqual(ComplicationSnapshot.allowedKeys.count, 7)
+        XCTAssertEqual(ComplicationSnapshot.allowedKeys.count, 10)
+        XCTAssertFalse(ComplicationSnapshot.allowedKeys.contains { $0.lowercased().contains("name") })
     }
 
     func testProgressClampingAndEdges() {

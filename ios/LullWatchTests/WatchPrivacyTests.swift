@@ -58,7 +58,8 @@ final class WatchPrivacyTests: XCTestCase {
     func testComplicationViewIsNameFreeForVoiceOverAndPrivateWhenRedacted() throws {
         let src = try widgetSource()
         XCTAssertTrue(src.contains(".accessibilityLabel(Text(ComplicationAccessibility.label(snapshot)))"))
-        XCTAssertEqual(src.components(separatedBy: ".privacySensitive()").count - 1, 3, "all timer texts (live, always-on minutes, hours and minutes)")
+        XCTAssertEqual(src.components(separatedBy: ".privacySensitive()").count - 1, 4,
+                       "all timer texts (live, always-on minutes, hours and minutes, and LUL-70's elapsed time)")
         XCTAssertEqual(ComplicationAccessibility.label(nil), "Lull")
         let face = ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: Fixture.now, phaseLabel: "Asleep", updatedAt: Fixture.now)
         XCTAssertEqual(ComplicationAccessibility.label(face), "Lull, Asleep")

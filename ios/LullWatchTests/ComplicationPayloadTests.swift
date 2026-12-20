@@ -10,7 +10,8 @@ final class ComplicationPayloadTests: XCTestCase {
 
     func face(_ label: String = "Asleep", tint: ComplicationTint = .asleep, at offset: TimeInterval = 0) -> ComplicationSnapshot {
         ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: now.addingTimeInterval(-600), phaseLabel: label, updatedAt: now.addingTimeInterval(offset),
-                             tint: tint, trackStart: now.addingTimeInterval(-600), trackEnd: now.addingTimeInterval(1200))
+                             tint: tint, trackStart: now.addingTimeInterval(-600), trackEnd: now.addingTimeInterval(1200),
+                             elapsedSince: now.addingTimeInterval(-600), elapsedWord: "Asleep", babyColorIndex: 1)
     }
     func payload(_ entries: [ComplicationBabyEntry], active: String? = Fixture.baby1, at offset: TimeInterval = 0) -> ComplicationPayload {
         ComplicationPayload(activeBabyId: active, updatedAt: now.addingTimeInterval(offset), babies: entries)
