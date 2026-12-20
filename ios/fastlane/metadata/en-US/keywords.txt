@@ -1,1 +1,1 @@
-schedule,newborn,feeding,diaper,wake,windows,bedtime,caregiver,sync,breastfeeding,infant,bottle
+schedule,newborn,feeding,diaper,wake,windows,bedtime,caregiver,twins,breastfeeding,infant,bottle
