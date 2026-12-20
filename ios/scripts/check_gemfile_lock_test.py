@@ -68,6 +68,28 @@ class Tests(unittest.TestCase):
         self.assertIn("Gemfile.lock has no CHECKSUMS", errs)
         self.assertIn("ios/.ruby-version is missing", errs)
 
+    def test_a_gem_source_other_than_rubygems_fails(self):
+        self.put("Gemfile.lock", LOCK.replace("remote: https://rubygems.org/", "remote: https://gems.example.com/"))
+        self.assertTrue(any("https://gems.example.com/" in e for e in c.check(self.d)), c.check(self.d))
+        self.put("Gemfile.lock", LOCK.replace("remote: https://rubygems.org/", "remote: http://rubygems.org/"))
+        self.assertTrue(any("remote" in e for e in c.check(self.d)), "plain http is not rubygems.org")
+
+    def test_odd_whitespace_cannot_hide_a_remote(self):
+        for line in ("\tremote: https://gems.example.com/", "  remote: https://gems.example.com/ ", "    remote:https://gems.example.com/"):
+            self.put("Gemfile.lock", LOCK.replace("  remote: https://rubygems.org/", line))
+            self.assertTrue(any("gems.example.com" in e for e in c.check(self.d)), repr(line))
+        self.put("Gemfile.lock", LOCK.replace("  remote: https://rubygems.org/", "  remote: https://rubygems.org/  "))
+        self.assertEqual(c.check(self.d), [], "trailing spaces after rubygems.org are fine")
+
+    def test_a_git_or_path_section_fails(self):
+        git = "GIT\n  remote: https://github.com/someone/fastlane.git\n  revision: abc\n  specs:\n    fastlane (2.243.0)\n\n"
+        self.put("Gemfile.lock", git + LOCK)
+        errs = c.check(self.d)
+        self.assertTrue(any("GIT section" in e for e in errs), errs)
+        self.put("Gemfile.lock", "PATH\n  remote: ../vendor/fastlane\n  specs:\n    fastlane (2.243.0)\n\n" + LOCK)
+        errs = c.check(self.d)
+        self.assertTrue(any("PATH section" in e for e in errs), errs)
+
     def test_pessimistic_constraint(self):
         self.assertTrue(c.satisfies("2.243.0", "~> 2.228"))
         self.assertFalse(c.satisfies("3.0.0", "~> 2.228"))

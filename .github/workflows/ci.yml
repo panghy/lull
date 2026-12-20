@@ -75,5 +75,6 @@ jobs:
       - run: ios/scripts/asc-feedback-pull.test.sh
       - run: REQUIRE_CHROME=1 python3 ios/scripts/frame-screenshots/frame_test.py
       - run: python3 ios/scripts/test_gate_test.py
+      - run: ios/scripts/test-gate.test.sh
       - run: python3 ios/scripts/check_gemfile_lock_test.py
       - run: python3 ios/scripts/check_gemfile_lock.py

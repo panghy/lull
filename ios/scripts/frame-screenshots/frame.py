@@ -2,7 +2,9 @@
 """Frame raw App Store captures with Lull's approved caption style (headless Chrome).
 
 Usage:
-  frame.py --kind iphone-6.9 --shot 1 --raw raw.png --out framed.png [--chrome PATH]
+  frame.py --kind iphone-6.9 --shot 1 --raw raw.png --out framed.png [--chrome PATH] [--allow-root DIR ...]
+The raw must be a regular PNG file under an allowed root: ios/build/app-store-screenshots (app-store-screenshots.sh's output) unless
+--allow-root names others. Symlinks are resolved before the check.
 Kinds and output sizes:
   iphone-6.3  1206x2622   iphone-6.9  1320x2868   ipad-13  2752x2064 (landscape)   duo-outer  1398x2034
 Shots: 1 Home, 2 Short nap, 3 Timeline (iPhone) / Quick log (iPad) / Ask Lull (Duo), 4 Stats, 5 History.
@@ -13,6 +15,9 @@ import argparse, os, shutil, subprocess, sys, tempfile, pathlib, struct
 
 HERE = pathlib.Path(__file__).resolve().parent
 FONTS = (HERE / "../../Lull/Resources/Fonts").resolve()
+# Chrome runs with --no-sandbox, so it only ever loads our own page (built below, no script) with our fonts and one of our own raw
+# captures: a regular PNG file under an allowed root (by default the capture script's output folder), after resolving symlinks.
+DEFAULT_ROOTS = [(HERE / "../../build/app-store-screenshots").resolve()]
 AI = "AI planning requires a paid plan."
 CAPTIONS = {
     "iphone": {1: ("Know what comes next", "A flexible plan for naps and bedtime.", AI),
@@ -92,8 +97,20 @@ def find_chrome(given):
         if c and os.path.exists(c): return c
     sys.exit("headless Chrome not found: pass --chrome or set CHROME")
 
-def frame(kind, shot, raw, out, chrome=None):
+def checked_raw(raw, roots):
+    """The raw's real path, if it is a regular PNG file inside one of the roots (symlinks resolved first); else exit."""
+    real = pathlib.Path(os.path.realpath(raw))
+    if not any(real.is_relative_to(pathlib.Path(os.path.realpath(r))) for r in roots):
+        sys.exit(f"{raw}: outside the allowed roots ({', '.join(map(str, roots))}); pass --allow-root for another capture folder")
+    if not real.is_file():
+        sys.exit(f"{raw}: not a regular file")
+    with open(real, "rb") as f:
+        if f.read(8) != b"\x89PNG\r\n\x1a\n": sys.exit(f"{raw}: not a PNG")
+    return str(real)
+
+def frame(kind, shot, raw, out, chrome=None, roots=None):
     W, H, _ = KINDS[kind]
+    raw = checked_raw(raw, roots or DEFAULT_ROOTS)
     rw, rh, _, _ = png_info(raw)
     if (rw, rh) != (W, H): sys.exit(f"{raw}: {rw}x{rh}, but a {kind} raw must be the native {W}x{H} capture")
     W, H, doc = html(kind, shot, raw)
@@ -112,4 +129,5 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser(); a.add_argument("--kind", choices=KINDS, required=True)
     a.add_argument("--shot", type=int, choices=range(1, 6), required=True)
     a.add_argument("--raw", required=True); a.add_argument("--out", required=True); a.add_argument("--chrome")
-    x = a.parse_args(); print(frame(x.kind, x.shot, x.raw, x.out, x.chrome))
+    a.add_argument("--allow-root", action="append", default=[], help="a folder raws may come from (default: ios/build/app-store-screenshots)")
+    x = a.parse_args(); print(frame(x.kind, x.shot, x.raw, x.out, x.chrome, x.allow_root or None))

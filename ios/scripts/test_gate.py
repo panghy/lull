@@ -4,10 +4,11 @@
     test_gate.py stale-sims          < `xcrun simctl list devices -j`   udids of lull-gate-<pid>-* sims whose gate is no longer running
     test_gate.py own-sims TAG        < `xcrun simctl list devices -j`   udids of this run's sims (TAG-*)
     test_gate.py summary RUN_DIR T0 T1 [BUILD_T0 BUILD_T1]            wall time per suite, failures, and the verdict
+    test_gate.py mem-guard MEM_LOG SWAP_LIMIT_GB MIN_FREE_PCT       why the run must stop for memory, if it must
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
 ("suite os exit t0 t1") and <suite>-<os>.xcresult. The last line is "RESULT: PASS" only if every expected job reported, exited 0,
-ran at least one test, and had no failed test.
+ran at least one test, and had no failed test, and the memory guard did not stop the run (RUN_DIR/memory-guard).
 """
 import json
 import os
@@ -78,6 +79,58 @@ def verdict(expected, times, results):
     return ok, rows, failures
 
 
+SWAP_FIELD = re.compile(r"\bswap=(\S*)")
+FREE_FIELD = re.compile(r"\bfree_pct=(\S*)")
+SWAP_VALUE = re.compile(r"^([0-9]+(?:[.,][0-9]+)?)([MG])$")
+
+
+def parse_swap_mb(raw):
+    """sysctl vm.swapusage's "used" value ("1245.00M", "50000,00M", "50.5G") in MB, or None if it cannot be read."""
+    m = SWAP_VALUE.match(raw or "")
+    if not m:
+        return None
+    v = float(m.group(1).replace(",", "."))
+    return v * 1024 if m.group(2) == "G" else v
+
+
+def parse_mem_log(text):
+    """[(swap MB or None, free % or None)] from mem.log lines ("HH:MM:SS swap=1245.00M free_pct=82 load=5.1").
+    A value that cannot be read is None: the guard counts it, it is never skipped."""
+    out = []
+    for line in text.splitlines():
+        s, f = SWAP_FIELD.search(line), FREE_FIELD.search(line)
+        if not s and not f:
+            continue
+        swap = parse_swap_mb(s.group(1)) if s else None
+        free = int(f.group(1)) if f and f.group(1).isdigit() else None
+        out.append((swap, free))
+    return out
+
+
+def memory_guard(samples, swap_limit_gb, min_free_pct):
+    """Why the run must stop, or None: swap over the limit (once), free memory under min_free_pct twice in a row, or two samples in
+    a row that could not be read (a guard that cannot see must not let the run go on). Free memory is memory_pressure's
+    "System-wide memory free percentage": macOS keeps vm_stat's "Pages free" near 0 by design."""
+    limit_mb = float(swap_limit_gb) * 1024
+    low = unreadable = 0
+    for swap, free in samples:
+        if swap is not None and swap > limit_mb:
+            return f"swap {swap:.0f} MB over the {limit_mb:.0f} MB limit"
+        unreadable = unreadable + 1 if swap is None or free is None else 0
+        if unreadable >= 2:
+            return "cannot read swap/free memory on 2 samples in a row"
+        low = low + 1 if free is not None and free < float(min_free_pct) else 0
+        if low >= 2:
+            return f"free memory {free}% under {float(min_free_pct):g}% on 2 samples in a row"
+    return None
+
+
+def mem_peaks(samples):
+    swaps = [s for s, _ in samples if s is not None]
+    frees = [f for _, f in samples if f is not None]
+    return (max(swaps), min(frees)) if swaps and frees else None
+
+
 def read_run(run_dir, load_summary):
     expected = []
     path = os.path.join(run_dir, "expected")
@@ -104,6 +157,10 @@ def summary_text(run_dir, t0, t1, build=0.0, load_summary=xcresult_summary):
     expected, times, results = read_run(run_dir, load_summary)
     ok, rows, failures = verdict(expected, times, results)
     lines = []
+    guard = os.path.join(run_dir, "memory-guard")
+    if os.path.exists(guard):
+        ok = False
+        lines.append("memory guard: " + open(guard).read().strip() + " (the run was stopped)")
     if build:
         lines.append(f"build-for-testing: {build / 60:.1f} min")
     if not expected:
@@ -111,6 +168,13 @@ def summary_text(run_dir, t0, t1, build=0.0, load_summary=xcresult_summary):
     for name, wall, text in rows:
         lines.append(f"{name:<14} {('-' if wall is None else f'{wall / 60:.1f} min'):>9}  {text}")
     lines.append(f"test phase wall: {(t1 - t0) / 60:.1f} min")
+    mem = os.path.join(run_dir, "mem.log")
+    peaks = mem_peaks(parse_mem_log(open(mem).read())) if os.path.exists(mem) else None
+    if peaks:
+        lines.append(f"peak swap: {peaks[0] / 1024:.1f} GB, lowest free memory: {peaks[1]}%")
+    else:
+        ok = False
+        lines.append("memory guard: no valid memory sample in mem.log (the guard could not see the run)")
     if failures:
         lines.append("failures:")
         lines += ["  " + f for f in failures]
@@ -124,6 +188,11 @@ def main(argv):
         print("\n".join(stale_sims(sys.stdin.read())))
     elif cmd == "own-sims":
         print("\n".join(own_sims(sys.stdin.read(), argv[2])))
+    elif cmd == "mem-guard":   # mem-guard MEM_LOG SWAP_LIMIT_GB MIN_FREE_PCT: prints the reason to stop, if any
+        reason = memory_guard(parse_mem_log(open(argv[2]).read()), float(argv[3]), float(argv[4]))
+        if reason: print(reason)
+    elif cmd == "number":      # number VALUE: exit 0 only for a plain non-negative number (flag validation)
+        sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?", argv[2]) else 1)
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))
