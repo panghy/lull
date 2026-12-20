@@ -419,21 +419,23 @@ struct LullIslandCompactLeading: View {
 }
 
 /// LUL-57: the Island's timer, by the timer's own rule: "45:12" under an hour, "2:14:05" over. Its slot is pinned to the widest case
-/// ("0:00:00", a hidden placeholder under the live text), so the Island never jumps at the hour or every second. Count-ups are the
-/// system's stopwatch text (no upper bound to manage, unlike an 18-hour timer range); countdowns stop at 0:00, where the card hands over
-/// to its due or overdue state, never a minus. Paused, the still feeding time.
+/// ("0:00:00", a hidden placeholder under the live text), so the Island never jumps at the hour or every second. Both directions are
+/// native timer text: count-ups over a range just under ten hours (not the Lock Screen's 18, which reserves "18:00:00"); countdowns stop
+/// at 0:00, where the card hands over to its due or overdue state, never a minus. Paused, the still feeding time.
 struct LullIslandTimerText: View {
     let timer: LullActivityPresentation.IslandTimer
     static let font = Font.system(size: 13, weight: .semibold, design: .rounded)
     /// The widest the timer reads (under ten hours): the slot's width.
     static let widest = "0:00:00"
+    /// How long a count-up runs: just under ten hours, so its reserved width is "0:00:00" (never "10:00:00"); a card goes stale well before.
+    nonisolated static let countUpSpan: TimeInterval = 10 * 3600 - 1
 
     var body: some View {
         ZStack(alignment: .trailing) {
             Text(Self.widest).hidden()
             switch timer {
             case .countUp(let from):
-                Text(.currentDate, format: .stopwatch(startingAt: from, maxFieldCount: 3, maxPrecision: .seconds(1)))
+                Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false)
             case .countDown(let to):
                 Text(timerInterval: Self.countdownRange(to: to, now: Date()), countsDown: true)
             case .paused(let seconds):
