@@ -35,7 +35,7 @@ final class UndoCapsuleUITests: XCTestCase {
     /// LULL_SHOT_DIR; skipped otherwise.
     @MainActor func testShotTheCapsuleOverTheNightSky() throws {
         guard let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
-        let app = launch(["LULL_NOW": "2026-12-08T23:30"])
+        let app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])   // the night sky
         logDiaper(app)
         XCTAssertTrue(app.descendants(matching: .any)["undoCapsule"].firstMatch.waitForExistence(timeout: 5))
         sleep(1)
