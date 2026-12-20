@@ -89,6 +89,12 @@ export interface TurnDraft {
 
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
 
+/**
+ * A tool's refusal. The message goes back to the model, and the start of it may reach the
+ * runtime log (see `toolRuleField` in planner/refusal-log.ts): it must begin with a schema
+ * path ("rows.3.dueNow: ...") or plain words, never with text the parent or the model wrote.
+ * A structured field next to the message would make this a rule of the type (follow-up).
+ */
 const fail = (error: string): ToolOutcome => ({ ok: false, error });
 const done = (result: unknown = {}): ToolOutcome => ({ ok: true, result });
 
@@ -107,6 +113,100 @@ export function describeIssues(error: z.ZodError): string {
       (issue) => `${issue.path.length > 0 ? issue.path.join(".") : "arguments"}: ${issue.message}`,
     )
     .join("; ");
+}
+
+/**
+ * The shape of one schema problem, for the runtime log: where it is, what kind it is, and the
+ * type of what came. Never the value, and never the message (a message can echo the value).
+ */
+export interface IssueShape {
+  path: string;
+  code: string;
+  /** The type the schema wanted, for a wrong type. */
+  expected?: string;
+  /** The string format that was not met, for example "regex" or "datetime". */
+  format?: string;
+  /** What came: a JSON type, "array", "null", or "missing". */
+  received: string;
+}
+
+/** Every key an object schema of a tool declares, at any depth. Built once. */
+export const DECLARED_KEYS: ReadonlySet<string> = (() => {
+  const keys = new Set<string>();
+  const seen = new Set<unknown>();
+  const isSchema = (value: unknown): value is { _zod: { def: Record<string, unknown> } } =>
+    value !== null && typeof value === "object" && "_zod" in value;
+  const walk = (schema: unknown) => {
+    if (!isSchema(schema) || seen.has(schema)) return;
+    seen.add(schema);
+    const def = schema._zod.def;
+    if (def.type === "object") {
+      for (const key of Object.keys(def.shape as object)) keys.add(key);
+    }
+    // Inner schemas sit in the definition: shape, element, innerType, options, in/out, ...
+    for (const member of Object.values(def)) {
+      if (Array.isArray(member)) member.forEach(walk);
+      else if (isSchema(member)) walk(member);
+      else if (member !== null && typeof member === "object") Object.values(member).forEach(walk);
+    }
+  };
+  Object.values(TOOL_ARGS).forEach(walk);
+  return keys;
+})();
+
+/**
+ * A path segment that is the schema's own (a declared key or an index), else "?". A key the
+ * model wrote (in a record, say) can be anything, a name among others.
+ */
+const safeSegment = (segment: PropertyKey): string =>
+  typeof segment === "number"
+    ? String(segment)
+    : typeof segment === "string" && DECLARED_KEYS.has(segment)
+      ? segment
+      : "?";
+
+/** Zod's own issue codes (zod 4). Anything else, a custom code say, is logged as "other". */
+const ZOD_CODES: ReadonlySet<string> = new Set([
+  "invalid_type",
+  "too_big",
+  "too_small",
+  "invalid_format",
+  "not_multiple_of",
+  "unrecognized_keys",
+  "invalid_union",
+  "invalid_key",
+  "invalid_element",
+  "invalid_value",
+  "custom",
+]);
+/** A type or format name of Zod's own ("string", "regex", "datetime"), never free text. */
+const ZOD_NAME = /^[a-z][a-z0-9_]{0,23}$/;
+
+function typeAt(value: unknown, path: readonly PropertyKey[]): string {
+  let here: unknown = value;
+  for (const segment of path) {
+    if (here === null || typeof here !== "object") return "missing";
+    here = (here as Record<PropertyKey, unknown>)[segment];
+  }
+  if (here === undefined) return "missing";
+  if (here === null) return "null";
+  if (Array.isArray(here)) return "array";
+  return typeof here;
+}
+
+/** The first problems of a failed schema check, as shapes for the log (see `IssueShape`). */
+export function issueShapes(error: z.ZodError, value: unknown): IssueShape[] {
+  return error.issues.slice(0, 4).map((issue) => {
+    const expected = "expected" in issue ? issue.expected : undefined;
+    const format = "format" in issue ? issue.format : undefined;
+    return {
+      path: issue.path.length > 0 ? issue.path.map(safeSegment).join(".") : "arguments",
+      code: ZOD_CODES.has(issue.code) ? issue.code : "other",
+      ...(typeof expected === "string" && ZOD_NAME.test(expected) ? { expected } : {}),
+      ...(typeof format === "string" && ZOD_NAME.test(format) ? { format } : {}),
+      received: typeAt(value, issue.path),
+    };
+  });
 }
 
 function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | undefined {
@@ -943,7 +1043,10 @@ function getAgeReference(draft: TurnDraft, args: ToolArgs<"get_age_reference">):
   return done({ ageDays, reference: row, startsInTheNext4Weeks: next4Weeks });
 }
 
-/** Runs one tool whose arguments already passed its schema. */
+/**
+ * Runs one tool whose arguments already passed its schema. A refusal's message must start
+ * with a schema path or plain words, never with user text (see `fail`).
+ */
 export async function runTool(
   draft: TurnDraft,
   name: ToolName,
@@ -1015,17 +1118,20 @@ function unquoted(value: unknown): unknown {
 export function parseArguments(
   name: ToolName,
   raw: string,
-): { ok: true; args: unknown; unquoted?: true } | { ok: false; error: string } {
+):
+  | { ok: true; args: unknown; unquoted?: true }
+  | { ok: false; error: string; issues: IssueShape[] } {
   let value: unknown;
   try {
     value = raw.trim() === "" ? {} : JSON.parse(raw);
   } catch {
-    return { ok: false, error: "The arguments are not valid JSON." };
+    return { ok: false, error: "The arguments are not valid JSON.", issues: [] };
   }
   const parsed = TOOL_ARGS[name].safeParse(value);
   if (parsed.success) return { ok: true, args: parsed.data };
-  const second = TOOL_ARGS[name].safeParse(unquoted(value));
+  const bare = unquoted(value);
+  const second = TOOL_ARGS[name].safeParse(bare);
   if (second.success) return { ok: true, args: second.data, unquoted: true };
   // The problems that are left without the quotes are the real ones.
-  return { ok: false, error: describeIssues(second.error) };
+  return { ok: false, error: describeIssues(second.error), issues: issueShapes(second.error, bare) };
 }

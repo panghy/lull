@@ -10,6 +10,8 @@ import { BOUNDS_PROBLEM_WORDS, type BoundsProblemKind } from "../planner/guards"
 import { fallbackManagedCostUsd, type ManagedSlot } from "../billing/routing";
 import { instantOfLocal, localDate } from "../time";
 
+import { TOOL_NAMES } from "../tools/schemas";
+
 import { cachedModel, estimateCostUsd } from "./models";
 import type { ChatUsage } from "./openrouter";
 
@@ -36,6 +38,47 @@ export interface CallRecord {
   turnId?: string | null;
   step?: number | null;
   retryReason?: LlmRetryReason | null;
+}
+
+const KNOWN_TOOLS: ReadonlySet<string> = new Set(TOOL_NAMES);
+/** The words a validation entry of a tool of ours may end with. */
+const TOOL_OUTCOMES: ReadonlySet<string> = new Set([
+  "repair",
+  "dropped",
+  "unquoted",
+  "stripped_id",
+  "unknown",
+  "dropped_by_check",
+]);
+const BOUNDS_KINDS: ReadonlySet<string> = new Set(Object.keys(BOUNDS_PROBLEM_WORDS));
+/** The name of a tool the model made up, as turn.ts stores it (never holds "; " or ": "). */
+const MADE_UP_NAME = /^[A-Za-z0-9_-]{1,40}$/;
+
+/**
+ * A call's validation as the runtime log may show it. The database keeps it as it is; the log
+ * gets only words from a strict allow-list: "ok" or "cancelled" alone, a tool of ours followed
+ * by one of TOOL_OUTCOMES, or "bounds:" followed by bounds problem kinds. A tool the model named
+ * that does not exist becomes "unknown_tool: unknown" (the model makes the name up, and it can
+ * hold anything, a name among others). Every other entry becomes "?".
+ */
+export function validationForLog(validation: string | null): string | null {
+  if (validation === null) return null;
+  return validation
+    .split("; ")
+    .map((entry) => {
+      if (entry === "ok" || entry === "cancelled") return entry;
+      const colon = entry.indexOf(": ");
+      if (colon === -1) return "?";
+      const head = entry.slice(0, colon);
+      const tail = entry.slice(colon + 2);
+      if (KNOWN_TOOLS.has(head)) return TOOL_OUTCOMES.has(tail) ? entry : "?";
+      if (head === "bounds") {
+        const kinds = tail.split(", ");
+        return kinds.every((kind) => BOUNDS_KINDS.has(kind)) ? entry : "?";
+      }
+      return tail === "unknown" && MADE_UP_NAME.test(head) ? "unknown_tool: unknown" : "?";
+    })
+    .join("; ");
 }
 
 /** Saves one call and returns its row id (or null on failure). Never fails the request. */
@@ -71,6 +114,8 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
         turnId: record.turnId ?? null,
         step: record.step ?? null,
         retryReason: record.retryReason ?? null,
+        // What the checks said ("update_plan: repair"), with only the server's own words.
+        validation: validationForLog(record.validation),
       });
     }
     const [inserted] = await db
