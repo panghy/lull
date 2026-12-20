@@ -73,3 +73,4 @@ jobs:
       - run: scripts/check-secrets.sh
       - run: ios/scripts/app-store-screenshots.test.sh
       - run: ios/scripts/asc-feedback-pull.test.sh
+      - run: python3 ios/scripts/frame-screenshots/frame_test.py
