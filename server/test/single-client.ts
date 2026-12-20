@@ -12,8 +12,8 @@
  *   callback, so queries inside it are not counted.
  * - It counts when a query is awaited (its `then` is called), not when the driver sends it.
  *   A query built but awaited later counts later; one never awaited is never counted.
- * - Raw driver access that bypasses Drizzle's builders (`tx.execute` with a prepared
- *   statement held elsewhere, the client itself) is outside its view.
+ * - Queries sent on the driver client directly, or through a handle other than the wrapped
+ *   one (a `db` captured before the transaction), are outside its view.
  */
 export interface OverlapSpy<T> {
   /** The wrapped handle: use it in place of the transaction. */
