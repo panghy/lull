@@ -239,6 +239,16 @@ enum ButtonGlass {
     static let disabledLabelOpacity = 0.32, disabledFill = 0.03, disabledStroke = 0.06
     static let disabledStrokeWidth: CGFloat = 0.6
     static func tintOpacity(for c: Color) -> Double { luminance(c) > 0.55 ? brightTint : tint }
+    /// iOS 27 draws Liquid Glass much lighter than 26 behind the same tint: the buttons turned light grey, the light labels on them fell
+    /// under AA (Log bottle at 3.87:1 at night) and a picked chip stopped standing out. On 27 only, the button glass carries this much black:
+    /// the plain glass a black tint, an accent tint mixed toward black and stronger by the same share. The labels and the disabled look
+    /// are unchanged (the picked stroke only moves into the glass's content, see GlassButtonModifier), and 26 draws exactly as before (LUL-62).
+    static let ios27Shade = 0.5
+    static var shade: Double { if #available(iOS 27, *) { return ios27Shade } else { return 0 } }
+    /// The glass tint for an accent at opacity `o`, with the OS's shade.
+    static func tint(_ c: Color, opacity o: Double, shade s: Double = shade) -> Color {
+        s == 0 ? c.opacity(o) : c.mix(with: .black, by: s).opacity(o + s * (1 - o))
+    }
     /// WCAG relative luminance of a colour.
     static func luminance(_ c: Color) -> Double {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -254,9 +264,9 @@ enum GlassRole {
     case prominent(Color), selected(Color), plain
     var glass: Glass {
         switch self {
-        case .prominent(let c): return .regular.tint(c.opacity(ButtonGlass.tintOpacity(for: c))).interactive()
-        case .selected(let c): return .regular.tint(c.opacity(ButtonGlass.tintOpacity(for: c) * ButtonGlass.selectedShare)).interactive()
-        case .plain: return .regular.interactive()
+        case .prominent(let c): return .regular.tint(ButtonGlass.tint(c, opacity: ButtonGlass.tintOpacity(for: c))).interactive()
+        case .selected(let c): return .regular.tint(ButtonGlass.tint(c, opacity: ButtonGlass.tintOpacity(for: c) * ButtonGlass.selectedShare)).interactive()
+        case .plain: return ButtonGlass.shade == 0 ? .regular.interactive() : .regular.tint(.black.opacity(ButtonGlass.shade)).interactive()
         }
     }
 }
@@ -290,8 +300,15 @@ struct GlassButtonModifier<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         let base = content.contentShape(.interaction, shape).contentShape(.accessibility, shape)
         if enabled ?? envEnabled {
-            base.glassEffect(role.glass, in: shape)
-                .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+            if ButtonGlass.shade > 0 {
+                // iOS 27 draws a glass view's overlays under its glass: the picked stroke all but vanished (its edge at 2:1, LUL-62). There
+                // it is part of the content, which the glass draws on top as it does the label; the same centred stroke as on 26.
+                base.overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+                    .glassEffect(role.glass, in: shape)
+            } else {
+                base.glassEffect(role.glass, in: shape)
+                    .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+            }
         } else {
             base.disabledGlass(in: shape)
         }

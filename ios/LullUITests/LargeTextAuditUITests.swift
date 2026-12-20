@@ -330,6 +330,37 @@ final class GlassContrastUITests: XCTestCase {
         }
     }
 
+    /// Screenshots for the iOS 27 glass review (LUL-62): the bottle and sleep sheets by day and at night (Log sleep is off at night: it
+    /// overlaps the open night), and the Asleep card (the picked chip, +1 and +5 at now). Set TEST_RUNNER_LULL_SHOT_DIR; skipped otherwise.
+    @MainActor func testGlassReviewShots() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ name: String) {
+            sleep(2)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
+        let night = ["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"]
+        for (extra, when) in [([String: String](), "day"), (night, "night")] {
+            var app = launch(extra)
+            app.buttons["logButton"].tap(); app.buttons["tile.feed"].tap()
+            XCTAssertTrue(app.segmentedControls["feedKind"].waitForExistence(timeout: 8))
+            app.segmentedControls["feedKind"].buttons["Bottle"].tap()
+            shot("bottle-\(when)")
+            app.terminate()
+            app = launch(extra)
+            app.buttons["logButton"].tap(); app.buttons["tile.sleep"].tap()
+            XCTAssertTrue(app.buttons["sleep.save"].waitForExistence(timeout: 8))
+            shot("sleep-\(when)")
+            app.terminate()
+        }
+        let app = launch()
+        app.buttons["btn.asleep"].tap()
+        XCTAssertTrue(app.buttons["start.plus1"].waitForExistence(timeout: 8))
+        shot("asleep-card-day")
+    }
+
     /// The Liquid Glass log sheets keep their text AA (4.5:1) over the sky: by day with the sun behind the top of a full-height bottle
     /// sheet, and at night; the main text, the secondary lines and the pinned action.
     @MainActor func testTheGlassLogSheetsTextIsReadable() throws {
