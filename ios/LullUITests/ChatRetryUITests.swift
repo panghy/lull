@@ -71,6 +71,22 @@ final class ChatRetryUITests: XCTestCase {
         XCTAssertEqual(pasted(app), "Today he is on track. His next nap is planned near 3:45, a little after his usual window.")
     }
 
+    /// LUL-62: the page redrawing while a message's Copy menu is open (a busy phone; here every 100 ms) must leave the menu alone. It
+    /// rebuilt the menu on every pass and UIKit swapped the open one each time, so the app never settled and Copy could not be tapped.
+    @MainActor func testTheCopyMenuStaysUsableWhileThePageRedraws() {
+        let app = launch(["LULL_CHAT_REDRAW_MS": "100"])
+        send(app, "how is the day going")
+        let reply = el(app, "modelText")
+        XCTAssertTrue(reply.waitForExistence(timeout: 10)); sleep(3)   // past the two seconds the field keeps the focus after a send
+        el(app, "parentText").press(forDuration: 1.0)
+        let copy = app.buttons["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "a Copy menu on the parent's message"); copy.tap()
+        XCTAssertEqual(pasted(app), "how is the day going")
+        reply.press(forDuration: 1.0)
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "a Copy menu on the reply"); copy.tap()
+        XCTAssertEqual(pasted(app), "Today he is on track. His next nap is planned near 3:45, a little after his usual window.")
+    }
+
     @MainActor func testShotRetry() throws {
         guard let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"] else { throw XCTSkip("LULL_SHOT_DIR not set") }
         let app = launch(["LULL_CHAT_FAIL": "model"])

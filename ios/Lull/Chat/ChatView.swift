@@ -29,6 +29,8 @@ struct ChatView: View {
     @State private var pin = ChatPin()
     @State private var position = ScrollPosition(edge: .bottom)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// UI tests only (LULL_MOCK=1 and LULL_CHAT_REDRAW_MS): the page redraws this often, as it can on a busy phone (LUL-62).
+    @State private var redrawTick = 0
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
     static func collapsed(_ msgs: [ChatMessageDTO]) -> [ChatMessageDTO] {
@@ -44,6 +46,7 @@ struct ChatView: View {
     }
 
     var body: some View {
+        let _ = redrawTick
         VStack(spacing: 0) {
             header
             ScrollView {
@@ -145,6 +148,11 @@ struct ChatView: View {
         }
         // the hold after a send ends with the page: it must not bring the keyboard back on another tab or over another sheet
         .onDisappear { hold.end() }
+        .task {
+            let env = ProcessInfo.processInfo.environment
+            guard env["LULL_MOCK"] == "1", let ms = env["LULL_CHAT_REDRAW_MS"].flatMap(Int.init), ms > 0 else { return }
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(ms)); redrawTick &+= 1 }
+        }
     }
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
@@ -244,22 +252,8 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            let sender = LoggedBy.text(memberId: m.memberId, account: store.familyAccount())
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
-                if let sender {
-                    Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
-                }
-            }
-            // one element for VoiceOver: the message, then who sent it (no doubled full stop); still static text, as the UI tests query it
-            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel(Self.spokenParent(m.text, sender: sender))
-                .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
-                // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
-                .contentShape(.contextMenuPreview, Self.bubble(mine: true))
-                .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
-                .accessibilityAction(named: "Copy") { UIPasteboard.general.string = m.text }
-                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
+            // its own view, compared by value: a redraw of this page leaves the bubble and an open Copy menu alone (ParentMessage)
+            ParentMessage(text: m.text, sender: LoggedBy.text(memberId: m.memberId, account: store.familyAccount())).equatable()
         case "work":
             Text("\(m.text) · \(Fmt.clock(m.createdAt))").font(Theme.ui(12)).foregroundStyle(Theme.textDim)
                 .frame(maxWidth: .infinity).padding(.vertical, 2).accessibilityIdentifier("workRow")
@@ -288,7 +282,7 @@ struct ChatView: View {
             // a paragraph at a time, each with its slice of the bubble; one message to VoiceOver (the whole reply) and to Copy
             // long-press a paragraph: Copy copies the whole reply (the menu works on that paragraph's slice, never the whole reply: a menu
             // on a reply thousands of points tall held the main thread for over 30 s)
-            ReplyMessage(text: m.text)
+            ReplyMessage(text: m.text).equatable()
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
             // a failed reply: Retry sends the message again (not on the free plan, where chat is paused; not while a reply is coming)
             if let retry, !billing.isFree {
@@ -448,6 +442,32 @@ enum ChatComposer {
 }
 
 /// The text input that has the keyboard now (the field being edited), found through the responder chain.
+/// The parent's message in its bubble, with Copy on a long-press. A view of its own, compared by its text and sender: built inline in
+/// ChatView.body, every redraw of the page gave the bubble's .contextMenu a new closure, and SwiftUI swapped the visible menu for a new one
+/// each time (UpdateContextMenuInteraction -> _replaceVisibleMenu). On a busy phone the page redraws often enough that the open menu
+/// never settled and the app never went idle (sampled on the iOS 26.5 simulator, LUL-62; ChatRetryUITests redraws every 100 ms).
+struct ParentMessage: View, Equatable {
+    let text: String
+    let sender: String?
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+            if let sender {
+                Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
+            }
+        }
+        // one element for VoiceOver: the message, then who sent it (no doubled full stop); still static text, as the UI tests query it
+        .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(ChatView.spokenParent(text, sender: sender))
+        .padding(.horizontal, 14).padding(.vertical, 11).background(ChatView.bubble(mine: true).fill(ChatColors.sent))
+        // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
+        .contentShape(.contextMenuPreview, ChatView.bubble(mine: true))
+        .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text } }
+        .accessibilityAction(named: "Copy") { UIPasteboard.general.string = text }
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
+    }
+}
+
 @MainActor enum FirstResponder {
     fileprivate static weak var found: UIResponder?
     static var current: UIResponder? {
