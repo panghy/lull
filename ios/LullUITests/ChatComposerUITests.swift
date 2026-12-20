@@ -3,9 +3,10 @@ import XCTest
 /// The chat composer: the keyboard's Send key sends, the send button is as tall as a one-line field (and stays at the bottom as the
 /// field grows), and the field keeps focus after a send.
 final class ChatComposerUITests: XCTestCase {
-    @MainActor func launch() -> XCUIApplication {
+    @MainActor func launch(trace: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"]
+        if trace { app.launchEnvironment["LULL_CHAT_TRACE"] = "1" }
         app.launch()
         return app
     }
@@ -17,11 +18,16 @@ final class ChatComposerUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS %@", text)).firstMatch
     }
     @MainActor func hasFocus(_ e: XCUIElement) -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) ?? false }
-    /// Focus within a few seconds (the first launch after an install can be slow to settle the keyboard).
-    /// An on-screen keyboard key by its label, either case (a letter key shows a capital after the shift).
+    /// An on-screen keyboard letter key by its label, either case (a letter key shows a capital after the shift). Keys only, so a
+    /// word in the suggestion bar never matches.
     @MainActor func key(_ app: XCUIApplication, _ label: String) -> XCUIElement {
-        app.keyboards.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+        app.keyboards.firstMatch.keys.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
     }
+    /// The on-screen keyboard's return key, shown as Send (a button of the keyboard, not a letter key).
+    @MainActor func sendKey(_ app: XCUIApplication) -> XCUIElement {
+        app.keyboards.firstMatch.buttons.matching(NSPredicate(format: "label ==[c] 'send'")).firstMatch
+    }
+    /// Focus within a few seconds (the first launch after an install can be slow to settle the keyboard).
     @MainActor func focusSoon(_ app: XCUIApplication) -> Bool {
         let end = Date().addingTimeInterval(3)
         while Date() < end { if hasFocus(input(app)) { return true }; usleep(100_000) }
@@ -110,11 +116,39 @@ final class ChatComposerUITests: XCTestCase {
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the on-screen keyboard is up")
         for c in "first" { key(app, String(c)).tap() }
-        key(app, "send").tap()
+        sendKey(app).tap()
+        // "First": the field capitalizes a sentence's first letter, and the on-screen keys follow it (typeText does not). Only here: the
+        // shared sent() stays case-exact
         // 8 s as in testTheFieldKeepsFocusAfterASend: under load (a 78 s launch on 27.3, LUL-62 full run) the bubble took longer than 5
+        XCTAssertTrue(sent(app, "First").waitForExistence(timeout: 8))
+        XCTAssertTrue(focusSoon(app))
+        tapTheMessagesAndCheckTheKeyboardStaysAway(app)
+    }
+
+    /// The same with typeText, whose key events count as a hardware keyboard: the path a person with a keyboard attached takes. On the
+    /// iPad on iOS 27 they fold the on-screen keyboard to its small bar and back mid-test (system UI): skipped there, see the TF42
+    /// real-iPad check. It records the focus trace (ChatTrace.mark) and prints it, for the LUL-62 diagnosis
+    /// (TEST_RUNNER_LULL_FOLD_DIAG=1 runs it on the 27.3 iPad too).
+    @MainActor func testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway() throws {
+        let fold = UIDevice.current.userInterfaceIdiom == .pad && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+        if fold && ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] != "1" {
+            throw XCTSkip("typeText's hardware-keyboard events fold the iPad keyboard (system UI), see TF42 real-iPad check")
+        }
+        let app = launch(trace: true)
+        let field = input(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap(); field.typeText("first")
+        input(app).typeText("\n")   // the return key on its own, as in testTheFieldKeepsFocusAfterASend
         XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app))
-        // within the two seconds, near the top of the thread (its centre may hold a message)
+        tapTheMessagesAndCheckTheKeyboardStaysAway(app)
+        // failures above do not stop the test (continueAfterFailure), so the trace is printed either way
+        print("LUL62-FOCUS-TRACE: \((app.descendants(matching: .any)["chatTrace"].firstMatch.value as? String) ?? "none")")
+    }
+
+    /// Within the two seconds of the hold, a tap near the top of the thread (its centre may hold a message): the keyboard goes away and
+    /// the hold does not bring it back.
+    @MainActor func tapTheMessagesAndCheckTheKeyboardStaysAway(_ app: XCUIApplication) {
         app.descendants(matching: .any)["chatScroll"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 24)).tap()
         sleep(3)
         XCTAssertFalse(hasFocus(input(app)), "the tap put the keyboard away, and the hold did not bring it back")

@@ -75,9 +75,9 @@ struct ChatView: View {
                 .defaultScrollAnchor(pin.pinned ? .bottom : nil, for: .sizeChanges)
                 // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
                 .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { hold.end(); focused = false })
+                .simultaneousGesture(TapGesture().onEnded { ChatTrace.shared.mark("tap"); hold.end(); focused = false })
                 .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { hold.end() }
+                    if phase == .interacting { ChatTrace.shared.mark("scroll"); hold.end() }
                     updatePin { $0.phase(phase) }
                 }
                 .accessibilityIdentifier("chatScroll")
@@ -105,11 +105,12 @@ struct ChatView: View {
                 .onChange(of: tabActive) { _, active in if active && pin.pinned { toBottom(animated: false) } }
                 // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
                 .onChange(of: focused) { _, f in
+                    ChatTrace.shared.mark("focus=\(f)")
                     if f { if pin.pinned { toBottom() } } else if hold.holds(at: Date()) {
                         DispatchQueue.main.async {
                             // another field (a question card's "Or type") took the keyboard: leave it there
                             if FirstResponder.current is UITextInput { hold.end(); return }
-                            if hold.takeBack(at: Date()) { focused = true }
+                            if hold.takeBack(at: Date()) { ChatTrace.shared.mark("takeBack"); focused = true }
                         }
                     }
                 }
@@ -148,6 +149,13 @@ struct ChatView: View {
         }
         // the hold after a send ends with the page: it must not bring the keyboard back on another tab or over another sheet
         .onDisappear { hold.end() }
+        // the focus trace's keyboard steps (LULL_CHAT_TRACE=1 only; ChatTrace.mark does nothing otherwise)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in ChatTrace.shared.mark("kb-show") }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in ChatTrace.shared.mark("kb-hide") }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+            let h = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? -1
+            ChatTrace.shared.mark("kb-frame=\(Int(h))")
+        }
         .task {
             let env = ProcessInfo.processInfo.environment
             guard env["LULL_MOCK"] == "1", let ms = env["LULL_CHAT_REDRAW_MS"].flatMap(Int.init), ms > 0 else { return }
@@ -367,6 +375,7 @@ struct ChatView: View {
     private func send() {
         guard canSend else { return }
         let t = input; input = ""
+        ChatTrace.shared.mark("send")
         // if anything takes the focus in the next two seconds, it comes back once (see hold), so the keyboard stays up
         hold.start(at: Date())
         focused = true
