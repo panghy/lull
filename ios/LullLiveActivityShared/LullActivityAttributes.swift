@@ -35,6 +35,9 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var feedAmountMl: Int?
         /// LUL-34: the family's volume unit ("oz"); nil (or "ml") reads as millilitres, so a v1.0 payload still decodes. The amount stays whole ml.
         var volumeUnit: String? = nil
+        /// LUL-57: true when the family has two babies or more (the server's `familyBabyCount >= 2`); absent otherwise, so a single baby (or a
+        /// v1.0 server) draws no baby dot or initial in the Island.
+        var isMultiBaby: Bool? = nil
         /// "left" or "right".
         var feedSide: String?
         var startedAt: Double?
@@ -67,6 +70,7 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var phaseKind: LullActivityPhase? { LullActivityPhase(rawValue: phase) }
         var target: LullActivityTargetKind? { targetKind.flatMap(LullActivityTargetKind.init(rawValue:)) }
         var night: Bool { isNight == true }
+        var multiBaby: Bool { isMultiBaby == true }
         /// How the amount reads: an unknown or missing unit is millilitres.
         var unit: VolumeUnit { VolumeUnit.parse(volumeUnit) ?? .ml }
 
