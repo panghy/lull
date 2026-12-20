@@ -418,19 +418,28 @@ struct LullIslandCompactLeading: View {
     }
 }
 
-/// LUL-57: the Island's timer, hours and minutes with no seconds ("2h14m", "45m"), so it fits the compact slot. Live, it is the system's
-/// own self-updating offset text (no pushes, and no upper bound as an 18-hour timer range had); paused, the still feeding time.
+/// LUL-57: the Island's timer, by the timer's own rule: "45:12" under an hour, "2:14:05" over. Its slot is pinned to the widest case
+/// ("0:00:00", a hidden placeholder under the live text), so the Island never jumps at the hour or every second. Count-ups are the
+/// system's stopwatch text (no upper bound to manage, unlike an 18-hour timer range); countdowns stop at 0:00, where the card hands over
+/// to its due or overdue state, never a minus. Paused, the still feeding time.
 struct LullIslandTimerText: View {
     let timer: LullActivityPresentation.IslandTimer
     static let font = Font.system(size: 13, weight: .semibold, design: .rounded)
+    /// The widest the timer reads (under ten hours): the slot's width.
+    static let widest = "0:00:00"
 
     var body: some View {
-        Group {
+        ZStack(alignment: .trailing) {
+            Text(Self.widest).hidden()
             switch timer {
-            case .countUp(let from): Self.live(from)
-            case .countDown(let to): Self.live(to)
-            case .paused(let seconds): Text(Self.label(seconds: seconds))
-            case .none: EmptyView()
+            case .countUp(let from):
+                Text(.currentDate, format: .stopwatch(startingAt: from, maxFieldCount: 3, maxPrecision: .seconds(1)))
+            case .countDown(let to):
+                Text(timerInterval: Self.countdownRange(to: to, now: Date()), countsDown: true)
+            case .paused(let seconds):
+                Text(Self.label(seconds: seconds))
+            case .none:
+                EmptyView()
             }
         }
         .font(Self.font)
@@ -439,20 +448,11 @@ struct LullIslandTimerText: View {
         .minimumScaleFactor(0.75)
     }
 
-    /// The time from now to `target` (either way), in hours and minutes, updated by the system.
-    static func live(_ target: Date) -> Text {
-        Text(.currentDate, format: .offset(to: target, allowedFields: [.hour, .minute], maxFieldCount: 2))
-    }
+    /// `now...to`, or an empty range at `to` once it has passed: never reversed (a reversed range traps), so the countdown rests at 0:00.
+    nonisolated static func countdownRange(to: Date, now: Date) -> ClosedRange<Date> { min(now, to)...to }
 
-    /// "45m" under an hour, "2h14m" from it: whole minutes, floored, either side of `target`.
-    nonisolated static func label(for target: Date, now: Date) -> String {
-        label(seconds: Int((abs(now.timeIntervalSince(target)) + 1e-6).rounded(.down)))
-    }
-
-    nonisolated static func label(seconds: Int) -> String {
-        let m = max(0, seconds) / 60
-        return m < 60 ? "\(m)m" : "\(m / 60)h" + String(format: "%02d", m % 60) + "m"
-    }
+    /// A still time as the timer reads it: "12:34", "2:14:05"; never negative.
+    nonisolated static func label(seconds: Int) -> String { Fmt.timer(TimeInterval(max(0, seconds))) }
 }
 
 /// Compact trailing: the hours-and-minutes timer; "Undo" during the hold (nothing ticks then).
