@@ -55,14 +55,20 @@ struct LullZoneBar: View {
     let tint: Color
     var height: CGFloat = 6
 
+    /// How much of the bar is filled at `date`, 0...1: it fills from the range's start, as `ProgressView(timerInterval:, countsDown: false)`.
+    /// LUL-54: a zero-length range (bad data) is empty, never full.
+    nonisolated static func filled(_ range: ClosedRange<Date>, at date: Date) -> Double {
+        let span = range.upperBound.timeIntervalSince(range.lowerBound)
+        return span > 0 ? min(1, max(0, date.timeIntervalSince(range.lowerBound) / span)) : 0
+    }
+
     var body: some View {
         #if os(watchOS)
         // watchOS draws a linear ProgressView at its own ~7 pt and ignores the height: both tracks are drawn here, at exactly `height`.
         switch track {
         case .progress(let range):
             TimelineView(.periodic(from: .now, by: 15)) { ctx in
-                let span = range.upperBound.timeIntervalSince(range.lowerBound)
-                let done = span > 0 ? min(1, max(0, ctx.date.timeIntervalSince(range.lowerBound) / span)) : 1
+                let done = Self.filled(range, at: ctx.date)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(LinearGradient(colors: [tint.opacity(0.12), tint.opacity(0.38)], startPoint: .leading, endPoint: .trailing))
