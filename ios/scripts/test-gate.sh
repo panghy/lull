@@ -266,6 +266,24 @@ stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours
   fi
 }
 
+# After the boots, the fresh simulators' first-boot work drives the load far past the cores (LUL-62 full10: 1-min load ~650 on 20
+# cores for 8-10 min from each version's start), and a UI test launched into it can wait ~100 s for the app to idle and time out.
+# So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (480). An unreadable load does
+# not hold the run. Prints the wait and the last load; the test-phase wall time leaves the wait out.
+settle() {
+  local cores limit end l
+  cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
+  limit=$((2 * cores)); end=$(( $(date +%s) + ${LULL_GATE_SETTLE_MAX:-480} ))
+  while :; do
+    l="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+    SETTLE_LOAD="${l:-unknown} (limit $limit)"
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$l" "$limit" 2>/dev/null && return 0
+    case "$l" in ''|*[!0-9.]*) return 0 ;; esac
+    [ "$(date +%s)" -lt "$end" ] || { SETTLE_LOAD="$SETTLE_LOAD, still over it at the cap"; return 0; }
+    sleep "${LULL_GATE_SETTLE_STEP:-10}"
+  done
+}
+
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
@@ -314,6 +332,8 @@ for k in $(seq 1 "$REPEAT"); do
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done
     T_BOOTED="$(now)"
+    settle
+    T_SETTLED="$(now)"
     JOB_PIDS=()
     for j in "${JOBS[@]}"; do
       set -- $j
@@ -337,7 +357,10 @@ for k in $(seq 1 "$REPEAT"); do
       echo "== run $k, iOS $os"
       [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
-      python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
+      python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$SETTLE_LOAD"
+      # the test phase's clock: the boot counts, the settle wait does not
+      T0_PHASE="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) + float(sys.argv[3]) - float(sys.argv[2]):.1f}")' "$T0" "$T_BOOTED" "$T_SETTLED")"
+      python3 "$GATE_PY" summary "$RD" "$T0_PHASE" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
     } | tee "$RD/summary.txt"
     grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
     T_BUILD0="$T_BUILD1"  # the build is counted once

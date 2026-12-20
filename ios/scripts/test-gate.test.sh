@@ -51,7 +51,8 @@ cat > "$tmp/bin/sysctl" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
   vm.swapusage) echo "total = 2048.00M  used = ${FAKE_SWAP_RAW:-${FAKE_SWAP_MB:-1000.00}M}  free = 1000.00M  (encrypted)" ;;
-  vm.loadavg) echo "{ 1.00 1.00 1.00 }" ;;
+  vm.loadavg) echo "{ ${FAKE_LOAD:-1.00} 1.00 1.00 }" ;;
+  hw.ncpu) echo 4 ;;
 esac
 FAKE
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/xcodegen"
@@ -255,5 +256,23 @@ rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
 git -C "$tmp/r12" checkout -q -- ios/scripts/test-gate.sh
 rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
 [ "$rc" -eq 0 ] || fail "12: the same scripts resume: $out"
+
+# 13. after the boots the tests wait for the load to settle (under 2x the cores: 8 with the fake 4), for at most the cap; the wait
+# is shown and left out of the test phase
+rm -rf "$tmp/settle"; mkdir -p "$tmp/settle/dd/Build/Products"
+start=$(date +%s)
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=50.00 \
+  LULL_GATE_SETTLE_MAX=4 LULL_GATE_SETTLE_STEP=1 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
+took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] || fail "13: a high load only delays the tests: $out"
+[ "$took" -ge 4 ] || fail "13: the tests waited for the cap (took ${took}s)"
+echo "$out" | grep -q "^settle: 0.1 min, load 50.00 (limit 8), still over it at the cap (not in the test phase)" || fail "13: the wait is shown: $out"
+echo "$out" | grep -q "^test phase wall: 0.0 min" || fail "13: the wait is not in the test phase: $out"
+rm -rf "$tmp/settle"; mkdir -p "$tmp/settle/dd/Build/Products"
+start=$(date +%s)
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=3.00 \
+  LULL_GATE_SETTLE_MAX=30 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] && [ $(( $(date +%s) - start )) -lt 25 ] && echo "$out" | grep -q "^settle: 0.0 min, load 3.00 (limit 8) (not" \
+  || fail "13: under the limit the tests start at once: $out"
 
 echo "test-gate.test.sh: all passed"
