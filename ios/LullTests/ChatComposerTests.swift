@@ -95,7 +95,7 @@ import XCTest
         hold.start(at: t0)
         XCTAssertTrue(hold.takeBack(at: t0.addingTimeInterval(1)), "a new send starts a new hold with its one take-back")
         hold.start(at: t0)
-        hold.end()   // a tap, long-press or scroll on the messages
+        hold.end()   // a tap or scroll on the messages
         XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.1)))
         XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.1)))
     }

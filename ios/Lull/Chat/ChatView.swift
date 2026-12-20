@@ -20,9 +20,10 @@ struct ChatView: View {
     @State private var returnGate = ChatComposer.ReturnGate()
     /// Until then, just after a send, the field takes the focus back if anything takes it, so the keyboard stays up. It is a guard:
     /// measured on the iOS 26.5 simulator (Dec 2026), neither the button's tap, nor the keyboard's Send, nor the reply arriving took the
-    /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap, long-press or scroll on the messages,
-    /// when the tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the
-    /// keyboard. It takes the focus back once at most (see ChatComposer.FocusHold).
+    /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap or scroll on the messages, when the
+    /// tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the keyboard.
+    /// It takes the focus back once at most, so it never fights a message's Copy menu (see ChatComposer.FocusHold). No long-press
+    /// gesture ends it: one on the thread competed with the messages' own long-press and the Copy menu stopped opening (LUL-62).
     @State private var hold = ChatComposer.FocusHold()
     /// The thread follows the reply while pinned to the bottom (see ChatPin).
     @State private var pin = ChatPin()
@@ -72,8 +73,6 @@ struct ChatView: View {
                 // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { hold.end(); focused = false })
-                // a long-press opens a message's Copy menu, which takes the focus: the hold ends before the menu shows (LUL-62)
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.25).onEnded { _ in hold.end() })
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting { hold.end() }
                     updatePin { $0.phase(phase) }
