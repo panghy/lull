@@ -34,6 +34,17 @@ final class ChatRetryUITests: XCTestCase {
         return text
     }
 
+    /// Enabled, and the same frame twice 0.3 s apart (the page has stopped moving), within 3 s.
+    @MainActor func settled(_ e: XCUIElement) -> Bool {
+        let end = Date().addingTimeInterval(3)
+        while Date() < end {
+            let before = e.frame
+            usleep(300_000)
+            if e.isEnabled && e.isHittable && e.frame == before { return true }
+        }
+        return false
+    }
+
     @MainActor func check(_ mode: String, failure: String) {
         let app = launch(["LULL_CHAT_FAIL": mode])
         send(app, "how is the day going")
@@ -41,6 +52,9 @@ final class ChatRetryUITests: XCTestCase {
         XCTAssertTrue(retry.waitForExistence(timeout: 10), "Retry under the failed reply")
         XCTAssertTrue(app.staticTexts[failure].exists || el(app, "modelText").label.contains(failure.prefix(20)), "the failure shows")
         XCTAssertGreaterThanOrEqual(retry.frame.height, 44, "a 44 pt target")
+        // tapped once it is enabled and still: the faster waits (LUL-62 P2) found it while the page was still moving with the
+        // keyboard after the send, and the tap landed where it had been (27.3, nothing was sent)
+        XCTAssertTrue(settled(retry), "Retry enabled and in place: \(retry.frame)")
         retry.tap()
         let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Today he is on track'")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10) || el(app, "modelText").waitForExistence(timeout: 1), "the reply came")
