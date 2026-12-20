@@ -142,6 +142,10 @@ export interface DecisionRecord {
   deadline?: string;
   rowId?: string;
   point?: GradientPoint;
+  /** LUL-74: the time of `point` on the row when the card was made (ISO, UTC). */
+  pointAt?: string;
+  /** LUL-74: the row's times when the card was made (`rowBasis`). Another basis: withdrawn. */
+  basis?: string;
   shownAt: string;
 }
 

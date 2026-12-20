@@ -39,6 +39,8 @@ export function updateJson(context: PlanningContext) {
             text: decision.text,
             actions: canonicalizeDecisionActions(decision.actions, context.baby.pronoun),
             ...(decision.deadline ? { deadline: decision.deadline } : {}),
+            // LUL-74: the time the card is about (ISO), for an app that formats it itself.
+            ...(decision.pointAt ? { pointAt: decision.pointAt } : {}),
           },
         }
       : {}),
