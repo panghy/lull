@@ -11,8 +11,9 @@
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
 #   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
-#                               already green in OUT_DIR/run-K/<os> and runs only the others, on the same build. Refused unless the
-#                               code under ios/ (not scripts/) is what OUT_DIR was started on (OUT_DIR/head: its tree and uncommitted changes)
+#                               already green in OUT_DIR/run-K/<os> and runs only the others. Refused unless the code under ios/ (not
+#                               scripts/) and the options are the ones OUT_DIR was started with. It reuses the build only if it is this
+#                               code's finished build; otherwise it builds again and keeps nothing (see the stamps below)
 #   --swap-limit-gb N           memory guard: stop the run if swap passes N GB (default 10)
 #   --min-free-pct N            memory guard: stop the run if free memory (memory_pressure) is under N% twice in a row (default 10)
 #
@@ -52,7 +53,7 @@ while [ $# -gt 0 ]; do
     --resume) RESUME=1; shift ;;
     --swap-limit-gb) SWAP_LIMIT_GB="$2"; shift 2 ;;
     --min-free-pct) MIN_FREE_PCT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) OUT_ARG="$1"; shift ;;
   esac
@@ -68,17 +69,46 @@ case "$OUT_ARG" in /*) OUT_DIR="$OUT_ARG" ;; *) OUT_DIR="$PWD/$OUT_ARG" ;; esac
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 DD="$OUT_DIR/dd"
-# what is being tested: the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume) and a hash
-# of uncommitted changes there; OUT_DIR/sha records the commit for the report. A resume must test the same code.
+has_suite_pre() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+PAD_TESTS="IPadUITests DuoLayoutUITests
+  LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
+  LogPanelUITests/testOnTheIPadAPopoverFromThePlus
+  StatsUITests/testOnTheIPadStatsIsARailItem
+  UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
+  UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
+  VerticalBarUITests/testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere
+  HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
+  LogTileContrastUITests ChatComposerUITests
+  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear"
+# Stamps, so that --resume keeps only results of this code, this build and these options (LUL-62 review):
+#   CODE_ID  the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume), plus a hash of
+#            uncommitted changes there and of untracked files' contents. OUT_DIR/head; OUT_DIR/sha records the commit for the report.
+#   OPTS_ID  the options that decide what is tested: OUT_DIR/opts. A resume with other options is refused.
+#   dd/head  the build's stamp: CODE_ID, what was built and a build nonce, written only after build-for-testing succeeded.
+#   RD/head  each run directory's stamp, written when it is made: the build it tested (dd/head) and OPTS_ID. A result is kept only
+#            if its run directory's stamp is this run's.
 ios_tree() { git -C "$IOS_DIR" ls-tree HEAD -- . 2>/dev/null | grep -v "	scripts$" || true; }
-ios_dirty() { { git -C "$IOS_DIR" diff HEAD -- . ":(exclude)scripts"; git -C "$IOS_DIR" ls-files --others --exclude-standard -- . ":(exclude)scripts"; } 2>/dev/null || true; }
-HEAD_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
+ios_dirty() {
+  { git -C "$IOS_DIR" diff HEAD -- . ":(exclude)scripts"
+    git -C "$IOS_DIR" ls-files -z --others --exclude-standard -- . ":(exclude)scripts" | (cd "$IOS_DIR" && xargs -0 shasum)
+  } 2>/dev/null || true
+}
+CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12)"
+BUILD_WANT="$CODE_ID built:"
+for b in ios watch; do
+  case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
+               watch) has_suite_pre watch && BUILD_WANT="$BUILD_WANT $b" ;; esac
+done
 if [ "$RESUME" = 1 ]; then
-  [ -f "$OUT_DIR/head" ] || { echo "--resume: no $OUT_DIR/head (not a gate's output directory)" >&2; exit 2; }
-  [ "$(cat "$OUT_DIR/head")" = "$HEAD_ID" ] || { echo "--resume: $OUT_DIR was started on $(cat "$OUT_DIR/head"), this tree is $HEAD_ID" >&2; exit 2; }
-  ls "$DD"/Build/Products/*.xctestrun >/dev/null 2>&1 && SKIP_BUILD=1   # its build is this tree's
+  [ -f "$OUT_DIR/head" ] && [ -f "$OUT_DIR/opts" ] || { echo "--resume: no $OUT_DIR/head (not a gate's output directory)" >&2; exit 2; }
+  [ "$(cat "$OUT_DIR/head")" = "$CODE_ID" ] || { echo "--resume: $OUT_DIR was started on $(cat "$OUT_DIR/head"), this tree is $CODE_ID" >&2; exit 2; }
+  [ "$(cat "$OUT_DIR/opts")" = "$OPTS_ID" ] || { echo "--resume: $OUT_DIR was started with other options ($(cat "$OUT_DIR/opts")), these are $OPTS_ID" >&2; exit 2; }
+  # the build is reused only if it is this code's finished build; otherwise it is built again and no earlier result is kept
+  case "$(cat "$DD/head" 2>/dev/null)" in "$BUILD_WANT "*) SKIP_BUILD=1 ;; *) SKIP_BUILD=0 ;; esac
 else
-  echo "$HEAD_ID" > "$OUT_DIR/head"
+  echo "$CODE_ID" > "$OUT_DIR/head"
+  echo "$OPTS_ID" > "$OUT_DIR/opts"
   git -C "$IOS_DIR" rev-parse HEAD > "$OUT_DIR/sha" 2>/dev/null || true
 fi
 TAG="lull-gate-$$"
@@ -141,6 +171,7 @@ make_sim() { # name devicetype runtime -> udid
 cd "$IOS_DIR"
 T_BUILD0="$(now)"
 if [ "$SKIP_BUILD" = 0 ]; then
+  rm -f "$DD/head"   # a build that does not finish leaves no stamp
   xcodegen generate --quiet
   if has_suite phone || has_suite pad || has_suite unit; then
     xcodebuild build-for-testing -scheme Lull -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" \
@@ -152,21 +183,14 @@ if [ "$SKIP_BUILD" = 0 ]; then
       CODE_SIGNING_ALLOWED=NO -quiet > "$OUT_DIR/build-watch.log" 2>&1 \
       || { tail -40 "$OUT_DIR/build-watch.log"; echo "watchOS build failed" >&2; exit 1; }
   fi
+  mkdir -p "$DD"; echo "$BUILD_WANT nonce:$(date +%s)-$$" > "$DD/head"
 fi
+# what this run tests (--skip-build reuses whatever dd holds and never stamps it): every run directory records it
+RUN_STAMP="build:[$(cat "$DD/head" 2>/dev/null || echo unstamped-$(date +%s)-$$)] $OPTS_ID"
 T_BUILD1="$(now)"
 IOS_XCTESTRUN="$(ls "$DD"/Build/Products/Lull_*iphonesimulator*.xctestrun 2>/dev/null | head -1 || true)"
 WATCH_XCTESTRUN="$(ls "$DD"/Build/Products/LullWatch_*watchsimulator*.xctestrun 2>/dev/null | head -1 || true)"
 
-PAD_TESTS="IPadUITests DuoLayoutUITests
-  LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
-  LogPanelUITests/testOnTheIPadAPopoverFromThePlus
-  StatsUITests/testOnTheIPadStatsIsARailItem
-  UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
-  UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
-  VerticalBarUITests/testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere
-  HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
-  LogTileContrastUITests ChatComposerUITests
-  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear"
 phone_filters=() pad_filters=()
 if [ -n "$ONLY" ]; then
   for t in $ONLY; do phone_filters+=("-only-testing:LullUITests/$t"); pad_filters+=("-only-testing:LullUITests/$t"); done
@@ -252,7 +276,7 @@ for k in $(seq 1 "$REPEAT"); do
     RD="$OUT_DIR/run-$k/$os"
     # --resume: the pairs already green here are kept, the others run again (test_gate.py green)
     KEEP=""
-    [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
+    [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
     kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
     for suite in phone pad unit; do has_suite "$suite" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
@@ -263,6 +287,7 @@ for k in $(seq 1 "$REPEAT"); do
     first_os=0
     if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
       RAN_ANY=1
+      rm -f "$RD/memory-guard"   # a stop that came after every suite had finished green does not count against them
       { echo "== run $k, iOS $os (resumed: every suite already green)"
         python3 "$GATE_PY" summary "$RD" 0 0 || true; } | tee "$RD/summary.txt"
       grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
@@ -276,6 +301,7 @@ for k in $(seq 1 "$REPEAT"); do
       rm -f "$RD/memory-guard" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
+      echo "$RUN_STAMP" > "$RD/head"
     fi
     GUARD_SINCE=""
     mem_sampler "$RD" &
