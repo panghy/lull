@@ -57,11 +57,27 @@ final class ChatComposerUITests: XCTestCase {
         var grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding)
         let growEnd = Date().addingTimeInterval(3)
         while grown.height <= box.height + 20 && Date() < growEnd { usleep(100_000); grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding) }
-        sleep(1)   // and settled: the button's place is read after the last line's layout
-        grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding)
+        // and settled: the field and the button are read together once neither has moved for 0.3 s. Read one after the other, on
+        // the 27.3 iPad the keyboard came up between the two reads (the field at maxY 1277 without it, the button 1.6 s later at 955
+        // above it; LUL-62 full5), so the test compared two layouts. The 2 pt bounds are unchanged
+        let (field, button) = settledFrames(input(app), send)
+        grown = field.insetBy(dx: 0, dy: -fieldPadding)
         XCTAssertGreaterThan(grown.height, box.height + 20, "the field grew")
-        XCTAssertEqual(send.frame.height, box.height, accuracy: 2, "the button keeps the one-line height")
-        XCTAssertEqual(send.frame.maxY, grown.maxY, accuracy: 2, "and stays at the bottom")
+        XCTAssertEqual(button.height, box.height, accuracy: 2, "the button keeps the one-line height")
+        XCTAssertEqual(button.maxY, grown.maxY, accuracy: 2, "and stays at the bottom: send \(button) field \(grown)")
+    }
+
+    /// Both frames once two reads 0.3 s apart agree (up to 5 s; the last read after that).
+    private func settledFrames(_ a: XCUIElement, _ b: XCUIElement) -> (CGRect, CGRect) {
+        var last = (a.frame, b.frame)
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            usleep(300_000)
+            let now = (a.frame, b.frame)
+            if now == last { return now }
+            last = now
+        }
+        return last
     }
 
     @MainActor func testTheFieldKeepsFocusAfterASend() {
