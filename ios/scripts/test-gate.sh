@@ -8,18 +8,19 @@
 #   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 4)
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 2)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
-#
-# The iPhone UI suite is every LullUITests class (the iPad-only ones skip themselves in ~0.2 s). The iPad UI suite is the iPad classes
-# plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests are not run on the iPad.
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
 #
-# Writes OUT_DIR/dd (DerivedData), OUT_DIR/run-K/<suite>-<os>.xcresult and .log, OUT_DIR/run-K/summary.txt, and prints the
-# summary: wall time per suite, the whole test phase's wall time, and every failing test. Exit status is 0 only if every suite
-# ran and nothing failed.
+# The iPhone UI suite is every LullUITests class (the iPad-only ones skip themselves in ~0.2 s). The iPad UI suite is the iPad classes
+# plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests are not run on the iPad.
 #
-# Simulators: the script creates fresh ones named lull-gate-<pid>-* and deletes them when it ends (and any lull-gate-* a stopped
-# run left behind, if no other gate is running). It never touches other simulators.
+# Writes OUT_DIR/dd (DerivedData) and, per run and iOS version, OUT_DIR/run-K/<os>/: expected (the jobs), <suite>-<os>.xcresult,
+# .log and .time, mem.log (free memory, swap and load every 15 s) and summary.txt: simulator boot time, wall time per suite, the test
+# phase's wall time, the lowest free memory and every failing test. Exit status is 0 only if every expected suite reported, ran at
+# least one test and nothing failed (test_gate.py summary). Benchmarking aids: --repeat, the boot timing and the memory log.
+#
+# Simulators: the script creates fresh ones named lull-gate-<pid>-* and deletes them when it ends, and deletes any lull-gate-<pid>-*
+# whose gate process is gone (a stopped run's). It never touches other simulators (test_gate_test.py checks the name rules).
 set -euo pipefail
 
 IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
     --only) ONLY="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) OUT_ARG="$1"; shift ;;
   esac
@@ -55,24 +56,27 @@ TAG="lull-gate-$$"
 has_suite() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 now() { python3 -c 'import time; print(f"{time.time():.1f}")'; }
 
-# --- leftovers from a stopped run (only when no other gate is running) -------------------------------------------------------
-if ! pgrep -f "scripts/test-gate.sh" | grep -vq "^$$\$"; then
-  xcrun simctl list devices -j | python3 -c '
-import json, sys
-for rt, devs in json.load(sys.stdin)["devices"].items():
-    for d in devs:
-        if d["name"].startswith("lull-gate-"):
-            print(d["udid"])' | while read -r u; do xcrun simctl delete "$u" 2>/dev/null || true; done
-fi
+GATE_PY="$IOS_DIR/scripts/test_gate.py"
+JOB_PIDS=()
+MEM_PID=""
 
-cleanup() { # every simulator this run made (by name), and any test run still going
-  pkill -f "test-without-building.*$OUT_DIR" 2>/dev/null || true
-  xcrun simctl list devices -j | python3 -c '
-import json, sys
-for rt, devs in json.load(sys.stdin)["devices"].items():
-    for d in devs:
-        if d["name"].startswith(sys.argv[1] + "-"):
-            print(d["udid"])' "$TAG" | while read -r u; do
+# --- leftovers from a stopped run: a lull-gate-<pid>-* simulator whose gate (that pid) is no longer running ------------------------
+xcrun simctl list devices -j | python3 "$GATE_PY" stale-sims | while read -r u; do
+  [ -n "$u" ] || continue
+  xcrun simctl shutdown "$u" >/dev/null 2>&1 || true
+  xcrun simctl delete "$u" >/dev/null 2>&1 || true
+done
+
+kill_tree() { # a run_job subshell and the xcodebuild it started
+  pkill -TERM -P "$1" 2>/dev/null || true
+  kill -TERM "$1" 2>/dev/null || true
+}
+
+cleanup() { # this run's test jobs, the memory sampler, and every simulator this run made (by name)
+  for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
+  [ -n "$MEM_PID" ] && kill "$MEM_PID" 2>/dev/null || true
+  xcrun simctl list devices -j | python3 "$GATE_PY" own-sims "$TAG" | while read -r u; do
+    [ -n "$u" ] || continue
     xcrun simctl shutdown "$u" >/dev/null 2>&1 || true
     xcrun simctl delete "$u" >/dev/null 2>&1 || true
   done
@@ -196,24 +200,27 @@ for k in $(seq 1 "$REPEAT"); do
       JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
     first_os=0
+    printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}' > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
     # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done
     T_BOOTED="$(now)"
-    pids=()
+    JOB_PIDS=()
     for j in "${JOBS[@]}"; do
       set -- $j
       run_job "$1" "$2" "$3" "$RD" &
-      pids+=($!)
+      JOB_PIDS+=($!)
     done
-    for p in "${pids[@]}"; do wait "$p" || true; done
+    for p in "${JOB_PIDS[@]}"; do wait "$p" || true; done
+    JOB_PIDS=()
     T1="$(now)"
     kill "$MEM_PID" 2>/dev/null || true
+    MEM_PID=""
     {
       echo "== run $k, iOS $os"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
-      python3 "$IOS_DIR/scripts/test-gate-summary.py" "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1"
+      python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1"
       awk '{split($2,a,"="); if (min=="" || a[2]+0<min) min=a[2]+0} END {print "lowest free memory: " min " GB"}' "$RD/mem.log"
     } | tee "$RD/summary.txt"
     grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1

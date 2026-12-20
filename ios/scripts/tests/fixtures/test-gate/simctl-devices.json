@@ -1,0 +1,17 @@
+{
+  "devices": {
+    "com.apple.CoreSimulator.SimRuntime.iOS-27-3": [
+      {"name": "iPhone 18 Pro", "udid": "2BA9B806-2250-45A6-B1F0-D0D93B68DD74", "state": "Booted"},
+      {"name": "iPhone Duo", "udid": "FD48D713-BE77-4A98-9B3E-2C282E9435BD", "state": "Booted"},
+      {"name": "lull-gate-1234-iphone-27.3", "udid": "AAAA0000-0000-0000-0000-000000001234", "state": "Booted"},
+      {"name": "lull-gate-5678-ipad-27.3", "udid": "BBBB0000-0000-0000-0000-000000005678", "state": "Shutdown"},
+      {"name": "my-lull-gate-1234-copy", "udid": "CCCC0000-0000-0000-0000-000000000001", "state": "Shutdown"},
+      {"name": "lull-gate-notapid-x", "udid": "DDDD0000-0000-0000-0000-000000000002", "state": "Shutdown"}
+    ],
+    "com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
+      {"name": "LUL63 iPhone 17 Pro 26.5", "udid": "E4B4C50A-52FB-4460-85AB-5EB9BEC29A4F", "state": "Shutdown"},
+      {"name": "lull-gate-1234-unit-26.5", "udid": "EEEE0000-0000-0000-0000-000000001234", "state": "Shutdown"},
+      {"name": "lull-gate-12345-iphone-26.5", "udid": "FFFF0000-0000-0000-0000-000000012345", "state": "Shutdown"}
+    ]
+  }
+}

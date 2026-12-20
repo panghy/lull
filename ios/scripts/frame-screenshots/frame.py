@@ -6,7 +6,8 @@ Usage:
 Kinds and output sizes:
   iphone-6.3  1206x2622   iphone-6.9  1320x2868   ipad-13  2752x2064 (landscape)   duo-outer  1398x2034
 Shots: 1 Home, 2 Short nap, 3 Timeline (iPhone) / Quick log (iPad) / Ask Lull (Duo), 4 Stats, 5 History.
-The raw must be the device's native capture (same pixel size as the output for that kind).
+The raw must be the device's native capture (same pixel size as the output for that kind); any other size is refused.
+The iPhone Duo's inner (unfolded, 2007x2853) screen is out of scope: the store set is the folded (outer) one (LUL-66).
 """
 import argparse, os, shutil, subprocess, sys, tempfile, pathlib, struct
 
@@ -92,10 +93,14 @@ def find_chrome(given):
     sys.exit("headless Chrome not found: pass --chrome or set CHROME")
 
 def frame(kind, shot, raw, out, chrome=None):
+    W, H, _ = KINDS[kind]
+    rw, rh, _, _ = png_info(raw)
+    if (rw, rh) != (W, H): sys.exit(f"{raw}: {rw}x{rh}, but a {kind} raw must be the native {W}x{H} capture")
     W, H, doc = html(kind, shot, raw)
     with tempfile.TemporaryDirectory() as d:
         page = pathlib.Path(d, "frame.html"); page.write_text(doc, encoding="utf-8")
         subprocess.run([find_chrome(chrome), "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+                        "--no-first-run", "--disable-background-networking", "--disable-component-update",
                         "--force-device-scale-factor=1", f"--window-size={W},{H}", f"--screenshot={os.path.abspath(out)}",
                         page.as_uri()], check=True, capture_output=True, timeout=120)
     w, h, _, ctype = png_info(out)
