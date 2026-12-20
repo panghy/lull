@@ -1,6 +1,6 @@
-A calm baby sleep plan that adapts with your real day—not a rigid schedule.
+Lull is a baby sleep tracker with a flexible nap and bedtime plan—not a rigid baby sleep schedule.
 
-Lull logs naps, nights, feeds, diapers, and cues in under 10 seconds with one hand in dim light, syncs across your whole family in real time, and keeps a flexible AI plan for the rest of the day as things actually happen.
+Log sleep, feeds and diapers in under 10 seconds, and keep up to 6 caregivers in sync for free. Manual logging and full history stay free without a subscription. Add a paid AI plan to adjust the rest of the day after a short nap, early wake or sleepy cue.
 
 CALM, AT-A-GLANCE HOME
 • Live day ring shows elapsed awake or sleep time, soft put-down and wake windows, and what is coming up next—without overwhelming tables or false precision.
@@ -22,7 +22,7 @@ FREE MANUAL LOGGING FOREVER
 SUBSCRIPTION OPTIONS (ONE PLAN COVERS UP TO 6 CAREGIVERS)
 • Standard — $12.99/month or $119.99/year (7-day free trial for eligible new subscribers): Fast, reliable everyday AI planning, proactive nudges, and Ask Lull chat.
 • Pro — $24.99/month or $239.99/year: Deeper AI reasoning for tough nights, nap transitions, and detailed Ask Lull conversations.
-• BYOK (Bring Your Own Key) — $1.99/month or $19.99/year (7-day free trial for eligible new subscribers): Cloud sync, smart nudges, and full Lull features powered by your own OpenRouter API key and model choice.
+• BYOK (Bring Your Own Key) — $1.99/month or $19.99/year (7-day free trial for eligible new subscribers): Adaptive AI planning, smart nudges, and Ask Lull chat powered by your own OpenRouter API key and model choice.
 
 Payment is charged to your Apple Account at confirmation of purchase (or at the end of a free trial, if eligible). Subscriptions renew automatically unless canceled at least 24 hours before the end of the current billing period. Manage or cancel anytime in iOS Settings > Apple Account > Subscriptions. Any unused portion of a free trial is forfeited when you purchase a subscription.
 

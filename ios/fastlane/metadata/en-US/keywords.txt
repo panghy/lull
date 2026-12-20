@@ -1,1 +1,1 @@
-baby,sleep,nap,tracker,newborn,feeding,schedule,wake,window,bedtime,diaper,breastfeeding,log,parent
+schedule,newborn,feeding,diaper,wake,windows,bedtime,caregiver,twins,breastfeeding,infant,bottle
