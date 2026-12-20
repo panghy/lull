@@ -23,7 +23,7 @@ function withoutComments(sql: string): string {
 function lullRoDecisionMissing(sql: string): boolean {
   if (!/\bADD\s+COLUMN\b/i.test(sql) && !/\bCREATE\s+TABLE\b/i.test(sql)) return false;
   const code = withoutComments(sql);
-  const grants = /GRANT\s+SELECT\s*\([^)]*\)\s+ON\s+[\w."]+\s+TO\s+[^;]*\blull_ro\b/i.test(code);
+  const grants = /GRANT\s+SELECT\s*\([^)]*\)\s+ON\s+(?:TABLE\s+)?[\w."]+\s+TO\s+[^;]*\blull_ro\b/i.test(code);
   const declined = /^--\s*lull_ro:\s*no\b/im.test(sql);
   return !grants && !declined;
 }
@@ -78,6 +78,7 @@ describe("lull_ro decision on new columns", () => {
     expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\nGRANT SELECT (y) ON public.x TO lull_ro_admin;`)).toBe(true);
     expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\n-- GRANT SELECT (y) ON public.x TO lull_ro;`)).toBe(true);
     expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\nGRANT SELECT (y) ON public.x TO app, lull_ro;`)).toBe(false);
+    expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\nGRANT SELECT (y) ON TABLE public.x TO lull_ro;`)).toBe(false);
   });
 
   it(`every migration from ${String(RULE_FROM).padStart(4, "0")} on that adds columns states a lull_ro decision`, () => {
