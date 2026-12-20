@@ -5,17 +5,19 @@
 #
 #   --os "26.5 27.3"            iOS runtimes to test on (default: both). Each OS gets its own iPhone and iPad.
 #   --suites "phone pad unit watch"   which suites to run (default: all four). watch runs once, on the newest watchOS.
-#   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 4)
-#   --pad-workers N             parallel simulator clones for the iPad UI suite (default 2)
+#   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 2; raise it only after measuring peak swap)
+#   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
+#   --swap-limit-gb N           memory guard: stop the run if swap passes N GB (default 10)
+#   --min-free-pct N            memory guard: stop the run if free memory (memory_pressure) is under N% twice in a row (default 10)
 #
 # The iPhone UI suite is every LullUITests class (the iPad-only ones skip themselves in ~0.2 s). The iPad UI suite is the iPad classes
 # plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests are not run on the iPad.
 #
 # Writes OUT_DIR/dd (DerivedData) and, per run and iOS version, OUT_DIR/run-K/<os>/: expected (the jobs), <suite>-<os>.xcresult,
-# .log and .time, mem.log (free memory, swap and load every 15 s) and summary.txt: simulator boot time, wall time per suite, the test
+# .log and .time, mem.log (swap, free memory and load every 15 s; the memory guard stops the run past --swap-limit-gb or under --min-free-pct) and summary.txt: simulator boot time, wall time per suite, the test
 # phase's wall time, the lowest free memory and every failing test. Exit status is 0 only if every expected suite reported, ran at
 # least one test and nothing failed (test_gate.py summary). Benchmarking aids: --repeat, the boot timing and the memory log.
 #
@@ -26,11 +28,13 @@ set -euo pipefail
 IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OSES="26.5 27.3"
 SUITES="phone pad unit watch"
-PHONE_WORKERS=4
-PAD_WORKERS=2
+PHONE_WORKERS=2
+PAD_WORKERS=1
 ONLY=""
 REPEAT=1
 SKIP_BUILD=0
+SWAP_LIMIT_GB=10
+MIN_FREE_PCT=10
 OUT_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,6 +45,8 @@ while [ $# -gt 0 ]; do
     --only) ONLY="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --swap-limit-gb) SWAP_LIMIT_GB="$2"; shift 2 ;;
+    --min-free-pct) MIN_FREE_PCT="$2"; shift 2 ;;
     -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) OUT_ARG="$1"; shift ;;
@@ -177,14 +183,28 @@ sim_for() { # suite os -> udid (a fresh simulator)
   esac
 }
 
-mem_sampler() { # free memory and swap every 15 s, to see whether the Mac keeps up
+mem_sampler() { # RUN_DIR: swap and free memory every 15 s; the memory guard stops the run before the Mac's session gives way
+  # (04:17 UTC 2026-12-20: ~20 GB of swap ended in a WindowServer restart that took every simulator and app with it)
+  local rd="$1" reason
   while true; do
-    printf "%s free_gb=%s swap_used=%s load=%s\n" "$(date +%H:%M:%S)" \
-      "$(vm_stat | awk '/Pages free/ {gsub(/\./,"",$3); printf "%.1f", $3*16384/1e9}')" \
-      "$(sysctl -n vm.swapusage | awk '{print $6}')" "$(sysctl -n vm.loadavg | awk '{print $2}')"
-    sleep 15
+    printf "%s swap_mb=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
+      "$(sysctl -n vm.swapusage | sed -E 's/.*used = ([0-9.]+)M.*/\1/')" \
+      "$(memory_pressure | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
+      "$(sysctl -n vm.loadavg | awk '{print $2}')" >> "$rd/mem.log"
+    reason="$(python3 "$GATE_PY" mem-guard "$rd/mem.log" "$((SWAP_LIMIT_GB * 1024))" "$MIN_FREE_PCT" 2>/dev/null || true)"
+    if [ -n "$reason" ]; then
+      echo "$reason" > "$rd/memory-guard"   # the main loop sees it within a second and stops the jobs
+      return 0
+    fi
+    sleep "${LULL_GATE_SAMPLE_SECONDS:-15}"   # shorter only in test-gate.test.sh
   done
 }
+
+stop_jobs() { # the memory guard fired: end this version's test jobs (only ours); the summary then says why
+  for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
+}
+
+jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
 # runs at the same time. The watch suite rides with the first version.
@@ -203,7 +223,7 @@ for k in $(seq 1 "$REPEAT"); do
     # nothing to run for this version (e.g. --suites watch with two versions): an empty array also trips set -u on bash 3.2
     [ "${#JOBS[@]}" -gt 0 ] || continue
     rm -rf "$RD"; mkdir -p "$RD"
-    mem_sampler > "$RD/mem.log" 2>&1 &
+    mem_sampler "$RD" 2>/dev/null &
     MEM_PID=$!
     printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}' > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
@@ -217,7 +237,12 @@ for k in $(seq 1 "$REPEAT"); do
       run_job "$1" "$2" "$3" "$RD" &
       JOB_PIDS+=($!)
     done
-    for p in "${JOB_PIDS[@]}"; do wait "$p" || true; done
+    # poll (no signals): stop the jobs as soon as the memory guard writes its reason
+    while jobs_running; do
+      if [ -f "$RD/memory-guard" ]; then stop_jobs; fi
+      sleep 1
+    done
+    for p in "${JOB_PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
     JOB_PIDS=()
     T1="$(now)"
     kill "$MEM_PID" 2>/dev/null || true
@@ -226,12 +251,13 @@ for k in $(seq 1 "$REPEAT"); do
       echo "== run $k, iOS $os"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
       python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
-      awk '{split($2,a,"="); if (min=="" || a[2]+0<min) min=a[2]+0} END {print "lowest free memory: " min " GB"}' "$RD/mem.log"
     } | tee "$RD/summary.txt"
     grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
     T_BUILD0="$T_BUILD1"  # the build is counted once
     # free the memory before the next version
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl shutdown "$3" >/dev/null 2>&1 || true; xcrun simctl delete "$3" >/dev/null 2>&1 || true; done
+    # the memory guard stopped this version: run nothing more
+    if [ -f "$RD/memory-guard" ]; then echo "memory guard: $(cat "$RD/memory-guard"); stopping the gate" >&2; break 2; fi
   done
 done
 exit "$overall"

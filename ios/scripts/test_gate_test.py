@@ -82,6 +82,25 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(test_gate.verdict([], {}, {})[0])
 
 
+class MemoryGuardTests(unittest.TestCase):
+    def test_swap_over_the_limit_trips_at_once(self):
+        self.assertIn("swap", test_gate.memory_guard([(1200, 70), (10500, 60)], swap_limit_mb=10240, min_free_pct=10))
+
+    def test_low_free_memory_trips_only_on_two_samples_in_a_row(self):
+        self.assertIsNone(test_gate.memory_guard([(500, 8), (500, 40), (500, 9)], swap_limit_mb=10240, min_free_pct=10))
+        self.assertIn("free", test_gate.memory_guard([(500, 40), (500, 8), (500, 9)], swap_limit_mb=10240, min_free_pct=10))
+
+    def test_a_healthy_run_does_not_trip(self):
+        self.assertIsNone(test_gate.memory_guard([(1245, 74), (3000, 30), (5900, 15)], swap_limit_mb=10240, min_free_pct=10))
+
+    def test_samples_are_read_from_the_memory_log(self):
+        log = "12:31:41 swap_mb=1245.0 free_pct=82 load=572.61\n12:31:57 swap_mb=11000.5 free_pct=20 load=728.50\n"
+        self.assertEqual(test_gate.parse_mem_log(log), [(1245.0, 82), (11000.5, 20)])
+
+    def test_peak_swap_and_lowest_free(self):
+        self.assertEqual(test_gate.mem_peaks([(1245.0, 82), (5000.0, 20), (3000.0, 40)]), (5000.0, 20))
+
+
 class RunDirTests(unittest.TestCase):
     """The same rules read from a run folder: expected, .time files and bundles (bundles stubbed)."""
 
@@ -113,6 +132,23 @@ class RunDirTests(unittest.TestCase):
         os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
         text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
         self.assertTrue(text.endswith("RESULT: PASS"), text)
+
+    def test_a_memory_guard_stop_fails_the_run_and_says_why(self):
+        self.write("expected", "unit 26.5\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
+        self.write("memory-guard", "swap 10500 MB over the 10240 MB limit\n")
+        text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
+        self.assertIn("memory guard: swap 10500 MB", text)
+        self.assertTrue(text.endswith("RESULT: FAIL"), text)
+
+    def test_the_summary_reports_peak_swap_and_lowest_free_memory(self):
+        self.write("expected", "unit 26.5\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
+        self.write("mem.log", "t swap_mb=1200.0 free_pct=70 load=1\nt swap_mb=4300.0 free_pct=31 load=2\n")
+        text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
+        self.assertIn("peak swap: 4.2 GB, lowest free memory: 31%", text)
 
     def test_no_expected_file_fails(self):
         self.assertTrue(test_gate.summary_text(self.d, 0, 1, load_summary=lambda b: None).endswith("RESULT: FAIL"))
