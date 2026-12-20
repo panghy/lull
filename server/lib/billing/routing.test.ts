@@ -467,6 +467,45 @@ describe("managed AI routing, soft step-down, and Postgres-backed caps", () => {
       }),
     ).resolves.toBeUndefined();
   });
+
+  it("counts chat turns, not model calls: the steps of one turn share a turn id (LUL-68)", async () => {
+    const fam = await seedFamilyWithSub({ tier: "byok", withByokKey: true });
+    const ent = await resolveEntitlement(testDb.db, fam.id, now);
+    const check = () =>
+      enforceLlmCaps(testDb.db, {
+        familyId: fam.id,
+        entitlement: ent,
+        billingMode: "byok",
+        purpose: "chat",
+        steppedDown: false,
+        now,
+        managedConfig: TEST_MANAGED_CONFIG,
+      });
+    // 19 turns in the last hour, each with a correction call: 38 rows, 19 turns.
+    await testDb.db.insert(llmCall).values(
+      Array.from({ length: 38 }, (_, i) => ({
+        familyId: fam.id,
+        purpose: "chat" as const,
+        model: "byok/custom-model",
+        billingMode: "byok" as const,
+        turnId: `00000000-0000-4000-8000-${String(Math.floor(i / 2)).padStart(12, "0")}`,
+        step: (i % 2) + 1,
+        retryReason: i % 2 === 1 ? ("bounds" as const) : null,
+        createdAt: new Date(now.getTime() - (Math.floor(i / 2) + 1) * 60_000),
+      })),
+    );
+    await expect(check()).resolves.toBeUndefined();
+
+    // A row from before turn ids (turn_id null) still counts as one turn: 20 turns, capped.
+    await testDb.db.insert(llmCall).values({
+      familyId: fam.id,
+      purpose: "chat",
+      model: "byok/custom-model",
+      billingMode: "byok",
+      createdAt: new Date(now.getTime() - 30 * 60_000),
+    });
+    await expect(check()).rejects.toMatchObject({ status: 429, code: "chat_rate_limited" });
+  });
 });
 
 describe("LUL-7 optional BYOK on Standard & Pro (prefer_byok)", () => {

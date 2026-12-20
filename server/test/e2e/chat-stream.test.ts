@@ -393,7 +393,11 @@ describe("POST /api/chat streaming (SSE)", () => {
     expect(raw.status).toBe(200);
     const events = await readAllSse(raw);
     expect(ctx.openrouter.chats).toHaveLength(3);
-    expect(String(ctx.openrouter.chats[1]!.last.content)).toContain("Server check: the plan is out of bounds.");
+    // LUL-68: the objection is the update_plan tool result, before the reply streams.
+    expect(ctx.openrouter.chats[1]!.last.role).toBe("tool");
+    expect(String(ctx.openrouter.chats[1]!.last.content)).toContain(
+      "Server check: feed-1 at 17:05 falls inside nap-4",
+    );
     expect(events.some((e) => e.event === "reset")).toBe(false);
     const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
     expect(deltas.length).toBeGreaterThan(1);

@@ -907,6 +907,10 @@ describe("the call log", () => {
       outcome: "timeout",
       tools: [],
       validation: "total_timeout",
+      // LUL-68: the turn the call belongs to.
+      turnId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      step: 1,
+      retryReason: null,
     });
     expect(
       res.body.find((call: any) => call.purpose === "chat" && call.outcome === "ok"),

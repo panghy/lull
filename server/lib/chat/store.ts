@@ -252,6 +252,12 @@ function callInBrief(name: string, rawArguments: string, timeZone: string): stri
       return `update_plan (${(Array.isArray(args.rows) ? args.rows : [])
         .map((row: any) => `${row.id} ${at(row.likely)}`)
         .join(", ")})`;
+    case "edit_plan_rows":
+      return `edit_plan_rows (${(Array.isArray(args.edits) ? args.edits : [])
+        .map((edit: any) =>
+          edit.remove === true ? `${edit.rowId} removed` : `${edit.rowId} ${at(edit.likely ?? edit.earliest)}`,
+        )
+        .join(", ")})`;
     case "set_sleep_gradient":
       return `set_sleep_gradient ${args.rowId}`;
     case "show_decision":

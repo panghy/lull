@@ -275,6 +275,121 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
   });
 }
 
+/**
+ * Changes or removes only the named rows of the working plan (LUL-68). Every other row keeps
+ * its object as it is, so a correction never rewrites what was right. The edited rows get the
+ * same per-row checks as update_plan; the turn runs the bounds check on the result.
+ */
+function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolOutcome {
+  draft.planAttempted = true;
+  if (!draft.rows || draft.rows.length === 0) {
+    return fail("There is no plan yet to edit. Call update_plan first.");
+  }
+  const now = draft.context.now.getTime();
+  const local = (at: number) => clock(new Date(at), draft.context.timeZone);
+  const byId = new Map(draft.rows.map((row) => [row.id, row]));
+  const ids = draft.rows.map((row) => row.id).join(", ");
+  const replaced = new Map<string, PlanRow>();
+  const removed = new Set<string>();
+  const seen = new Set<string>();
+  for (const [index, edit] of args.edits.entries()) {
+    const at = `edits.${index}`;
+    const row = byId.get(edit.rowId);
+    if (!row) return fail(`${at}.rowId: the plan has no row "${edit.rowId}". Rows: ${ids}.`);
+    if (seen.has(row.id)) return fail(`${at}.rowId: "${row.id}" is edited twice; send one edit per row`);
+    seen.add(row.id);
+    const changesTime =
+      edit.earliest !== undefined || edit.likely !== undefined || edit.latest !== undefined;
+    if (edit.remove) {
+      if (changesTime || edit.volumeMl) {
+        return fail(`${at}: remove takes no other field; send either remove or the new values`);
+      }
+      if (row.sleepEventId) {
+        return fail(`${at}: ${row.id} is the sleep in progress and cannot be removed`);
+      }
+      removed.add(row.id);
+      continue;
+    }
+    if (!changesTime && !edit.volumeMl) {
+      return fail(`${at}: nothing to change; send earliest, likely, latest, volumeMl or remove`);
+    }
+    if (changesTime && row.sleepEventId) {
+      return fail(
+        `${at}: ${row.id} is the sleep in progress: its start is no longer a plan. Say when it ` +
+          "should end with set_sleep_gradient.",
+      );
+    }
+    if (edit.volumeMl && isSleepRow(row)) {
+      return fail(`${at}.volumeMl: volumeMl is only for feed rows`);
+    }
+    if (edit.volumeMl && edit.volumeMl.min > edit.volumeMl.max) {
+      return fail(`${at}.volumeMl: min must not be above max`);
+    }
+    let next: PlanRow = {
+      ...row,
+      ...(edit.earliest !== undefined ? { earliest: iso(edit.earliest) } : {}),
+      ...(edit.likely !== undefined ? { likely: iso(edit.likely) } : {}),
+      ...(edit.latest !== undefined ? { latest: iso(edit.latest) } : {}),
+      ...(edit.volumeMl
+        ? { volumeMl: normalizePlannedVolumeMl(edit.volumeMl, volumeUnitOf(draft.context)) }
+        : {}),
+    };
+    const [earliest, likely, latest] = [next.earliest, next.likely, next.latest].map((t) =>
+      Date.parse(t),
+    ) as [number, number, number];
+    if (!(earliest <= likely && likely <= latest)) {
+      return fail(
+        `${at}: the times must be in order: earliest, likely, latest (${row.id} would be ` +
+          `${local(earliest)}, ${local(likely)}, ${local(latest)})`,
+      );
+    }
+    if (latest < now - 24 * HOUR || earliest > now + 48 * HOUR) {
+      return fail(`${at}: the times must be between yesterday and two days from now`);
+    }
+    if (next.hardLimit && Date.parse(next.hardLimit) < earliest) {
+      return fail(`${at}: earliest must not be after ${row.id}'s hardLimit (${local(Date.parse(next.hardLimit))})`);
+    }
+    if (next.dueNow && likely > now + DUE_NOW_MAX_AHEAD_MS) {
+      return fail(`${at}: ${row.id} is dueNow, so its likely time must be at or near now`);
+    }
+    if (row.gradient && changesTime) {
+      // A sleep that moves takes its zones along, as with update_plan.
+      const { gradient: _zones, ...bare } = next;
+      next = carryGradients([bare], [row])[0]!;
+    }
+    replaced.set(row.id, next);
+  }
+  const kept = draft.rows
+    .filter((row) => !removed.has(row.id))
+    .map((row) => replaced.get(row.id) ?? row);
+  if (kept.length === 0) {
+    return fail("edits: this would remove every row. Send update_plan for a new plan.");
+  }
+  // A stable sort: rows that did not move keep their order.
+  draft.rows = [...kept].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+  draft.planChanged = true;
+
+  const movedSleeps = [...replaced.values()].filter(
+    (row) => isSleepRow(row) && row.gradient !== undefined,
+  );
+  const notes = [
+    movedSleeps.length > 0
+      ? `The zones of ${movedSleeps.map((row) => row.id).join(", ")} moved with the times: ` +
+        "send set_sleep_gradient if they change."
+      : undefined,
+    movedSleeps.length > 0 ? shownTimeNote(draft) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return done({
+    saved: true,
+    rows: draft.rows.map((row) => row.id),
+    changed: [...replaced.keys()],
+    removed: [...removed],
+    ...(notes ? { note: notes } : {}),
+  });
+}
+
 const GRADIENT_ORDER = [
   "cueFrom",
   "idealDown",
@@ -767,6 +882,8 @@ export async function runTool(
   switch (name) {
     case "update_plan":
       return updatePlan(draft, args as ToolArgs<"update_plan">);
+    case "edit_plan_rows":
+      return editPlanRows(draft, args as ToolArgs<"edit_plan_rows">);
     case "set_sleep_gradient":
       return setSleepGradient(draft, args as ToolArgs<"set_sleep_gradient">);
     case "show_decision":

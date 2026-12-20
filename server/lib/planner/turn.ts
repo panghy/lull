@@ -4,8 +4,13 @@
  * The server sends the conversation and the tools the app supports, runs the tools the model
  * calls and sends the results back, for at most eight steps. Every call is checked against
  * its schema, the tool's own rules and the safety filter. An invalid call gets one repair
- * turn; if it is invalid again it is dropped. A plan outside the wide bounds gets one retry
- * and is then saved as "flagged". If the model cannot be reached, the last plan is shifted.
+ * turn; if it is invalid again it is dropped. A plan outside the wide bounds is answered in
+ * the tool result of the call that made it, with row ids and local times, and gets one
+ * correction round (LUL-68): the model fixes the named rows with edit_plan_rows. A plan still
+ * out of bounds is then saved as "flagged" (sleep problems) or without its bad feed rows. If
+ * the model cannot be reached, the last plan is shifted.
+ *
+ * Every model call of a turn is logged with the turn's id, its step and why it was made.
  *
  * Whatever happened is saved in one transaction at the end, so the conversation never holds
  * half a turn.
@@ -43,6 +48,7 @@ import {
   member,
   plannerState,
   type BillingMode,
+  type LlmRetryReason,
   type ReasoningLevel,
 } from "../db/schema";
 import { resolveEntitlement, type ResolvedEntitlement } from "../billing/entitlement";
@@ -82,16 +88,24 @@ import { openFamilyKey } from "../settings";
 import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
 import { dayOf, eventsOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
 import { toolDefinitions, toolsForTurn, type TurnPurpose } from "../tools/registry";
-import { READ_TOOLS, TOOL_NAMES, type ToolArgs, type ToolName } from "../tools/schemas";
+import {
+  READ_TOOLS,
+  TOOL_NAMES,
+  WRITE_TOOLS,
+  type ToolArgs,
+  type ToolName,
+} from "../tools/schemas";
 
 import { contextForModel, loadContext, type PlanningContext } from "./context";
 import {
+  boundsErrorText,
   canonicalizeDecisionActions,
   doctorLine,
   findInternalLeak,
   holdsNamePlaceholder,
   inspectBounds,
   internalLeakInTool,
+  MISSING_FEEDS_DETAIL,
   NAME_PLACEHOLDER,
   needsDoctor,
   needsParentSupport,
@@ -101,6 +115,7 @@ import {
   stripInternalLeaksInTool,
   unsafeAdvice,
   unsafeAdviceIn,
+  type BoundsProblem,
   type BoundsReport,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
@@ -143,6 +158,7 @@ export const MAX_STEPS = 8;
 /** Tools whose text goes to the parent, so the safety filter reads their arguments. */
 const PARENT_FACING: ToolName[] = [
   "update_plan",
+  "edit_plan_rows",
   "set_sleep_gradient",
   "show_decision",
   "ask_question",
@@ -536,7 +552,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let boundsRetried = false;
   let leakRetried = false;
   let lastCallId: string | null = null;
-  let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [] };
+  let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [], details: [] };
+  // LUL-68: every model call of this turn is logged with its id, its step and why it was made.
+  const turnId = randomUUID();
+  let retryReason: LlmRetryReason | null = null;
+  // The reply and status line the model wrote for a plan the bounds check sent back. They are
+  // dropped then: a new reply replaces them, or the status line is cleared at the end.
+  let staleStatusDropped = false;
+  let firstCallStarted: number | undefined;
   const startedAt = performance.now();
   const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
@@ -567,7 +590,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
   const outOfBounds = (): BoundsReport => {
     if (!(draft.planChanged && draft.rows && context.age && context.reference)) {
-      return { sleepProblems: [], feedProblems: [] };
+      return { sleepProblems: [], feedProblems: [], details: [] };
     }
     const day = dayOf(draft);
     return inspectBounds({
@@ -577,8 +600,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       reference: context.reference.row,
       lastWakeAt: day.lastWakeAt,
       openSleepId: day.openSleep?.id ?? null,
+      openSleepStartAt: day.openSleep?.startAt ?? null,
       napsLoggedToday: day.napsToday.length,
       dreamFeed: context.baby.dreamFeed,
+      timeZone,
     });
   };
 
@@ -593,31 +618,21 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     );
   };
 
-  /** At the end of the model's work: true when the plan needs its one retry. */
-  const retryForBounds = (): boolean => {
-    boundsReport = outOfBounds();
-    const allProblems = [
-      ...boundsReport.sleepProblems,
-      ...boundsReport.feedProblems.map((entry) => entry.problem),
-    ];
+  /**
+   * What the bounds check finds in the plan as this step has left it, for the model: the wide
+   * bounds (with row ids and local times) and missing predicted feeds.
+   */
+  const stepProblems = (): BoundsProblem[] => {
+    const problems = [...outOfBounds().details];
     if (
       draft.planChanged &&
       draft.rows !== null &&
       hasRecentMilkFeed() &&
       !draft.rows.some((row) => row.kind === "feed" || row.kind === "dream_feed")
     ) {
-      allProblems.push(
-        'Recent milk feeds are logged in the last 24 h, so include predicted milk feeds (kind "feed") until tomorrow morning.',
-      );
+      problems.push({ kind: "missing_feeds", detail: MISSING_FEEDS_DETAIL });
     }
-    if (allProblems.length === 0 || boundsRetried) return false;
-    boundsRetried = true;
-    const text =
-      `Server check: the plan is out of bounds. ${allProblems.join(" ")} ` +
-      "Send update_plan again with a corrected plan. If today truly needs this, keep it and say why.";
-    messages.push({ role: "user", content: text });
-    hidden.push({ kind: "trigger", visible: false, content: { text, check: true } });
-    return true;
+    return problems;
   };
 
   /** At the end of a plain-text reply: true when it holds an internal id and needs one rewrite. */
@@ -626,6 +641,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const leak = findInternalLeak(extractChatSuggestion(finalText).text);
     if (!leak) return false;
     leakRetried = true;
+    retryReason = "leak";
     const text =
       `Server check: your reply holds an internal identifier ("${leak}"). ` +
       "Rewrite it for the parent in plain everyday words with no ids, UUIDs, field names, or snake_case keys.";
@@ -652,6 +668,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       break;
     }
     const callStarted = performance.now();
+    const stepRetryReason = retryReason;
+    retryReason = null;
     const record = {
       familyId,
       memberId: input.memberId,
@@ -660,7 +678,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       reasoning,
       billingMode,
       managedSlot,
-      at: now,
+      // The call's own start: the turn's clock for the first call, and as much later as the
+      // calls before it took for the next ones, so a turn's calls are never stamped alike.
+      at: new Date(now.getTime() + Math.round(callStarted - (firstCallStarted ??= callStarted))),
+      turnId,
+      step: step + 1,
+      retryReason: stepRetryReason,
     };
     let result;
     try {
@@ -707,6 +730,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         console.warn("openrouter call failed", {
           purpose: record.purpose,
           model: record.model,
+          turnId,
+          step: record.step,
+          retryReason: record.retryReason,
           kind: error.kind,
           status: error.status ?? null,
           reason: error.reason ?? null,
@@ -751,6 +777,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     let mustContinue = false;
     /** How many calls that changed something went through in this step (not counting reply). */
     let acted = 0;
+    /** Why the next call is made, when this step needs one (LUL-68). */
+    let sawUnknown = false;
+    let sawRead = false;
+    let sawDropped = false;
+    let askedCorrection = false;
+    const rowsAtStart = draft.rows;
 
     /** Runs one call. A refusal is not answered yet: repair or drop is decided for the step. */
     type Attempt = { done: string } | { refused: string; name: ToolName };
@@ -760,6 +792,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         // Not offered in this turn: either unknown, or not in the app's manifest.
         validation.push(`${name.slice(0, 40)}: unknown`);
         mustContinue = true;
+        sawUnknown = true;
         return {
           done: JSON.stringify({ error: `There is no tool "${name.slice(0, 40)}" in this turn.` }),
         };
@@ -827,8 +860,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       }
       const outcome = await runTool(draft, name, parsed.args);
       if (!outcome.ok) return { refused: outcome.error, name };
-      if (READ_TOOLS.includes(name)) mustContinue = true;
-      else if (name !== "reply") acted += 1;
+      if (READ_TOOLS.includes(name)) {
+        mustContinue = true;
+        sawRead = true;
+      } else if (name !== "reply") acted += 1;
       // A call of this tool that went through is taken to be the repaired one.
       const stillOwed = owed.get(name) ?? 0;
       if (stillOwed > 0) owed.set(name, stillOwed - 1);
@@ -853,6 +888,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           owed.set(name, secondFailures - 1);
           validation.push(`${name}: dropped`);
           mustContinue = true;
+          sawDropped = true;
           return JSON.stringify({
             error,
             dropped: true,
@@ -865,6 +901,52 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         return JSON.stringify({ error, repair: "Fix exactly this and send the call once more." });
       });
 
+      // LUL-68: the bounds check runs on the plan as this step has left it (a set_sleep_gradient
+      // after update_plan in the same step counts), and answers in the tool result of the call
+      // that made the plan. The draft keeps the rows; the model fixes only the named ones.
+      let checkedIndex = -1;
+      const wroteEvents = calls.some(
+        (call, index) =>
+          WRITE_TOOLS.includes(call.function.name as ToolName) && "done" in attempts[index]!,
+      );
+      if (
+        !boundsRetried &&
+        step + 1 < MAX_STEPS &&
+        draft.planChanged &&
+        (draft.rows !== rowsAtStart || wroteEvents)
+      ) {
+        const problems = stepProblems();
+        if (problems.length > 0) {
+          const went = (names: string[]) =>
+            calls.findLastIndex(
+              (call, index) =>
+                names.includes(call.function.name) &&
+                offered.includes(call.function.name as ToolName) &&
+                "done" in attempts[index]!,
+            );
+          checkedIndex = went(["update_plan", "edit_plan_rows"]);
+          if (checkedIndex === -1) checkedIndex = went(["set_sleep_gradient"]);
+          if (checkedIndex === -1) checkedIndex = went(WRITE_TOOLS);
+          if (checkedIndex === -1) checkedIndex = calls.length - 1;
+          boundsRetried = true;
+          askedCorrection = true;
+          mustContinue = true;
+          answers[checkedIndex] = JSON.stringify({
+            check: "failed",
+            error: boundsErrorText(problems, {
+              editTool: offered.includes("edit_plan_rows"),
+              replyTool: offered.includes("reply"),
+            }),
+            rows: (draft.rows ?? []).map((row) => row.id),
+          });
+          validation.push(`bounds: ${[...new Set(problems.map((p) => p.kind))].join(", ")}`);
+          // What the model said about the plan it now has to fix is stale.
+          draft.reply = undefined;
+          draft.statusLine = undefined;
+          staleStatusDropped = true;
+        }
+      }
+
       for (const [index, call] of calls.entries()) {
         const content = answers[index]!;
         messages.push({ role: "tool", tool_call_id: call.id, content });
@@ -875,6 +957,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           content: {
             toolCallId: call.id,
             name: call.function.name.slice(0, 40),
+            ...(index === checkedIndex ? { check: true } : {}),
             // What a read tool returned is data the model can read again; keep the thread small.
             content:
               read && content.length > STORED_RESULT_CHARS
@@ -903,13 +986,22 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (calls.length === 0) {
       finalText = result.message.content?.trim() || undefined;
       if (finalText) messages.push({ role: "assistant", content: finalText });
-      if (retryForBounds() || retryForLeak(step)) {
+      if (retryForLeak(step)) {
         if (gate) emitGate(gate.reset());
         continue;
       }
       break;
     }
     owed = repaired;
+    retryReason = askedCorrection
+      ? "bounds"
+      : wantsRepair || sawDropped
+        ? "repair"
+        : sawUnknown
+          ? "unknown_tool"
+          : sawRead
+            ? "read"
+            : null;
     if (wantsRepair) {
       if (gate) emitGate(gate.reset());
       continue;
@@ -919,23 +1011,21 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // sent its work in one go, and a closing call would only cost time. A step with a single
     // change gets one more step: a model that sends one call at a time still has the zones
     // and its reply to send.
+    // The step that answers a correction ends the turn once it has fixed something: the
+    // edits are the whole answer, and a reply comes only when the times it named changed.
+    // (A chat turn still ends with its words for the parent, in the next step.)
+    const answeredCorrection =
+      stepRetryReason === "bounds" &&
+      input.purpose !== "chat" &&
+      (acted > 0 || draft.reply !== undefined);
     const finished =
       draft.reply !== undefined ||
       (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
-      (input.purpose === "plan" && acted > 1);
+      (input.purpose === "plan" && acted > 1) ||
+      answeredCorrection;
     if (finished && !mustContinue) {
-      if (retryForBounds()) {
-        if (gate) emitGate(gate.reset());
-        continue;
-      }
       if (gate && draft.reply === undefined) emitGate(gate.reset());
       break;
-    }
-    // In chat turns (where replies stream as plain text in the next step), check plan bounds
-    // immediately after the tool step so an out-of-bounds plan is repaired before streaming text.
-    if (input.purpose === "chat" && !mustContinue && retryForBounds()) {
-      if (gate) emitGate(gate.reset());
-      continue;
     }
     if (gate) emitGate(gate.reset());
   }
@@ -1004,11 +1094,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         rowId: entry.rowId,
         reason: entry.problem,
       }));
-      console.warn("planner dropped invalid feed rows", { dropped });
+      // The safety net after the one correction round (LUL-68): logged as feed_dropped.
+      console.warn("planner dropped invalid feed rows", { event: "feed_dropped", turnId, dropped });
       await appendCallValidation(
         db,
         lastCallId,
-        `dropped_feeds: ${dropped.map((entry) => `${entry.rowId} (${entry.reason})`).join("; ")}`,
+        `feed_dropped: ${dropped.map((entry) => `${entry.rowId} (${entry.reason})`).join("; ")}`,
       );
       const badFeedIds = new Set(boundsReport.feedProblems.map((entry) => entry.rowId));
       const filtered = draft.rows.filter((row) => !badFeedIds.has(row.id));
@@ -1125,6 +1216,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       : "Couldn't build the plan just now. Try again in a moment.";
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
+  // After a correction with no new reply or status line, the line written for the plan the
+  // check sent back is cleared, so the parent never reads a note about the rejected plan.
+  const clearStatusLine = staleStatusDropped && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {
@@ -1349,7 +1443,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // The status line and the decision card of a superseded turn describe a plan nobody sees.
     if (!superseded) {
       await saveStatus(tx, babyId, {
-        ...(statusLine === undefined ? {} : { statusLine: statusLine.slice(0, 300) }),
+        ...(statusLine !== undefined
+          ? { statusLine: statusLine.slice(0, 300) }
+          : clearStatusLine
+            ? { statusLine: null }
+            : {}),
         ...(draft.decision ? { decision: draft.decision } : {}),
       });
     }

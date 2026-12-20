@@ -301,7 +301,8 @@ export async function resolveExecution(
 
 /**
  * Enforces Postgres-backed burst & sandbox caps on `llm_call` (`llm_call_family_created_idx`):
- * - 20 chat turns/hour and 100 chat turns/day across ALL tiers (including BYOK).
+ * - 20 chat turns/hour and 100 chat turns/day across ALL tiers (including BYOK), counted by
+ *   distinct `turn_id` so a turn's correction call does not count twice.
  * - 30 chat turns/day when a managed family is stepped down.
  * - Sandbox daily cap ($1.00/day OR 25 managed calls/day) for `environment = "sandbox"`
  *   subscriptions without an active `entitlement_override`.
@@ -324,10 +325,13 @@ export async function enforceLlmCaps(
   if (purpose === "chat") {
     const hourAgo = new Date(now.getTime() - HOUR_MS);
     const dayAgo = new Date(now.getTime() - DAY_MS);
+    // Chat turns, not model calls: the steps of one turn share a turn id (LUL-68). A row from
+    // before turn ids counts as a turn of its own, as it always did.
+    const turn = sql`coalesce(${llmCall.turnId}, ${llmCall.id})`;
     const [chatCounts] = await db
       .select({
-        lastHour: sql<number>`count(*) filter (where ${llmCall.createdAt} >= ${hourAgo})::int`,
-        lastDay: sql<number>`count(*)::int`,
+        lastHour: sql<number>`count(distinct ${turn}) filter (where ${llmCall.createdAt} >= ${hourAgo})::int`,
+        lastDay: sql<number>`count(distinct ${turn})::int`,
       })
       .from(llmCall)
       .where(

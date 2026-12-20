@@ -859,7 +859,7 @@ describe("checkBounds for feed predictions", () => {
           ...eveningBase([plannedNight, dreamFeed, nightFeed]),
           dreamFeed: dreamFeedPref,
         }),
-      ).toEqual({
+      ).toMatchObject({
         sleepProblems: [],
         feedProblems: [{ rowId: "dream-feed", problem: expect.stringMatching(/dream feeds? .*off/i) }],
       });
@@ -1236,5 +1236,135 @@ describe("v1.0.1 safety guard negation, expanded coverage, age-gating, and escal
     );
     expect(unsafeAdvice(line)).toBeUndefined();
     expect(findInternalLeak(line)).toBeUndefined();
+  });
+});
+
+describe("inspectBounds details for the model (LUL-68)", () => {
+  // 9:00 in New York (14:00 UTC). He fell asleep at 8:57.
+  const TZ = "America/New_York";
+  const ny = (hhmm: string, day = 8) => new Date(`2026-12-0${day}T${hhmm}:00-05:00`).toISOString();
+  const now = new Date(ny("09:00"));
+  const ref = referenceRow(98);
+  const napInProgress: PlanRow = {
+    id: "nap-1",
+    kind: "nap",
+    earliest: ny("08:57"),
+    likely: ny("08:57"),
+    latest: ny("08:57"),
+    why: "Morning nap.",
+    sleepEventId: "11111111-1111-4111-8111-111111111111",
+    gradient: { canWakeFrom: ny("09:40"), mustWakeBy: ny("10:30"), ladder: [] },
+  };
+  const feed = (id: string, likely: string, extra: Partial<PlanRow> = {}): PlanRow => ({
+    id,
+    kind: "feed",
+    earliest: ny(likely),
+    likely: ny(likely),
+    latest: ny(likely),
+    why: "Feed.",
+    ...extra,
+  });
+  const base = (rows: PlanRow[]) => ({
+    rows,
+    now,
+    ageDays: 98,
+    reference: ref,
+    lastWakeAt: null,
+    openSleepId: napInProgress.sleepEventId!,
+    openSleepStartAt: new Date(ny("08:57")),
+    napsLoggedToday: 1,
+    timeZone: TZ,
+  });
+
+  it("names the feed, its local time, the nap's start and canWakeFrom, and a concrete fix", () => {
+    const report = inspectBounds(base([napInProgress, feed("feed-2", "09:10")]));
+    expect(report.feedProblems.map((p) => p.rowId)).toEqual(["feed-2"]);
+    expect(report.details).toEqual([
+      {
+        kind: "feed_inside_nap",
+        rowId: "feed-2",
+        detail:
+          "feed-2 at 9:10 falls inside nap-1, which started at 8:57 and can end from 9:40. " +
+          "Move feed-2 to 9:40 or later, or remove it.",
+      },
+    ]);
+  });
+
+  it("says when the nap can end and when it must be over when the check uses the wake-by", () => {
+    const wakeBy: PlanRow = {
+      ...napInProgress,
+      gradient: { canWakeFrom: ny("09:40"), shouldWakeBy: ny("10:00"), ladder: [] },
+    };
+    const [problem] = inspectBounds(base([wakeBy, feed("feed-2", "09:45")])).details;
+    expect(problem!.detail).toBe(
+      "feed-2 at 9:45 falls inside nap-1, which started at 8:57 and can end from 9:40 (wake by 10:00). " +
+        "Move feed-2 to 10:00 or later, or remove it.",
+    );
+  });
+
+  it("gives a planned nap its planned start, and an earlier slot as a fix too", () => {
+    const planned: PlanRow = {
+      id: "nap-2",
+      kind: "nap",
+      earliest: ny("12:00"),
+      likely: ny("12:15"),
+      latest: ny("12:30"),
+      why: "Midday nap.",
+      gradient: { idealDown: ny("12:15"), canWakeFrom: ny("13:15"), ladder: [] },
+    };
+    const [problem] = inspectBounds({
+      ...base([planned, feed("feed-3", "12:45")]),
+      openSleepId: null,
+      openSleepStartAt: null,
+      lastWakeAt: new Date(ny("10:30")),
+    }).details;
+    expect(problem!.detail).toBe(
+      "feed-3 at 12:45 falls inside nap-2, which is planned from 12:15 and can end from 13:15. " +
+        "Move feed-3 to 13:15 or later, or before 12:15, or remove it.",
+    );
+  });
+
+  it("keeps the parent-facing sleep problem free of ids while the detail has them", () => {
+    const late: PlanRow = {
+      id: "nap-2",
+      kind: "nap",
+      earliest: ny("14:45"),
+      likely: ny("15:00"),
+      latest: ny("15:15"),
+      why: "A long stretch.",
+    };
+    const report = inspectBounds({
+      ...base([late]),
+      now: new Date(ny("11:00")),
+      openSleepId: null,
+      openSleepStartAt: null,
+      lastWakeAt: new Date(ny("11:00")),
+    });
+    expect(report.sleepProblems).toEqual([
+      "The wake window before a planned nap is 4 h. That is more than twice the top of the usual range at this age (1 h 45 min).",
+    ]);
+    expect(report.details[0]).toMatchObject({ kind: "wake_window", rowId: "nap-2" });
+    expect(report.details[0]!.detail).toContain("The wake window before nap-2 (likely 15:00) is 4 h, from the wake at 11:00.");
+    expect(report.details[0]!.detail).toContain("Move nap-2 so its likely time is 14:30 or earlier");
+  });
+
+  it("gives every feed problem a kind and a fix in local time", () => {
+    const report = inspectBounds({
+      ...base([
+        feed("feed-old", "05:30"),
+        feed("feed-vol", "11:00", { volumeMl: { min: 150, max: 100 } }),
+        feed("feed-due", "10:00", { dueNow: true }),
+      ]),
+      openSleepId: null,
+      openSleepStartAt: null,
+    });
+    expect(report.details.map((d) => [d.kind, d.rowId])).toEqual([
+      ["feed_horizon", "feed-old"],
+      ["feed_volume", "feed-vol"],
+      ["feed_due_now", "feed-due"],
+    ]);
+    expect(report.details[0]!.detail).toContain("feed-old at 5:30 is more than 3 h in the past");
+    expect(report.details[1]!.detail).toContain("Set volumeMl within 0–500 ml with min <= max");
+    expect(report.details[2]!.detail).toContain("Move its likely time to 9:30 or earlier");
   });
 });

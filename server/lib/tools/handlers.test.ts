@@ -518,3 +518,115 @@ describe("Scenario 7: update_plan and set_sleep_gradient totals integration", ()
     });
   });
 });
+
+describe("edit_plan_rows (LUL-68)", () => {
+  const TZ = "America/New_York";
+  const NOW_NY = new Date("2026-12-08T09:00:00-05:00");
+  const ny = (hhmm: string) => new Date(`2026-12-08T${hhmm}:00-05:00`).toISOString();
+  const rowsOf = (): PlanRow[] => [
+    {
+      id: "nap-1",
+      kind: "nap",
+      earliest: ny("08:57"),
+      likely: ny("08:57"),
+      latest: ny("08:57"),
+      why: "Morning nap.",
+      sleepEventId: "11111111-1111-4111-8111-111111111111",
+      gradient: { canWakeFrom: ny("09:40"), ladder: [] },
+    },
+    { id: "feed-2", kind: "feed", earliest: ny("09:00"), likely: ny("09:10"), latest: ny("09:20"), why: "Feed.", method: "bottle", volumeMl: { min: 100, max: 130 } },
+    { id: "nap-2", kind: "nap", earliest: ny("11:50"), likely: ny("12:15"), latest: ny("12:30"), why: "Midday nap.", gradient: { idealDown: ny("12:15"), ladder: [] } },
+    { id: "feed-3", kind: "feed", earliest: ny("14:15"), likely: ny("14:30"), latest: ny("14:45"), why: "Feed." },
+  ];
+  const draftWith = (rows: PlanRow[] | null): TurnDraft =>
+    ({
+      context: { now: NOW_NY, timeZone: TZ, volumeUnit: "ml", baby: { id: "baby-1" }, events: [] },
+      rows,
+      events: new Map(),
+      planChanged: false,
+      planAttempted: false,
+    }) as unknown as TurnDraft;
+
+  it("refuses an unknown rowId and lists the rows", async () => {
+    const d = draftWith(rowsOf());
+    const out = await runTool(d, "edit_plan_rows", { edits: [{ rowId: "feed-9", remove: true }] });
+    expect(out).toEqual({
+      ok: false,
+      error: 'edits.0.rowId: the plan has no row "feed-9". Rows: nap-1, feed-2, nap-2, feed-3.',
+    });
+    expect(d.planChanged).toBe(false);
+  });
+
+  it("refuses when there is no plan yet", async () => {
+    const out = await runTool(draftWith(null), "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", remove: true }],
+    });
+    expect(out).toMatchObject({ ok: false, error: expect.stringContaining("update_plan first") });
+  });
+
+  it("moves only the named row, keeps every other row object untouched, and keeps time order", async () => {
+    const before = rowsOf();
+    const d = draftWith(before);
+    const out = await runTool(d, "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", earliest: "2026-12-08T09:40:00-05:00", likely: "2026-12-08T09:45:00-05:00", latest: "2026-12-08T10:00:00-05:00" }],
+    });
+    expect(out).toMatchObject({ ok: true, result: { saved: true, changed: ["feed-2"], removed: [] } });
+    expect(d.planChanged).toBe(true);
+    expect(d.rows!.map((r) => r.id)).toEqual(["nap-1", "feed-2", "nap-2", "feed-3"]);
+    const feed2 = d.rows!.find((r) => r.id === "feed-2")!;
+    expect(feed2).toEqual({ ...before[1], earliest: ny("09:40"), likely: ny("09:45"), latest: ny("10:00") });
+    for (const id of ["nap-1", "nap-2", "feed-3"]) {
+      expect(d.rows!.find((r) => r.id === id)).toBe(before.find((r) => r.id === id));
+    }
+  });
+
+  it("re-sorts rows when an edit moves a row past another", async () => {
+    const d = draftWith(rowsOf());
+    await runTool(d, "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", earliest: "2026-12-08T12:45:00-05:00", likely: "2026-12-08T13:00:00-05:00", latest: "2026-12-08T13:15:00-05:00" }],
+    });
+    expect(d.rows!.map((r) => r.id)).toEqual(["nap-1", "nap-2", "feed-2", "feed-3"]);
+  });
+
+  it("removes a row with remove: true", async () => {
+    const d = draftWith(rowsOf());
+    const out = await runTool(d, "edit_plan_rows", { edits: [{ rowId: "feed-2", remove: true }] });
+    expect(out).toMatchObject({ ok: true, result: { removed: ["feed-2"], rows: ["nap-1", "nap-2", "feed-3"] } });
+    expect(d.rows!.map((r) => r.id)).toEqual(["nap-1", "nap-2", "feed-3"]);
+  });
+
+  it("checks the edited row again: time order, volume, and the sleep in progress", async () => {
+    const order = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", likely: "2026-12-08T08:00:00-05:00" }],
+    });
+    expect(order).toMatchObject({ ok: false, error: expect.stringContaining("earliest, likely, latest") });
+
+    const volume = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", volumeMl: { min: 150, max: 100 } }],
+    });
+    expect(volume).toMatchObject({ ok: false, error: expect.stringContaining("min must not be above max") });
+
+    const sleepVolume = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
+      edits: [{ rowId: "nap-2", volumeMl: { min: 10, max: 20 } }],
+    });
+    expect(sleepVolume).toMatchObject({ ok: false, error: expect.stringContaining("only for feed rows") });
+
+    const started = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
+      edits: [{ rowId: "nap-1", likely: "2026-12-08T09:30:00-05:00" }],
+    });
+    expect(started).toMatchObject({ ok: false, error: expect.stringContaining("set_sleep_gradient") });
+  });
+
+  it("refuses an edit with nothing to change, the same row twice, or a remove with times", async () => {
+    const empty = await runTool(draftWith(rowsOf()), "edit_plan_rows", { edits: [{ rowId: "feed-2" }] });
+    expect(empty).toMatchObject({ ok: false, error: expect.stringContaining("nothing to change") });
+    const twice = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", remove: true }, { rowId: "feed-2", remove: true }],
+    });
+    expect(twice).toMatchObject({ ok: false, error: expect.stringContaining("twice") });
+    const both = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
+      edits: [{ rowId: "feed-2", remove: true, likely: "2026-12-08T09:45:00-05:00" }],
+    });
+    expect(both).toMatchObject({ ok: false, error: expect.stringContaining("remove") });
+  });
+});

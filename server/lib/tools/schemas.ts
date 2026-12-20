@@ -169,6 +169,26 @@ export const TOOL_ARGS = {
       ),
   }),
 
+  edit_plan_rows: z.strictObject({
+    edits: z
+      .array(
+        z.strictObject({
+          rowId: rowId().describe('The id of a row of the plan as it is now, for example "feed-2"'),
+          earliest: time("New earliest start").optional(),
+          likely: time("New likely start").optional(),
+          latest: time("New latest start").optional(),
+          volumeMl: z
+            .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
+            .optional()
+            .describe("For a bottle feed or dream_feed row: the new expected volume range in ml"),
+          remove: z.boolean().optional().describe("true removes the row; send no other field with it"),
+        }),
+      )
+      .min(1)
+      .max(MAX_PLAN_ROWS)
+      .describe("One edit per row. Rows that are not named stay exactly as they are"),
+  }),
+
   set_sleep_gradient: z.strictObject({
     rowId: rowId(),
     sleepEventId: eventId().optional(),
@@ -330,6 +350,10 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "but plan every sleep and, whenever the baby has feeds in the last 24 h, every regular milk " +
     "feed (including night feeds) until tomorrow morning. Use ranges: earliest, likely and " +
     "latest say when a sleep or feed starts, never when it ends.",
+  edit_plan_rows:
+    "Change or remove only the named rows of the plan as it is now; every other row stays as it " +
+    "is. Use it to fix the rows a server check names, instead of sending update_plan again. " +
+    "earliest, likely and latest say when a sleep or feed starts, never when it ends.",
   set_sleep_gradient:
     "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake " +
     "zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it " +

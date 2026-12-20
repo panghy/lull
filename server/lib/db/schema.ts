@@ -449,6 +449,9 @@ export const chatMessage = pgTable(
   ],
 );
 
+/** Why a planner turn asked the model once more (LUL-68). */
+export type LlmRetryReason = "bounds" | "repair" | "leak" | "read" | "unknown_tool";
+
 export const llmCall = pgTable(
   "llm_call",
   {
@@ -479,6 +482,16 @@ export const llmCall = pgTable(
     validation: text("validation"),
     /** Isolates managed-tier spend from BYOK spend in fair-use and sandbox queries. */
     billingMode: text("billing_mode").$type<BillingMode>().notNull().default("byok"),
+    /**
+     * The planner turn this call belongs to: every model call of one turn shares it (LUL-68).
+     * Null for calls outside a turn (summaries, imports) and for rows older than the column.
+     */
+    turnId: uuid("turn_id"),
+    /** 1 for the first call of a turn, 2 for the next, and so on. */
+    step: integer("step"),
+    /** Why this call was made after the first: bounds, repair, leak, read or unknown_tool. */
+    retryReason: text("retry_reason").$type<LlmRetryReason>(),
+    /** When the call started (for a turn's later steps, after the turn's first call). */
     createdAt: createdAt(),
   },
   (t) => [index("llm_call_family_created_idx").on(t.familyId, t.createdAt)],
