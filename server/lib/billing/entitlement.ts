@@ -104,25 +104,26 @@ export async function resolveEntitlement(
   familyId: string,
   now: Date,
 ): Promise<ResolvedEntitlement> {
-  const [[fam], members, subs] = await Promise.all([
-    db
-      .select({
-        id: family.id,
-        transitionGraceUntil: family.transitionGraceUntil,
-      })
-      .from(family)
-      .where(eq(family.id, familyId))
-      .limit(1),
-    db
-      .select({ appleSub: member.appleSub })
-      .from(member)
-      .where(eq(member.familyId, familyId)),
-    db
-      .select()
-      .from(familySubscription)
-      .where(eq(familySubscription.familyId, familyId))
-      .orderBy(desc(familySubscription.updatedAt)),
-  ]);
+  // One query at a time: `db` may be a transaction, which runs on a single client, and
+  // node-postgres refuses (pg 9) or only queues (pg 8, with a warning) a query sent while
+  // another is running.
+  const [fam] = await db
+    .select({
+      id: family.id,
+      transitionGraceUntil: family.transitionGraceUntil,
+    })
+    .from(family)
+    .where(eq(family.id, familyId))
+    .limit(1);
+  const members = await db
+    .select({ appleSub: member.appleSub })
+    .from(member)
+    .where(eq(member.familyId, familyId));
+  const subs = await db
+    .select()
+    .from(familySubscription)
+    .where(eq(familySubscription.familyId, familyId))
+    .orderBy(desc(familySubscription.updatedAt));
 
   const appleSubs = members.flatMap((m) => (m.appleSub ? [m.appleSub] : []));
   const overrideMatcher =
@@ -238,25 +239,24 @@ export async function billingStatusJson(
   now: Date,
   options: { steppedDown?: boolean } = {},
 ): Promise<BillingStatusResponse> {
-  const [entitlement, [fam], familyMembers] = await Promise.all([
-    resolveEntitlement(db, session.familyId, now),
-    db
-      .select({
-        openrouterKeyEncrypted: family.openrouterKeyEncrypted,
-        preferByok: family.preferByok,
-      })
-      .from(family)
-      .where(eq(family.id, session.familyId))
-      .limit(1),
-    db
-      .select({
-        id: member.id,
-        displayName: member.displayName,
-        appleSub: member.appleSub,
-      })
-      .from(member)
-      .where(eq(member.familyId, session.familyId)),
-  ]);
+  // One query at a time, as in resolveEntitlement: `db` may be a transaction.
+  const entitlement = await resolveEntitlement(db, session.familyId, now);
+  const [fam] = await db
+    .select({
+      openrouterKeyEncrypted: family.openrouterKeyEncrypted,
+      preferByok: family.preferByok,
+    })
+    .from(family)
+    .where(eq(family.id, session.familyId))
+    .limit(1);
+  const familyMembers = await db
+    .select({
+      id: member.id,
+      displayName: member.displayName,
+      appleSub: member.appleSub,
+    })
+    .from(member)
+    .where(eq(member.familyId, session.familyId));
 
   const caller = familyMembers.find((m) => m.id === session.memberId);
   const sub = entitlement.subscription;
