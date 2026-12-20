@@ -200,6 +200,8 @@ protocol APIClient: AnyObject {
     /// Deletes the stored key and turns optional BYOK off in one step (`DELETE /settings/key`): back to Lull's included AI.
     func deleteKey() async throws -> SettingsDTO
     func debugCalls() async throws -> [DebugCall]
+    /// LUL-68: `GET /debug/calls?group=turn`, the last planner turns with their calls. An older server answers 404.
+    func debugTurns() async throws -> [DebugTurn]
     /// `POST /api/onboarding/questions`: one set of 3 to 6 questions the model writes for this baby.
     func onboardingQuestions() async throws -> QuestionDTO
     /// `POST /api/plan`: plan now (for example `onboarding`, once today's events are written).
@@ -481,6 +483,10 @@ final class HTTPAPIClient: APIClient {
     func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO { try await send("PATCH", "settings", ["volumeUnit": unit.rawValue]) }
     func deleteKey() async throws -> SettingsDTO { try await send("DELETE", "settings/key") }
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
+    func debugTurns() async throws -> [DebugTurn] {
+        let r: DebugTurns = try await get("debug/calls", query: [URLQueryItem(name: "group", value: "turn")])
+        return r.turns
+    }
     func onboardingQuestions() async throws -> QuestionDTO {
         struct Answer: Decodable { var question: QuestionDTO }
         let a: Answer = try await send("POST", "onboarding/questions", [String: String](), timeout: Self.modelCallTimeout)

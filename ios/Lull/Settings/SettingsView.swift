@@ -5,6 +5,8 @@ import SwiftUI
 final class SettingsModel {
     var settings: SettingsDTO?
     var calls: [DebugCall] = []
+    /// LUL-68: the Debug list by planner turn; nil on a server without turns (the flat `calls` show).
+    var turns: [DebugTurn]?
     var error: String?
     /// The key card's own error: not the page's, and cleared when the card opens and when a save starts.
     var keyError: String?
@@ -67,8 +69,11 @@ final class SettingsModel {
     /// The settings routes are proposed, not on the server yet: a 404 is a calm "not yet", never a sign-out.
     private static func notBuilt(_ error: Error) -> Bool { (error as? APIError).map(AppStore.isNotFound) ?? false }
 
+    /// The turns first; on any error but a 401 (a 404 from an older server, an answer that does not decode), the flat list of calls.
     func loadCalls() async {
         let e = store.currentEpoch
+        do { turns = Array(try await api.debugTurns().prefix(50)); return } catch { if expired(error, epoch: e) { return } }
+        turns = nil
         do { calls = Array(try await api.debugCalls().prefix(50)) } catch { _ = expired(error, epoch: e) }
     }
     /// The error under Model: a refusal in the server's words, or that the save failed. Not the key's, not the page's.
@@ -766,20 +771,90 @@ struct SettingsView: View {
 
 struct DebugView: View {
     let model: SettingsModel
+    /// The turns opened in place (LUL-68).
+    @State private var open: Set<String> = []
     var body: some View {
-        List(model.calls) { c in
-            VStack(alignment: .leading, spacing: 3) {
-                HStack { Text(c.purpose.capitalized).font(Theme.ui(15, weight: .semibold)); Spacer()
-                    Text(DebugCallText.outcome(c)).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand) }
-                Text([DebugCallText.time(c.createdAt, now: model.store.now, calendar: model.store.calendar), c.model].compactMap { $0 }.joined(separator: " · ")).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
-                    .accessibilityIdentifier("debugCall.when")
-                Text(DebugCallText.tokens(c)).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityIdentifier("debugCall.tokens")
-            }.listRowBackground(Theme.card)
+        // one container, so `.task` runs once and not again when the list switches between calls and turns
+        ZStack {
+            if let turns = model.turns { turnList(turns) } else { callList }
         }
         .scrollContentBackground(.hidden).background(Backdrop())
         .navigationTitle("Debug").navigationBarTitleDisplayMode(.inline)
         .task { await model.loadCalls() }
         .refreshable { await model.loadCalls() }
+    }
+
+    /// An older server: one row per model call.
+    private var callList: some View {
+        List(model.calls) { c in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack { Text(c.purpose.capitalized).font(Theme.ui(15, weight: .semibold)); Spacer()
+                    Text(DebugCallText.outcome(c)).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand) }
+                Text(when(c.createdAt, c.model)).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                    .accessibilityIdentifier("debugCall.when")
+                Text(DebugCallText.tokens(c)).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityIdentifier("debugCall.tokens")
+            }.listRowBackground(Theme.card)
+        }
+    }
+
+    /// One row per planner turn. A turn of several calls opens in place on them: "Step 2 · correction", each with its time and numbers.
+    /// A single-call turn reads like a call did (same identifiers).
+    private func turnList(_ turns: [DebugTurn]) -> some View {
+        List {
+            ForEach(turns) { t in
+                let several = t.callCount > 1 && !t.calls.isEmpty
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(t.label).font(Theme.ui(15, weight: .semibold)).accessibilityIdentifier("debugTurn.label")
+                        if several {
+                            Image(systemName: open.contains(t.id) ? "chevron.down" : "chevron.right").font(Theme.ui(11)).foregroundStyle(Theme.textDim)
+                                .accessibilityHidden(true)
+                        }
+                        Spacer()
+                        Text(DebugCallText.outcome(t)).font(Theme.ui(12)).foregroundStyle(t.outcome == "ok" ? Theme.textDim : Theme.sand)
+                    }
+                    Text(when(t.createdAt, t.calls.first?.model)).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                        .accessibilityIdentifier(several ? "debugTurn.when" : "debugCall.when")
+                    let tokens = DebugCallText.tokens(t)
+                    if !tokens.isEmpty {
+                        Text(tokens).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                            .accessibilityIdentifier(several ? "debugTurn.tokens" : "debugCall.tokens")
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { if several { toggle(t.id) } }
+                .listRowBackground(Theme.card)
+                if several && open.contains(t.id) {
+                    ForEach(t.calls) { c in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(DebugCallText.step(c) ?? c.purpose.capitalized).font(Theme.ui(13, weight: .semibold))
+                                    .accessibilityIdentifier("debugTurn.step")
+                                Spacer()
+                                Text(DebugCallText.outcome(c)).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand)
+                            }
+                            Text(when(c.createdAt, c.model)).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                                .accessibilityIdentifier("debugCall.when")
+                            let tokens = DebugCallText.tokens(c)
+                            if !tokens.isEmpty {
+                                Text(tokens).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityIdentifier("debugCall.tokens")
+                            }
+                        }
+                        .padding(.leading, 14)
+                        .listRowBackground(Theme.card)
+                    }
+                }
+            }
+        }
+    }
+
+    private func toggle(_ id: String) {
+        if open.contains(id) { open.remove(id) } else { open.insert(id) }
+    }
+
+    /// "8:13 pm · model", or the time alone when the call is redacted.
+    private func when(_ d: Date, _ modelName: String?) -> String {
+        [DebugCallText.time(d, now: model.store.now, calendar: model.store.calendar), modelName].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -798,11 +873,35 @@ enum DebugCallText {
     /// The row's numbers: "19,785 tok · 16,200 cached · +1,200 cache write · $0.0091 · 6834 ms · tools". The cache parts only when the server
     /// sends them; a cache write only when there was one.
     static func tokens(_ c: DebugCall, locale: Locale = .autoupdatingCurrent) -> String {
+        numbers(total: c.totalTokens, cached: c.cachedTokens, cacheWrite: c.cacheWriteTokens, cost: c.costUsd, latency: c.latencyMs,
+                tools: c.tools, locale: locale)
+    }
+
+    /// A turn's numbers, summed by the server (LUL-68): "27,885 tok · 22,518 cached · $0.1400 · 41000 ms". No cost on a redacted
+    /// turn; empty when no call had numbers (the row hides the line).
+    static func tokens(_ t: DebugTurn, locale: Locale = .autoupdatingCurrent) -> String {
+        numbers(total: t.totalTokens, cached: t.cachedTokens, cacheWrite: t.cacheWriteTokens, cost: t.costUsd, latency: t.latencyMs,
+                tools: nil, locale: locale)
+    }
+
+    private static func numbers(total: Int?, cached: Int?, cacheWrite: Int?, cost: Double?, latency: Int?, tools: [String]?,
+                                locale: Locale) -> String {
         let n = { (v: Int) in v.formatted(.number.locale(locale).grouping(.automatic)) }
-        return [c.totalTokens.map { "\(n($0)) tok" }, c.cachedTokens.map { "\(n($0)) cached" },
-                c.cacheWriteTokens.flatMap { $0 > 0 ? "+\(n($0)) cache write" : nil },
-                c.costUsd.map { String(format: "$%.4f", $0) }, c.latencyMs.map { "\($0) ms" }, c.tools.map { $0.joined(separator: ", ") }]
+        return [total.map { "\(n($0)) tok" }, cached.map { "\(n($0)) cached" },
+                cacheWrite.flatMap { $0 > 0 ? "+\(n($0)) cache write" : nil },
+                cost.map { String(format: "$%.4f", $0) }, latency.map { "\($0) ms" }, tools.map { $0.joined(separator: ", ") }]
             .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Why a call of a turn was retried, in the server's words (`RETRY_WORDS` in server/lib/llm/calls.ts).
+    private static let retryWords = ["bounds": "correction", "repair": "repair", "leak": "rewrite", "read": "read data",
+                                     "unknown_tool": "unknown tool"]
+
+    /// A call's place in its turn: "Step 1", "Step 2 · correction"; nil for a call logged before turns.
+    static func step(_ c: DebugCall) -> String? {
+        guard let step = c.step else { return nil }
+        guard let word = c.retryReason.flatMap({ retryWords[$0] }) else { return "Step \(step)" }
+        return "Step \(step) · \(word)"
     }
 
     /// The outcome; a timeout says which: "timeout · idle" (no token for 20 s) or "timeout · total" (the turn's cap).
@@ -812,5 +911,11 @@ enum DebugCallText {
         if notes.contains("idle_timeout") { return "timeout · idle" }
         if notes.contains("total_timeout") { return "timeout · total" }
         return c.outcome
+    }
+
+    /// A turn's outcome (the first failed call's): a timeout says which, from that call.
+    static func outcome(_ t: DebugTurn) -> String {
+        guard let failed = t.calls.first(where: { $0.outcome == t.outcome }) else { return t.outcome }
+        return outcome(failed)
     }
 }
