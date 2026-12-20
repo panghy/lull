@@ -84,6 +84,7 @@ describe("the tool registry", () => {
   it("has the tools of the MVP, version 1 of each", () => {
     expect(FULL_MANIFEST).toEqual([
       "update_plan@1",
+      "edit_plan_rows@1",
       "set_sleep_gradient@1",
       "show_decision@1",
       "ask_question@1",
@@ -138,6 +139,16 @@ describe("the tool registry", () => {
     ).toEqual(["reply"]);
     expect(supportedTools([])).toEqual([]);
     expect(supportedTools(FULL_MANIFEST)).toEqual(TOOL_NAMES);
+  });
+
+  it("offers edit_plan_rows with update_plan@1 only, whether or not the app lists it (LUL-68)", () => {
+    expect(supportedTools(["update_plan@1", "reply@1"])).toEqual([
+      "update_plan",
+      "edit_plan_rows",
+      "reply",
+    ]);
+    expect(supportedTools(["edit_plan_rows@1", "reply@1"])).toEqual(["reply"]);
+    expect(supportedTools(["update_plan@2", "edit_plan_rows@1"])).toEqual([]);
   });
 
   it("narrows the tools by the kind of turn", () => {

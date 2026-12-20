@@ -34,7 +34,8 @@ describe("the tool manifest", () => {
     await push(session.token, morningSleeps());
 
     expect(ctx.openrouter.chats).toHaveLength(1);
-    expect(ctx.openrouter.chats[0]!.tools).toEqual(["update_plan", "reply", "get_events"]);
+    // LUL-68: edit_plan_rows comes with update_plan@1 (it only changes plan rows).
+    expect(ctx.openrouter.chats[0]!.tools).toEqual(["update_plan", "edit_plan_rows", "reply", "get_events"]);
   });
 
   it("matches the version: a tool listed at another version is not sent", async () => {
@@ -46,7 +47,19 @@ describe("the tool manifest", () => {
 
     await push(session.token, morningSleeps());
 
-    expect(ctx.openrouter.chats[0]!.tools).toEqual(["update_plan", "reply"]);
+    expect(ctx.openrouter.chats[0]!.tools).toEqual(["update_plan", "edit_plan_rows", "reply"]);
+  });
+
+  it("offers edit_plan_rows only together with update_plan@1, listed or not", async () => {
+    const session = await ctx.signInReady({
+      toolManifest: ["edit_plan_rows@1", "set_sleep_gradient@1", "reply@1"],
+    });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Hello."));
+
+    await request("POST", "/api/chat", { token: session.token, body: { text: "hi" } });
+
+    expect(ctx.openrouter.chats[0]!.tools).toEqual(["set_sleep_gradient"]);
   });
 
   it("does not call the model for a plan when the app cannot show one", async () => {
@@ -97,7 +110,7 @@ describe("the tool manifest", () => {
     expect(chat!.tools).toEqual(
       FULL_MANIFEST.map((ref) => ref.replace("@1", "")).filter((name) => name !== "reply"),
     );
-    expect(chat!.tools).toHaveLength(12);
+    expect(chat!.tools).toHaveLength(13);
   });
 
   it("sends each tool with its description and JSON Schema", async () => {
@@ -548,13 +561,22 @@ describe("the bounds check", () => {
     const res = await push(session.token, morningSleeps());
 
     expect(ctx.openrouter.chats).toHaveLength(2);
-    expect(ctx.openrouter.chats[1]!.last).toEqual({
-      role: "user",
-      content:
-        "Server check: the plan is out of bounds. The wake window before a planned nap is 4 h. That is more than " +
-        "twice the top of the usual range at this age (1 h 45 min). Send update_plan again with a " +
-        "corrected plan. If today truly needs this, keep it and say why.",
-    });
+    // LUL-68: the objection is the update_plan call's own tool result, with ids and local
+    // times, not a user-role "Server check" message after the step.
+    const second = ctx.openrouter.chats[1]!;
+    const sent = second.body.messages;
+    const planCall = sent.flatMap((m) => m.tool_calls ?? []).find((c) => c.function.name === "update_plan")!;
+    const answer = sent.find((m) => m.role === "tool" && m.tool_call_id === planCall.id)!;
+    const { error } = JSON.parse(messageText(answer.content)) as { error: string };
+    expect(error).toContain(
+      "The wake window before nap-2 (likely 15:00) is 4 h, from the wake at 11:00. That is more " +
+        "than twice the top of the usual range at this age (1 h 45 min).",
+    );
+    expect(error).toContain("Move nap-2 so its likely time is 14:30 or earlier");
+    expect(error).toContain("If today truly needs this, keep it and say why.");
+    expect(sent.slice(ctx.openrouter.chats[0]!.body.messages.length).map((m) => m.role)).not.toContain(
+      "user",
+    );
     expect(res.body.update.plan).toMatchObject({
       status: "fresh",
       rows: [{ likely: utc("12:45") }],
@@ -573,6 +595,9 @@ describe("the bounds check", () => {
     const res = await push(session.token, morningSleeps());
 
     expect(ctx.openrouter.chats).toHaveLength(2);
+    // One correction round only: the second try gets no new objection.
+    const results = ctx.openrouter.chats[1]!.body.messages.filter((m) => m.role === "tool");
+    expect(results.filter((m) => messageText(m.content).includes("Server check"))).toHaveLength(1);
     expect(res.body.update.plan).toMatchObject({
       status: "flagged",
       note: expect.stringContaining("The wake window before a planned nap is 4 h."),

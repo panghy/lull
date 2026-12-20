@@ -25,10 +25,22 @@ const ALLOWED: Record<TurnPurpose, ToolName[]> = {
   onboarding_answers: ["set_profile_fact", "reply"],
 };
 
+/**
+ * Server-side tools that come with an app tool. edit_plan_rows only changes plan rows, which
+ * every build that lists update_plan@1 can already show, so it is offered whenever
+ * update_plan@1 is, and never without it (LUL-68).
+ */
+const COMPANIONS: Partial<Record<ToolName, string>> = {
+  edit_plan_rows: "update_plan@1",
+};
+
 /** The tools of a manifest that this server knows, at the version the manifest names. */
 export function supportedTools(manifest: readonly string[]): ToolName[] {
   const listed = new Set(manifest);
-  return TOOL_NAMES.filter((name) => listed.has(toolRef(name)));
+  return TOOL_NAMES.filter((name) => {
+    const companionOf = COMPANIONS[name];
+    return companionOf !== undefined ? listed.has(companionOf) : listed.has(toolRef(name));
+  });
 }
 
 /** The tools to offer in a turn: in the manifest and allowed for this kind of turn. */

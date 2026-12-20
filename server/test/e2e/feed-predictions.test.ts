@@ -203,10 +203,18 @@ describe("planner feed predictions", () => {
       c.body.messages.filter((m) => m.role === "tool").map((m) => messageText(m.content)),
     );
     expect(toolMessages.some((m) => m.includes("min must not be above max"))).toBe(true);
+    // LUL-68: the bounds check answers in the update_plan tool result, with local times.
+    expect(
+      toolMessages.some((m) =>
+        m.includes(
+          "feed-1 at 13:00 falls inside nap-2, which is planned from 12:30 and can end from 13:15.",
+        ),
+      ),
+    ).toBe(true);
     const userMessages = ctx.openrouter.chats.flatMap((c) =>
       c.body.messages.filter((m) => m.role === "user").map((m) => messageText(m.content)),
     );
-    expect(userMessages.some((m) => m.includes("falls inside planned nap nap-2"))).toBe(true);
+    expect(userMessages.some((m) => m.includes("Server check"))).toBe(false);
   });
 
   it("refuses set_sleep_gradient or sleepEventId on a feed row and method on a sleep row, and repairs leaked ids in feed why", async () => {
@@ -624,11 +632,11 @@ describe("planner feed predictions", () => {
     // Retry hint was sent once, then surviving feed-only violations were dropped instead of flagging.
     expect(ctx.openrouter.chats).toHaveLength(2);
     const retryPrompt = ctx.openrouter.chats[1]!.body.messages
-      .filter((m) => m.role === "user")
-      .map((m) => m.content ?? "")
+      .filter((m) => m.role === "tool")
+      .map((m) => messageText(m.content))
       .join("\n");
-    expect(retryPrompt).toContain("feed-1 falls inside planned nap nap-2");
-    expect(retryPrompt).toContain("feed-past is outside the plan horizon");
+    expect(retryPrompt).toContain("feed-1 at 13:00 falls inside nap-2");
+    expect(retryPrompt).toContain("feed-past at 7:00 is more than 3 h in the past");
 
     const saved = res.body.update.plan;
     expect(saved.status).toBe("fresh");
@@ -909,9 +917,9 @@ describe("planner feed predictions", () => {
     expect(first.status).toBe(200);
     expect(ctx.openrouter.chats).toHaveLength(2);
     const retryMsg = ctx.openrouter.chats[1]!.body.messages.find(
-      (m) => m.role === "user" && String(m.content).includes("Server check:"),
+      (m) => m.role === "tool" && String(m.content).includes("Server check:"),
     );
-    expect(String(retryMsg?.content)).toMatch(/predicted milk feeds/i);
+    expect(String(retryMsg?.content)).toMatch(/no predicted milk feed/i);
     const pulled = await request("GET", "/api/plan", { token });
     expect(pulled.body.plan.rows.find((r: { id: string }) => r.id === "feed-1")).toBeDefined();
 
@@ -946,7 +954,7 @@ describe("planner feed predictions", () => {
 
     const callsLogged = await ctx.db.select().from(llmCall);
     const lastValidation = callsLogged.at(-1)?.validation ?? "";
-    expect(lastValidation).toContain("dropped_feeds");
+    expect(lastValidation).toContain("feed_dropped");
     expect(lastValidation).toContain("feed-bad");
   });
 

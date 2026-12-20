@@ -467,6 +467,101 @@ describe("managed AI routing, soft step-down, and Postgres-backed caps", () => {
       }),
     ).resolves.toBeUndefined();
   });
+
+  it("also caps raw chat model calls at 4x each turn cap, hour and day (LUL-68 abuse ceiling)", async () => {
+    const turnId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const hourFam = await seedFamilyWithSub({ tier: "byok", withByokKey: true });
+    const hourEnt = await resolveEntitlement(testDb.db, hourFam.id, now);
+    const check = (familyId: string, entitlement: typeof hourEnt) =>
+      enforceLlmCaps(testDb.db, {
+        familyId,
+        entitlement,
+        billingMode: "byok",
+        purpose: "chat",
+        steppedDown: false,
+        now,
+        managedConfig: TEST_MANAGED_CONFIG,
+      });
+    // 79 calls in 10 turns in the last hour: under both caps.
+    await testDb.db.insert(llmCall).values(
+      Array.from({ length: 79 }, (_, i) => ({
+        familyId: hourFam.id,
+        purpose: "chat" as const,
+        model: "byok/custom-model",
+        billingMode: "byok" as const,
+        turnId: turnId(Math.floor(i / 8)),
+        step: (i % 8) + 1,
+        createdAt: new Date(now.getTime() - (Math.floor(i / 8) + 1) * 60_000),
+      })),
+    );
+    await expect(check(hourFam.id, hourEnt)).resolves.toBeUndefined();
+    // The 80th call (4 x 20) hits the ceiling though only 10 turns ran.
+    await testDb.db.insert(llmCall).values({
+      familyId: hourFam.id,
+      purpose: "chat",
+      model: "byok/custom-model",
+      billingMode: "byok",
+      turnId: turnId(9),
+      step: 8,
+      createdAt: new Date(now.getTime() - 30_000),
+    });
+    await expect(check(hourFam.id, hourEnt)).rejects.toMatchObject({ status: 429, code: "chat_rate_limited" });
+
+    // 400 calls (4 x 100) in 80 turns over the day, none in the last hour: daily ceiling.
+    const dayFam = await seedFamilyWithSub({ tier: "byok", withByokKey: true });
+    const dayEnt = await resolveEntitlement(testDb.db, dayFam.id, now);
+    await testDb.db.insert(llmCall).values(
+      Array.from({ length: 400 }, (_, i) => ({
+        familyId: dayFam.id,
+        purpose: "chat" as const,
+        model: "byok/custom-model",
+        billingMode: "byok" as const,
+        turnId: turnId(1000 + Math.floor(i / 5)),
+        step: (i % 5) + 1,
+        createdAt: new Date(now.getTime() - (2 * 3_600_000 + Math.floor(i / 5) * 600_000)),
+      })),
+    );
+    await expect(check(dayFam.id, dayEnt)).rejects.toMatchObject({ status: 429, code: "chat_daily_limit" });
+  });
+
+  it("counts chat turns, not model calls: the steps of one turn share a turn id (LUL-68)", async () => {
+    const fam = await seedFamilyWithSub({ tier: "byok", withByokKey: true });
+    const ent = await resolveEntitlement(testDb.db, fam.id, now);
+    const check = () =>
+      enforceLlmCaps(testDb.db, {
+        familyId: fam.id,
+        entitlement: ent,
+        billingMode: "byok",
+        purpose: "chat",
+        steppedDown: false,
+        now,
+        managedConfig: TEST_MANAGED_CONFIG,
+      });
+    // 19 turns in the last hour, each with a correction call: 38 rows, 19 turns.
+    await testDb.db.insert(llmCall).values(
+      Array.from({ length: 38 }, (_, i) => ({
+        familyId: fam.id,
+        purpose: "chat" as const,
+        model: "byok/custom-model",
+        billingMode: "byok" as const,
+        turnId: `00000000-0000-4000-8000-${String(Math.floor(i / 2)).padStart(12, "0")}`,
+        step: (i % 2) + 1,
+        retryReason: i % 2 === 1 ? ("bounds" as const) : null,
+        createdAt: new Date(now.getTime() - (Math.floor(i / 2) + 1) * 60_000),
+      })),
+    );
+    await expect(check()).resolves.toBeUndefined();
+
+    // A row from before turn ids (turn_id null) still counts as one turn: 20 turns, capped.
+    await testDb.db.insert(llmCall).values({
+      familyId: fam.id,
+      purpose: "chat",
+      model: "byok/custom-model",
+      billingMode: "byok",
+      createdAt: new Date(now.getTime() - 30 * 60_000),
+    });
+    await expect(check()).rejects.toMatchObject({ status: 429, code: "chat_rate_limited" });
+  });
 });
 
 describe("LUL-7 optional BYOK on Standard & Pro (prefer_byok)", () => {

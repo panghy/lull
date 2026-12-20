@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/edit_plan_rows@1.json",
+  "title": "edit_plan_rows",
+  "description": "Change or remove only the named rows of the plan as it is now; every other row stays as it is. Use it to fix the rows a server check names, instead of sending update_plan again. It is not for a new plan: a re-plan sends update_plan first. earliest, likely and latest say when a sleep or feed starts, never when it ends.",
+  "type": "object",
+  "properties": {
+    "edits": {
+      "minItems": 1,
+      "maxItems": 24,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "description": "The id of a row of the plan as it is now, for example \"feed-2\""
+          },
+          "earliest": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "New earliest start. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "likely": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "New likely start. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "latest": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "New latest start. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "volumeMl": {
+            "description": "For a bottle feed or dream_feed row: the new expected volume range in ml",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              },
+              "max": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "why": {
+            "description": "A new card sentence, when the row's reason changed (no ids)",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "dueNow": {
+            "description": "For a feed row: false clears dueNow; true only with likely at or near now",
+            "type": "boolean"
+          },
+          "remove": {
+            "description": "true removes the row; send no other field with it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rowId"
+        ],
+        "additionalProperties": false
+      },
+      "description": "One edit per row. Rows that are not named stay exactly as they are"
+    }
+  },
+  "required": [
+    "edits"
+  ],
+  "additionalProperties": false
+}

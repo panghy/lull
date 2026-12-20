@@ -13,7 +13,7 @@ import {
   type BabyNaming,
   type Pronoun,
 } from "../pronoun";
-import { duration, minutesBetween } from "../time";
+import { clock, duration, minutesBetween } from "../time";
 import {
   DECISION_CHOICES,
   GRADIENT_POINTS,
@@ -41,6 +41,10 @@ export interface BoundsInput {
   napsLoggedToday: number;
   /** Parent's dream-feed preference; when "off", dream_feed rows are flagged and dropped on save. */
   dreamFeed?: DreamFeedPreference | null;
+  /** The parent's time zone, for the local times in the model's problem details. UTC if unset. */
+  timeZone?: string;
+  /** When the sleep in progress started (the logged event), for the model's problem details. */
+  openSleepStartAt?: Date | null;
 }
 
 const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
@@ -54,12 +58,133 @@ const DUE_NOW_MAX_AGE_MS = 6 * HOUR_MS;
 const FEED_HORIZON_AHEAD_MS = 36 * HOUR_MS;
 const DUE_NOW_MAX_AHEAD_MS = 30 * MINUTE_MS;
 
+/** What a bounds problem is, for logs and the usage list ("correction: feed inside nap"). */
+export type BoundsProblemKind =
+  | "too_many_rows"
+  | "wake_window"
+  | "no_day_sleep"
+  | "feed_volume"
+  | "feed_order"
+  | "dream_feed_off"
+  | "dream_feed_due_now"
+  | "feed_horizon"
+  | "feed_due_now"
+  | "feed_inside_nap"
+  | "missing_feeds";
+
+/** Words for each kind in the usage list. */
+export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
+  too_many_rows: "too many rows",
+  wake_window: "wake window too long",
+  no_day_sleep: "no day sleep",
+  feed_volume: "feed volume",
+  feed_order: "feed times out of order",
+  dream_feed_off: "dream feed turned off",
+  dream_feed_due_now: "dream feed due now",
+  feed_horizon: "feed out of range",
+  feed_due_now: "feed due now",
+  feed_inside_nap: "feed inside nap",
+  missing_feeds: "missing feeds",
+};
+
+/** One problem as the model is told it: row ids, local times and a concrete fix. */
+export interface BoundsProblem {
+  kind: BoundsProblemKind;
+  rowId?: string;
+  detail: string;
+}
+
 export interface BoundsReport {
-  /** Plan-wide or sleep problems that flag the plan if they survive retry. */
+  /** Plan-wide or sleep problems that flag the plan if they survive retry. Parent-facing: no ids. */
   sleepProblems: string[];
   /** Per-row feed problems; retried once, then offending feed rows are dropped on save. */
   feedProblems: { rowId: string; problem: string }[];
+  /** Every problem above, for the model's tool error (LUL-68). Never shown to the parent. */
+  details: BoundsProblem[];
 }
+
+/** The plan has no predicted milk feed though feeds are logged (checked by the turn). */
+export const MISSING_FEEDS_DETAIL =
+  "Milk feeds are logged in the last 24 h, but the plan has no predicted milk feed. Send " +
+  'update_plan again with every regular milk feed (kind "feed") until tomorrow morning, ' +
+  "with the sleeps.";
+
+/**
+ * The tool error for a plan that failed the bounds check: every problem, then how to fix it.
+ * The model fixes the named rows with edit_plan_rows when it is offered (LUL-68).
+ */
+export function boundsErrorText(
+  problems: BoundsProblem[],
+  options: { editTool: boolean; replyTool: boolean; droppedCardRowId?: string },
+): string {
+  const fix = options.editTool
+    ? "Fix only these rows with edit_plan_rows (new times or volumeMl, or remove: true); " +
+      "update_plan still works but resends everything. Change nothing else."
+    : "Send update_plan again with a corrected plan. Change nothing else.";
+  return [
+    `Server check: ${problems.map((problem) => problem.detail).join(" ")}`,
+    fix,
+    ...(options.replyTool
+      ? ["If your reply or status line mentions the changed times, send reply again."]
+      : []),
+    ...(options.droppedCardRowId !== undefined
+      ? [droppedCardNotice(options.droppedCardRowId)]
+      : []),
+    "If today truly needs this, keep it and say why.",
+  ].join(" ");
+}
+
+/**
+ * What the model is told when its decision card from the checked step is not kept: the card
+ * refers to a row the check flagged, so it may no longer hold once the row is fixed (LUL-68).
+ */
+export function droppedCardNotice(rowId: string): string {
+  return (
+    `Your decision card was not kept because it refers to ${rowId}; send it again if it ` +
+    "still applies after your fix."
+  );
+}
+
+/** The rows a failed bounds check names (plan-wide problems name none). */
+export function flaggedRowIds(problems: BoundsProblem[]): Set<string> {
+  return new Set(
+    problems.flatMap((problem) => (problem.rowId !== undefined ? [problem.rowId] : [])),
+  );
+}
+
+/**
+ * Which call of a step carries the bounds check in its tool result: the last plan call that
+ * went through (update_plan or edit_plan_rows), else the last set_sleep_gradient, else the
+ * last write, else the last call that went through. Never a refused call, whose answer is a
+ * repair or a drop: the check would be lost in it. -1 when no call went through (LUL-68).
+ */
+export function checkedCallIndex(
+  calls: { name: string; done: boolean; offered: boolean }[],
+  writeTools: readonly string[],
+): number {
+  const last = (names?: readonly string[]) =>
+    calls.findLastIndex(
+      (call) => call.done && call.offered && (names === undefined || names.includes(call.name)),
+    );
+  for (const names of [["update_plan", "edit_plan_rows"], ["set_sleep_gradient"], writeTools]) {
+    const index = last(names);
+    if (index !== -1) return index;
+  }
+  const offered = last();
+  return offered !== -1 ? offered : calls.findLastIndex((call) => call.done);
+}
+
+type NapSpan = {
+  id: string;
+  start: number;
+  end: number;
+  inProgress: boolean;
+  /** The nap's own start as the parent knows it: the logged start, or the planned one. */
+  shownStart: number;
+  canWakeFrom?: number;
+  /** Which point ends the span: a wake time the model set, or the shortest usual nap. */
+  endFrom: "canWakeFrom" | "wakeBy" | "usual";
+};
 
 /**
  * When the plan expects a sleep to end: the wake zone, if the model set one. For the sleep in
@@ -91,10 +216,29 @@ function expectedWake(
 export function inspectBounds(input: BoundsInput): BoundsReport {
   const sleepProblems: string[] = [];
   const feedProblems: { rowId: string; problem: string }[] = [];
+  const details: BoundsProblem[] = [];
+  const zone = input.timeZone ?? "UTC";
+  const local = (at: number | string | Date) =>
+    clock(at instanceof Date ? at : new Date(at), zone);
+  const feedProblem = (
+    kind: BoundsProblemKind,
+    rowId: string,
+    problem: string,
+    detail: string,
+  ) => {
+    feedProblems.push({ rowId, problem });
+    details.push({ kind, rowId, detail });
+  };
   if (input.rows.length > MAX_PLAN_ROWS) {
     sleepProblems.push(
       `The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`,
     );
+    details.push({
+      kind: "too_many_rows",
+      detail:
+        `The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}. Remove ` +
+        "the rows that matter least.",
+    });
   }
   const limit = input.reference.wakeWindowMin[1] * 2;
   const sleeps = input.rows
@@ -104,20 +248,33 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     (row) => !row.sleepEventId && Date.parse(row.latest) >= input.now.getTime(),
   );
 
-  const tooLong = (from: Date, row: PlanRow) => {
+  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null) => {
     const awake = minutesBetween(from, new Date(row.likely));
     if (awake > limit) {
       const label = row.kind === "bedtime" ? "bedtime" : "a planned nap";
+      const top = duration(input.reference.wakeWindowMin[1]);
       sleepProblems.push(
         `The wake window before ${label} is ${duration(awake)}. That is more than twice the ` +
-          `top of the usual range at this age (${duration(input.reference.wakeWindowMin[1])}).`,
+          `top of the usual range at this age (${top}).`,
       );
+      const since = after
+        ? `from the expected end of ${after.id} at ${local(from)}`
+        : `from the wake at ${local(from)}`;
+      details.push({
+        kind: "wake_window",
+        rowId: row.id,
+        detail:
+          `The wake window before ${row.id} (likely ${local(row.likely)}) is ${duration(awake)}, ` +
+          `${since}. That is more than twice the top of the usual range at this age (${top}). ` +
+          `Move ${row.id} so its likely time is ${local(from.getTime() + limit * MINUTE_MS)} or earlier ` +
+          "(set earliest, likely and latest).",
+      });
     }
   };
 
   const first = upcoming[0];
   if (first && input.lastWakeAt && input.now.getTime() - input.lastWakeAt.getTime() < 86_400_000) {
-    tooLong(input.lastWakeAt, first);
+    tooLong(input.lastWakeAt, first, null);
   }
   for (let i = 0; i + 1 < sleeps.length; i += 1) {
     const wake = expectedWake(
@@ -128,7 +285,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     );
     const next = sleeps[i + 1]!;
     // The night is not a wake window.
-    if (wake && sleeps[i]!.kind === "nap" && upcoming.includes(next)) tooLong(wake, next);
+    if (wake && sleeps[i]!.kind === "nap" && upcoming.includes(next)) tooLong(wake, next, sleeps[i]!);
   }
 
   const plannedNaps = sleeps.filter((row) => row.kind === "nap");
@@ -141,14 +298,20 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     sleepProblems.push(
       "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
     );
+    details.push({
+      kind: "no_day_sleep",
+      detail:
+        "The plan has no nap, and none is logged today. Under 15 months a day needs naps: send " +
+        "update_plan with the day's naps.",
+    });
   }
 
   // Feed rows: sane volume, ordered times inside the plan horizon (3 h back to 36 h ahead),
   // and never placed strictly inside a planned nap (a dream_feed is meant for sleep; night
   // feeds happen after bedtime).
   const nowMs = input.now.getTime();
-  const napSpans = plannedNaps
-    .map((nap) => {
+  const napSpans: NapSpan[] = plannedNaps
+    .map((nap): NapSpan => {
       const rawStart = Date.parse(nap.gradient?.idealDown ?? nap.likely);
       const inProgress =
         input.openSleepId !== null && nap.sleepEventId === input.openSleepId;
@@ -158,76 +321,132 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
       // For the nap actually in progress, keep shouldWakeBy so no regular feed lands while the
       // baby is still asleep and not due to wake; for planned unstarted naps, prefer canWakeFrom
       // ("long enough from here") so a post-nap feed after canWakeFrom isn't falsely flagged.
+      const g = nap.gradient;
       const endIso = inProgress
-        ? (nap.gradient?.shouldWakeBy ?? nap.gradient?.canWakeFrom ?? nap.gradient?.mustWakeBy)
-        : (nap.gradient?.canWakeFrom ?? nap.gradient?.shouldWakeBy ?? nap.gradient?.mustWakeBy);
+        ? (g?.shouldWakeBy ?? g?.canWakeFrom ?? g?.mustWakeBy)
+        : (g?.canWakeFrom ?? g?.shouldWakeBy ?? g?.mustWakeBy);
       const end = endIso ? Date.parse(endIso) : rawStart + input.reference.napLengthMin[0] * 60_000;
-      return { id: nap.id, start, end };
+      const canWakeFrom = g?.canWakeFrom ? Date.parse(g.canWakeFrom) : undefined;
+      return {
+        id: nap.id,
+        start,
+        end,
+        inProgress,
+        shownStart: inProgress && input.openSleepStartAt ? input.openSleepStartAt.getTime() : rawStart,
+        ...(canWakeFrom !== undefined ? { canWakeFrom } : {}),
+        endFrom: !endIso ? "usual" : endIso === g?.canWakeFrom ? "canWakeFrom" : "wakeBy",
+      };
     })
     .filter((span) => Number.isFinite(span.start) && Number.isFinite(span.end) && span.end > span.start);
+
+  /** "feed-2 at 9:10 falls inside nap-1, which started at 8:57 and can end from 9:40. Move …" */
+  const insideNapDetail = (row: PlanRow, likely: number, span: NapSpan): string => {
+    const begun = span.inProgress
+      ? `which started at ${local(span.shownStart)}`
+      : `which is planned from ${local(span.shownStart)}`;
+    const ends =
+      span.canWakeFrom !== undefined
+        ? `can end from ${local(span.canWakeFrom)}` +
+          (span.end !== span.canWakeFrom ? ` (wake by ${local(span.end)})` : "")
+        : span.endFrom === "wakeBy"
+          ? `should end by ${local(span.end)}`
+          : `lasts until at least ${local(span.end)}`;
+    const before = !span.inProgress && span.shownStart > nowMs ? `, or before ${local(span.shownStart)}` : "";
+    return (
+      `${row.id} at ${local(likely)} falls inside ${span.id}, ${begun} and ${ends}. ` +
+      `Move ${row.id} to ${local(span.end)} or later${before} (set earliest, likely and latest), ` +
+      "or remove it."
+    );
+  };
 
   for (const row of input.rows) {
     if (!isFeedRow(row)) continue;
     if (row.volumeMl) {
       const { min, max } = row.volumeMl;
       if (min < 0 || max > MAX_FEED_VOLUME_ML || min > max) {
-        feedProblems.push({
-          rowId: row.id,
-          problem: `${row.id} has volumeMl ${min}–${max} ml; keep volumeMl within 0–${MAX_FEED_VOLUME_ML} ml with min <= max.`,
-        });
+        feedProblem(
+          "feed_volume",
+          row.id,
+          `${row.id} has volumeMl ${min}–${max} ml; keep volumeMl within 0–${MAX_FEED_VOLUME_ML} ml with min <= max.`,
+          `${row.id} has volumeMl ${min}–${max} ml. Set volumeMl within 0–${MAX_FEED_VOLUME_ML} ml with min <= max.`,
+        );
       }
     }
     const earliest = Date.parse(row.earliest);
     const likely = Date.parse(row.likely);
     const latest = Date.parse(row.latest);
     if (!(earliest <= likely && likely <= latest)) {
-      feedProblems.push({
-        rowId: row.id,
-        problem: `${row.id} times are out of order (need earliest <= likely <= latest).`,
-      });
+      feedProblem(
+        "feed_order",
+        row.id,
+        `${row.id} times are out of order (need earliest <= likely <= latest).`,
+        `${row.id} has its times out of order (earliest ${local(earliest)}, likely ` +
+          `${local(likely)}, latest ${local(latest)}). Set earliest, likely and latest so that earliest <= likely <= latest.`,
+      );
       continue;
     }
     if (row.kind === "dream_feed") {
       if (input.dreamFeed !== "open") {
-        feedProblems.push({
-          rowId: row.id,
-          problem: `${row.id} is a dream_feed, but dream feeds are turned off for this baby; omit dream_feed rows (regular night feeds are still allowed).`,
-        });
+        feedProblem(
+          "dream_feed_off",
+          row.id,
+          `${row.id} is a dream_feed, but dream feeds are turned off for this baby; omit dream_feed rows (regular night feeds are still allowed).`,
+          `${row.id} is a dream_feed, but dream feeds are turned off for this baby. Remove ` +
+            `${row.id} (regular night feeds are still allowed).`,
+        );
       }
       if (row.dueNow) {
-        feedProblems.push({
-          rowId: row.id,
-          problem: `${row.id} is a dream_feed and must not set dueNow.`,
-        });
+        feedProblem(
+          "dream_feed_due_now",
+          row.id,
+          `${row.id} is a dream_feed and must not set dueNow.`,
+          `${row.id} is a dream_feed and must not set dueNow. Set dueNow to false, or remove it.`,
+        );
       }
       continue;
     }
     // dueNow rows retain their first-promotion `likely` to avoid churn across turns, so they are
     // governed by syncOverdueFeeds' 6 h overdue rule rather than the 3 h past horizon.
-    if (
-      (row.dueNow ? earliest < nowMs - DUE_NOW_MAX_AGE_MS : likely < nowMs - FEED_HORIZON_BACK_MS) ||
-      earliest > nowMs + FEED_HORIZON_AHEAD_MS
-    ) {
-      feedProblems.push({
-        rowId: row.id,
-        problem: `${row.id} is outside the plan horizon.`,
-      });
+    const tooOld = row.dueNow
+      ? earliest < nowMs - DUE_NOW_MAX_AGE_MS
+      : likely < nowMs - FEED_HORIZON_BACK_MS;
+    const tooFar = earliest > nowMs + FEED_HORIZON_AHEAD_MS;
+    if (tooOld || tooFar) {
+      feedProblem(
+        "feed_horizon",
+        row.id,
+        `${row.id} is outside the plan horizon.`,
+        tooFar
+          ? `${row.id} starts at ${local(earliest)}, more than 36 h ahead. Remove it.`
+          : row.dueNow
+            ? `${row.id} is marked dueNow but its window opened at ${local(earliest)}, more than ` +
+              "6 h ago. Remove it."
+            : `${row.id} at ${local(likely)} is more than 3 h in the past. Remove it: a feed ` +
+              "that happened is logged, not planned.",
+      );
     }
     if (row.dueNow && likely > nowMs + DUE_NOW_MAX_AHEAD_MS) {
-      feedProblems.push({
-        rowId: row.id,
-        problem: `${row.id} is marked dueNow, so its likely time must be at or near now.`,
-      });
+      feedProblem(
+        "feed_due_now",
+        row.id,
+        `${row.id} is marked dueNow, so its likely time must be at or near now.`,
+        `${row.id} is marked dueNow, but its likely time ${local(likely)} is more than 30 min ` +
+          `from now (${local(nowMs)}). Move its likely time to ` +
+          `${local(nowMs + DUE_NOW_MAX_AHEAD_MS)} or earlier (set earliest, likely and latest), or set ` +
+          "dueNow to false.",
+      );
     }
     const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);
     if (overlappingNap) {
-      feedProblems.push({
-        rowId: row.id,
-        problem: `${row.id} falls inside planned nap ${overlappingNap.id}; place regular feeds before or after a nap (use dream_feed for a feed during sleep).`,
-      });
+      feedProblem(
+        "feed_inside_nap",
+        row.id,
+        `${row.id} falls inside planned nap ${overlappingNap.id}; place regular feeds before or after a nap (use dream_feed for a feed during sleep).`,
+        insideNapDetail(row, likely, overlappingNap),
+      );
     }
   }
-  return { sleepProblems, feedProblems };
+  return { sleepProblems, feedProblems, details };
 }
 
 /**
