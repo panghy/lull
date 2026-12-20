@@ -111,6 +111,7 @@
       "planRowId": "nap-3",
       "staleAt": 1796771700,
       "phase": "put_down_soon",
+      "inCueZone": false,
       "windowStartAt": 1796760000,
       "windowEndAt": 1796763600,
       "targetKind": "ideal_down",
@@ -151,7 +152,7 @@
       "feedAmountMl": 120,
       "targetKind": "feed_at",
       "targetTimeAt": 1796760000,
-      "staleAt": 1796769000,
+      "staleAt": 1796763600,
       "windowStartAt": 1796758200,
       "windowEndAt": 1796760000
     },
@@ -166,7 +167,7 @@
       "feedAmountMl": 120,
       "targetKind": "feed_now",
       "targetTimeAt": 1796760000,
-      "staleAt": 1796769000
+      "staleAt": 1796763600
     },
     "feed_overdue": {
       "schemaVersion": 1,
@@ -179,7 +180,7 @@
       "feedAmountMl": 120,
       "targetKind": "feed_now",
       "targetTimeAt": 1796760000,
-      "staleAt": 1796769000
+      "staleAt": 1796763600
     },
     "feed_breast_overlap_night": {
       "schemaVersion": 1,
@@ -208,7 +209,7 @@
       "asleepSinceAt": 1796778000,
       "targetKind": "feed_at",
       "targetTimeAt": 1796787000,
-      "staleAt": 1796796000,
+      "staleAt": 1796790600,
       "windowStartAt": 1796785200,
       "windowEndAt": 1796787000
     }
