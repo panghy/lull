@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { computeLiveActivityJobs, feedEndOf, projectLiveActivityState } from "../live-activities/project";
 import type { EventRow } from "../serialize";
 import { runTool, type TurnDraft } from "../tools/handlers";
+import { TOOL_ARGS } from "../tools/schemas";
 
 import { syncOverdueFeeds } from "./plans";
 import type { PlanRow } from "./types";
@@ -257,6 +258,55 @@ describe("LUL-64: the hour is anchored at the original due time (dueAt)", () => 
       expect(feed2(d).likely).toBe(t("15:45"));
       expect(feed2(d).dueAt).toBeUndefined();
       expect(feedEndOf(feed2(d))).toEqual(at("16:45"));
+    });
+
+    it("update_plan re-sending it at likely = now WITHOUT dueNow after the hour keeps dueAt: no revival", async () => {
+      // Promoted at 14:20 (dueAt 14:00); at 15:10 the hour is over and dueNow was stripped.
+      const stripped = syncOverdueFeeds([promoted, next], [lastFeed], null, at("15:10"));
+      expect(stripped.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+      const d = draftAt("15:10", stripped);
+      await runTool(d, "update_plan", { rows: [sent(t("15:10"))] });
+      expect(feed2(d)).toMatchObject({ likely: t("15:10"), dueAt: t("14:00") });
+      const synced = syncOverdueFeeds(d.rows!, [lastFeed], null, at("15:10"));
+      expect(synced.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+      expect(phaseAt(at("15:10"), synced, [lastFeed])).not.toMatch(/^feed_/);
+    });
+
+    it("a never-promoted past feed moved to within 30 min of now keeps its first due time", async () => {
+      const d = draftAt("15:10", [missed, next]);
+      await runTool(d, "update_plan", { rows: [sent(t("15:30"))] });
+      expect(feed2(d)).toMatchObject({ likely: t("15:30"), dueAt: t("14:00") });
+      expect(phaseAt(at("15:30"), d.rows!, [lastFeed])).not.toMatch(/^feed_/);
+    });
+
+    it("a move more than 30 min ahead starts a new hour", async () => {
+      const d = draftAt("15:10", [promoted, next]);
+      await runTool(d, "update_plan", { rows: [sent(t("15:45"))] });
+      expect(feed2(d).dueAt).toBeUndefined();
+      expect(feedEndOf(feed2(d))).toEqual(at("16:45"));
+    });
+
+    it("the update_plan schema accepts a dueAt copied from currentPlan (no repair round)", () => {
+      const parsed = TOOL_ARGS.update_plan.safeParse({
+        rows: [sent(t("14:20"), { dueNow: true, dueAt: "2026-12-08T09:00:00-05:00" })],
+      });
+      expect(parsed.success).toBe(true);
+    });
+
+    it("update_plan with a dueAt copied from the plan is accepted, and the server's dueAt wins", async () => {
+      const d = draftAt("14:40", [promoted, next]);
+      const out = await runTool(d, "update_plan", {
+        rows: [sent(t("14:20"), { dueNow: true, dueAt: "2026-12-08T09:00:00.000Z" })],
+      });
+      expect(out.ok).toBe(true);
+      expect(feed2(d).dueAt).toBe(t("14:00"));
+      // With no earlier row, a model-sent dueAt is dropped.
+      const fresh = draftAt("12:00", [next]);
+      const ok = await runTool(fresh, "update_plan", {
+        rows: [sent(t("14:00"), { dueAt: t("13:00") })],
+      });
+      expect(ok.ok).toBe(true);
+      expect(feed2(fresh).dueAt).toBeUndefined();
     });
 
     it("edit_plan_rows: a new likely clears dueAt; editing only why keeps it", async () => {
