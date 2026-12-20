@@ -75,8 +75,9 @@ final class LogGlassUITests: LullUITestCase {
         tap(app, "btn.feeding")
         let card = app.otherElements["card.feed"]
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        // the card's frame is its children's (its 20 pt side margins are outside it); its content reaches the 720 pt sheet's bottom
-        XCTAssertEqual(card.frame.width + 40, 560, accuracy: 4, "\(card.frame)")
+        // the card's frame is its children's (its 24 pt side margins, ActionCardLayout.horizontalPadding since #241, are outside it); its
+        // content reaches the 720 pt sheet's bottom. This test never ran on the iPad before LUL-62's class split, so it still said 20
+        XCTAssertEqual(card.frame.width + 2 * 24, 560, accuracy: 4, "\(card.frame)")
         XCTAssertGreaterThan(card.frame.height, 660, "the full 720 pt, not fitted to the content: \(card.frame)")
         XCTAssertLessThanOrEqual(card.frame.height, 720, "\(card.frame)")
     }

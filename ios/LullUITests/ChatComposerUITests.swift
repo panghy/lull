@@ -50,11 +50,15 @@ final class ChatComposerUITests: XCTestCase {
         // 52 pt against a 50 pt measured box: exactly at the 2 pt edge, so a float's rounding (52.0000015, the disabled look) tipped it over
         XCTAssertEqual(send.frame.height, box.height, accuracy: 2.5, "send \(send.frame) one-line field \(box)")
         XCTAssertEqual(send.frame.maxY, box.maxY, accuracy: 2, "bottom aligned")
-        // three lines or more (a hardware Shift+Return is not available here: long text wraps). Four repeats: on the
-        // iPad's wider field two repeats wrap to only two lines, so the field grew 19 pt, not 20 (LUL-62 baseline, 69 vs 70)
-        input(app).tap(); input(app).typeText(String(repeating: "Is a long nap after a short night fine for him today? ", count: 4))
-        sleep(1)
-        let grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding)
+        // three lines or more (a hardware Shift+Return is not available here: long text wraps). Eight repeats reach the field's
+        // four-line cap on any width: on the 13 inch iPad's wide field two, and on 27.3 even four, wrapped to only two lines (69 vs 70, LUL-62).
+        // The height is read once the field has grown (up to 3 s), not after a fixed second
+        input(app).tap(); input(app).typeText(String(repeating: "Is a long nap after a short night fine for him today? ", count: 8))
+        var grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding)
+        let growEnd = Date().addingTimeInterval(3)
+        while grown.height <= box.height + 20 && Date() < growEnd { usleep(100_000); grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding) }
+        sleep(1)   // and settled: the button's place is read after the last line's layout
+        grown = input(app).frame.insetBy(dx: 0, dy: -fieldPadding)
         XCTAssertGreaterThan(grown.height, box.height + 20, "the field grew")
         XCTAssertEqual(send.frame.height, box.height, accuracy: 2, "the button keeps the one-line height")
         XCTAssertEqual(send.frame.maxY, grown.maxY, accuracy: 2, "and stays at the bottom")
@@ -81,7 +85,8 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap(); field.typeText("first")
         app.buttons["chatSend"].tap()
-        XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 5))
+        // 8 s as in testTheFieldKeepsFocusAfterASend: under load (a 78 s launch on 27.3, LUL-62 full run) the bubble took longer than 5
+        XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app))
         // within the two seconds, near the top of the thread (its centre may hold a message)
         app.descendants(matching: .any)["chatScroll"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 24)).tap()
