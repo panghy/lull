@@ -9,7 +9,7 @@ renders at the right size. The bytes are not compared: Chrome versions and font 
 Without headless Chrome the framing cases skip, unless REQUIRE_CHROME=1 (CI), where they fail. The iPhone Duo's inner (unfolded,
 2007x2853) screen is out of scope: the store set is the folded one (LUL-66), so there is no kind for it.
 """
-import os, pathlib, shutil, struct, sys, tempfile, unittest, zlib
+import os, pathlib, re, shutil, struct, sys, tempfile, unittest, zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import frame  # noqa: E402
@@ -94,16 +94,57 @@ class FrameTests(unittest.TestCase):
     def test_a_raw_of_the_wrong_size_is_refused_before_rendering(self):
         raw = os.path.join(self.tmp, "raw.png"); write_png(raw, 1206, 2622)   # a 6.3" capture
         with self.assertRaises(SystemExit) as e:
-            frame.frame("iphone-6.9", 1, raw, os.path.join(self.tmp, "out.png"), chrome="/nonexistent")
+            frame.frame("iphone-6.9", 1, raw, os.path.join(self.tmp, "out.png"), chrome="/nonexistent", roots=[self.tmp])
         self.assertIn("1320x2868", str(e.exception))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "out.png")))
+
+    def refused(self, raw, roots, why):
+        with self.assertRaises(SystemExit) as e:
+            frame.frame("duo-outer", 1, raw, os.path.join(self.tmp, "out.png"), chrome="/nonexistent", roots=roots)
+        self.assertIn(why, str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "out.png")))
+
+    def test_a_raw_outside_the_allowed_roots_is_refused(self):
+        root, other = os.path.join(self.tmp, "captures"), os.path.join(self.tmp, "elsewhere")
+        os.mkdir(root); os.mkdir(other)
+        raw = os.path.join(other, "raw.png"); write_png(raw, 1398, 2034)
+        self.refused(raw, [root], "outside")
+        self.refused(os.path.join(root, "..", "elsewhere", "raw.png"), [root], "outside")
+
+    def test_a_symlink_out_of_the_root_is_refused(self):
+        root = os.path.join(self.tmp, "captures"); os.mkdir(root)
+        outside = os.path.join(self.tmp, "secret.png"); write_png(outside, 1398, 2034)
+        os.symlink(outside, os.path.join(root, "raw.png"))
+        self.refused(os.path.join(root, "raw.png"), [root], "outside")
+
+    def test_only_a_regular_png_file_is_framed(self):
+        root = os.path.join(self.tmp, "captures"); os.mkdir(root)
+        os.mkdir(os.path.join(root, "dir.png"))
+        self.refused(os.path.join(root, "dir.png"), [root], "not a regular file")
+        with open(os.path.join(root, "page.png"), "w") as f: f.write("<html><script>fetch('x')</script></html>")
+        self.refused(os.path.join(root, "page.png"), [root], "not a PNG")
+        self.refused(os.path.join(root, "missing.png"), [root], "not a regular file")
+
+    def test_the_default_root_is_the_capture_scripts_output(self):
+        self.assertEqual(frame.DEFAULT_ROOTS, [(frame.HERE / "../../build/app-store-screenshots").resolve()])
+
+    def test_the_page_loads_only_our_fonts_and_the_raw(self):
+        raw = os.path.join(self.tmp, "a b(1)'.png")
+        for kind in frame.KINDS:
+            for shot in (1, 2):
+                _, _, doc = frame.html(kind, shot, raw)
+                urls = re.findall(r'url\(([^)]*)\)|src="([^"]*)"', doc)
+                for u in [a or b for a, b in urls]:
+                    self.assertIn(u, {(frame.FONTS / "Fraunces.ttf").as_uri(), (frame.FONTS / "Inter.ttf").as_uri(),
+                                      pathlib.Path(raw).resolve().as_uri()}, f"{kind} {shot}: {u}")
+                self.assertNotIn("<script", doc)
 
     def frame_one(self, kind, shot):
         c = self.need_chrome()
         W, H, _ = frame.KINDS[kind]
         raw, out = os.path.join(self.tmp, "raw.png"), os.path.join(self.tmp, f"{kind}-{shot}.png")
         write_png(raw, W, H)
-        frame.frame(kind, shot, raw, out, c)
+        frame.frame(kind, shot, raw, out, c, roots=[self.tmp])
         w, h, _, ctype = frame.png_info(out)
         self.assertEqual((w, h), (W, H), "the exact App Store size")
         self.assertEqual(ctype, 2, "RGB with no alpha")

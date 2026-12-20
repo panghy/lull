@@ -4,13 +4,15 @@
     check_gemfile_lock.py [IOS_DIR]
 
 Fails when the lock's DEPENDENCIES differ from the Gemfile's gem lines (name and constraints), when a resolved gem version does not
-meet its Gemfile constraint, when the lock has no CHECKSUMS or BUNDLED WITH section, or when ios/.ruby-version is missing.
+meet its Gemfile constraint, when a gem comes from anywhere but https://rubygems.org/ (another remote, a GIT or a PATH section),
+when the lock has no CHECKSUMS or BUNDLED WITH section, or when ios/.ruby-version is missing.
 Sandboxes install with BUNDLE_FROZEN=true, which refuses a lock that does not match the Gemfile; this catches it at review time.
 """
 import os
 import re
 import sys
 
+RUBYGEMS = "https://rubygems.org/"
 GEM_LINE = re.compile(r'^\s*gem\s+"([^"]+)"((?:\s*,\s*"[^"]+")*)\s*$')
 
 
@@ -82,6 +84,12 @@ def check(ios_dir):
         for c in constraints:
             if not satisfies(v, c):
                 errors.append(f"{name} {v} in Gemfile.lock does not meet {c}")
+    for remote in re.findall(r"^  remote: (\S+)$", lock, re.M):
+        if remote != RUBYGEMS:
+            errors.append(f"Gemfile.lock has a gem remote {remote}: only {RUBYGEMS} is allowed")
+    for name in ("GIT", "PATH"):
+        if re.search(r"^%s$" % name, lock, re.M):
+            errors.append(f"Gemfile.lock has a {name} section: gems come from {RUBYGEMS} only")
     if not section(lock, "CHECKSUMS"):
         errors.append("Gemfile.lock has no CHECKSUMS")
     if not section(lock, "BUNDLED WITH"):
