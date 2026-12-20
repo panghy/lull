@@ -126,4 +126,22 @@ describe("planner tool refused log", () => {
     expect(rows.map((row) => row.validation)).toContain(`${invented}: unknown`);
     expect(ctx.openrouter.chats[1]!.last.content).toContain(invented);
   });
+  it("logs nothing of a made-up tool name that holds '; ' or ': ', and stores it made safe", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:00"));
+    const { info } = spy();
+    const invented = `q; log_event: ${SENTINEL}; z`;
+    ctx.openrouter.script(cached(tool(invented, {})), say("Noted."));
+
+    await chat(session.token, "remind me about the nap");
+
+    const usage = info.mock.calls
+      .filter(([message]) => message === "openrouter call usage")
+      .map(([, line]) => (line as { validation: string }).validation);
+    expect(usage[0]).toBe("unknown_tool: unknown");
+    expect(consoleText(spies)).not.toContain(SENTINEL);
+    // The stored entry cannot split or pose as a tool of ours.
+    const rows = await ctx.db.select({ validation: llmCall.validation }).from(llmCall);
+    expect(rows.map((row) => row.validation)).toContain(`q__log_event__${SENTINEL}__z: unknown`);
+  });
 });

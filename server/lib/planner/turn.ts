@@ -797,7 +797,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       const name = call.function.name;
       if (!isToolName(name) || !offered.includes(name)) {
         // Not offered in this turn: either unknown, or not in the app's manifest.
-        validation.push(`${name.slice(0, 40)}: unknown`);
+        // The model made the name up: in the validation it may never split an entry ("; ")
+        // or pose as another one (": "). The model's own answer below keeps it as sent.
+        validation.push(`${name.slice(0, 40).replace(/[^A-Za-z0-9_-]/g, "_")}: unknown`);
         mustContinue = true;
         sawUnknown = true;
         return {

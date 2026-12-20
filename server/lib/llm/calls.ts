@@ -41,26 +41,42 @@ export interface CallRecord {
 }
 
 const KNOWN_TOOLS: ReadonlySet<string> = new Set(TOOL_NAMES);
-/** An entry the server writes: "ok", "cancelled", or "<head>: <words>" in snake_case. */
-const VALIDATION_ENTRY = /^([a-z_]{1,40})(?:: ([a-z_, ]{1,200}))?$/;
+/** The words a validation entry of a tool of ours may end with. */
+const TOOL_OUTCOMES: ReadonlySet<string> = new Set([
+  "repair",
+  "dropped",
+  "unquoted",
+  "stripped_id",
+  "unknown",
+  "dropped_by_check",
+]);
+const BOUNDS_KINDS: ReadonlySet<string> = new Set(Object.keys(BOUNDS_PROBLEM_WORDS));
+/** The name of a tool the model made up, as turn.ts stores it (never holds "; " or ": "). */
+const MADE_UP_NAME = /^[A-Za-z0-9_-]{1,40}$/;
 
 /**
  * A call's validation as the runtime log may show it. The database keeps it as it is; the log
- * gets only the server's own words. A tool the model named that does not exist becomes
- * "unknown_tool: unknown" (the model makes the name up, and it can hold anything, a name among
- * others), and an entry of any other shape becomes "?".
+ * gets only words from a strict allow-list: "ok" or "cancelled" alone, a tool of ours followed
+ * by one of TOOL_OUTCOMES, or "bounds:" followed by bounds problem kinds. A tool the model named
+ * that does not exist becomes "unknown_tool: unknown" (the model makes the name up, and it can
+ * hold anything, a name among others). Every other entry becomes "?".
  */
 export function validationForLog(validation: string | null): string | null {
   if (validation === null) return null;
   return validation
     .split("; ")
     .map((entry) => {
-      const match = VALIDATION_ENTRY.exec(entry);
-      if (!match) return entry.endsWith(": unknown") ? "unknown_tool: unknown" : "?";
-      const [, head, tail] = match;
-      if (tail === undefined) return entry;
-      if (KNOWN_TOOLS.has(head!) || head === "bounds") return entry;
-      return tail === "unknown" ? "unknown_tool: unknown" : "?";
+      if (entry === "ok" || entry === "cancelled") return entry;
+      const colon = entry.indexOf(": ");
+      if (colon === -1) return "?";
+      const head = entry.slice(0, colon);
+      const tail = entry.slice(colon + 2);
+      if (KNOWN_TOOLS.has(head)) return TOOL_OUTCOMES.has(tail) ? entry : "?";
+      if (head === "bounds") {
+        const kinds = tail.split(", ");
+        return kinds.every((kind) => BOUNDS_KINDS.has(kind)) ? entry : "?";
+      }
+      return tail === "unknown" && MADE_UP_NAME.test(head) ? "unknown_tool: unknown" : "?";
     })
     .join("; ");
 }
