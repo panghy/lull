@@ -87,6 +87,12 @@ final class SettingsUITests: LullUITestCase {
         let app = launch()
         tap(app, "tab.settings")
         XCTAssertTrue(settingsOpened(app))
+        // no night mode, and no explanatory footer under the babies: it only speaks at the 8-baby limit (from
+        // testSettingsHasNoNightModeAndNoBabiesFootnote, LUL-62 P9; NightModeRemovedTests.testTheOldNightSettingsAreRemoved too)
+        XCTAssertFalse(app.descendants(matching: .any)["nightMode"].exists, "no night mode picker")
+        XCTAssertFalse(app.staticTexts["Night"].exists, "no Night section")
+        XCTAssertFalse(app.descendants(matching: .any)["babiesFootnote"].exists, "no footer under the babies")
+        XCTAssertFalse(app.staticTexts["Each baby has a separate plan, log and chat. Up to 8 babies."].exists)
         let heads = ["babies", "modelKey", "notifications", "account"]
         var seen = Set<String>()
         for _ in 0..<14 {
@@ -103,17 +109,6 @@ final class SettingsUITests: LullUITestCase {
     }
 
     // MARK: Settings cleanup
-
-    /// No night mode, and no explanatory footer under the babies (it only speaks at the 8-baby limit).
-    @MainActor func testSettingsHasNoNightModeAndNoBabiesFootnote() {
-        let app = launch()
-        tap(app, "tab.settings")
-        XCTAssertTrue(settingsOpened(app))
-        XCTAssertFalse(app.descendants(matching: .any)["nightMode"].exists, "no night mode picker")
-        XCTAssertFalse(app.staticTexts["Night"].exists, "no Night section")
-        XCTAssertFalse(app.descendants(matching: .any)["babiesFootnote"].exists, "no footer under the babies")
-        XCTAssertFalse(app.staticTexts["Each baby has a separate plan, log and chat. Up to 8 babies."].exists)
-    }
 
     /// Delete account can be scrolled fully above the floating tab bar (the SE's short screen is the hard case).
     @MainActor func testDeleteAccountScrollsAboveTheTabBar() {

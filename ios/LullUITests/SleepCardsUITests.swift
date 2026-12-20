@@ -1,23 +1,6 @@
 import XCTest
 
 final class SleepCardsUITests: LullUITestCase {
-    @MainActor func testLogCueAndSleepFlow() {
-        let app = launch()
-        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
-        // state buttons
-        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
-        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["btn.stirring"].exists)
-        tap(app, "btn.awake"); tap(app, "confirm.awake")
-        XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
-        // log a diaper
-        tap(app, "logButton")
-        tap(app, "tile.diaper")
-        tap(app, "diaper.wet")
-        tap(app, "tab.history")
-        XCTAssertTrue(app.buttons["logRow.diaper"].waitForExistence(timeout: 5))
-    }
-
     /// After a stir Home shows the model's own line, not a fixed ladder text written by the app.
     @MainActor func testAStirShowsTheModelsLineNotALadder() {
         let app = launch()
@@ -84,6 +67,7 @@ final class SleepCardsUITests: LullUITestCase {
         tap(app, "start.minus5")
         tap(app, "stir.log")
         XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["savedLine"].label, "Stirring saved")   // from testStirringLogsFromTheCardWithUndo (LUL-62 P9)
         tap(app, "undo")
         XCTAssertTrue(app.staticTexts["savedLine"].waitForNonExistence(timeout: 2))
         tap(app, "tab.history")
@@ -103,10 +87,12 @@ final class SleepCardsUITests: LullUITestCase {
         XCTAssertGreaterThan(app.buttons["confirm.asleep"].frame.width, card.frame.width * 0.8, "one full-width main action")
         closeCard(app)
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5), "Cancel logs nothing: still awake")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake", "cancel logs nothing")
         tap(app, "btn.asleep")
         tap(app, "start.minus5"); tap(app, "start.minus5")
         XCTAssertEqual(app.staticTexts["card.eyebrow"].label, "ASLEEP · 2:00")
         tap(app, "confirm.asleep")
+        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
         // Stirring, the same card
         waitEnabled(app.buttons["btn.stirring"]); app.buttons["btn.stirring"].tap()
         XCTAssertTrue(app.otherElements["card.stir"].waitForExistence(timeout: 5))
@@ -118,12 +104,18 @@ final class SleepCardsUITests: LullUITestCase {
         XCTAssertLessThan(stirCard.height, screen.height * share, "the Stirring card is \(stirCard.height) of \(screen.height)")
         XCTAssertGreaterThan(stirCard.minY, screen.height * 0.5, "it rises from the bottom")
         closeCard(app)
+        // Awake: closing its card logs nothing (from testAsleepAndAwakeConfirmSheetsLogNothingUntilConfirmed, LUL-62 P9)
+        waitEnabled(app.buttons["btn.awake"]); app.buttons["btn.awake"].tap()
+        XCTAssertTrue(app.otherElements["card.awake"].waitForExistence(timeout: 5))
+        closeCard(app)
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "cancel logs nothing")
         // Awake, the same card, in sun
         waitEnabled(app.buttons["btn.awake"]); app.buttons["btn.awake"].tap()
         XCTAssertTrue(app.otherElements["card.awake"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("AWAKE · "))
         tap(app, "start.minus5")
         tap(app, "confirm.awake")
+        XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
         tap(app, "tab.history")
         let sleep = app.buttons.matching(identifier: "logRow.sleep").firstMatch
         XCTAssertTrue(sleep.waitForExistence(timeout: 5))
@@ -146,35 +138,6 @@ final class SleepCardsUITests: LullUITestCase {
         tap(app, "tab.history")
         XCTAssertTrue(app.buttons["logRow.sleep"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["logRow.decision"].exists, "an action-logged decision is hidden")
-    }
-
-    @MainActor func testAsleepAndAwakeConfirmSheetsLogNothingUntilConfirmed() {
-        let app = launch()
-        tap(app, "btn.asleep")
-        XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 5))
-        closeCard(app)
-        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake", "cancel logs nothing")
-        tap(app, "btn.asleep")
-        tap(app, "start.minus5")
-        tap(app, "confirm.asleep")
-        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
-        tap(app, "btn.awake")
-        closeCard(app)
-        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "cancel logs nothing")
-        tap(app, "btn.awake")
-        tap(app, "confirm.awake")
-        XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
-    }
-
-    @MainActor func testStirringLogsFromTheCardWithUndo() {
-        let app = launch()
-        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
-        tap(app, "btn.stirring")
-        tap(app, "stir.log")
-        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["savedLine"].label, "Stirring saved")
-        tap(app, "undo")
-        XCTAssertTrue(app.staticTexts["savedLine"].waitForNonExistence(timeout: 2))
     }
 
     // MARK: Pronoun

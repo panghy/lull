@@ -32,20 +32,6 @@ final class LogGlassUITests: LullUITestCase {
         tap(app, "btn.stirring"); assertPicker(app, "start", "Stirring")
     }
 
-    @MainActor func testAtNowPlusIsDimmedAndTheLineSaysItCantBeLater() {
-        let app = launch()
-        tap(app, "btn.asleep")
-        XCTAssertTrue(app.buttons["start.now"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons["start.now"].value as? String, "Selected", "Now is picked at now")
-        XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
-        tap(app, "start.minus1")
-        XCTAssertNotEqual(app.buttons["start.now"].value as? String, "Selected")
-        XCTAssertEqual(app.staticTexts["start.hint"].label, "1 min ago")
-        tap(app, "start.plus5")   // past now: it stops there
-        XCTAssertEqual(app.staticTexts["start.hint"].label, "now · can't be later")
-        XCTAssertFalse(app.buttons["start.plus1"].isEnabled)
-    }
-
     @MainActor func testTheTimeOpensTheWheelInAPopoverOverTheCard() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "start.minus5")

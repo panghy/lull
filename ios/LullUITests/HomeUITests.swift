@@ -12,6 +12,8 @@ final class HomeUITests: LullUITestCase {
         tap(app, "tab.history"); XCTAssertTrue(app.descendants(matching: .any)["logList"].firstMatch.waitForExistence(timeout: 8))
         tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
+        // online, several seconds in: no offline line (from testOnlineHomeHasNoOfflineLine, LUL-62 P9; the rules are in OfflineLineTests)
+        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
     @MainActor func testWithLastNightInTheLogTheAfternoonIsTheDayRing() {
@@ -28,13 +30,9 @@ final class HomeUITests: LullUITestCase {
         // 12:30 AM, a sleep since 7:45 PM: the clock says night; with the field, the plan decides
         let open = launch(now: "2026-12-08T00:30", extra: ["LULL_PLAN_NIGHT": "open"])
         XCTAssertEqual(open.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "night")
-        open.terminate()
-        let none = launch(now: "2026-12-08T00:30", extra: ["LULL_PLAN_NIGHT": "none"])
-        XCTAssertTrue(none.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertEqual(none.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "day", "the plan says no night")
-        none.terminate()
-        let older = launch(now: "2026-12-08T00:30")   // an older server: no field, the clock rule
-        XCTAssertEqual(older.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "night")
+        // "none" (the plan says no night) and an older server without the field (the clock rule) are unit tests (LUL-62 P9):
+        // PlanNightTests.testTheModelCanCallAnEveningSleepNoNightAtAll, .testWithoutAPlanTheServersClockRuleApplies and
+        // .testTheFieldIsReadAsOpenClosedNullOrAbsent. This launch keeps the ring's `value` wiring.
     }
 
     @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() throws {
@@ -119,13 +117,6 @@ final class HomeUITests: LullUITestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
-    @MainActor func testOnlineHomeHasNoOfflineLine() {
-        let app = launch()
-        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 8))
-        sleep(2)
-        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
-    }
-
     @MainActor func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStaysAboveTheButtons() {
         // the status box is the decision banner, the same text at both times (the countdown headline is longer than the other one, and a
         // taller status box shrinks the ring on its own)
@@ -190,18 +181,6 @@ final class HomeUITests: LullUITestCase {
         }
     }
 
-    @MainActor func testTheRingsSummaryReadsTheTimeAsTheRingHasNoNowKnob() {
-        let app = launch(now: "2026-12-08T14:40")
-        let summary = app.descendants(matching: .any)["ringSummary"].firstMatch
-        XCTAssertTrue(summary.waitForExistence(timeout: 8))
-        // the mock's clock runs on from 2:40
-        XCTAssertNotNil(summary.label.range(of: #"^2:4\d PM$"#, options: .regularExpression), "the time only: \(summary.label)")
-        // above the centre's own elements, which read the rest once
-        XCTAssertLessThanOrEqual(summary.frame.minY, app.staticTexts["stateTitle"].frame.minY)
-        // the knob is gone: nothing on the ring stands for now but the summary (and the drawn shading's edge)
-        XCTAssertFalse(app.descendants(matching: .any)["ring.now"].exists)
-    }
-
     @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {
         // the mock's next nap: ideal put-down 3:35; at 2:40 that is 55 minutes away
         let app = launch(now: "2026-12-08T14:40")
@@ -210,12 +189,18 @@ final class HomeUITests: LullUITestCase {
         XCTAssertEqual(title.label, "Nap in")
         XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 minutes, ideal time 3:35, down by 4:00")
         XCTAssertTrue(app.staticTexts["headline"].label.hasPrefix("Next nap in 55 minutes, around 3:35"), app.staticTexts["headline"].label)
-        app.terminate()
-        // more than an hour before it: the elapsed time, as before
-        let earlier = launch(now: "2026-12-08T14:10")
-        XCTAssertTrue(earlier.staticTexts["stateTitle"].waitForExistence(timeout: 8))
-        XCTAssertNotEqual(earlier.staticTexts["stateTitle"].label, "Nap in")
-        XCTAssertFalse(earlier.descendants(matching: .any)["stateTimer"].firstMatch.label.hasPrefix("Nap in"))
+        // the ring's summary reads the time, as the ring has no now knob (from testTheRingsSummaryReadsTheTimeAsTheRingHasNoNowKnob,
+        // LUL-62 P9: the same 2:40 launch)
+        let summary = app.descendants(matching: .any)["ringSummary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 8))
+        // the mock's clock runs on from 2:40
+        XCTAssertNotNil(summary.label.range(of: #"^2:4\d PM$"#, options: .regularExpression), "the time only: \(summary.label)")
+        // above the centre's own elements, which read the rest once
+        XCTAssertLessThanOrEqual(summary.frame.minY, title.frame.minY)
+        // the knob is gone: nothing on the ring stands for now but the summary (and the drawn shading's edge)
+        XCTAssertFalse(app.descendants(matching: .any)["ring.now"].exists)
+        // more than an hour before the nap, the centre shows the elapsed time: RingCentreTests.testMoreThanAnHourAwayItShowsTheElapsedTime
+        // (LUL-62 P9: that second launch moved to the unit test)
     }
 
     /// Screenshots of every Home state (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.

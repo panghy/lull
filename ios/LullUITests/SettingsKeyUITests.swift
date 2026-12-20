@@ -102,24 +102,20 @@ final class SettingsKeyUITests: LullUITestCase {
 
     // MARK: Onboarding
 
-    /// The key is one row that leads to Change key and Debug; neither is on the main list.
-    @MainActor func testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug() {
-        let app = launch()
-        tap(app, "tab.settings")
-        settingsRow(app, "keyRow")
-        XCTAssertFalse(app.buttons["keyCardOpen"].exists, "Change key is behind the row")
-        XCTAssertFalse(app.descendants(matching: .any)["debugLink"].exists, "and so is Debug")
-        let row = app.descendants(matching: .any)["keyRow"].firstMatch
-        XCTAssertTrue(row.label.contains("OpenRouter key") && row.label.contains("Connected"), "the row reads OpenRouter key and its status: \(row.label)")
-        tap(app, "keyRow")
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5)); XCTAssertTrue(exists(app, "debugLink"))
-    }
-
     /// Settings → Debug: each call says when it ran (today's time, Yesterday, then the date), which kind of timeout timed out, and its
     /// cached tokens.
     @MainActor func testDebugCallsShowTheirTimeAndTheTimeoutKind() {
         let app = launch(now: "2026-12-08T14:10")
-        tap(app, "tab.settings"); settingsRow(app, "keyRow").tap(); tap(app, "debugLink")
+        tap(app, "tab.settings")
+        // the key is one row that leads to Change key and Debug; neither is on the main list (from
+        // testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug, LUL-62 P9)
+        let row = settingsRow(app, "keyRow")
+        XCTAssertFalse(app.buttons["keyCardOpen"].exists, "Change key is behind the row")
+        XCTAssertFalse(app.descendants(matching: .any)["debugLink"].exists, "and so is Debug")
+        XCTAssertTrue(row.label.contains("OpenRouter key") && row.label.contains("Connected"), "the row reads OpenRouter key and its status: \(row.label)")
+        row.tap()
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5))
+        tap(app, "debugLink")
         let whens = app.staticTexts.matching(identifier: "debugCall.when")
         XCTAssertTrue(whens.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(whens.firstMatch.label.hasPrefix("2:10"), whens.firstMatch.label)

@@ -40,12 +40,17 @@ final class TimeSelectorUITests: LullUITestCase {
         let hint = app.staticTexts["start.hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
         XCTAssertEqual(hint.label, "now")
+        // at now: Now is picked and + is dimmed (from LogGlass's testAtNowPlusIsDimmedAndTheLineSaysItCantBeLater, LUL-62 P9)
+        XCTAssertEqual(app.buttons["start.now"].value as? String, "Selected", "Now is picked at now")
+        XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
         tap(app, "start.minus5"); tap(app, "start.minus5")
         XCTAssertEqual(hint.label, "10 min ago")
+        XCTAssertNotEqual(app.buttons["start.now"].value as? String, "Selected")
         tap(app, "start.minus1")
         XCTAssertEqual(hint.label, "11 min ago")
         tap(app, "start.plus5"); tap(app, "start.plus5"); tap(app, "start.plus5") // 11 -> 6 -> 1 -> the cap
-        XCTAssertTrue(hint.label.contains("can't be later"), hint.label)
+        XCTAssertEqual(hint.label, "now · can't be later")
+        XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
         tap(app, "start.minus5")
         tap(app, "start.now")
         XCTAssertEqual(hint.label, "now")
