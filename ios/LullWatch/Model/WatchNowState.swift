@@ -235,11 +235,12 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         var dueLabel: String { (isDreamFeed ? "Dream feed" : "Feed") + (isOverdue ? " overdue" : " now") }
     }
 
-    /// How long before its window an early feed still counts as that feed; how long past its likely time a due feed is overdue; how long past
-    /// its latest time it stops showing (`FeedPrediction.earlyLead`, `LiveActivityProjection.overdueAfter`, `overdueWindow`).
+    /// How long before its window an early feed still counts as that feed; how long after it was due (`dueAt ?? likely`) a due feed is
+    /// overdue (never before its likely time); how long after it was due it stops showing (`FeedPrediction.earlyLead`,
+    /// `LiveActivityProjection.overdueAfter`, `feedReminderWindow`; LUL-64). The Watch does not compile the projection: a test keeps them equal.
     /// How long past the must-wake time (or the should-wake, with no must) the wake is still shown (`LiveActivityProjection.morningOverrun`).
     static let morningOverrun: TimeInterval = 2 * 3600
-    static let feedEarlyLead: TimeInterval = 3600, feedOverdueAfter: TimeInterval = 15 * 60, feedWindowEnd: TimeInterval = 2 * 3600
+    static let feedEarlyLead: TimeInterval = 3600, feedOverdueAfter: TimeInterval = 15 * 60, feedWindowEnd: TimeInterval = 3600
 
     /// The plan's feed and dream feed rows that no logged feed accounts for, past-window ones left out. At most one is due: the latest.
     /// - A feed the plan did not see (written after it was made) covers the nearest row it can be (from an hour before the window).
@@ -258,7 +259,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         var out: [PredictedFeed] = []
         for r in rows where !taken.contains(r.id) {
             let dream = r.kind == PlanKind.dreamFeed
-            if now >= max(r.latest, r.likely).addingTimeInterval(feedWindowEnd) { continue }
+            if now >= r.feedDue.addingTimeInterval(feedWindowEnd) { continue }
             if dream {
                 let skipped = live.contains { e in
                     guard e.type == EventKind.decision, e.text("choice") == "skip", e.start >= r.earliest.addingTimeInterval(-feedEarlyLead) else { return false }
@@ -270,7 +271,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             let due = dream ? r.likely <= now : (r.dueNow == true || r.likely <= now)
             if due, unseen.contains(where: { $0.start >= r.earliest.addingTimeInterval(-feedEarlyLead) }) { continue }
             out.append(PredictedFeed(id: r.id, likely: r.likely, isDreamFeed: dream, isDueNow: due,
-                                     isOverdue: due && now >= r.likely.addingTimeInterval(feedOverdueAfter)))
+                                     isOverdue: due && now >= max(r.likely, r.feedDue.addingTimeInterval(feedOverdueAfter))))
         }
         let dueOnes = out.filter(\.isDueNow)
         if dueOnes.count > 1 { out.removeAll { $0.isDueNow && $0.id != dueOnes.last!.id } }

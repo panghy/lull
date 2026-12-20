@@ -3,9 +3,10 @@ import Foundation
 /// The Live Activity a baby should show now, worked out on the phone with the same rules as the server's `projectLiveActivityState`
 /// (`server/lib/live-activities/project.ts`): an active breast feed, then an active daytime nap (must wake > should wake > stirring >
 /// wake soon > can wake > asleep), then the calm night with its two exceptions (a night or dream feed 30 minutes before, the morning wake
-/// 30 minutes before), then awake: the put-down from 60 minutes before its ideal time and predicted feeds from 30 minutes before. Each
-/// turns overdue (coral) at its down-by, or 15 minutes past its time, and shows for 2 hours more. A `ten_more` in the last 10 minutes
-/// holds its card back. Nil: no card.
+/// 30 minutes before), then awake: the put-down from 60 minutes before its ideal time and predicted feeds from 30 minutes before. A
+/// put-down turns overdue (coral) at its down-by, or 15 minutes past its time, and shows for 2 hours more; a feed turns overdue 15 minutes
+/// after it was due (never before its likely time) and ends an hour after it was due. A `ten_more` in the last 10 minutes holds its card
+/// back. Nil: no card.
 ///
 /// The phone runs it after its own writes, so the card follows a tap at once; the server's pushes follow the same rules for the other
 /// phones and for the times nothing is written. Night comes from the app's own night rule (`HomeModel.isNight`).
@@ -23,8 +24,10 @@ enum LiveActivityProjection {
     static let minRealSleep: TimeInterval = 20 * 60
     /// A put-down with no down-by, or a due feed, turns overdue this long after its time.
     static let overdueAfter: TimeInterval = 15 * 60
-    /// An overdue put-down or feed shows this long past its last time, then the card ends.
+    /// An overdue put-down shows this long past its last time, then the card ends.
     static let overdueWindow: TimeInterval = 2 * 3600
+    /// LUL-64: a predicted feed's reminder ends this long after it was due (`feedEnd`), as the server's `FEED_REMINDER_WINDOW_MS`.
+    static let feedReminderWindow: TimeInterval = 60 * 60
 
     struct Input {
         var babyName: String?
@@ -59,8 +62,11 @@ enum LiveActivityProjection {
         return max(planned, anchor.addingTimeInterval(overdueWindow))
     }
 
-    /// When an unfed predicted feed stops showing: 2 hours after its latest (or likely) time.
-    static func feedEnd(_ r: PlanRow) -> Date { max(r.latest, r.likely).addingTimeInterval(overdueWindow) }
+    /// When an unfed predicted feed stops showing: an hour after it was due (`dueAt ?? likely`), as the server's `feedEndOf` (LUL-64).
+    static func feedEnd(_ r: PlanRow) -> Date { r.feedDue.addingTimeInterval(feedReminderWindow) }
+
+    /// When a due feed turns overdue: 15 minutes after it was due, never before its likely time (the server's `feed_overdue` job).
+    static func feedOverdueAt(_ r: PlanRow) -> Date { max(r.likely, r.feedDue.addingTimeInterval(overdueAfter)) }
 
     /// `shouldWakeBy ?? canWakeFrom ?? mustWakeBy`.
     static func idealWake(_ g: Gradient?) -> Date? { g?.shouldWakeBy ?? g?.canWakeFrom ?? g?.mustWakeBy }
@@ -357,7 +363,7 @@ enum LiveActivityProjection {
 
     private static func feedState(_ base: State, _ c: FeedCandidate, isNight: Bool, asleepSince: Date?, now: Date, unit: VolumeUnit = .ml) -> State {
         var s = base
-        let overdue = c.isDue && now >= c.likely.addingTimeInterval(overdueAfter)
+        let overdue = c.isDue && now >= feedOverdueAt(c.row)
         s.phase = (overdue ? LullActivityPhase.feedOverdue : c.isDue ? .feedDue : .feedUpcoming).rawValue
         s.planRowId = c.row.id
         if isNight { s.isNight = true }
