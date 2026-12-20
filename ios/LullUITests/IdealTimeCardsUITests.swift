@@ -2,7 +2,7 @@ import XCTest
 
 /// Home's own decision cards at the ideal time (option A): the big buttons are hidden while one shows; Putting down / Wake now open the log
 /// card; 10 more hides it; Skip / Let him sleep close it; the server's decision wins.
-extension LullUITests {
+final class IdealTimeCardsUITests: LullUITestCase {
     private func banner(_ app: XCUIApplication) -> XCUIElement { app.descendants(matching: .any)["decisionBanner"].firstMatch }
 
     @MainActor func testThePutDownCardShowsAtTheIdealTimeInPlaceOfTheButtons() {
@@ -17,7 +17,7 @@ extension LullUITests {
 
         // 10 more: gone for 10 minutes, the buttons are back
         tap(app, "decision.ten_more")
-        XCTAssertFalse(banner(app).waitForExistence(timeout: 2))
+        XCTAssertTrue(banner(app).waitForNonExistence(timeout: 2))
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
     }
 

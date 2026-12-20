@@ -45,4 +45,18 @@ import SwiftUI
         XCTAssertLessThan(ButtonGlass.tintOpacity(for: Theme.sun), ButtonGlass.tintOpacity(for: Theme.lavender))
         XCTAssertEqual(ButtonGlass.tintOpacity(for: Theme.lavender), 0.32)
     }
+
+    /// LUL-62: only iOS 27, whose glass is lighter, shades the button glass; before it the tint is exactly the accent at its opacity.
+    func testOnlyIOS27ShadesTheButtonGlass() {
+        if #available(iOS 27, *) { XCTAssertEqual(ButtonGlass.shade, ButtonGlass.ios27Shade) } else { XCTAssertEqual(ButtonGlass.shade, 0) }
+        XCTAssertEqual(rgba(ButtonGlass.tint(Theme.lavender, opacity: 0.32, shade: 0)), rgba(Theme.lavender.opacity(0.32)), "unshaded: as before")
+        let shaded = rgba(ButtonGlass.tint(Theme.lavender, opacity: 0.32, shade: 0.5)), plain = rgba(Theme.lavender)
+        for i in 0..<3 { XCTAssertLessThan(shaded[i], plain[i], "darker, the same hue mixed toward black") }
+        XCTAssertEqual(shaded[3], 0.32 + 0.5 * 0.68, accuracy: 0.01, "and stronger by the same share")
+    }
+    func rgba(_ c: Color) -> [Double] {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return [r, g, b, a].map(Double.init)
+    }
 }

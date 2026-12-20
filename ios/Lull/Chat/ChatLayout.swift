@@ -107,7 +107,7 @@ enum ChatParagraphs {
 /// single view or layer is thousands of points tall (on the SE at the accessibility sizes a 30-paragraph reply as one bubble, over 10,000 pt,
 /// was not drawn at all). The slices meet with no gap and no line between them.
 /// A saved reply: its bubble, and one message to VoiceOver (the whole reply, with Copy, as the long-press offers it on its paragraphs).
-struct ReplyMessage: View {
+struct ReplyMessage: View, Equatable {   // compared by its text: a page redraw leaves an open Copy menu alone (ParentMessage)
     let text: String
     var body: some View {
         let whole = ChatParagraphs.spoken(text)

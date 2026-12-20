@@ -86,7 +86,8 @@ final class VerticalBarUITests: XCTestCase {
     @MainActor func testTheVerticalBarKeepsExactlyOnePlus() throws {
         let app = try launch()
         assertOnePlus(app, "launch")
-        for _ in 0..<2 { for id in ["history", "settings", "chat", "home", "settings", "history", "home"] { tab(app, id).tap(); assertOnePlus(app, "switching to \(id)") } }
+        // one round of every switch (LUL-62 P9: it was two; the repeat was a LUL-30 stress loop, LayoutModeTests covers the tabs' rule)
+        for id in ["history", "settings", "chat", "home", "settings", "history", "home"] { tab(app, id).tap(); assertOnePlus(app, "switching to \(id)") }
         // rapid switching, no settling
         for id in ["history", "settings", "home", "chat", "settings", "home"] { tab(app, id).tap() }
         assertOnePlus(app, "rapid switching")
@@ -127,14 +128,13 @@ final class VerticalBarUITests: XCTestCase {
     @MainActor func testTheVerticalBarKeepsExactlyOnePlusWhenTheLayoutChanges() throws {
         let app = try launch()
         defer { XCUIDevice.shared.orientation = .portrait }
-        for round in 1...3 {
-            XCUIDevice.shared.orientation = .landscapeLeft; sleep(2)
-            assertOnePlus(app, "rotating to landscape (\(round))")
-            tab(app, round % 2 == 0 ? "settings" : "history").tap(); assertOnePlus(app, "a tab in landscape (\(round))")
-            XCUIDevice.shared.orientation = .portrait; sleep(2)
-            assertOnePlus(app, "rotating back to portrait (\(round))")
-            tab(app, "home").tap(); assertOnePlus(app, "Home again (\(round))")
-        }
+        // one round: landscape, a tab, portrait, Home (LUL-62 P9: it was three; LayoutModeTests covers the layout rule)
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(2)
+        assertOnePlus(app, "rotating to landscape")
+        tab(app, "history").tap(); assertOnePlus(app, "a tab in landscape")
+        XCUIDevice.shared.orientation = .portrait; sleep(2)
+        assertOnePlus(app, "rotating back to portrait")
+        tab(app, "home").tap(); assertOnePlus(app, "Home again")
     }
 
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.

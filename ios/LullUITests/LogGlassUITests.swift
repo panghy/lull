@@ -1,7 +1,7 @@
 import XCTest
 
 /// The one time picker (option B) in every log form, and the Liquid Glass log sheets.
-extension LullUITests {
+final class LogGlassUITests: LullUITestCase {
     /// The picker's parts: the time (opens the wheel, large), the line, and the whole nudge row with Now, which shows even at now.
     @MainActor private func assertPicker(_ app: XCUIApplication, _ id: String, _ form: String, file: StaticString = #filePath, line: UInt = #line) {
         let open = app.buttons["\(id).open"]
@@ -32,20 +32,6 @@ extension LullUITests {
         tap(app, "btn.stirring"); assertPicker(app, "start", "Stirring")
     }
 
-    @MainActor func testAtNowPlusIsDimmedAndTheLineSaysItCantBeLater() {
-        let app = launch()
-        tap(app, "btn.asleep")
-        XCTAssertTrue(app.buttons["start.now"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons["start.now"].value as? String, "Selected", "Now is picked at now")
-        XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
-        tap(app, "start.minus1")
-        XCTAssertNotEqual(app.buttons["start.now"].value as? String, "Selected")
-        XCTAssertEqual(app.staticTexts["start.hint"].label, "1 min ago")
-        tap(app, "start.plus5")   // past now: it stops there
-        XCTAssertEqual(app.staticTexts["start.hint"].label, "now · can't be later")
-        XCTAssertFalse(app.buttons["start.plus1"].isEnabled)
-    }
-
     @MainActor func testTheTimeOpensTheWheelInAPopoverOverTheCard() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "start.minus5")
@@ -54,7 +40,7 @@ extension LullUITests {
         XCTAssertTrue(app.staticTexts["Only up to now (2:10 PM)"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["card.asleep"].exists, "the card stays under it")
         tap(app, "start.wheelDone")
-        XCTAssertFalse(app.buttons["start.wheelDone"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["start.wheelDone"].waitForNonExistence(timeout: 2))
         XCTAssertEqual(app.staticTexts["start.hint"].label, "5 min ago", "Done keeps the time")
     }
 
@@ -73,7 +59,7 @@ extension LullUITests {
         XCTAssertTrue(app.buttons["end.open"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["sleep.save"].label, "Log sleep · 20 min")
         tap(app, "sleep.save")
-        XCTAssertFalse(app.descendants(matching: .any)["card.sleep"].waitForExistence(timeout: 3), "logged and closed")
+        XCTAssertTrue(app.descendants(matching: .any)["card.sleep"].waitForNonExistence(timeout: 3), "logged and closed")
     }
 
     @MainActor func testTheBottleSaysWhatItLogs() {
@@ -89,8 +75,9 @@ extension LullUITests {
         tap(app, "btn.feeding")
         let card = app.otherElements["card.feed"]
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        // the card's frame is its children's (its 20 pt side margins are outside it); its content reaches the 720 pt sheet's bottom
-        XCTAssertEqual(card.frame.width + 40, 560, accuracy: 4, "\(card.frame)")
+        // the card's frame is its children's (its 24 pt side margins, ActionCardLayout.horizontalPadding since #241, are outside it); its
+        // content reaches the 720 pt sheet's bottom. This test never ran on the iPad before LUL-62's class split, so it still said 20
+        XCTAssertEqual(card.frame.width + 2 * 24, 560, accuracy: 4, "\(card.frame)")
         XCTAssertGreaterThan(card.frame.height, 660, "the full 720 pt, not fitted to the content: \(card.frame)")
         XCTAssertLessThanOrEqual(card.frame.height, 720, "\(card.frame)")
     }

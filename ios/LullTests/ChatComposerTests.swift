@@ -71,4 +71,32 @@ import XCTest
         XCTAssertFalse(ChatComposer.canSend("hi", busy: true), "a reply is on its way")
         XCTAssertTrue(ChatComposer.canSend(" hi ", busy: false))
     }
+
+    /// LUL-62: the hold takes the focus back once. A second loss (a long-pressed message's Copy menu) ends it, so the field and the menu
+    /// never fight over the keyboard (that froze the app on the iOS 26.5 simulator under load).
+    func testTheFocusHoldTakesTheFocusBackOnceThenLetsGo() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        var hold = ChatComposer.FocusHold()
+        XCTAssertFalse(hold.holds(at: t0), "no send yet")
+        XCTAssertFalse(hold.takeBack(at: t0))
+        hold.start(at: t0)
+        XCTAssertTrue(hold.holds(at: t0.addingTimeInterval(1)))
+        XCTAssertTrue(hold.takeBack(at: t0.addingTimeInterval(0.5)), "the first loss: the field takes the focus back")
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.6)), "the second: it lets go")
+        XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.7)), "and the hold is over")
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.8)), "for good")
+    }
+
+    func testTheFocusHoldLastsTwoSecondsAndEndsOnRequest() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        var hold = ChatComposer.FocusHold()
+        hold.start(at: t0)
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(2.01)), "after two seconds")
+        hold.start(at: t0)
+        XCTAssertTrue(hold.takeBack(at: t0.addingTimeInterval(1)), "a new send starts a new hold with its one take-back")
+        hold.start(at: t0)
+        hold.end()   // a tap or scroll on the messages
+        XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.1)))
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.1)))
+    }
 }

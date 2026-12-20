@@ -1779,6 +1779,11 @@ final class AppStore {
 
     /// The reply being written: the dots until its first words, then the growing text. Nil when no reply is on its way.
     private(set) var chatStream: ChatStreamState?
+    /// What the reply bubble on its way shows (the dots, then the words); nil: no bubble. The chat page draws exactly this, and the
+    /// tests read it, so they check what is on screen (LUL-62 review).
+    /// It is the stream state itself, not chatBusy: a recovered reply clears it at once while chatBusy holds until the plan pull ends
+    /// (the reply and the dots showed together).
+    var shownReply: ChatStreamState? { chatStream }
     /// Set once when a reply is complete, for VoiceOver to say (the streamed words are not read as they arrive).
     private(set) var replyAnnouncement: ReplyAnnouncement?
     /// The waits between pulls of the thread after a stream broke (the server finishes and saves the turn anyway).
@@ -1876,6 +1881,8 @@ final class AppStore {
             // a reply to this message: newer than it (an earlier turn's reply that was only pulled now does not count)
             let fresh = chat.filter { !before.contains($0.id) && $0.kind != "parent" && $0.createdAt >= parentAt.addingTimeInterval(-Self.replySkew) }
             if fresh.contains(where: { $0.kind == "model" || $0.kind == "question" }) {
+                // the reply is there: the dots go now, not after the pull below (the reply and the dots showed together, LUL-62)
+                chatStream = nil
                 announceReply(fresh.filter { $0.kind == "model" }.map(\.text))
                 // the turn also logged events, changed the plan and set its status: the normal pull brings them in (through the logRev barrier)
                 await refresh()
@@ -1912,7 +1919,8 @@ final class AppStore {
         let shown = question
         if question?.id == q.id { question = nil }
         chatBusy = true
-        defer { chatBusy = false }
+        chatStream = ChatStreamState()   // the dots while the answer is on its way
+        defer { chatBusy = false; chatStream = nil }
         let myEpoch = epoch
         do {
             let turn = try await scoped { try await api.answerQuestion(id: q.id, answers: answers) }

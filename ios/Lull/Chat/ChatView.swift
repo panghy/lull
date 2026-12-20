@@ -22,11 +22,15 @@ struct ChatView: View {
     /// measured on the iOS 26.5 simulator (Dec 2026), neither the button's tap, nor the keyboard's Send, nor the reply arriving took the
     /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap or scroll on the messages, when the
     /// tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the keyboard.
-    @State private var keepFocusUntil = Date.distantPast
+    /// It takes the focus back once at most, so it never fights a message's Copy menu (see ChatComposer.FocusHold). No long-press
+    /// gesture ends it: one on the thread competed with the messages' own long-press and the Copy menu stopped opening (LUL-62).
+    @State private var hold = ChatComposer.FocusHold()
     /// The thread follows the reply while pinned to the bottom (see ChatPin).
     @State private var pin = ChatPin()
     @State private var position = ScrollPosition(edge: .bottom)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// UI tests only (LULL_MOCK=1 and LULL_CHAT_REDRAW_MS): the page redraws this often, as it can on a busy phone (LUL-62).
+    @State private var redrawTick = 0
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
     static func collapsed(_ msgs: [ChatMessageDTO]) -> [ChatMessageDTO] {
@@ -42,6 +46,7 @@ struct ChatView: View {
     }
 
     var body: some View {
+        let _ = redrawTick
         VStack(spacing: 0) {
             header
             ScrollView {
@@ -56,7 +61,7 @@ struct ChatView: View {
                         let retries = ChatFailureRetry.retries(store.chat, now: store.now)
                         ForEach(rows) { m in row(m, retry: retries[m.id]).id(m.id) }
                         // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
-                        if store.chatBusy { StreamingBubble(state: store.chatStream ?? ChatStreamState()) }
+                        if let shown = store.shownReply { StreamingBubble(state: shown) }
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
                     }
                     .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
@@ -70,9 +75,9 @@ struct ChatView: View {
                 .defaultScrollAnchor(pin.pinned ? .bottom : nil, for: .sizeChanges)
                 // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
                 .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { keepFocusUntil = .distantPast; focused = false })
+                .simultaneousGesture(TapGesture().onEnded { ChatTrace.shared.mark("tap"); hold.end(); focused = false })
                 .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { keepFocusUntil = .distantPast }
+                    if phase == .interacting { ChatTrace.shared.mark("scroll"); hold.end() }
                     updatePin { $0.phase(phase) }
                 }
                 .accessibilityIdentifier("chatScroll")
@@ -100,11 +105,12 @@ struct ChatView: View {
                 .onChange(of: tabActive) { _, active in if active && pin.pinned { toBottom(animated: false) } }
                 // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
                 .onChange(of: focused) { _, f in
-                    if f { if pin.pinned { toBottom() } } else if Date() < keepFocusUntil {
+                    ChatTrace.shared.mark("focus=\(f)")
+                    if f { if pin.pinned { toBottom() } } else if hold.holds(at: Date()) {
                         DispatchQueue.main.async {
                             // another field (a question card's "Or type") took the keyboard: leave it there
-                            if FirstResponder.current is UITextInput { keepFocusUntil = .distantPast; return }
-                            if Date() < keepFocusUntil { focused = true }
+                            if FirstResponder.current is UITextInput { hold.end(); return }
+                            if hold.takeBack(at: Date()) { ChatTrace.shared.mark("takeBack"); focused = true }
                         }
                     }
                 }
@@ -128,6 +134,8 @@ struct ChatView: View {
             if ChatTrace.enabled {
                 Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("chat trace")
                     .accessibilityValue(ChatTrace.shared.text).accessibilityIdentifier("chatTrace")
+                Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("chat focus trace")
+                    .accessibilityValue(ChatTrace.shared.focusText).accessibilityIdentifier("chatFocusTrace")
             }
         }
         .background(Backdrop())
@@ -139,10 +147,22 @@ struct ChatView: View {
         }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
         .onChange(of: tabActive) { _, active in
-            if active { Task { await store.refreshChat() } } else { keepFocusUntil = .distantPast; focused = false }
+            if active { Task { await store.refreshChat() } } else { hold.end(); focused = false }
         }
         // the hold after a send ends with the page: it must not bring the keyboard back on another tab or over another sheet
-        .onDisappear { keepFocusUntil = .distantPast }
+        .onDisappear { hold.end() }
+        // the focus trace's keyboard steps (LULL_CHAT_TRACE=1 only; ChatTrace.mark does nothing otherwise)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in ChatTrace.shared.mark("kb-show") }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in ChatTrace.shared.mark("kb-hide") }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+            let h = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? -1
+            ChatTrace.shared.mark("kb-frame=\(Int(h))")
+        }
+        .task {
+            let env = ProcessInfo.processInfo.environment
+            guard env["LULL_MOCK"] == "1", let ms = env["LULL_CHAT_REDRAW_MS"].flatMap(Int.init), ms > 0 else { return }
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(ms)); redrawTick &+= 1 }
+        }
     }
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
@@ -189,7 +209,7 @@ struct ChatView: View {
             Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if !inTab { Button("Done") { keepFocusUntil = .distantPast; dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
+            if !inTab { Button("Done") { hold.end(); dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
         }
         // whose chat this is: the same chip and switcher as Home, and the baby's state
         // the pill beside the chip; when it does not fit (the large text sizes), under it, whole: never "Awake 45…"
@@ -242,22 +262,8 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            let sender = LoggedBy.text(memberId: m.memberId, account: store.familyAccount())
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
-                if let sender {
-                    Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
-                }
-            }
-            // one element for VoiceOver: the message, then who sent it (no doubled full stop); still static text, as the UI tests query it
-            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel(Self.spokenParent(m.text, sender: sender))
-                .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
-                // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
-                .contentShape(.contextMenuPreview, Self.bubble(mine: true))
-                .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
-                .accessibilityAction(named: "Copy") { UIPasteboard.general.string = m.text }
-                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
+            // its own view, compared by value: a redraw of this page leaves the bubble and an open Copy menu alone (ParentMessage)
+            ParentMessage(text: m.text, sender: LoggedBy.text(memberId: m.memberId, account: store.familyAccount())).equatable()
         case "work":
             Text("\(m.text) · \(Fmt.clock(m.createdAt))").font(Theme.ui(12)).foregroundStyle(Theme.textDim)
                 .frame(maxWidth: .infinity).padding(.vertical, 2).accessibilityIdentifier("workRow")
@@ -286,7 +292,7 @@ struct ChatView: View {
             // a paragraph at a time, each with its slice of the bubble; one message to VoiceOver (the whole reply) and to Copy
             // long-press a paragraph: Copy copies the whole reply (the menu works on that paragraph's slice, never the whole reply: a menu
             // on a reply thousands of points tall held the main thread for over 30 s)
-            ReplyMessage(text: m.text)
+            ReplyMessage(text: m.text).equatable()
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
             // a failed reply: Retry sends the message again (not on the free plan, where chat is paused; not while a reply is coming)
             if let retry, !billing.isFree {
@@ -371,8 +377,9 @@ struct ChatView: View {
     private func send() {
         guard canSend else { return }
         let t = input; input = ""
-        // if anything takes the focus in the next two seconds, it comes back (see keepFocusUntil), so the keyboard stays up
-        keepFocusUntil = Date().addingTimeInterval(2)
+        ChatTrace.shared.mark("send")
+        // if anything takes the focus in the next two seconds, it comes back once (see hold), so the keyboard stays up
+        hold.start(at: Date())
         focused = true
         Task { await store.send(t) }
     }
@@ -398,6 +405,25 @@ enum ChatComposer {
         var out = n
         out.remove(at: n.count - q - 1)
         return String(out)
+    }
+
+    /// The two seconds just after a send when the field takes the focus back if something takes it. It takes it back ONCE: a second
+    /// loss is something that wants the keyboard, and fighting it froze the app. A long-pressed message's Copy menu took the focus, the
+    /// field took it back, the menu took it again..., and UIKit queued a keyboard reload each round (695 deep on the main thread, the
+    /// iOS 26.5 simulator under load; LUL-62).
+    struct FocusHold {
+        static let length: TimeInterval = 2
+        private var until = Date.distantPast
+        private var tookBack = false
+        mutating func start(at now: Date) { until = now.addingTimeInterval(Self.length); tookBack = false }
+        mutating func end() { until = .distantPast }
+        func holds(at now: Date) -> Bool { now < until }
+        /// The field lost the focus: take it back (true) the first time within the hold; after that the hold ends.
+        mutating func takeBack(at now: Date) -> Bool {
+            guard holds(at: now), !tookBack else { end(); return false }
+            tookBack = true
+            return true
+        }
     }
 
     /// Decides each change of the field's text: a hardware Shift+Return lets the next change through once (its new line stays).
@@ -427,6 +453,32 @@ enum ChatComposer {
 }
 
 /// The text input that has the keyboard now (the field being edited), found through the responder chain.
+/// The parent's message in its bubble, with Copy on a long-press. A view of its own, compared by its text and sender: built inline in
+/// ChatView.body, every redraw of the page gave the bubble's .contextMenu a new closure, and SwiftUI swapped the visible menu for a new one
+/// each time (UpdateContextMenuInteraction -> _replaceVisibleMenu). On a busy phone the page redraws often enough that the open menu
+/// never settled and the app never went idle (sampled on the iOS 26.5 simulator, LUL-62; ChatRetryUITests redraws every 100 ms).
+struct ParentMessage: View, Equatable {
+    let text: String
+    let sender: String?
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+            if let sender {
+                Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
+            }
+        }
+        // one element for VoiceOver: the message, then who sent it (no doubled full stop); still static text, as the UI tests query it
+        .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(ChatView.spokenParent(text, sender: sender))
+        .padding(.horizontal, 14).padding(.vertical, 11).background(ChatView.bubble(mine: true).fill(ChatColors.sent))
+        // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
+        .contentShape(.contextMenuPreview, ChatView.bubble(mine: true))
+        .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text } }
+        .accessibilityAction(named: "Copy") { UIPasteboard.general.string = text }
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
+    }
+}
+
 @MainActor enum FirstResponder {
     fileprivate static weak var found: UIResponder?
     static var current: UIResponder? {

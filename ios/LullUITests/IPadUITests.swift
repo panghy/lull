@@ -43,7 +43,10 @@ final class IPadUITests: XCTestCase {
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(ring.frame.width, 250)
-        XCTAssertLessThanOrEqual(ring.frame.width, 620.5)
+        // RingMetrics.padMaxSide: #240 raised the iPad ring's cap from 620 to 760 for the 13 inch (LUL-59); the ring also stays within the
+        // column beside the rail
+        XCTAssertLessThanOrEqual(ring.frame.width, 760.5)
+        XCTAssertLessThanOrEqual(ring.frame.maxX, app.frame.width + 0.5, "inside the window")
         let bar = app.buttons["tab.home"]
         XCTAssertLessThan(bar.frame.minX, app.frame.width * 0.2, "the rail is at the left edge, no floating bar")
         XCTAssertGreaterThanOrEqual(ring.frame.minX, bar.frame.maxX - 1, "the ring is beside the rail")
@@ -179,8 +182,8 @@ final class IPadUITests: XCTestCase {
         XUIDeviceReset()
     }
 
-    /// One badge opens its editor: a 440 point popover where its 700 points fit under the badge (portrait, a badge near the top); in landscape
-    /// they fit under or over no badge, so the card, never a squashed popover.
+    /// One badge opens its editor: a 440 point popover where its 700 points fit under or over the badge (portrait, a badge near the top; the
+    /// 13 inch in landscape), else the card; never a squashed popover.
     @MainActor func testOnTheIPadOneBadgeOpensItsEditorInA440PointPopover() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch(["LULL_RING_FEEDS": "1"])
@@ -195,7 +198,18 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(b.waitForExistence(timeout: 8))
         b.tap()
         XCTAssertTrue(land.buttons["saveEvent"].waitForExistence(timeout: 5))
-        XCTAssertEqual(land.popovers.count, 0, "the card: 700 points fit under or over no badge in landscape")
+        // RingPopover.placement: a popover only where its 700 points (and the 13 pt arrow and 12 pt margin) fit under or over the badge,
+        // else the card. Which one depends on the iPad: the 11 inch has no such room in landscape; the 13 inch has it under a badge near
+        // the top (LUL-59: this test said "never in landscape", true only of the smaller iPads). The window's top is the status bar's, so
+        // the room is measured to within 30 pt; in that band either is right, but never a squashed popover.
+        let window = land.windows.firstMatch.frame
+        let room = max(window.maxY - b.frame.maxY, b.frame.minY - window.minY) - 25
+        if land.popovers.count > 0 {
+            XCTAssertGreaterThanOrEqual(room, 700 - 30, "a popover only where the editor fits under or over the badge: \(room) pt")
+            XCTAssertGreaterThanOrEqual(land.popovers.firstMatch.frame.height, 690, "the whole 700 points, never squashed")
+        } else {
+            XCTAssertLessThan(room, 700 + 30, "the card only where the editor does not fit beside the badge: \(room) pt")
+        }
         XCTAssertTrue(land.buttons["saveEvent"].isHittable, "whole, Save within reach")
         XUIDeviceReset()
     }

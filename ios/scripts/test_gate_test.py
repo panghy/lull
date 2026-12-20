@@ -189,5 +189,43 @@ class RunDirTests(unittest.TestCase):
         self.assertTrue(test_gate.summary_text(self.d, 0, 1, load_summary=lambda b: None).endswith("RESULT: FAIL"))
 
 
+    # --resume (LUL-62): after a stop, only the suite/os pairs without a green result run again
+
+    def test_resume_keeps_only_the_green_suites(self):
+        self.write("expected", "phone 26.5\npad 26.5\nunit 26.5\nwatch 26.2\n")
+        self.write("phone-26.5.time", "phone 26.5 65 100.0 400.0\n")   # a failing test: runs again
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")      # green: kept
+        self.write("watch-26.2.time", "watch 26.2 0 100.0 120.0\n")    # exit 0 but no bundle: runs again
+        # pad never reported (the daemon stopped mid-run): runs again
+        for b in ("phone-26.5.xcresult", "unit-26.5.xcresult", "pad-26.5.xcresult"):
+            os.mkdir(os.path.join(self.d, b))
+        stub = {"phone-26.5.xcresult": summary(40, 1, failures=["A/b()"]), "unit-26.5.xcresult": summary(9, 0),
+                "pad-26.5.xcresult": summary(3, 0)}
+        green = test_gate.green_jobs(self.d, lambda b: stub[os.path.basename(b)])
+        self.assertEqual(green, [("unit", "26.5")])
+
+    def test_a_suite_that_ran_no_tests_is_not_kept(self):
+        self.write("expected", "unit 26.5\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
+        self.assertEqual(test_gate.green_jobs(self.d, lambda b: summary(0, 0, skipped=4)), [])
+
+    def test_kept_and_rerun_suites_make_one_summary(self):
+        # a resumed version: unit was kept from before the stop, phone ran now; the summary covers both
+        self.healthy_mem()
+        self.write("expected", "phone 26.5\nunit 26.5\n")
+        self.write("phone-26.5.time", "phone 26.5 0 500.0 900.0\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        for b in ("phone-26.5.xcresult", "unit-26.5.xcresult"):
+            os.mkdir(os.path.join(self.d, b))
+        text = test_gate.summary_text(self.d, 500.0, 900.0, load_summary=lambda b: summary(5, 0))
+        self.assertIn("phone-26.5", text)
+        self.assertIn("unit-26.5", text)
+        self.assertTrue(text.endswith("RESULT: PASS"), text)
+
+    def test_no_run_dir_has_nothing_green(self):
+        self.assertEqual(test_gate.green_jobs(os.path.join(self.d, "missing"), lambda b: summary(5, 0)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

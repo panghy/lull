@@ -93,6 +93,8 @@ final class MockAPIClient: APIClient {
     private(set) var deleteRequests: [(id: String, updatedAt: Date?)] = []
     /// `since` of every sync request, in order (nil for the first page).
     private(set) var syncRequests: [String?] = []
+    /// Called at each sync pull, before it answers (a test looks at the store while a refresh is under way).
+    var onSync: (() async -> Void)?
     var snapshotCount: Int { syncRequests.count }
     var snapshotLikeCalls: Int { syncRequests.count }
     /// The ids of every push, in order.
@@ -443,6 +445,7 @@ final class MockAPIClient: APIClient {
     func sync(since: String?, limit: Int) async throws -> SyncPage {
         try gate("snapshot"); try scope(write: false)
         syncRequests.append(since)
+        if let onSync { await onSync() }
         let after = since.flatMap(Int.init) ?? 0
         let size = min(limit, pageLimit ?? limit)
         let newer = stored.values.filter { $0.rev > after }.sorted { $0.rev < $1.rev }

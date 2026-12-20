@@ -16,7 +16,7 @@ state="$FAKE_STATE"
 case "$1 $2" in
   "simctl list")
     if [ "$3" = runtimes ]; then
-      echo '{"runtimes":[{"isAvailable":true,"platform":"iOS","version":"26.5","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5"}]}'
+      echo '{"runtimes":[{"isAvailable":true,"platform":"iOS","version":"26.5","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5"},{"isAvailable":true,"platform":"iOS","version":"27.3","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-27-3"}]}'
     else
       echo '{"devices":{"r":['; sep=""
       for f in "$state"/sim-*; do [ -e "$f" ] || continue; printf '%s{"name":"%s","udid":"%s"}' "$sep" "$(cat "$f")" "${f##*/sim-}"; sep=","; done
@@ -30,6 +30,12 @@ esac
 FAKE
 cat > "$tmp/bin/xcodebuild" <<'FAKE'
 #!/usr/bin/env bash
+if [ "$1" = build-for-testing ]; then   # logged as "build", not "xcodebuild": the test-job counts stay test jobs
+  echo "build $$" >> "$FAKE_STATE/log"
+  [ "${FAKE_BUILD_RC:-0}" = 0 ] || exit "$FAKE_BUILD_RC"
+  for a in "$@"; do case "$prev" in -derivedDataPath) mkdir -p "$a/Build/Products"; touch "$a/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun" ;; esac; prev="$a"; done
+  exit 0
+fi
 for a in "$@"; do case "$prev" in -resultBundlePath) mkdir -p "$a" ;; esac; prev="$a"; done
 echo "xcodebuild $$" >> "$FAKE_STATE/log"
 [ "${FAKE_IGNORE_TERM:-0}" = 1 ] && trap '' TERM   # a test runner that does not stop on TERM
@@ -45,9 +51,11 @@ cat > "$tmp/bin/sysctl" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
   vm.swapusage) echo "total = 2048.00M  used = ${FAKE_SWAP_RAW:-${FAKE_SWAP_MB:-1000.00}M}  free = 1000.00M  (encrypted)" ;;
-  vm.loadavg) echo "{ 1.00 1.00 1.00 }" ;;
+  vm.loadavg) echo "{ ${FAKE_LOAD:-1.00} 1.00 1.00 }" ;;
+  hw.ncpu) echo 4 ;;
 esac
 FAKE
+printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/xcodegen"
 chmod +x "$tmp/bin/"*
 
 run_gate() { # out_dir, then env assignments; prints the gate's output, returns its exit code
@@ -126,5 +134,145 @@ rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECO
 [ "$rc" -eq 0 ] || fail "a healthy run passes: $out"
 echo "$out" | grep -q "^RESULT: PASS" || fail "RESULT: PASS: $out"
 echo "$out" | grep -q "peak swap: 1.0 GB, lowest free memory: 70%" || fail "the summary reports peak swap: $out"
+
+# 7-10. --resume (LUL-62: the Mac's daemon restarts). Each runs the gate from its own small git repo (ios/scripts holds the gate,
+# ios/Lull the "code"), so a code change is a real change of tree.
+make_repo() { # dir: a repo with the gate and one source file, committed
+  rm -rf "$1"; mkdir -p "$1/ios/scripts" "$1/ios/Lull"
+  cp "$here/test-gate.sh" "$here/test_gate.py" "$1/ios/scripts/"
+  echo "let a = 1" > "$1/ios/Lull/A.swift"
+  git -C "$1" init -q && git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -qm init
+}
+jobs_now() { grep -c '^xcodebuild' "$tmp/state/log" || true; }
+builds_now() { grep -c '^build' "$tmp/state/log" || true; }
+gate_in() { # repo out_dir [flags...]: phone + unit on 26.5 and 27.3, building (no --skip-build) unless a flag says otherwise
+  local repo="$1" out="$2"; shift 2
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS="${FAKE_TEST_SECONDS:-2}" \
+    bash "$repo/ios/scripts/test-gate.sh" --os "26.5 27.3" --suites "phone unit" "$@" "$out" 2>&1
+}
+
+# 7. after a stop, --resume runs only the pairs that are not green yet, on the same build; a green run resumes to nothing
+make_repo "$tmp/r7"
+rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7")" || rc=$?
+[ "$rc" -eq 0 ] || fail "7: the first run passes: $out"
+rm -f "$tmp/o7/run-1/27.3/phone-27.3.time" "$tmp/o7/run-1/27.3/summary.txt"   # the daemon stopped while 27.3 phone was running
+j0=$(jobs_now); b0=$(builds_now)
+rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7" --resume)" || rc=$?
+[ "$rc" -eq 0 ] && echo "$out" | grep -q "^RESULT: PASS" || fail "7: the resumed run passes: $out"
+[ $(( $(jobs_now) - j0 )) -eq 1 ] || fail "7: only 27.3 phone ran again ($(( $(jobs_now) - j0 )) test jobs): $out"
+[ "$(builds_now)" -eq "$b0" ] || fail "7: the resume reuses the build"
+echo "$out" | grep -q "resumed: kept unit 27.3" || fail "7: the summary says what was kept: $out"
+echo "$out" | grep -q "iOS 26.5 (resumed: every suite already green)" || fail "7: 26.5 was kept whole: $out"
+j0=$(jobs_now)
+rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7" --resume)" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(jobs_now)" -eq "$j0" ] || fail "7: resuming a green run runs nothing and passes: $out"
+echo "let a = 2" > "$tmp/r7/ios/Lull/A.swift"   # the code changed
+rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "was started on" || fail "7: a resume on changed code is refused: $out"
+git -C "$tmp/r7" checkout -q -- ios/Lull/A.swift
+echo "new" > "$tmp/r7/ios/Lull/B.swift"; rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7" --resume)" || rc=$?
+[ "$rc" -eq 2 ] || fail "7: an untracked file is part of the code: $out"
+rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7")" || rc=$?   # a fresh run with B.swift
+echo "changed" > "$tmp/r7/ios/Lull/B.swift"; rc=0; out="$(gate_in "$tmp/r7" "$tmp/o7" --resume)" || rc=$?
+[ "$rc" -eq 2 ] || fail "7: an untracked file's content counts, not only its name: $out"
+rm -f "$tmp/r7/ios/Lull/B.swift"
+echo "a gate script change" >> "$tmp/r7/ios/scripts/test_gate.py"; git -C "$tmp/r7" checkout -q -- ios/scripts/test_gate.py 2>/dev/null || true
+rm -rf "$tmp/nohead"; mkdir -p "$tmp/nohead"
+rc=0; out="$(gate_in "$tmp/r7" "$tmp/nohead" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "no .*head" || fail "7: a resume without a gate's output is refused: $out"
+
+# 8. a fresh run on new code that is cut before 27.3 leaves the old code's green 27.3 results behind: a resume must not keep them
+make_repo "$tmp/r8"
+rc=0; out="$(gate_in "$tmp/r8" "$tmp/o8")" || rc=$?
+[ "$rc" -eq 0 ] || fail "8: the first run passes: $out"
+echo "let a = 2" > "$tmp/r8/ios/Lull/A.swift"; git -C "$tmp/r8" -c user.name=t -c user.email=t@t commit -qam two
+rc=0; out="$(FAKE_FREE_PCT=5 FAKE_TEST_SECONDS=60 gate_in "$tmp/r8" "$tmp/o8")" || rc=$?   # cut during 26.5 (the memory guard stops its jobs and the gate)
+[ "$rc" -ne 0 ] && [ -f "$tmp/o8/run-1/27.3/unit-27.3.time" ] || fail "8: the cut run left the old 27.3 results: $out"
+j0=$(jobs_now)
+rc=0; out="$(gate_in "$tmp/r8" "$tmp/o8" --resume)" || rc=$?
+[ "$rc" -eq 0 ] || fail "8: the resumed run passes: $out"
+[ $(( $(jobs_now) - j0 )) -eq 4 ] || fail "8: every pair ran on the new code ($(( $(jobs_now) - j0 )) test jobs): $out"
+echo "$out" | grep -q "resumed: kept\|already green" && fail "8: nothing from the old code was kept: $out"
+
+# 9. the build stamp: a resume reuses a build only if it is this code's finished build; otherwise it builds and keeps nothing
+make_repo "$tmp/r9"
+rc=0; out="$(gate_in "$tmp/r9" "$tmp/o9")" || rc=$?
+[ "$rc" -eq 0 ] || fail "9: the first run passes: $out"
+rm -f "$tmp/o9/run-1/27.3/phone-27.3.time"
+rm -f "$tmp/o9/dd/head"   # a build that did not finish (a cut in build-for-testing) leaves no stamp
+j0=$(jobs_now); b0=$(builds_now)
+rc=0; out="$(gate_in "$tmp/r9" "$tmp/o9" --resume)" || rc=$?
+[ "$rc" -eq 0 ] && [ $(( $(builds_now) - b0 )) -ge 1 ] || fail "9: an unstamped build is rebuilt: $out"
+[ $(( $(jobs_now) - j0 )) -eq 4 ] || fail "9: after a rebuild nothing is kept ($(( $(jobs_now) - j0 )) test jobs): $out"
+b0=$(builds_now)
+rc=0; out="$(FAKE_BUILD_RC=1 gate_in "$tmp/r9" "$tmp/o9")" || rc=$?   # a fresh run whose build fails
+[ "$rc" -ne 0 ] && [ ! -f "$tmp/o9/dd/head" ] || fail "9: a failed build leaves no stamp"
+# --skip-build never stamps the current code onto an older build
+make_repo "$tmp/r9b"
+rc=0; out="$(gate_in "$tmp/r9b" "$tmp/o9b")" || rc=$?
+stamp="$(cat "$tmp/o9b/dd/head")"
+echo "let a = 3" > "$tmp/r9b/ios/Lull/A.swift"
+rc=0; out="$(gate_in "$tmp/r9b" "$tmp/o9b" --skip-build)" || rc=$?
+[ "$(cat "$tmp/o9b/dd/head")" = "$stamp" ] || fail "9: --skip-build left the old build's stamp"
+rm -f "$tmp/o9b/run-1/27.3/phone-27.3.time"; j0=$(jobs_now); b0=$(builds_now)
+rc=0; out="$(gate_in "$tmp/r9b" "$tmp/o9b" --resume)" || rc=$?
+[ $(( $(builds_now) - b0 )) -ge 1 ] && [ $(( $(jobs_now) - j0 )) -eq 4 ] || fail "9: results tested on an older build are not kept: $out"
+
+# 10. a resume with other options is refused (a green --only run must not become a full PASS)
+make_repo "$tmp/r10"
+rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --only HomeUITests)" || rc=$?
+[ "$rc" -eq 0 ] || fail "10: the --only run passes: $out"
+for flags in "" "--only BabiesUITests" "--only HomeUITests --repeat 2" "--only HomeUITests --os 26.5" "--only HomeUITests --suites phone"; do
+  rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --resume $flags)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "10: a resume with [$flags] is refused: $out"
+done
+rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --resume --only HomeUITests)" || rc=$?
+[ "$rc" -eq 0 ] || fail "10: the same options resume: $out"
+sed -i.bak 's/HomeRetapUITests/HomeRetapUITestz/' "$tmp/r10/ios/scripts/test-gate.sh"   # the iPad list changed
+rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --resume --only HomeUITests)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "10: a changed iPad test list is refused: $out"
+
+# 11. two different uncommitted edits of a binary file are two different codes (a plain diff says only "Binary files differ")
+make_repo "$tmp/r11"
+printf 'PNG\0one' > "$tmp/r11/ios/Lull/I.png"; git -C "$tmp/r11" add -A; git -C "$tmp/r11" -c user.name=t -c user.email=t@t commit -qm png
+printf 'PNG\0two' > "$tmp/r11/ios/Lull/I.png"
+rc=0; out="$(gate_in "$tmp/r11" "$tmp/o11")" || rc=$?
+[ "$rc" -eq 0 ] || fail "11: the first run passes: $out"
+printf 'PNG\0six' > "$tmp/r11/ios/Lull/I.png"
+rc=0; out="$(gate_in "$tmp/r11" "$tmp/o11" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "was started on" || fail "11: another binary edit is another code: $out"
+
+# 12. any change to the gate's own scripts (what is selected and what counts as green) needs a fresh run
+make_repo "$tmp/r12"
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12")" || rc=$?
+[ "$rc" -eq 0 ] || fail "12: the first run passes: $out"
+echo "# changed" >> "$tmp/r12/ios/scripts/test_gate.py"
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "12: a changed test_gate.py is refused: $out"
+git -C "$tmp/r12" checkout -q -- ios/scripts/test_gate.py
+printf '\n# changed\n' >> "$tmp/r12/ios/scripts/test-gate.sh"
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "12: a changed test-gate.sh is refused: $out"
+git -C "$tmp/r12" checkout -q -- ios/scripts/test-gate.sh
+rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
+[ "$rc" -eq 0 ] || fail "12: the same scripts resume: $out"
+
+# 13. after the boots the tests wait for the load to settle (under 2x the cores: 8 with the fake 4), for at most the cap; the wait
+# is shown and left out of the test phase
+rm -rf "$tmp/settle"; mkdir -p "$tmp/settle/dd/Build/Products"
+start=$(date +%s)
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=50.00 \
+  LULL_GATE_SETTLE_MAX=4 LULL_GATE_SETTLE_STEP=1 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
+took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] || fail "13: a high load only delays the tests: $out"
+[ "$took" -ge 4 ] || fail "13: the tests waited for the cap (took ${took}s)"
+echo "$out" | grep -q "^settle: 0.1 min, load 50.00 (limit 8), still over it at the cap (not in the test phase)" || fail "13: the wait is shown: $out"
+echo "$out" | grep -q "^test phase wall: 0.0 min" || fail "13: the wait is not in the test phase: $out"
+rm -rf "$tmp/settle"; mkdir -p "$tmp/settle/dd/Build/Products"
+start=$(date +%s)
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=3.00 \
+  LULL_GATE_SETTLE_MAX=30 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] && [ $(( $(date +%s) - start )) -lt 25 ] && echo "$out" | grep -q "^settle: 0.0 min, load 3.00 (limit 8) (not" \
+  || fail "13: under the limit the tests start at once: $out"
 
 echo "test-gate.test.sh: all passed"

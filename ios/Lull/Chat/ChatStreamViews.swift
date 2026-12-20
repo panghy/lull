@@ -64,5 +64,11 @@ struct StreamingBubble: View {
     }()
     private(set) var steps: [String] = []
     func note(_ s: String) { guard Self.enabled else { return }; if steps.last != s { steps.append(s) } }
+    /// The composer's focus trace (LUL-62), apart from the bubble's steps (tests compare those exactly): a step with its time in
+    /// seconds since launch, "focus=false@12.34", every time.
+    private let started = Date()
+    private(set) var focusSteps: [String] = []
+    func mark(_ s: String) { guard Self.enabled else { return }; focusSteps.append("\(s)@\(String(format: "%.2f", Date().timeIntervalSince(started)))") }
+    var focusText: String { focusSteps.joined(separator: ",") }
     var text: String { steps.joined(separator: ",") }
 }

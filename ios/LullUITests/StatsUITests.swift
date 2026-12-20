@@ -150,13 +150,15 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(legend.waitForExistence(timeout: 2))
         XCTAssertNotEqual(legend.label, first, "another day moves the selection")
         tapDay(chart, column: 2)
-        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap on the same day clears it")
+        XCTAssertTrue(legend.waitForNonExistence(timeout: 1), "a second tap on the same day clears it")
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "and it does not come back")
         // the range clears it
         tapDay(chart, column: 4)
         XCTAssertTrue(legend.waitForExistence(timeout: 2))
         app.buttons["stats.range.month"].tap(); app.buttons["stats.range.week"].tap()
         XCTAssertTrue(chart.waitForExistence(timeout: 3))
-        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a new range starts with nothing touched")
+        XCTAssertTrue(legend.waitForNonExistence(timeout: 1), "a new range starts with nothing touched")
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "and it does not come back")
         // still scrolls and still pages
         tapDay(chart, column: 4)
         let milk = el(app, "stats.milkChart")
@@ -178,7 +180,8 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(legend.waitForExistence(timeout: 3))
         XCTAssertNotNil(legend.label.range(of: #"^\w{3} \d{1,2} \w{3} · (\d+ ml|\d+ min breast|Nothing logged)"#, options: .regularExpression), legend.label)
         tapDay(chart, column: 5)
-        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap clears it")
+        XCTAssertTrue(legend.waitForNonExistence(timeout: 1), "a second tap clears it")
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "and it does not come back")
     }
 
     /// Day: a tap on the sleep meter shows the total with night and naps; another hides it. The milk bar shows its total the same way.
@@ -194,7 +197,8 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(legend.label.hasPrefix("Total "), legend.label)
         XCTAssertTrue(legend.label.contains("Night ") && legend.label.contains("Naps "), legend.label)
         meter.tap()
-        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap hides it")
+        XCTAssertTrue(legend.waitForNonExistence(timeout: 1), "a second tap hides it")
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "and it does not come back")
         let bar = el(app, "stats.milkBar"), milk = el(app, "stats.milkBar.selection")
         scrollUntilHittable(app, bar)
         XCTAssertGreaterThanOrEqual(bar.frame.height, 43.5, "the milk bar is a 44 pt tap target: \(bar.frame)")
@@ -202,7 +206,8 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(milk.waitForExistence(timeout: 2))
         XCTAssertTrue(milk.label.hasPrefix("Total "), milk.label)
         bar.tap()
-        XCTAssertFalse(milk.waitForExistence(timeout: 1))
+        XCTAssertTrue(milk.waitForNonExistence(timeout: 1))
+        XCTAssertFalse(milk.waitForExistence(timeout: 1), "and it does not come back")
     }
 
     /// Diapers have their own section: a stacked chart a day in Week and Month, and the day's count with a bar by kind in Day; the Feeding

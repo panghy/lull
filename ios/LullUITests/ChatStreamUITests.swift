@@ -146,7 +146,7 @@ final class ChatStreamUITests: XCTestCase {
         let app = launch("long", extra: ["LULL_SEED_CHAT": "long", "LULL_SEED_CHAT_COUNT": "300"])
         let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answer 150:'")).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 10), "the newest of 300")
-        // on it: hittable, as LullUITests checks the opening (a frame check against the scroll view misread a full thread on the iPad)
+        // on it: hittable, as ChatUITests checks the opening (a frame check against the scroll view misread a full thread on the iPad)
         let end = Date().addingTimeInterval(5)
         while !(newest.exists && newest.isHittable) && Date() < end { usleep(200_000) }
         XCTAssertTrue(newest.isHittable, "the page opens on it")

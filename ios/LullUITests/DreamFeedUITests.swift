@@ -44,12 +44,14 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertTrue(on(app))
         XCTAssertTrue(saveEnabled(app))
         app.buttons["babySave"].tap()
-        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
+        XCTAssertTrue(el(app, "dreamFeedRow").waitForNonExistence(timeout: 3), "the card closed")
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 1), "and it does not come back")
         openTheoCard(app)
         XCTAssertTrue(on(app), "saved as open")
         XCTAssertFalse(saveEnabled(app))
         flip(app); app.buttons["babySave"].tap()
-        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
+        XCTAssertTrue(el(app, "dreamFeedRow").waitForNonExistence(timeout: 3))
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 1), "and it does not come back")
         openTheoCard(app)
         XCTAssertFalse(on(app), "saved as off")
     }
@@ -77,7 +79,7 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'while he stays asleep'")).firstMatch.exists, "with his pronoun")
         XCTAssertFalse(el(app, "dreamFeed.cancel").exists, "no Cancel")
         tap(app, "dreamFeedGotIt")
-        XCTAssertFalse(el(app, "card.dreamFeed").waitForExistence(timeout: 3), "Got it closes it")
+        XCTAssertTrue(el(app, "card.dreamFeed").waitForNonExistence(timeout: 3), "Got it closes it")
         XCTAssertTrue(el(app, "dreamFeedRow").exists, "the baby's card is still there")
         XCTAssertFalse(on(app), "and the switch was not touched")
     }
@@ -94,7 +96,7 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'while she stays asleep'")).firstMatch.exists)
         tap(app, "dreamFeedGotIt")
-        XCTAssertFalse(el(app, "card.dreamFeed").waitForExistence(timeout: 3))
+        XCTAssertTrue(el(app, "card.dreamFeed").waitForNonExistence(timeout: 3))
     }
 
     @MainActor func testFirstRunOnboardingHasNoDreamFeedRow() {

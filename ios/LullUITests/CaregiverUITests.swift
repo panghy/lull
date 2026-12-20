@@ -136,7 +136,7 @@ final class CaregiverUITests: XCTestCase {
         tap(app, "joinConfirm")
         XCTAssertTrue(el(app, "joinLeaveTitle").waitForExistence(timeout: 8))
         tap(app, "joinStay")
-        XCTAssertFalse(el(app, "joinLeaveTitle").waitForExistence(timeout: 2))
+        XCTAssertTrue(el(app, "joinLeaveTitle").waitForNonExistence(timeout: 2))
     }
 
     @MainActor func testLeavingAndJoiningThenTheFamilyShowsInSettings() throws {

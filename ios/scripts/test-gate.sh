@@ -10,6 +10,10 @@
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
+#   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
+#                               already green in OUT_DIR/run-K/<os> and runs only the others. Refused unless the code under ios/ (not
+#                               scripts/) and the options are the ones OUT_DIR was started with. It reuses the build only if it is this
+#                               code's finished build; otherwise it builds again and keeps nothing (see the stamps below)
 #   --swap-limit-gb N           memory guard: stop the run if swap passes N GB (default 10)
 #   --min-free-pct N            memory guard: stop the run if free memory (memory_pressure) is under N% twice in a row (default 10)
 #
@@ -33,6 +37,7 @@ PAD_WORKERS=1
 ONLY=""
 REPEAT=1
 SKIP_BUILD=0
+RESUME=0
 SWAP_LIMIT_GB=10
 MIN_FREE_PCT=10
 OUT_ARG=""
@@ -45,9 +50,10 @@ while [ $# -gt 0 ]; do
     --only) ONLY="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --resume) RESUME=1; shift ;;
     --swap-limit-gb) SWAP_LIMIT_GB="$2"; shift 2 ;;
     --min-free-pct) MIN_FREE_PCT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) OUT_ARG="$1"; shift ;;
   esac
@@ -63,6 +69,50 @@ case "$OUT_ARG" in /*) OUT_DIR="$OUT_ARG" ;; *) OUT_DIR="$PWD/$OUT_ARG" ;; esac
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 DD="$OUT_DIR/dd"
+has_suite_pre() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+PAD_TESTS="IPadUITests DuoLayoutUITests
+  LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
+  LogPanelUITests/testOnTheIPadAPopoverFromThePlus
+  StatsUITests/testOnTheIPadStatsIsARailItem
+  UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
+  UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
+  VerticalBarUITests/testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere
+  HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
+  LogTileContrastUITests ChatComposerUITests
+  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear"
+# Stamps, so that --resume keeps only results of this code, this build and these options (LUL-62 review):
+#   CODE_ID  the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume), plus a hash of
+#            uncommitted changes there and of untracked files' contents. OUT_DIR/head; OUT_DIR/sha records the commit for the report.
+#   OPTS_ID  the options that decide what is tested, and a hash of the gate's own scripts (how tests are selected and what counts
+#            as green): OUT_DIR/opts. A resume with other options or other gate scripts is refused.
+#   dd/head  the build's stamp: CODE_ID, what was built and a build nonce, written only after build-for-testing succeeded.
+#   RD/head  each run directory's stamp, written when it is made: the build it tested (dd/head) and OPTS_ID. A result is kept only
+#            if its run directory's stamp is this run's.
+ios_tree() { git -C "$IOS_DIR" ls-tree HEAD -- . 2>/dev/null | grep -v "	scripts$" || true; }
+# Ignored files (the generated Xcode project, build output) are left out on purpose: they come from the tracked ones.
+ios_dirty() {
+  { git -C "$IOS_DIR" diff --binary HEAD -- . ":(exclude)scripts"
+    git -C "$IOS_DIR" ls-files -z --others --exclude-standard -- . ":(exclude)scripts" | (cd "$IOS_DIR" && xargs -0 shasum)
+  } 2>/dev/null || true
+}
+CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" | shasum | cut -c1-12)"
+BUILD_WANT="$CODE_ID built:"
+for b in ios watch; do
+  case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
+               watch) has_suite_pre watch && BUILD_WANT="$BUILD_WANT $b" ;; esac
+done
+if [ "$RESUME" = 1 ]; then
+  [ -f "$OUT_DIR/head" ] && [ -f "$OUT_DIR/opts" ] || { echo "--resume: no $OUT_DIR/head (not a gate's output directory)" >&2; exit 2; }
+  [ "$(cat "$OUT_DIR/head")" = "$CODE_ID" ] || { echo "--resume: $OUT_DIR was started on $(cat "$OUT_DIR/head"), this tree is $CODE_ID" >&2; exit 2; }
+  [ "$(cat "$OUT_DIR/opts")" = "$OPTS_ID" ] || { echo "--resume: $OUT_DIR was started with other options or gate scripts ($(cat "$OUT_DIR/opts")), these are $OPTS_ID" >&2; exit 2; }
+  # the build is reused only if it is this code's finished build; otherwise it is built again and no earlier result is kept
+  case "$(cat "$DD/head" 2>/dev/null)" in "$BUILD_WANT "*) SKIP_BUILD=1 ;; *) SKIP_BUILD=0 ;; esac
+else
+  echo "$CODE_ID" > "$OUT_DIR/head"
+  echo "$OPTS_ID" > "$OUT_DIR/opts"
+  git -C "$IOS_DIR" rev-parse HEAD > "$OUT_DIR/sha" 2>/dev/null || true
+fi
 TAG="lull-gate-$$"
 
 has_suite() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -123,6 +173,7 @@ make_sim() { # name devicetype runtime -> udid
 cd "$IOS_DIR"
 T_BUILD0="$(now)"
 if [ "$SKIP_BUILD" = 0 ]; then
+  rm -f "$DD/head"   # a build that does not finish leaves no stamp
   xcodegen generate --quiet
   if has_suite phone || has_suite pad || has_suite unit; then
     xcodebuild build-for-testing -scheme Lull -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" \
@@ -134,21 +185,14 @@ if [ "$SKIP_BUILD" = 0 ]; then
       CODE_SIGNING_ALLOWED=NO -quiet > "$OUT_DIR/build-watch.log" 2>&1 \
       || { tail -40 "$OUT_DIR/build-watch.log"; echo "watchOS build failed" >&2; exit 1; }
   fi
+  mkdir -p "$DD"; echo "$BUILD_WANT nonce:$(date +%s)-$$" > "$DD/head"
 fi
+# what this run tests (--skip-build reuses whatever dd holds and never stamps it): every run directory records it
+RUN_STAMP="build:[$(cat "$DD/head" 2>/dev/null || echo unstamped-$(date +%s)-$$)] $OPTS_ID"
 T_BUILD1="$(now)"
 IOS_XCTESTRUN="$(ls "$DD"/Build/Products/Lull_*iphonesimulator*.xctestrun 2>/dev/null | head -1 || true)"
 WATCH_XCTESTRUN="$(ls "$DD"/Build/Products/LullWatch_*watchsimulator*.xctestrun 2>/dev/null | head -1 || true)"
 
-PAD_TESTS="IPadUITests DuoLayoutUITests
-  LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
-  LogPanelUITests/testOnTheIPadAPopoverFromThePlus
-  StatsUITests/testOnTheIPadStatsIsARailItem
-  UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
-  UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
-  VerticalBarUITests/testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere
-  HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
-  LogTileContrastUITests ChatComposerUITests
-  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear"
 phone_filters=() pad_filters=()
 if [ -n "$ONLY" ]; then
   for t in $ONLY; do phone_filters+=("-only-testing:LullUITests/$t"); pad_filters+=("-only-testing:LullUITests/$t"); done
@@ -222,6 +266,24 @@ stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours
   fi
 }
 
+# After the boots, the fresh simulators' first-boot work drives the load far past the cores (LUL-62 full10: 1-min load ~650 on 20
+# cores for 8-10 min from each version's start), and a UI test launched into it can wait ~100 s for the app to idle and time out.
+# So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (480). An unreadable load does
+# not hold the run. Prints the wait and the last load; the test-phase wall time leaves the wait out.
+settle() {
+  local cores limit end l
+  cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
+  limit=$((2 * cores)); end=$(( $(date +%s) + ${LULL_GATE_SETTLE_MAX:-480} ))
+  while :; do
+    l="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+    SETTLE_LOAD="${l:-unknown} (limit $limit)"
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$l" "$limit" 2>/dev/null && return 0
+    case "$l" in ''|*[!0-9.]*) return 0 ;; esac
+    [ "$(date +%s)" -lt "$end" ] || { SETTLE_LOAD="$SETTLE_LOAD, still over it at the cap"; return 0; }
+    sleep "${LULL_GATE_SETTLE_STEP:-10}"
+  done
+}
+
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
@@ -232,25 +294,46 @@ for k in $(seq 1 "$REPEAT"); do
   first_os=1
   for os in $OSES; do
     RD="$OUT_DIR/run-$k/$os"
+    # --resume: the pairs already green here are kept, the others run again (test_gate.py green)
+    KEEP=""
+    [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
+    kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    for suite in phone pad unit; do has_suite "$suite" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    for suite in phone pad unit; do has_suite "$suite" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
     if [ "$first_os" = 1 ] && has_suite watch; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
-      JOBS+=("watch $wv $(sim_for watch "$wv")")
+      kept watch "$wv" || JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
     first_os=0
+    if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
+      RAN_ANY=1
+      rm -f "$RD/memory-guard"   # a stop that came after every suite had finished green does not count against them
+      { echo "== run $k, iOS $os (resumed: every suite already green)"
+        python3 "$GATE_PY" summary "$RD" 0 0 || true; } | tee "$RD/summary.txt"
+      grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
+      continue
+    fi
     # nothing to run for this version (e.g. --suites watch with two versions): an empty array also trips set -u on bash 3.2
     [ "${#JOBS[@]}" -gt 0 ] || continue
-    rm -rf "$RD"; mkdir -p "$RD"
+    if [ -n "$KEEP" ]; then
+      # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
+      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time"; done
+      rm -f "$RD/memory-guard" "$RD/summary.txt"
+    else
+      rm -rf "$RD"; mkdir -p "$RD"
+      echo "$RUN_STAMP" > "$RD/head"
+    fi
     GUARD_SINCE=""
     mem_sampler "$RD" &
     MEM_PID=$!
-    printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}' > "$RD/expected"   # the summary fails any job that does not report
+    { [ -z "$KEEP" ] || printf "%s\n" "$KEEP"; printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}'; } > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
     # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done
     T_BOOTED="$(now)"
+    settle
+    T_SETTLED="$(now)"
     JOB_PIDS=()
     for j in "${JOBS[@]}"; do
       set -- $j
@@ -272,8 +355,12 @@ for k in $(seq 1 "$REPEAT"); do
     MEM_PID=""
     {
       echo "== run $k, iOS $os"
+      [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
-      python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
+      python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$SETTLE_LOAD"
+      # the test phase's clock: the boot counts, the settle wait does not
+      T0_PHASE="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) + float(sys.argv[3]) - float(sys.argv[2]):.1f}")' "$T0" "$T_BOOTED" "$T_SETTLED")"
+      python3 "$GATE_PY" summary "$RD" "$T0_PHASE" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
     } | tee "$RD/summary.txt"
     grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
     T_BUILD0="$T_BUILD1"  # the build is counted once
