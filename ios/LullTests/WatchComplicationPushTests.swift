@@ -307,8 +307,10 @@ import XCTest
         let free = try XCTUnwrap(WatchComplicationBuilder.make(store: store, isFree: true))
         XCTAssertEqual(paid.babies.map(\.id), [a]); XCTAssertEqual(paid.activeBabyId, a)
         XCTAssertEqual(paid.babies[0].name, "Baby", "a blank name is BabyLook.label's Baby, as the Watch writes it")
-        let expectPaid = WatchNowState.compute(events: events, plan: plan, now: store.now).complication(now: store.now)
-        let expectFree = WatchNowState.compute(events: events, plan: nil, now: store.now).complication(now: store.now)
+        var expectPaid = WatchNowState.compute(events: events, plan: plan, now: store.now).complication(now: store.now)
+        var expectFree = WatchNowState.compute(events: events, plan: nil, now: store.now).complication(now: store.now)
+        let seeded = try XCTUnwrap(store.babies.first { $0.id.lowercased() == a }, "the seeded baby")
+        expectPaid.babyColorIndex = seeded.colorIndex; expectFree.babyColorIndex = seeded.colorIndex
         XCTAssertEqual(paid.babies[0].snapshot, expectPaid)
         XCTAssertEqual(free.babies[0].snapshot, expectFree, "Free: plan = nil")
         XCTAssertTrue(ComplicationStore.encodePayload(free) != nil)
