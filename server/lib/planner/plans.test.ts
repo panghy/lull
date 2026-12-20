@@ -128,6 +128,27 @@ describe("the time-shift fallback", () => {
     expect(inside).toEqual(PLAN);
   });
 
+  it("moves nothing for a night waking: a bedtime sleep ending before its morning window", () => {
+    const night: PlanRow[] = [
+      row("bedtime", "bedtime", t("19:00"), {
+        gradient: {
+          idealDown: t("19:00"),
+          canWakeFrom: t("06:30", 9),
+          shouldWakeBy: t("06:50", 9),
+          ladder: [],
+        },
+      }),
+      row("df", "dream_feed", t("22:30")),
+      row("feed-1", "feed", t("02:00", 9)),
+    ];
+    expect(shiftPlan(night, ev("sleep", t("19:05"), t("22:20")))).toEqual(night);
+    // 4:15 am is still before the morning window: still a night waking.
+    expect(shiftPlan(night, ev("sleep", t("19:05"), t("04:15", 9)))).toEqual(night);
+    // A wake 30 min past should-wake still moves the later rows.
+    const late = shiftPlan(night, ev("sleep", t("19:05"), t("07:20", 9)));
+    expect(late.map((r) => r.likely)).toEqual([t("19:00"), t("23:00"), t("02:30", 9)]);
+  });
+
   it("does not treat a sleep of under 20 minutes as the row's nap", () => {
     expect(shiftPlan(PLAN, ev("sleep", t("12:40"), t("12:55")))).toEqual(PLAN);
   });

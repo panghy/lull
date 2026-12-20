@@ -652,6 +652,9 @@ export function shiftPlan(rows: PlanRow[], trigger: EventRow | null): PlanRow[] 
   const to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom;
   if (!from || !to) return rows;
   const end = trigger.endAt.getTime();
+  // A bedtime sleep that ends before its morning window is a night waking, not the morning: the
+  // night goes on, so nothing moves (the iOS PlanShift does the same).
+  if (row.kind === "bedtime" && end < Date.parse(from)) return rows;
   const raw =
     end < Date.parse(from)
       ? end - Date.parse(from)
