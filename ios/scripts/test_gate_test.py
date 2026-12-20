@@ -83,22 +83,40 @@ class VerdictTests(unittest.TestCase):
 
 
 class MemoryGuardTests(unittest.TestCase):
+    def guard(self, samples, swap_gb=10, free=10):
+        return test_gate.memory_guard(samples, swap_limit_gb=swap_gb, min_free_pct=free)
+
     def test_swap_over_the_limit_trips_at_once(self):
-        self.assertIn("swap", test_gate.memory_guard([(1200, 70), (10500, 60)], swap_limit_mb=10240, min_free_pct=10))
+        self.assertIn("swap", self.guard([(1200, 70), (10500, 60)]))
+
+    def test_a_decimal_swap_limit(self):
+        self.assertIn("7680 MB limit", self.guard([(8000, 60)], swap_gb=7.5))
+        self.assertIsNone(self.guard([(7000, 60)], swap_gb=7.5))
 
     def test_low_free_memory_trips_only_on_two_samples_in_a_row(self):
-        self.assertIsNone(test_gate.memory_guard([(500, 8), (500, 40), (500, 9)], swap_limit_mb=10240, min_free_pct=10))
-        self.assertIn("free", test_gate.memory_guard([(500, 40), (500, 8), (500, 9)], swap_limit_mb=10240, min_free_pct=10))
+        self.assertIsNone(self.guard([(500, 8), (500, 40), (500, 9)]))
+        self.assertIn("free", self.guard([(500, 40), (500, 8), (500, 9)]))
 
     def test_a_healthy_run_does_not_trip(self):
-        self.assertIsNone(test_gate.memory_guard([(1245, 74), (3000, 30), (5900, 15)], swap_limit_mb=10240, min_free_pct=10))
+        self.assertIsNone(self.guard([(1245, 74), (3000, 30), (5900, 15)]))
 
-    def test_samples_are_read_from_the_memory_log(self):
-        log = "12:31:41 swap_mb=1245.0 free_pct=82 load=572.61\n12:31:57 swap_mb=11000.5 free_pct=20 load=728.50\n"
-        self.assertEqual(test_gate.parse_mem_log(log), [(1245.0, 82), (11000.5, 20)])
+    def test_two_unreadable_samples_in_a_row_trip(self):
+        self.assertIsNone(self.guard([(1000, None), (1000, 50), (None, 50)]), "one at a time is not enough")
+        self.assertIn("cannot read", self.guard([(1000, 50), (1000, None), (None, 50)]))
 
-    def test_peak_swap_and_lowest_free(self):
-        self.assertEqual(test_gate.mem_peaks([(1245.0, 82), (5000.0, 20), (3000.0, 40)]), (5000.0, 20))
+    def test_swap_is_still_checked_when_free_memory_is_unreadable(self):
+        self.assertIn("swap 51200 MB", self.guard([(51200, None)]))
+
+    def test_samples_are_read_from_the_memory_log_with_units(self):
+        log = ("12:31:41 swap=1245.00M free_pct=82 load=5\n"
+               "12:31:57 swap=50000,00M free_pct=20 load=7\n"
+               "12:32:12 swap=50.5G free_pct= load=7\n"
+               "12:32:27 swap= free_pct=abc load=7\n")
+        self.assertEqual(test_gate.parse_mem_log(log), [(1245.0, 82), (50000.0, 20), (51712.0, None), (None, None)])
+
+    def test_peak_swap_and_lowest_free_skip_unreadable_samples(self):
+        self.assertEqual(test_gate.mem_peaks([(1245.0, 82), (None, 20), (3000.0, None)]), (3000.0, 20))
+        self.assertIsNone(test_gate.mem_peaks([(None, None)]))
 
 
 class RunDirTests(unittest.TestCase):
@@ -113,7 +131,11 @@ class RunDirTests(unittest.TestCase):
     def write(self, name, text):
         pathlib.Path(self.d, name).write_text(text)
 
+    def healthy_mem(self):
+        self.write("mem.log", "t swap=1200.00M free_pct=70 load=1\n")
+
     def test_missing_time_file_and_empty_suite_fail_the_run(self):
+        self.healthy_mem()
         self.write("expected", "phone 26.5\npad 26.5\nunit 26.5\n")
         self.write("phone-26.5.time", "phone 26.5 0 100.0 400.0\n")
         self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
@@ -127,6 +149,7 @@ class RunDirTests(unittest.TestCase):
         self.assertTrue(text.endswith("RESULT: FAIL"))
 
     def test_a_green_run_passes(self):
+        self.healthy_mem()
         self.write("expected", "unit 26.5\n")
         self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
         os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
@@ -134,6 +157,7 @@ class RunDirTests(unittest.TestCase):
         self.assertTrue(text.endswith("RESULT: PASS"), text)
 
     def test_a_memory_guard_stop_fails_the_run_and_says_why(self):
+        self.healthy_mem()
         self.write("expected", "unit 26.5\n")
         self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
         os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
@@ -146,9 +170,20 @@ class RunDirTests(unittest.TestCase):
         self.write("expected", "unit 26.5\n")
         self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
         os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
-        self.write("mem.log", "t swap_mb=1200.0 free_pct=70 load=1\nt swap_mb=4300.0 free_pct=31 load=2\n")
+        self.write("mem.log", "t swap=1200.00M free_pct=70 load=1\nt swap=4300.00M free_pct=31 load=2\n")
         text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
         self.assertIn("peak swap: 4.2 GB, lowest free memory: 31%", text)
+
+    def test_a_run_with_no_valid_memory_sample_fails(self):
+        self.write("expected", "unit 26.5\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
+        self.write("mem.log", "t swap= free_pct= load=1\n")
+        text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
+        self.assertIn("no valid memory sample", text)
+        self.assertTrue(text.endswith("RESULT: FAIL"), text)
+        os.remove(os.path.join(self.d, "mem.log"))
+        self.assertTrue(test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0)).endswith("RESULT: FAIL"))
 
     def test_no_expected_file_fails(self):
         self.assertTrue(test_gate.summary_text(self.d, 0, 1, load_summary=lambda b: None).endswith("RESULT: FAIL"))

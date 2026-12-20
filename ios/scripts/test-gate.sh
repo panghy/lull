@@ -53,6 +53,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$OUT_ARG" ] || { echo "usage: $0 [options] OUT_DIR" >&2; exit 2; }
+GATE_PY="$(cd "$(dirname "$0")" && pwd)/test_gate.py"
+python3 "$GATE_PY" number "$SWAP_LIMIT_GB" || { echo "--swap-limit-gb must be a number (GB, decimals allowed): $SWAP_LIMIT_GB" >&2; exit 2; }
+python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a number: $MIN_FREE_PCT" >&2; exit 2; }
+for s in $SUITES; do
+  case "$s" in phone|pad|unit|watch) ;; *) echo "unknown suite $s (phone, pad, unit, watch)" >&2; exit 2 ;; esac
+done
 case "$OUT_ARG" in /*) OUT_DIR="$OUT_ARG" ;; *) OUT_DIR="$PWD/$OUT_ARG" ;; esac
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
@@ -62,7 +68,6 @@ TAG="lull-gate-$$"
 has_suite() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 now() { python3 -c 'import time; print(f"{time.time():.1f}")'; }
 
-GATE_PY="$IOS_DIR/scripts/test_gate.py"
 JOB_PIDS=()
 MEM_PID=""
 
@@ -73,12 +78,16 @@ xcrun simctl list devices -j | python3 "$GATE_PY" stale-sims | while read -r u; 
   xcrun simctl delete "$u" >/dev/null 2>&1 || true
 done
 
-kill_tree() { # a run_job subshell and the xcodebuild it started
-  # only a process that is still this gate's child (a finished job's pid may have been reused by something else)
-  [ "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')" = "$$" ] || return 0
-  # pkill -P reaches only direct children: the subshell's xcodebuild, which ends its own test runner
-  pkill -TERM -P "$1" 2>/dev/null || true
-  kill -TERM "$1" 2>/dev/null || true
+our_child() { # only a process that is still this gate's child (a finished job's pid may have been reused by something else)
+  [ "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')" = "$$" ]
+}
+
+kill_tree() { # PID [SIGNAL]: the xcodebuild a run_job subshell started (and, with KILL, the subshell too)
+  our_child "$1" || return 0
+  # pkill -P reaches only direct children: the subshell's xcodebuild, which ends its own test runner. The subshell itself is left to
+  # end when xcodebuild does, so it is still there (and still ours) to KILL its xcodebuild if TERM is not enough.
+  pkill "-${2:-TERM}" -P "$1" 2>/dev/null || true
+  if [ "${2:-TERM}" = KILL ]; then kill -KILL "$1" 2>/dev/null || true; fi
 }
 
 cleanup() { # this run's test jobs, the memory sampler, and every simulator this run made (by name)
@@ -184,14 +193,16 @@ sim_for() { # suite os -> udid (a fresh simulator)
 }
 
 mem_sampler() { # RUN_DIR: swap and free memory every 15 s; the memory guard stops the run before the Mac's session gives way
-  # (04:17 UTC 2026-12-20: ~20 GB of swap ended in a WindowServer restart that took every simulator and app with it)
-  local rd="$1" reason
+  # (04:17 UTC 2026-12-20: ~20 GB of swap ended in a WindowServer restart that took every simulator and app with it).
+  # Raw values go to mem.log and test_gate.py reads them: a value it cannot read counts against the run, it is never skipped.
+  local rd="$1" reason rc
   while true; do
-    printf "%s swap_mb=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
-      "$(sysctl -n vm.swapusage | sed -E 's/.*used = ([0-9.]+)M.*/\1/')" \
-      "$(memory_pressure | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
-      "$(sysctl -n vm.loadavg | awk '{print $2}')" >> "$rd/mem.log"
-    reason="$(python3 "$GATE_PY" mem-guard "$rd/mem.log" "$((SWAP_LIMIT_GB * 1024))" "$MIN_FREE_PCT" 2>/dev/null || true)"
+    printf "%s swap=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
+      "$(sysctl -n vm.swapusage 2>/dev/null | sed -n -E 's/.*used = ([^ ]*).*/\1/p')" \
+      "$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
+      "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')" >> "$rd/mem.log"
+    rc=0; reason="$(python3 "$GATE_PY" mem-guard "$rd/mem.log" "$SWAP_LIMIT_GB" "$MIN_FREE_PCT" 2>> "$rd/mem.err")" || rc=$?
+    [ "$rc" -eq 0 ] || reason="the memory guard could not run (exit $rc, see mem.err)"
     if [ -n "$reason" ]; then
       echo "$reason" > "$rd/memory-guard"   # the main loop sees it within a second and stops the jobs
       return 0
@@ -200,15 +211,23 @@ mem_sampler() { # RUN_DIR: swap and free memory every 15 s; the memory guard sto
   done
 }
 
-stop_jobs() { # the memory guard fired: end this version's test jobs (only ours); the summary then says why
-  for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
+GUARD_SINCE=""
+stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours), then KILL what is left after the grace period
+  local now_s; now_s="$(date +%s)"
+  [ -n "$GUARD_SINCE" ] || GUARD_SINCE="$now_s"
+  if [ $((now_s - GUARD_SINCE)) -ge "${LULL_GATE_KILL_GRACE:-30}" ]; then
+    for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p" KILL; done
+  else
+    for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p" TERM; done
+  fi
 }
 
-jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
 # runs at the same time. The watch suite rides with the first version.
 overall=0
+RAN_ANY=0
 for k in $(seq 1 "$REPEAT"); do
   first_os=1
   for os in $OSES; do
@@ -223,7 +242,8 @@ for k in $(seq 1 "$REPEAT"); do
     # nothing to run for this version (e.g. --suites watch with two versions): an empty array also trips set -u on bash 3.2
     [ "${#JOBS[@]}" -gt 0 ] || continue
     rm -rf "$RD"; mkdir -p "$RD"
-    mem_sampler "$RD" 2>/dev/null &
+    GUARD_SINCE=""
+    mem_sampler "$RD" &
     MEM_PID=$!
     printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}' > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
@@ -239,9 +259,12 @@ for k in $(seq 1 "$REPEAT"); do
     done
     # poll (no signals): stop the jobs as soon as the memory guard writes its reason
     while jobs_running; do
+      # a sampler that died cannot guard anything: that stops the run too
+      if [ ! -f "$RD/memory-guard" ] && ! kill -0 "$MEM_PID" 2>/dev/null; then echo "the memory sampler stopped" > "$RD/memory-guard"; fi
       if [ -f "$RD/memory-guard" ]; then stop_jobs; fi
       sleep 1
     done
+    RAN_ANY=1
     for p in "${JOB_PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
     JOB_PIDS=()
     T1="$(now)"
@@ -260,4 +283,9 @@ for k in $(seq 1 "$REPEAT"); do
     if [ -f "$RD/memory-guard" ]; then echo "memory guard: $(cat "$RD/memory-guard"); stopping the gate" >&2; break 2; fi
   done
 done
+if [ "$RAN_ANY" = 0 ]; then
+  echo "no test job ran (check --os and --suites)"
+  echo "RESULT: FAIL"
+  exit 1
+fi
 exit "$overall"

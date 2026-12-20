@@ -111,6 +111,12 @@ class FrameTests(unittest.TestCase):
         self.refused(raw, [root], "outside")
         self.refused(os.path.join(root, "..", "elsewhere", "raw.png"), [root], "outside")
 
+    def test_a_sibling_folder_that_shares_the_roots_name_is_refused(self):
+        root, evil = os.path.join(self.tmp, "captures"), os.path.join(self.tmp, "captures-evil")
+        os.mkdir(root); os.mkdir(evil)
+        raw = os.path.join(evil, "raw.png"); write_png(raw, 1398, 2034)
+        self.refused(raw, [root], "outside")
+
     def test_a_symlink_out_of_the_root_is_refused(self):
         root = os.path.join(self.tmp, "captures"); os.mkdir(root)
         outside = os.path.join(self.tmp, "secret.png"); write_png(outside, 1398, 2034)

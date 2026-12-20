@@ -84,7 +84,7 @@ def check(ios_dir):
         for c in constraints:
             if not satisfies(v, c):
                 errors.append(f"{name} {v} in Gemfile.lock does not meet {c}")
-    for remote in re.findall(r"^  remote: (\S+)$", lock, re.M):
+    for remote in re.findall(r"^\s*remote:\s*(.*?)\s*$", lock, re.M):
         if remote != RUBYGEMS:
             errors.append(f"Gemfile.lock has a gem remote {remote}: only {RUBYGEMS} is allowed")
     for name in ("GIT", "PATH"):
