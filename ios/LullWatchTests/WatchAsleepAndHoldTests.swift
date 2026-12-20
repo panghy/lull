@@ -58,7 +58,50 @@ final class WatchAsleepAndHoldTests: XCTestCase {
         XCTAssertEqual(s.phaseLabel, "Time to wake"); XCTAssertEqual(s.tint, .sand); XCTAssertFalse(s.isOverdue)
         // LUL-54: counts down to the must-wake, as the Live Activity does (it counted up from the put-down)
         XCTAssertEqual(s.clock, .countDown(to: at(25))); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(at(25)))
-        XCTAssertEqual(s.track, .progress(at(-120)...at(25)))
+        // LUL-54 (P&D option B): the bar runs from the ideal wake to the must-wake, as on the Lock Screen (it ran from the put-down)
+        XCTAssertEqual(s.track, .progress(at(-5)...at(25)))
+    }
+
+    /// LUL-54 (P&D option B): in "Time to wake" the bar spans the should-wake (ideal) → the must-wake, the Lock Screen card's window for this phase.
+    func testTimeToWakeBarRunsFromTheIdealWakeToTheMustWake() {
+        let s = asleep(rows: [wakeRow(should: -5, must: 25)])
+        XCTAssertEqual(s.track, .progress(at(-5)...at(25)))
+        XCTAssertEqual(s.track.lowerBound, at(-5), "the countdown text's range starts with the bar's")
+        let c = s.complication(now: now)
+        XCTAssertEqual(c.trackStart, at(-5)); XCTAssertEqual(c.trackEnd, at(25))
+        // it fills as the Lock Screen bar does (ProgressView(timerInterval:, countsDown: false)): a sixth in at should + 5, full at the must-wake
+        guard case .progress(let range) = s.track else { return XCTFail("a bar") }
+        XCTAssertEqual(LullZoneBar.filled(range, at: now), 5.0 / 30.0, accuracy: 0.0001)
+        XCTAssertEqual(LullZoneBar.filled(range, at: at(-5)), 0)
+        XCTAssertEqual(LullZoneBar.filled(range, at: at(25)), 1)
+        XCTAssertEqual(LullZoneBar.filled(range, at: at(40)), 1, "never past the end")
+        // at the must-wake the handover to Wake now is unchanged: a solid overdue bar
+        let late = asleep(rows: [wakeRow(should: -30, must: 0)])
+        XCTAssertEqual(late.phaseLabel, "Wake now"); XCTAssertEqual(late.track, .solid)
+    }
+
+    /// LUL-54: an ideal wake at or after the must-wake (bad data) draws an empty bar, with no division by zero and no reversed range.
+    func testTimeToWakeBarIsEmptyForBadData() {
+        let same = WatchNowState.timeToWakeTrack(idealWake: at(10), mustWake: at(10))
+        let reversed = WatchNowState.timeToWakeTrack(idealWake: at(10), mustWake: at(5))
+        for (name, track) in [("same", same), ("reversed", reversed)] {
+            guard case .progress(let range) = track else { XCTFail("\(name): an empty bar, not a solid one"); continue }
+            XCTAssertEqual(range.lowerBound, range.upperBound, name)
+            XCTAssertEqual(LullZoneBar.filled(range, at: now), 0, name)
+            XCTAssertEqual(LullZoneBar.filled(range, at: at(30)), 0, "\(name): empty, never full")
+        }
+        XCTAssertEqual(WatchNowState.timeToWakeTrack(idealWake: at(-5), mustWake: at(25)), .progress(at(-5)...at(25)))
+        XCTAssertEqual(WatchNowState.timeToWakeTrack(idealWake: at(-5), mustWake: nil), .solid, "no must-wake: solid, as before")
+    }
+
+    /// LUL-54: before the ideal wake nothing changes: the "Wake in" bar still runs from the put-down to the ideal wake.
+    func testBeforeTheIdealWakeTheBarStillRunsFromThePutDown() {
+        let s = asleep(rows: [wakeRow(should: 45, must: 75)])
+        XCTAssertEqual(s.phaseLabel, "Wake in")
+        XCTAssertEqual(s.track, .progress(at(-120)...at(45)))
+        let far = asleep(rows: [wakeRow(should: 180, must: 210)])
+        XCTAssertEqual(far.phaseLabel, "Asleep for")
+        XCTAssertEqual(far.track, .progress(at(-120)...at(180)))
     }
 
     /// LUL-54: "Time to wake" counts down to the must-wake on the Watch too (Live Activity parity); with no must-wake it counts up from the put-down.

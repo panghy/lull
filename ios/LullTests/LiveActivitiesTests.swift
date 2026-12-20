@@ -1598,6 +1598,11 @@ import SwiftUI
             let s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
             ps.append((name, LullActivityPresentation(babyId: babyId, state: s, calendar: .current)))
         }
+        // LUL-54 (P&D option B): "Time to wake" at the start of its should → must bar and near its end (the bar fills as the Lock Screen's)
+        let shouldWake = try decode(try XCTUnwrap(states["nap_should_wake"]))
+        for (name, at) in [("time-to-wake-start", 0.03), ("time-to-wake-end", 0.95)] {
+            ps.append((name, LullActivityPresentation(babyId: babyId, state: Self.shifted(shouldWake, to: Date(), at: at), calendar: .current)))
+        }
         let sheet = HStack(alignment: .top, spacing: 14) {
             ForEach(LullWatchCard.smartStackWidths, id: \.self) { w in
                 VStack(spacing: 10) {
@@ -1648,6 +1653,12 @@ import SwiftUI
 
     /// The fixture's times moved so that `now` falls where a parent would look: 40% into the bar, 35 minutes into a sleep or feed, or
     /// 6 minutes past a due time.
+    /// `shifted`, with `now` at `fraction` of the bar (0: its start, 1: its end) instead of 40%.
+    static func shifted(_ s: State, to now: Date, at fraction: Double) -> State {
+        guard let a = s.windowStartAt, let b = s.windowEndAt else { return shifted(s, to: now) }
+        return shifted(s, to: now.addingTimeInterval((0.4 - fraction) * (b - a)))
+    }
+
     static func shifted(_ s: State, to now: Date) -> State {
         let n = now.timeIntervalSince1970
         let anchor: Double
