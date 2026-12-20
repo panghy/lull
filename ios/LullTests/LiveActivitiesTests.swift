@@ -1651,14 +1651,14 @@ import SwiftUI
         window.isHidden = true
     }
 
-    /// The fixture's times moved so that `now` falls where a parent would look: 40% into the bar, 35 minutes into a sleep or feed, or
-    /// 6 minutes past a due time.
     /// `shifted`, with `now` at `fraction` of the bar (0: its start, 1: its end) instead of 40%.
     static func shifted(_ s: State, to now: Date, at fraction: Double) -> State {
         guard let a = s.windowStartAt, let b = s.windowEndAt else { return shifted(s, to: now) }
         return shifted(s, to: now.addingTimeInterval((0.4 - fraction) * (b - a)))
     }
 
+    /// The fixture's times moved so that `now` falls where a parent would look: 40% into the bar, 35 minutes into a sleep or feed, or
+    /// 6 minutes past a due time.
     static func shifted(_ s: State, to now: Date) -> State {
         let n = now.timeIntervalSince1970
         let anchor: Double
