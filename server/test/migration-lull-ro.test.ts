@@ -1,7 +1,8 @@
 /**
  * Every migration that adds columns must say whether the read-only ops role `lull_ro` may read
  * them: either a guarded column-level GRANT SELECT to lull_ro (the 0025/0026/0028 style) or a
- * `-- lull_ro: no (<reason>)` line. Migrations up to 0028 predate the rule.
+ * `-- lull_ro: no (<reason>)` line. The decision covers the whole file, so a migration that
+ * touches several tables should grant or decline for each. Migrations up to 0028 predate the rule.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,9 +12,18 @@ import { describe, expect, it } from "vitest";
 const DIR = path.resolve(import.meta.dirname, "../drizzle");
 const RULE_FROM = 29;
 
+/** SQL with its "--" comment lines removed, so a commented-out GRANT does not count. */
+function withoutComments(sql: string): string {
+  return sql
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n");
+}
+
 function lullRoDecisionMissing(sql: string): boolean {
   if (!/\bADD\s+COLUMN\b/i.test(sql) && !/\bCREATE\s+TABLE\b/i.test(sql)) return false;
-  const grants = /GRANT\s+SELECT\s*\([^)]*\)\s+ON\s+[\w."]+\s+TO\s+lull_ro/i.test(sql);
+  const code = withoutComments(sql);
+  const grants = /GRANT\s+SELECT\s*\([^)]*\)\s+ON\s+[\w."]+\s+TO\s+[^;]*\blull_ro\b/i.test(code);
   const declined = /^--\s*lull_ro:\s*no\b/im.test(sql);
   return !grants && !declined;
 }
@@ -23,12 +33,13 @@ const SECRET_COLUMN = /^(token_hash|apns_token|push_token|live_activity_start_to
 
 function secretColumnsGrantedToLullRo(sql: string): string[] {
   const found: string[] = [];
-  for (const match of sql.matchAll(/GRANT\s+SELECT\s*\(([^)]*)\)\s+ON\s+[\w."]+\s+TO\s+lull_ro/gi)) {
+  const code = withoutComments(sql);
+  for (const match of code.matchAll(/GRANT\s+SELECT\s*\(([^)]*)\)\s+ON\s+[\w."]+\s+TO\s+[^;]*\blull_ro\b/gi)) {
     for (const column of match[1]!.split(",").map((c) => c.trim().replaceAll('"', ""))) {
       if (SECRET_COLUMN.test(column)) found.push(column);
     }
   }
-  if (/GRANT\s+SELECT\s+ON\s+(TABLE\s+)?[\w."]+\s+TO\s+lull_ro/i.test(sql)) found.push("(whole table)");
+  if (/GRANT\s+SELECT\s+ON\s+(TABLE\s+)?[\w."]+\s+TO\s+[^;]*\blull_ro\b/i.test(code)) found.push("(whole table)");
   return found;
 }
 
@@ -45,6 +56,9 @@ describe("lull_ro decision on new columns", () => {
       lullRoDecisionMissing(`-- lull_ro: no (secret material)\nALTER TABLE "x" ADD COLUMN "k" text;`),
     ).toBe(false);
     expect(lullRoDecisionMissing(`CREATE INDEX "i" ON "x" ("y");`)).toBe(false);
+    expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\nGRANT SELECT (y) ON public.x TO lull_ro_admin;`)).toBe(true);
+    expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\n-- GRANT SELECT (y) ON public.x TO lull_ro;`)).toBe(true);
+    expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;\nGRANT SELECT (y) ON public.x TO app, lull_ro;`)).toBe(false);
   });
 
   it(`every migration from ${String(RULE_FROM).padStart(4, "0")} on that adds columns states a lull_ro decision`, () => {
