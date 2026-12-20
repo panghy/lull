@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +8,7 @@ import {
   member,
 } from "@/lib/db/schema";
 import { createTestDb, type TestDb } from "@/test/harness";
+import { watchOverlap } from "@/test/single-client";
 
 import { billingStatusJson, resolveEntitlement } from "./entitlement";
 import {
@@ -216,5 +218,45 @@ describe("entitlement resolution priority", () => {
     expect(partnerStatus.isPayer).toBe(false);
     expect(partnerStatus.payerName).toBe("Sam");
     expect(partnerStatus.showBillingGraceBanner).toBe(false);
+  });
+  // A transaction runs on one client: node-postgres only queues a query sent while another
+  // runs ("client.query() when the client is already executing a query" in production), and
+  // pg 9 will refuse it. syncNudges calls resolveEntitlement inside its transaction.
+  it("sends one query at a time inside a transaction", async () => {
+    const { family: fam } = await seedFamily({
+      members: [{ displayName: "Sam", appleSub: "sub-sam", role: "owner" }],
+    });
+    const resolved = await testDb.db.transaction(async (tx) => {
+      const spy = watchOverlap(tx);
+      const res = await resolveEntitlement(spy.handle, fam.id, now);
+      return { res, max: spy.maxInFlight() };
+    });
+    expect(resolved.res.tier).toBe("free");
+    expect(resolved.max).toBe(1);
+
+    const status = await testDb.db.transaction(async (tx) => {
+      const spy = watchOverlap(tx);
+      const res = await billingStatusJson(
+        spy.handle,
+        { deviceId: "d1", memberId: "m1", familyId: fam.id, role: "owner", platform: "iphone" },
+        now,
+      );
+      return { res, max: spy.maxInFlight() };
+    });
+    expect(status.res.tier).toBe("free");
+    expect(status.max).toBe(1);
+  });
+
+  it("the overlap watch sees queries sent together", async () => {
+    const { family: fam } = await seedFamily();
+    const max = await testDb.db.transaction(async (tx) => {
+      const spy = watchOverlap(tx);
+      await Promise.all([
+        spy.handle.select().from(family).where(eq(family.id, fam.id)),
+        spy.handle.select().from(member).where(eq(member.familyId, fam.id)),
+      ]);
+      return spy.maxInFlight();
+    });
+    expect(max).toBe(2);
   });
 });
