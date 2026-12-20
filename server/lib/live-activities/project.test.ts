@@ -8,6 +8,7 @@ import {
   feedAmountMlOf,
   FEED_REMINDER_WINDOW_MS,
   feedEndOf,
+  feedOverdueAtOf,
   OVERDUE_WINDOW_MS,
   projectLiveActivityState,
   putDownEndOf,
@@ -163,6 +164,7 @@ function feedRow(
     method?: "bottle" | "breast";
     volumeMl?: { min: number; max: number };
     dueNow?: boolean;
+    dueAtHHMM?: string;
   } = {},
 ): PlanRow {
   const day = options.day ?? "2026-12-08";
@@ -175,6 +177,7 @@ function feedRow(
     ...(options.method ? { method: options.method } : {}),
     ...(options.volumeMl ? { volumeMl: options.volumeMl } : {}),
     ...(options.dueNow ? { dueNow: true } : {}),
+    ...(options.dueAtHHMM ? { dueAt: iso(options.dueAtHHMM, day) } : {}),
   };
 }
 
@@ -1078,6 +1081,58 @@ describe("LUL-64 feed reminder window", () => {
       staleAt: unixSec(dt("05:50", NIGHT)),
     });
     expect(phaseOf(project({ now: dt("05:50", NIGHT), plan, events: [awakeSince405()] }))).not.toMatch(/^feed_/);
+  });
+
+  it("a feed promoted early (dueAt before likely) is due, not overdue, until max(likely, dueAt + 15 min)", () => {
+    // dueAt 23:10, likely 23:40: dueAt + 15 = 23:25 is before likely, so overdue waits for 23:40.
+    const moved = feedRow("feed-late", "feed", "23:40", { dueNow: true, dueAtHHMM: "23:10", method: "bottle" });
+    const plan = { rows: [moved], logRev: 1 };
+    expect(project({ now: dt("23:10"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("23:30"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("23:39"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("23:40"), plan })?.phase).toBe("feed_overdue");
+    // The projection and the feed_overdue job agree.
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan,
+      events: [],
+      now: dt("23:00"),
+    });
+    expect(jobs.find((j) => j.kind === "feed_overdue")?.fireAt).toEqual(dt("23:40"));
+    expect(feedOverdueAtOf(moved)).toEqual(dt("23:40"));
+    // dueAt + 15 after likely: overdue at dueAt + 15.
+    const late = feedRow("feed-x", "feed", "14:00", { dueNow: true, dueAtHHMM: "13:55", method: "bottle" });
+    expect(feedOverdueAtOf(late)).toEqual(dt("14:10"));
+    expect(project({ now: dt("14:09"), plan: { rows: [late], logRev: 1 } })?.phase).toBe("feed_due");
+    expect(project({ now: dt("14:10"), plan: { rows: [late], logRev: 1 } })?.phase).toBe("feed_overdue");
+  });
+
+  it("a feed with dueAt after likely is overdue at dueAt + 15 min", () => {
+    const later = feedRow("feed-after", "feed", "14:00", { dueNow: true, dueAtHHMM: "14:05", method: "bottle" });
+    const plan = { rows: [later], logRev: 1 };
+    expect(feedOverdueAtOf(later)).toEqual(dt("14:20"));
+    expect(project({ now: dt("14:19"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("14:20"), plan })?.phase).toBe("feed_overdue");
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan,
+      events: [],
+      now: dt("12:00"),
+    });
+    expect(jobs.find((j) => j.kind === "feed_overdue")?.fireAt).toEqual(dt("14:20"));
+  });
+
+  it("a feed with no dueAt is overdue at likely + 15 min", () => {
+    const plain = feedRow("feed-plain", "feed", "23:40", { method: "bottle" });
+    const plan = { rows: [plain], logRev: 1 };
+    expect(feedOverdueAtOf(plain)).toEqual(dt("23:55"));
+    expect(project({ now: dt("23:40"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("23:54"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("23:55"), plan })?.phase).toBe("feed_overdue");
   });
 
   it("put-down keeps the 2 h OVERDUE_WINDOW", () => {
