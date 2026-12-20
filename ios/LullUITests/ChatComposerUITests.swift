@@ -140,6 +140,10 @@ final class ChatComposerUITests: XCTestCase {
             // either case: the field may capitalize the first letter (as in the tap-after-send test)
             let leaked = seen.filter { $0.range(of: tag, options: .caseInsensitive) != nil }
             XCTAssertTrue(leaked.isEmpty, "\(how) send #\(i): the sent text showed in \(leaked.count)/\(seen.count) samples: \(Set(leaked))")
+            // and the field ends empty (its value is then the placeholder): nothing came back, not even a part of a word (a pending
+            // autocorrection or prediction applied after the send)
+            let left = (input(app).value as? String) ?? ""
+            XCTAssertTrue(left.isEmpty || left == input(app).placeholderValue, "\(how) send #\(i): the field ended with \"\(left)\"")
             let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", tag)).firstMatch
             XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(how) send #\(i) sent")
             // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>"

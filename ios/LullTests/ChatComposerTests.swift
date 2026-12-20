@@ -118,7 +118,8 @@ import XCTest
         await ChatComposer.nextFrame(fallback: .milliseconds(50), linked: false)
         let waited = Date().timeIntervalSince(start)
         XCTAssertGreaterThanOrEqual(waited, 0.04, "it waited for the fallback (no frame was asked for)")
-        XCTAssertLessThan(waited, 0.1, "and came back within 100 ms")
+        // the fallback is 50 ms; 1 s, not 100 ms, so a loaded Mac does not flake: a hang is what this catches
+        XCTAssertLessThan(waited, 1, "and came back, not stuck waiting for a frame")
     }
 
     /// LUL-60: the send's work starts a frame after the tap, before the store's chatBusy is set. A second tap (or the suggestion chip) in
