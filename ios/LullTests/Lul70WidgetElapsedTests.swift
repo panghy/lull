@@ -50,6 +50,11 @@ import SwiftUI
         XCTAssertNil(disp(noWake, t(15, 30)).elapsed, "no wake logged today")
         XCTAssertNil(disp(awake(started: t(21, 29, day: 10)), t(15, 30), updated: t(15)).elapsed, "a wake over 18 hours ago, as the server")
         XCTAssertNotNil(disp(awake(started: t(21, 30, day: 10)), t(15, 30), updated: t(15)).elapsed, "18 hours exactly is kept")
+        // asleep: 24 hours (E&R review, with PR-a's HomeModel.asleepSinceMax); the wake within the hour gives a countdown, so the line shows
+        let long = WidgetBabySnapshot(id: theo, name: "Theo", colorIndex: 2, phase: "asleep", isNight: true, startedAt: sec(t(15, 30, day: 10)), idealAt: sec(t(16)))
+        XCTAssertEqual(disp(long, t(15, 30), updated: t(15)).elapsed?.word, "Asleep", "a sleep of 24:00 is kept")
+        var longer = long; longer.startedAt = sec(t(15, 29, day: 10))
+        XCTAssertNil(disp(longer, t(15, 30), updated: t(15)).elapsed, "24:01: none")
     }
 
     /// P&D: abbreviated units ("2 hr, 5 min", "42 min, 13 sec"), never "2 hours, 5 minutes" and never a sign: the system's relative date
@@ -109,6 +114,10 @@ import SwiftUI
         XCTAssertTrue(try body("LullWidgetHero", until: "struct LullHomeSmallView").contains("LullElapsedText"))
         XCTAssertTrue(try body("LullLockRectangularView", until: "struct LullLockInlineView").contains("LullElapsedText"))
         XCTAssertTrue(try body("LullLockInlineView", until: "\n}\n").contains("ViewThatFits"))
+        // the rectangular line is private like the Watch face's (E&R review)
+        let rect = try body("LullLockRectangularView", until: "struct LullLockInlineView")
+        let line = try XCTUnwrap(rect.range(of: "LullElapsedText.text(e)"))
+        XCTAssertTrue(rect[line.upperBound...].prefix(200).contains(".privacySensitive()"))
         let circular = try body("LullLockCircularView", until: "struct LullLockRectangularView")
         XCTAssertFalse(circular.contains("elapsed"))
         XCTAssertFalse(circular.contains("LullElapsedText"))
