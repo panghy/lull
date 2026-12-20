@@ -395,4 +395,12 @@ import SwiftUI
         XCTAssertEqual(kept, "230\u{00A0}ml\u{00A0}taken · breast\u{00A0}16\u{00A0}min · 3\u{00A0}diapers")
         XCTAssertEqual(TimelineSectionHeader<EmptyView>.summaryLine(s, accessibilitySize: true), s, "plain spaces at accessibility sizes")
     }
+
+    /// At accessibility sizes the heading is alone on its line (the toggle in the footer) and wraps rather than being cut off.
+    func testAtAccessibilitySizesALongHeadingWraps() {
+        let night = TodayTimeline.Section(id: .earlier, title: "Earlier tonight", summary: nil, entries: [])
+        let narrow = headerHeight(night, width: 268, size: .accessibility5) { EmptyView() }
+        let wide = headerHeight(night, width: 2000, size: .accessibility5) { EmptyView() }
+        XCTAssertGreaterThan(narrow, wide + 10, "two lines on 320 pt at AX5, not one cut off")
+    }
 }

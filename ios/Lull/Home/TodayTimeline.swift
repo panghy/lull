@@ -290,6 +290,7 @@ enum ComingUp {
 struct TimelineSectionHeader<Trailing: View>: View {
     let section: TodayTimeline.Section
     let toggle: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
     init(section: TodayTimeline.Section, @ViewBuilder toggle: () -> Trailing) {
         self.section = section
         self.toggle = toggle()
@@ -307,14 +308,23 @@ struct TimelineSectionHeader<Trailing: View>: View {
     }
 
     private var heading: some View {
+        // one line: at xxxLarge on 320 pt, "COMING UP" shrinks a little beside "Show all 10" rather than wrap; at accessibility sizes
+        // (the toggle in the footer) it may wrap, so it is never cut off
         Text(section.title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
             .accessibilityAddTraits(.isHeader).accessibilityIdentifier("timeline.heading.\(section.id.rawValue)")
     }
 
-    /// Wraps only between its parts ("breast 15 min" stays on one line): the spaces inside a part do not break.
+    /// Wraps only between its parts ("breast 15 min" stays on one line): the spaces inside a part do not break. At accessibility sizes,
+    /// where a part can be wider than the line, plain spaces, so it breaks between words rather than inside one.
+    static func summaryLine(_ s: String, accessibilitySize: Bool) -> String {
+        if accessibilitySize { return s }
+        return s.components(separatedBy: " · ").map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
+    }
+
     private func summaryText(_ s: String) -> some View {
-        let kept = s.components(separatedBy: " · ").map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
-        return Text(kept).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityLabel(s).accessibilityIdentifier("timeline.summary")
+        Text(Self.summaryLine(s, accessibilitySize: typeSize.isAccessibilitySize)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            .accessibilityLabel(s).accessibilityIdentifier("timeline.summary")
     }
 }
 
