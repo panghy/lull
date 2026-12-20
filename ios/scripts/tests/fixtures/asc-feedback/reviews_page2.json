@@ -1,0 +1,10 @@
+{
+  "data": [
+    {"type": "customerReviews", "id": "rev-seen",
+     "attributes": {"rating": 4, "title": "Good", "body": "Solid app.", "reviewerNickname": "Dad", "createdDate": "2026-12-15T10:00:00Z", "territory": "GBR"}},
+    {"type": "customerReviews", "id": "rev-old",
+     "attributes": {"rating": 2, "title": "Old review", "body": "From long ago.", "reviewerNickname": "Old", "createdDate": "2026-10-01T10:00:00Z", "territory": "AUS"}}
+  ],
+  "links": {"self": "https://api.appstoreconnect.apple.com/v1/apps/6844405353/customerReviews?cursor=Mg&sort=-createdDate&limit=50"},
+  "meta": {"paging": {"total": 4, "limit": 2}}
+}

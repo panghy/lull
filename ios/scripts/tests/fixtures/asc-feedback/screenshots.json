@@ -1,0 +1,13 @@
+{
+  "data": [
+    {"type": "betaFeedbackScreenshotSubmissions", "id": "shot-1",
+     "attributes": {"createdDate": "2026-12-19T03:00:00Z", "comment": "Button overlaps on small phones. Ping jane.doe@example.org", "email": "jane.doe@example.org", "deviceModel": "iPhone14,7", "osVersion": "26.1", "locale": "en-SG",
+                    "screenshots": [{"url": "https://example.invalid/shot.png", "width": 1, "height": 1}]},
+     "relationships": {"tester": {"data": {"type": "betaTesters", "id": "tester-1"}}, "build": {"data": {"type": "builds", "id": "build-41"}}}}
+  ],
+  "included": [
+    {"type": "betaTesters", "id": "tester-1", "attributes": {"firstName": "Jane", "lastName": "Doe", "email": "jane.doe@example.org"}},
+    {"type": "builds", "id": "build-41", "attributes": {"version": "41"}}
+  ],
+  "links": {"self": "https://api.appstoreconnect.apple.com/v1/apps/6844405353/betaFeedbackScreenshotSubmissions"}
+}

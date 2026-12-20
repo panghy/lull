@@ -1,0 +1,11 @@
+{
+  "data": [
+    {"type": "customerReviews", "id": "rev-new-1",
+     "attributes": {"rating": 1, "title": "Stopped tracking", "body": "Since the update the timer resets. Email me at sleepy.parent@example.com please.", "reviewerNickname": "SleepyParent", "createdDate": "2026-12-19T08:00:00-08:00", "territory": "USA"}},
+    {"type": "customerReviews", "id": "rev-new-2",
+     "attributes": {"rating": 5, "title": "Love it", "body": "Best baby tracker we have tried.", "reviewerNickname": "Mia", "createdDate": "2026-12-18T10:00:00-08:00", "territory": "SGP"}}
+  ],
+  "links": {"self": "https://api.appstoreconnect.apple.com/v1/apps/6844405353/customerReviews?sort=-createdDate&limit=50",
+            "next": "https://api.appstoreconnect.apple.com/v1/apps/6844405353/customerReviews?cursor=Mg&sort=-createdDate&limit=50"},
+  "meta": {"paging": {"total": 4, "limit": 2}}
+}
