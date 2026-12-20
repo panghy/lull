@@ -359,7 +359,9 @@ function eligibleFeeds(
     if (!likely || !end) continue;
     if (nowMs < likely.getTime() - FEED_LEAD_MS || nowMs >= end.getTime()) continue;
     const isDue = row.kind === "dream_feed" ? likely.getTime() <= nowMs : Boolean(row.dueNow) || likely.getTime() <= nowMs;
-    const isOverdue = nowMs >= (feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS;
+    // Overdue only once due: a missed feed moved a little later keeps its first due time (dueAt) but
+    // is not overdue before its new likely.
+    const isOverdue = isDue && nowMs >= (feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS;
     const times = rowTimesById.get(row.id);
     if (isDue && times && hasFeedFromWindowLead(times, unseenFeeds)) continue;
     if (activeRowSnoozeUntil(row.id, liveEvents, nowMs)) continue;
@@ -1017,7 +1019,9 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     if (!likely || !end) continue;
     add("feed_upcoming", row.id, new Date(likely.getTime() - FEED_LEAD_MS));
     add("feed_due", row.id, likely);
-    add("feed_overdue", row.id, new Date((feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS));
+    // Never before feed_due: overdue at (dueAt ?? likely) + 15 min, but not before likely.
+    const overdueMs = (feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS;
+    add("feed_overdue", row.id, new Date(Math.max(likely.getTime(), overdueMs)));
     add("feed_end", row.id, end);
   }
 

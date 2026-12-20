@@ -279,6 +279,30 @@ describe("LUL-64: the hour is anchored at the original due time (dueAt)", () => 
       expect(phaseAt(at("15:30"), d.rows!, [lastFeed])).not.toMatch(/^feed_/);
     });
 
+    it("a missed feed moved up to 30 min ahead is never overdue before its new due time (review)", async () => {
+      const early = feed("feed-2", "feed", t("11:50"));
+      const morningFeed = ev("feed_bottle", t("08:30"));
+      const promotedEarly = syncOverdueFeeds([early, next], [morningFeed], null, at("11:55"));
+      expect(promotedEarly.find((r) => r.id === "feed-2")).toMatchObject({ dueAt: t("11:50"), dueNow: true });
+      const d = draftAt("12:00", promotedEarly);
+      (d.context as { events: EventRow[] }).events = [morningFeed];
+      await runTool(d, "update_plan", {
+        rows: [{ ...sent(t("12:20")), earliest: t("11:20"), latest: t("12:30") }],
+      });
+      expect(feed2(d)).toMatchObject({ likely: t("12:20"), dueAt: t("11:50") });
+      expect(feed2(d).dueNow).toBeUndefined();
+      // 12:06: not due yet, so not overdue either (it was feed_overdue with a 12:20 "feed at" target).
+      expect(phaseAt(at("12:06"), d.rows!, [morningFeed])).toBe("feed_upcoming");
+      // The feed_overdue job never fires before feed_due.
+      const jobs = feedJobs(at("12:00"), d.rows!, [morningFeed]).filter((j) => j.includes("feed-2"));
+      const fireAt = (kind: string) => jobs.find((j) => j.startsWith(`${kind}:`))?.split("@")[1];
+      expect(fireAt("feed_due")).toBe(t("12:20"));
+      expect(Date.parse(fireAt("feed_overdue")!)).toBeGreaterThanOrEqual(Date.parse(t("12:20")));
+      // Once due at 12:20 it is overdue at once (first due 11:50), and gone at 12:50.
+      expect(phaseAt(at("12:20"), d.rows!, [morningFeed])).toBe("feed_overdue");
+      expect(phaseAt(at("12:50"), d.rows!, [morningFeed])).not.toMatch(/^feed_/);
+    });
+
     it("a move more than 30 min ahead starts a new hour", async () => {
       const d = draftAt("15:10", [promoted, next]);
       await runTool(d, "update_plan", { rows: [sent(t("15:45"))] });
