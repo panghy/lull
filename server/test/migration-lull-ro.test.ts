@@ -18,6 +18,20 @@ function lullRoDecisionMissing(sql: string): boolean {
   return !grants && !declined;
 }
 
+/** Secret material lull_ro must never read, in any migration. watch_key (0026) is a pairing id, not a secret. */
+const SECRET_COLUMN = /^(token_hash|apns_token|push_token|live_activity_start_token|.*_encrypted|.*_secret|.*password.*)$/i;
+
+function secretColumnsGrantedToLullRo(sql: string): string[] {
+  const found: string[] = [];
+  for (const match of sql.matchAll(/GRANT\s+SELECT\s*\(([^)]*)\)\s+ON\s+[\w."]+\s+TO\s+lull_ro/gi)) {
+    for (const column of match[1]!.split(",").map((c) => c.trim().replaceAll('"', ""))) {
+      if (SECRET_COLUMN.test(column)) found.push(column);
+    }
+  }
+  if (/GRANT\s+SELECT\s+ON\s+(TABLE\s+)?[\w."]+\s+TO\s+lull_ro/i.test(sql)) found.push("(whole table)");
+  return found;
+}
+
 describe("lull_ro decision on new columns", () => {
   it("flags a migration that adds a column without a decision, and accepts either form", () => {
     expect(lullRoDecisionMissing(`ALTER TABLE "x" ADD COLUMN "y" text;`)).toBe(true);
@@ -38,5 +52,25 @@ describe("lull_ro decision on new columns", () => {
       .filter((f) => /^\d{4}_.*\.sql$/.test(f) && Number(f.slice(0, 4)) >= RULE_FROM)
       .filter((f) => lullRoDecisionMissing(readFileSync(path.join(DIR, f), "utf8")));
     expect(missing).toEqual([]);
+  });
+
+  it("never grants lull_ro a secret column or a whole table, in any migration", () => {
+    expect(
+      secretColumnsGrantedToLullRo(
+        `DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lull_ro') THEN GRANT SELECT (id, token_hash) ON public.device TO lull_ro; END IF; END $$;`,
+      ),
+    ).toEqual(["token_hash"]);
+    expect(secretColumnsGrantedToLullRo(`GRANT SELECT (openrouter_key_encrypted) ON public.family TO lull_ro;`)).toEqual([
+      "openrouter_key_encrypted",
+    ]);
+    expect(secretColumnsGrantedToLullRo(`GRANT SELECT ON public.device TO lull_ro;`)).toEqual(["(whole table)"]);
+    expect(secretColumnsGrantedToLullRo(`GRANT SELECT (watch_key) ON public.device TO lull_ro;`)).toEqual([]);
+
+    const offending = readdirSync(DIR)
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f))
+      .flatMap((f) =>
+        secretColumnsGrantedToLullRo(readFileSync(path.join(DIR, f), "utf8")).map((c) => `${f}: ${c}`),
+      );
+    expect(offending).toEqual([]);
   });
 });

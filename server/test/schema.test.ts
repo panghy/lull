@@ -279,7 +279,7 @@ describe("database schema", () => {
       await roClient.close();
     }
   });
-  it("migration 0028 grants lull_ro SELECT on llm_call turn_id, step and retry_reason but never a token column", async () => {
+  it("migration 0028 grants lull_ro SELECT on llm_call turn_id, step and retry_reason but never an LLM token-count column (no secrets are on llm_call)", async () => {
     const { PGlite } = await import("@electric-sql/pglite");
     const { drizzle } = await import("drizzle-orm/pglite");
     const { migrate } = await import("drizzle-orm/pglite/migrator");
