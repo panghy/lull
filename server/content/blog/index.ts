@@ -2,7 +2,9 @@
 // its Markdown (front matter + body) and listing it here. Posts are bundled at build
 // time, so the site never reads the file system at runtime.
 import bestFreeBabySleepTrackers from "./best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice";
+import bestIPhoneBabySleepPlannersUnder15 from "./best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared";
 
 export const POST_SOURCES: Readonly<Record<string, string>> = {
   "best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice": bestFreeBabySleepTrackers,
+  "best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared": bestIPhoneBabySleepPlannersUnder15,
 };
