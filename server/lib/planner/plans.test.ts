@@ -142,6 +142,8 @@ describe("the time-shift fallback", () => {
       row("feed-1", "feed", t("02:00", 9)),
     ];
     expect(shiftPlan(night, ev("sleep", t("19:05"), t("22:20")))).toEqual(night);
+    // 4:15 am is still before the morning window: still a night waking.
+    expect(shiftPlan(night, ev("sleep", t("19:05"), t("04:15", 9)))).toEqual(night);
     // A wake 30 min past should-wake still moves the later rows.
     const late = shiftPlan(night, ev("sleep", t("19:05"), t("07:20", 9)));
     expect(late.map((r) => r.likely)).toEqual([t("19:00"), t("23:00"), t("02:30", 9)]);
