@@ -6,7 +6,9 @@ import type { EventRow } from "../serialize";
 import {
   computeLiveActivityJobs,
   feedAmountMlOf,
+  FEED_REMINDER_WINDOW_MS,
   feedEndOf,
+  OVERDUE_WINDOW_MS,
   projectLiveActivityState,
   putDownEndOf,
   unixSec,
@@ -350,7 +352,7 @@ describe("projectLiveActivityState", () => {
       feedMethod: "bottle",
       feedAmountMl: 120,
       asleepSinceAt: unixSec(s2.startAt),
-      staleAt: unixSec(dt("05:30", "2026-12-09")),
+      staleAt: unixSec(dt("04:00", "2026-12-09")), // LUL-64: likely 03:00 + 1 h
     });
 
     // 06:30 AM (30m before morning shouldWakeBy 07:00, falling back to bedtime row after night waking): night_wake_soon
@@ -428,14 +430,14 @@ describe("projectLiveActivityState", () => {
     });
     const feed = feedRow("feed-2", "feed", "14:10", {
       earliestHHMM: "13:50",
-      latestHHMM: "14:05", // tight latest <= likely: feedEnd must guard to likely + 30m = 14:40!
+      latestHHMM: "14:05", // tight latest <= likely: feedEnd is still likely + 1 h = 15:10 (LUL-64)
       method: "bottle",
       volumeMl: { min: 115, max: 130 }, // midpoint 122.5 -> rounds to 125
     });
     const plan = { rows: [nap, feed], logRev: 5 };
 
     expect(putDownEndOf(nap)).toEqual(dt("16:15"));
-    expect(feedEndOf(feed)).toEqual(dt("16:10"));
+    expect(feedEndOf(feed)).toEqual(dt("15:10"));
 
     // 12:59 -> before 60m lead -> null
     expect(project({ now: dt("12:59"), plan })).toBeNull();
@@ -486,21 +488,22 @@ describe("projectLiveActivityState", () => {
     });
     expect(project({ now: dt("22:00"), plan: { rows: [bed], logRev: 5 } })).toBeNull();
 
-    // Feed amber -> red escalation: feed_due for first 15m, feed_overdue at +15m, stays alive 2h, suppressed by unseen bottle
+    // Feed amber -> red escalation: feed_due for first 15m, feed_overdue at +15m, gone 1 h after due (LUL-64), suppressed by unseen bottle
     const feedOnlyPlan = { rows: [feed], logRev: 5 };
     expect(project({ now: dt("14:24"), plan: feedOnlyPlan })).toMatchObject({
       phase: "feed_due",
       feedAmountMl: 125,
-      staleAt: unixSec(dt("16:10")),
+      staleAt: unixSec(dt("15:10")),
     });
     expect(project({ now: dt("14:25"), plan: feedOnlyPlan })).toMatchObject({
       phase: "feed_overdue",
       targetKind: "feed_now",
       targetTimeAt: unixSec(dt("14:10")),
       feedAmountMl: 125,
-      staleAt: unixSec(dt("16:10")),
+      staleAt: unixSec(dt("15:10")),
     });
-    expect(project({ now: dt("16:10"), plan: feedOnlyPlan })).toBeNull();
+    expect(project({ now: dt("15:09"), plan: feedOnlyPlan })?.phase).toBe("feed_overdue");
+    expect(project({ now: dt("15:10"), plan: feedOnlyPlan })).toBeNull();
     const loggedBottle = ev("feed_bottle", dt("13:55"), { rev: 20 });
     expect(project({ now: dt("14:25"), plan: feedOnlyPlan, events: [loggedBottle] })).toBeNull();
   });
@@ -607,7 +610,7 @@ describe("projectLiveActivityState", () => {
       `feed_due@${iso("15:30")}`,
       `feed_overdue@${iso("15:45")}`,
       `put_down_end@${iso("16:15")}`,
-      `feed_end@${iso("18:00")}`,
+      `feed_end@${iso("16:30")}`, // LUL-64: likely 15:30 + 1 h (was max(latest, likely) + 2 h = 18:00)
     ]);
   });
 
@@ -884,5 +887,146 @@ describe("LUL-34 volume unit on the Live Activity state", () => {
     const row = plan.rows[0] as PlanRow;
     expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "oz")).toBeUndefined();
     expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "ml")).toBe(5);
+  });
+});
+
+// LUL-64: a feeding reminder (regular or dream feed) is due at `likely`, overdue 15 min later, and
+// hides at `likely + 60 min` (FEED_REMINDER_WINDOW_MS). Put-down keeps the 2 h OVERDUE_WINDOW.
+describe("LUL-64 feed reminder window", () => {
+  const NIGHT = "2026-12-09";
+  const nightSleepId = "00000000-0000-4000-8000-000000000901";
+  // The mock night: dream feed due 3:30 with latest 4:00. Old end: 4:00 + 2 h = 6:00. New end: 4:30.
+  const dreamFeed = feedRow("dream-feed", "dream_feed", "03:30", {
+    earliestHHMM: "03:00",
+    latestHHMM: "04:00",
+    day: NIGHT,
+    method: "bottle",
+  });
+  const bed = bedtimeRow({ likely: "20:00", shouldWakeBy: "07:00", mustWakeBy: "07:30", sleepEventId: nightSleepId });
+  const nightPlan = (rows: PlanRow[]) => ({
+    rows,
+    logRev: 5,
+    night: { sleepEventId: nightSleepId, startedAt: iso("20:00") },
+  });
+  const asleep = () => ev("sleep", dt("20:00"), { id: nightSleepId });
+  const awakeSince405 = () => ev("sleep", dt("20:00"), { id: nightSleepId, endAt: dt("04:05", NIGHT) });
+  const jobsAt = (now: Date, rows: PlanRow[], events: EventRow[]) =>
+    computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: nightPlan(rows),
+      events,
+      now,
+    });
+  const phaseOf = (state: ReturnType<typeof project>) => state?.phase ?? "none";
+  const feedJobs = (jobs: ReturnType<typeof computeLiveActivityJobs>) =>
+    jobs.filter((j) => j.kind.startsWith("feed_")).map((j) => `${j.kind}@${j.fireAt.toISOString()}`);
+
+  it("11. feedEndOf(row) = likely + 60 min, not max(latest, likely) + 2 h", () => {
+    expect(FEED_REMINDER_WINDOW_MS).toBe(60 * 60_000);
+    expect(feedEndOf(dreamFeed)).toEqual(dt("04:30", NIGHT));
+    // A day feed with latest after likely: still anchored at likely.
+    expect(feedEndOf(feedRow("feed-3", "feed", "14:00", { earliestHHMM: "13:30", latestHHMM: "14:30" }))).toEqual(
+      dt("15:00"),
+    );
+    // latest before likely: anchored at likely.
+    expect(feedEndOf(feedRow("feed-4", "feed", "14:10", { latestHHMM: "14:05" }))).toEqual(dt("15:10"));
+  });
+
+  it("13. the schedule emits feed_due at likely, feed_overdue at +15 min, feed_end at +60 min", () => {
+    expect(feedJobs(jobsAt(dt("01:00", NIGHT), [bed, dreamFeed], [asleep()]))).toEqual([
+      `feed_upcoming@${iso("03:00", NIGHT)}`,
+      `feed_due@${iso("03:30", NIGHT)}`,
+      `feed_overdue@${iso("03:45", NIGHT)}`,
+      `feed_end@${iso("04:30", NIGHT)}`,
+    ]);
+    // A day feed: due 14:00, overdue 14:15, gone at 15:00.
+    const day = feedRow("feed-2", "feed", "14:00", { earliestHHMM: "13:30", latestHHMM: "14:30", method: "bottle" });
+    const dayJobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: { rows: [day], logRev: 1 },
+      events: [],
+      now: dt("12:00"),
+    });
+    expect(feedJobs(dayJobs)).toEqual([
+      `feed_upcoming@${iso("13:30")}`,
+      `feed_due@${iso("14:00")}`,
+      `feed_overdue@${iso("14:15")}`,
+      `feed_end@${iso("15:00")}`,
+    ]);
+  });
+
+  it("13. the projection shows the reminder until likely + 60 min, then the sleep or awake state", () => {
+    const plan = nightPlan([bed, dreamFeed]);
+    // Asleep through it: feed_due 3:30, feed_overdue 3:45 .. 4:29 (stale at 4:30), the night sleep at 4:30.
+    expect(project({ now: dt("03:30", NIGHT), plan, events: [asleep()] })).toMatchObject({
+      phase: "feed_due",
+      isDreamFeed: true,
+      staleAt: unixSec(dt("04:30", NIGHT)),
+    });
+    expect(project({ now: dt("03:45", NIGHT), plan, events: [asleep()] })?.phase).toBe("feed_overdue");
+    expect(project({ now: dt("04:29", NIGHT), plan, events: [asleep()] })).toMatchObject({
+      phase: "feed_overdue",
+      staleAt: unixSec(dt("04:30", NIGHT)),
+    });
+    // Asleep overnight the Live Activity is dark (null), so the feed_end job's sync ends it, as the old 6:00 end did.
+    expect(project({ now: dt("04:30", NIGHT), plan, events: [asleep()] })).toBeNull();
+    // Awake since 4:05: the reminder is gone at 4:30, no feed phase.
+    expect(project({ now: dt("04:29", NIGHT), plan, events: [awakeSince405()] })?.phase).toBe("feed_overdue");
+    expect(phaseOf(project({ now: dt("04:30", NIGHT), plan, events: [awakeSince405()] }))).not.toMatch(/^feed_/);
+    // A day feed: "Feed now" 14:00, "Feed overdue" 14:15, gone at 15:00.
+    const day = { rows: [feedRow("feed-2", "feed", "14:00", { latestHHMM: "14:30", method: "bottle" })], logRev: 1 };
+    expect(project({ now: dt("14:00"), plan: day })?.phase).toBe("feed_due");
+    expect(project({ now: dt("14:15"), plan: day })?.phase).toBe("feed_overdue");
+    expect(project({ now: dt("14:59"), plan: day })?.phase).toBe("feed_overdue");
+    expect(project({ now: dt("15:00"), plan: day })).toBeNull();
+  });
+
+  it("no revival: a re-plan keeping the same id and likely after the hour emits nothing for it", () => {
+    const plan = nightPlan([bed, dreamFeed]);
+    expect(feedJobs(jobsAt(dt("04:40", NIGHT), [bed, dreamFeed], [awakeSince405()]))).toEqual([]);
+    expect(phaseOf(project({ now: dt("04:40", NIGHT), plan, events: [awakeSince405()] }))).not.toMatch(/^feed_/);
+  });
+
+  it("a re-plan with a new likely restarts the hour", () => {
+    const moved = feedRow("dream-feed", "dream_feed", "04:50", {
+      earliestHHMM: "04:30",
+      latestHHMM: "05:15",
+      day: NIGHT,
+      method: "bottle",
+    });
+    expect(feedJobs(jobsAt(dt("04:40", NIGHT), [bed, moved], [awakeSince405()]))).toEqual([
+      `feed_due@${iso("04:50", NIGHT)}`,
+      `feed_overdue@${iso("05:05", NIGHT)}`,
+      `feed_end@${iso("05:50", NIGHT)}`,
+    ]);
+    const plan = nightPlan([bed, moved]);
+    expect(project({ now: dt("04:50", NIGHT), plan, events: [awakeSince405()] })?.phase).toBe("feed_due");
+    expect(project({ now: dt("05:49", NIGHT), plan, events: [awakeSince405()] })).toMatchObject({
+      phase: "feed_overdue",
+      staleAt: unixSec(dt("05:50", NIGHT)),
+    });
+    expect(phaseOf(project({ now: dt("05:50", NIGHT), plan, events: [awakeSince405()] }))).not.toMatch(/^feed_/);
+  });
+
+  it("put-down keeps the 2 h OVERDUE_WINDOW", () => {
+    expect(OVERDUE_WINDOW_MS).toBe(2 * 60 * 60_000);
+    const nap = napRow("nap-2", { likely: "14:00", idealDown: "14:00", mustDownBy: "14:15", shouldWakeBy: "15:15" });
+    expect(putDownEndOf(nap)).toEqual(dt("16:15"));
+    const bedtime = bedtimeRow({ likely: "19:30", idealDown: "19:30", mustDownBy: "20:00" });
+    expect(putDownEndOf(bedtime)).toEqual(dt("22:00"));
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: { rows: [nap], logRev: 1 },
+      events: [],
+      now: dt("12:00"),
+    });
+    expect(jobs.find((j) => j.kind === "put_down_end")?.fireAt).toEqual(dt("16:15"));
+    expect(project({ now: dt("16:14"), plan: { rows: [nap], logRev: 1 } })?.phase).toBe("put_down_overdue");
   });
 });

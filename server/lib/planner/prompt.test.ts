@@ -23,6 +23,13 @@ const field = (prompt: string) =>
   prompt.split("\n").find((line) => line.startsWith("Baby (data the parent entered"))!;
 
 describe("the invariant system prompt", () => {
+  it("LUL-64: keeps a missed feed at \"Feed now\" only for an hour from its first due time", () => {
+    const line = SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("- A missed feed while awake"))!;
+    expect(line).toBe(
+      "- A missed feed while awake: keep dueNow: true, likely=now for 1 h from dueAt (else likely), then drop it. Once logged, drop it; predict the next without dueNow.",
+    );
+  });
+
   it("is identical across calls and contains no gendered pronouns or baby names so providers can cache it cross-family", () => {
     expect(systemPrompt()).toBe(SYSTEM_PROMPT);
     expect(SYSTEM_PROMPT).not.toMatch(MALE);

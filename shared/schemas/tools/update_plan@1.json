@@ -85,6 +85,10 @@
             "description": "For a feed row: set true when a predicted feed is overdue with nothing logged yet (and set likely to now) so the app shows \"Feed now\"",
             "type": "boolean"
           },
+          "dueAt": {
+            "description": "Set by the server; ignored",
+            "type": "string"
+          },
           "why": {
             "type": "string",
             "minLength": 1,

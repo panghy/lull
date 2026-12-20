@@ -195,6 +195,7 @@ export function rowsForModel(rows: PlanRow[], timeZone: string, volumeUnit: Volu
     likely: local(row.likely),
     latest: local(row.latest),
     ...(row.hardLimit ? { hardLimit: local(row.hardLimit) } : {}),
+    ...(row.dueAt ? { dueAt: local(row.dueAt) } : {}),
     ...(volumeUnit === "oz" && row.volumeMl
       ? {
           volumeOz: { min: mlToOz(row.volumeMl.min), max: mlToOz(row.volumeMl.max) },

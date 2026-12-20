@@ -14,12 +14,13 @@ import type { Db } from "../db/client";
 import { event, profileFact, type VolumeUnit } from "../db/schema";
 import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
 import { HttpError } from "../http";
-import { OVERDUE_WINDOW_MS } from "../live-activities/project";
+import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
 import { decideNight, storedNightState } from "../planner/night";
 import {
+  carryFeedDueAt,
   carryGradients,
   freeFailedStarts,
   isSleepRow,
@@ -249,6 +250,9 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       ...(row.sleepEventId ? { sleepEventId: row.sleepEventId } : {}),
     });
   }
+  // LUL-64: a feed keeps its first due time (dueAt) unless the model gave it a new time.
+  const before = new Map((draft.rows ?? []).map((row) => [row.id, row]));
+  for (const [index, row] of rows.entries()) rows[index] = carryFeedDueAt(row, before.get(row.id), now);
   const { openSleep } = dayOf(draft);
   const kept = keepPlannedStart(linkOpenSleep(rows, openSleep), draft.rows, openSleep);
   const sorted = [...kept.rows].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
@@ -388,6 +392,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
       next = notDue;
       notDueNow.push(row.id);
     }
+    next = carryFeedDueAt(next, row, now);
     if (row.gradient && changesTime) {
       // A sleep that moves takes its zones along, as with update_plan (not past 3 h).
       const { gradient: _zones, ...bare } = next;
@@ -545,17 +550,20 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
   if (args.rowId && !draft.rows?.some((row) => row.id === args.rowId)) {
     return fail(`rowId: the plan has no row "${args.rowId}"`);
   }
-  // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until
-  // max(latest, likely) + the overdue window (the app's `LiveActivityProjection.feedEnd`).
+  // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until one hour
+  // after it is due, likely + FEED_REMINDER_WINDOW_MS (LUL-64; the Live Activity's `feed_end`).
   const dreamFeedRow =
     args.point === "dream_feed"
       ? draft.rows?.find((row) => row.id === args.rowId && row.kind === "dream_feed")
       : undefined;
-  const deadline = dreamFeedRow
-    ? new Date(
-        Math.max(Date.parse(dreamFeedRow.latest), Date.parse(dreamFeedRow.likely)) +
-          OVERDUE_WINDOW_MS,
-      ).toISOString()
+  const dreamFeedEnd = dreamFeedRow ? feedEndOf(dreamFeedRow) : undefined;
+  if (dreamFeedRow && dreamFeedEnd && dreamFeedEnd.getTime() <= draft.context.now.getTime()) {
+    const { timeZone } = draft.context;
+    const endedAt = timeZone ? clock(dreamFeedEnd, timeZone) : dreamFeedEnd.toISOString();
+    return fail(`The dream feed reminder for ${dreamFeedRow.id} ended at ${endedAt}; don't show it.`);
+  }
+  const deadline = dreamFeedEnd
+    ? dreamFeedEnd.toISOString()
     : args.deadline
       ? iso(args.deadline)
       : undefined;

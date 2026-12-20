@@ -133,6 +133,7 @@ const planRow = z.strictObject({
     .describe(
       'For a feed row: set true when a predicted feed is overdue with nothing logged yet (and set likely to now) so the app shows "Feed now"',
     ),
+  dueAt: z.string().optional().describe("Set by the server; ignored"),
   why: z
     .string()
     .min(1)

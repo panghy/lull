@@ -571,6 +571,7 @@ and inside a chat turn.
 | `rows[].hardLimit` | A time as text, only when a real limit exists. |
 | `rows[].method` | `"bottle"` or `"breast"`, optional on a `feed` row (omitted when mixed/unclear or on sleeps). |
 | `rows[].dueNow` | `true` on an overdue `feed` row whose predicted time passed with nothing logged yet (`likely` pinned at `now`, `latest >= now`), so the app shows "Feed now" across re-plans until a feed is logged or the planner omits it. Omitted otherwise. |
+| `rows[].dueAt` | Optional ISO time, set by the server when it first promotes a feed: the time it was first due, before `likely` was pinned to now. The reminder is overdue at `dueAt + 15 min` and gone at `dueAt + 60 min`, or from `likely` when `dueAt` is absent (LUL-64). Older builds ignore it. A value the model sends is ignored. |
 | `rows[].why` | Text: one short plain-language line the parent can read (sleep or feed card). |
 | `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
 | `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml (`0–500`, `min <= max`), for a bottle `feed` or `dream_feed` row. Not a single number. |

@@ -6,6 +6,7 @@ import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { event, family, plan, type ReasoningLevel } from "../db/schema";
+import { feedEndOf } from "../live-activities/project";
 import type { EventRow } from "../serialize";
 import { addMinutes } from "../time";
 
@@ -345,8 +346,10 @@ const isFeedEvent = (row: EventRow) =>
  *   older than 6 h.
  * - Pauses `dueNow` while a sleep is in progress (`openSleep !== null`) while keeping the
  *   row so waking up re-promotes it.
+ * - Never promotes, re-pins or keeps `dueNow` on a feed whose reminder hour is over
+ *   (`now >= feedEndOf(row)`, likely + 60 min; LUL-64), including after a sleep ends.
  * - While awake, promotes a newly overdue feed once (`likely = now`, `latest = max(latest, now)`,
- *   `dueNow = true`) and leaves an already-`dueNow` row untouched so unchanged turns do not
+ *   `dueNow = true`, `dueAt` = its first due time, kept across later promotions) and leaves an already-`dueNow` row untouched so unchanged turns do not
  *   save a new plan or trigger sync pushes.
  *
  * Returns `rows` itself when nothing changes.
@@ -431,7 +434,11 @@ export function syncOverdueFeeds(
       changed = true;
       continue;
     }
-    if (openSleep !== null) {
+    // LUL-64: once the reminder hour is over (now >= likely + 60 min), never promote or re-pin the
+    // feed, here or after a nap ends; a stale dueNow is dropped. A missed feed stays hidden. A model
+    // re-plan that gives the row a new likely starts a new hour.
+    const reminderEnd = feedEndOf(row);
+    if (openSleep !== null || (reminderEnd && nowMs >= reminderEnd.getTime())) {
       if (row.dueNow) {
         changed = true;
         const { dueNow: _dueNow, ...rest } = row;
@@ -448,9 +455,41 @@ export function syncOverdueFeeds(
     }
     const latestIso = Date.parse(row.latest) < nowMs ? nowIso : row.latest;
     changed = true;
-    out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true });
+    // dueAt: the first due time, set once and never moved by a later promotion (LUL-64).
+    out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true, dueAt: row.dueAt ?? row.likely });
   }
   return changed ? out : rows;
+}
+
+/** A missed feed re-sent at most this far ahead of now is the same feed (the dueNow limit). */
+const SAME_MISSED_FEED_AHEAD_MS = 30 * MINUTE;
+
+/**
+ * LUL-64: carries a feed row's `dueAt` (its first due time) through a model re-plan or edit. The
+ * model never sends `dueAt`; it is kept when the row is the same missed feed, and dropped when the
+ * model gives it a genuinely new time (a new hour starts from the new `likely`):
+ * - the previous row was already due (its `dueAt`, or its `likely` once passed) and the new row is
+ *   still marked dueNow or sits at most 30 min ahead of now: the same missed feed, so it keeps
+ *   that first due time (with or without dueNow; no revival through the model);
+ * - not dueNow and the same `likely`: unchanged, keeps `dueAt`;
+ * - otherwise (moved more than 30 min ahead): no `dueAt`, a new hour from the new `likely`.
+ * A `dueAt` the model copied from the plan is always replaced by the server's.
+ */
+export function carryFeedDueAt(next: PlanRow, previous: PlanRow | undefined, nowMs: number): PlanRow {
+  const { dueAt: _dueAt, ...bare } = next;
+  if (next.kind !== "feed" || !previous || previous.kind !== "feed") return bare;
+  const firstDue =
+    previous.dueAt ?? (Date.parse(previous.likely) <= nowMs ? previous.likely : undefined);
+  const stillDue = next.dueNow === true || Date.parse(next.likely) <= nowMs + SAME_MISSED_FEED_AHEAD_MS;
+  if (firstDue && stillDue) {
+    // A row never promoted and still at its first due time needs no dueAt (the hour runs from likely).
+    const adds = previous.dueAt !== undefined || Date.parse(firstDue) !== Date.parse(next.likely);
+    return adds ? { ...bare, dueAt: firstDue } : bare;
+  }
+  if (previous.dueAt && Date.parse(next.likely) === Date.parse(previous.likely)) {
+    return { ...bare, dueAt: previous.dueAt };
+  }
+  return bare;
 }
 
 /** How many plans back the row of a false start is looked for. */

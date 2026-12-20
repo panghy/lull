@@ -789,7 +789,12 @@ describe("planner feed predictions", () => {
     expect(res.body.update.plan.status).toBe("fresh");
     expect(
       res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1"),
-    ).toMatchObject({ id: "feed-1", dueNow: true, likely: utc("07:00") });
+    ).toMatchObject({ id: "feed-1", likely: utc("07:00") });
+    // LUL-64: kept (no retry, not dropped), but its reminder hour ended at 08:00, so it is no
+    // longer "Feed now": syncOverdueFeeds drops dueNow and does not re-pin likely.
+    expect(
+      res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1")?.dueNow,
+    ).toBeUndefined();
   });
 
   it("keeps realistic day, post-nap (after canWakeFrom), night, and overdue dueNow feed rows through guards and serves them in GET /api/plan", async () => {

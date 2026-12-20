@@ -48,6 +48,12 @@ export interface PlanRow {
   volumeMl?: { min: number; max: number };
   /** True when a predicted feed's time has passed with no feed logged yet ("Feed now"). */
   dueNow?: boolean;
+  /**
+   * LUL-64: when a "Feed now" feed was first due (its `likely` before the server re-pinned it to
+   * now). Set by the server, never by the model. The reminder runs from here: overdue at +15 min,
+   * gone at +60 min. Absent on rows that were never promoted (the hour runs from `likely`).
+   */
+  dueAt?: string;
   why?: string;
   confidence?: "low" | "medium" | "high";
   /** The logged sleep event this row is, once it has started. */

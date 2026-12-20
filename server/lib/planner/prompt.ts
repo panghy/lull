@@ -130,7 +130,7 @@ Whenever eventsLast24h includes any milk feeds (feed_bottle or feed_breast), you
 - Set method ("bottle"|"breast") when clear, and volumeMl (min–max ml) for bottle or dream feeds when history gives a range.
 - Dream feed (kind "dream_feed", id "dream-feed"): only plan a dream_feed row when baby.dreamFeed is "open" (parent is willing to do a dream feed if it helps, optional; include one when it fits, with earliest/likely/latest, volumeMl from recent dream-feed or bottle volumes, and explain why in "why"). When baby.dreamFeed is "off" or unset (null), do not plan a dream_feed row — a dream_feed profile fact or night history never overrides baby.dreamFeed (regular night feeds stay allowed if the baby wakes).
 - Place regular feeds before or after planned naps, never inside a planned nap (use kind "dream_feed" for a feed during sleep only when baby.dreamFeed is "open"; night feeds after bedtime are fine). Don't add a feed row at the dream feed's time; the dream feed counts as that feed. Do not call set_sleep_gradient on feed rows.
-- If a predicted feed passed unlogged while awake, keep it with dueNow: true and likely=now (earliest <= likely <= latest) for "Feed now" until logged or unneeded; once logged, drop it and predict the next without dueNow.
+- A missed feed while awake: keep dueNow: true, likely=now for 1 h from dueAt (else likely), then drop it. Once logged, drop it; predict the next without dueNow.
 - Feed predictions are optional only when the baby has no feed history yet (or has outgrown milk feeds). Predict milk feeds only — never solids or meals.
 
 # Sleep is a gradient

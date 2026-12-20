@@ -22,7 +22,14 @@ export const PUT_DOWN_LEAD_MS = 60 * MINUTE_MS;
 export const FEED_LEAD_MS = 30 * MINUTE_MS;
 export const WAKE_LEAD_MS = 30 * MINUTE_MS;
 export const OVERDUE_AFTER_MS = 15 * MINUTE_MS;
+/** How long a put-down card stays after its anchor (mustDownBy, else idealDown). */
 export const OVERDUE_WINDOW_MS = 2 * HOUR_MS;
+/**
+ * LUL-64: a feeding reminder (regular or dream feed) is due at its row's `likely`, overdue 15 min
+ * later, and gone at `likely + FEED_REMINDER_WINDOW_MS`. The single source for `feedEndOf`, the
+ * dream_feed decision deadline and the Live Activity `feed_end` job. Mirrors iOS `feedReminderWindow`.
+ */
+export const FEED_REMINDER_WINDOW_MS = 60 * MINUTE_MS;
 export const SNOOZE_MS = 10 * MINUTE_MS;
 export const STIR_LASTS_MS = 60 * MINUTE_MS;
 export const ACTIVE_STALE_MS = 7 * HOUR_MS + 45 * MINUTE_MS;
@@ -106,12 +113,16 @@ export function putDownEndOf(row: PlanRow): Date | undefined {
   return new Date(overdueFloor);
 }
 
-export function feedEndOf(row: PlanRow): Date | undefined {
-  const likely = parseIso(row.likely);
-  if (!likely) return undefined;
-  const latest = parseIso(row.latest);
-  const anchor = Math.max(latest?.getTime() ?? likely.getTime(), likely.getTime());
-  return new Date(anchor + OVERDUE_WINDOW_MS);
+/** When a predicted feed was first due: `dueAt` once the server promoted it to "Feed now", else `likely` (LUL-64). */
+export function feedDueOf(row: Pick<PlanRow, "likely" | "dueAt">): Date | undefined {
+  return parseIso(row.dueAt) ?? parseIso(row.likely);
+}
+
+/** When a predicted feed's reminder hides: one hour after it was first due, whatever `latest` is (LUL-64). */
+export function feedEndOf(row: Pick<PlanRow, "likely" | "dueAt">): Date | undefined {
+  const due = feedDueOf(row);
+  if (!due) return undefined;
+  return new Date(due.getTime() + FEED_REMINDER_WINDOW_MS);
 }
 
 export function idealWakeOf(gradient: Gradient | undefined): Date | undefined {
@@ -348,7 +359,9 @@ function eligibleFeeds(
     if (!likely || !end) continue;
     if (nowMs < likely.getTime() - FEED_LEAD_MS || nowMs >= end.getTime()) continue;
     const isDue = row.kind === "dream_feed" ? likely.getTime() <= nowMs : Boolean(row.dueNow) || likely.getTime() <= nowMs;
-    const isOverdue = nowMs >= likely.getTime() + OVERDUE_AFTER_MS;
+    // Overdue only once due: a missed feed moved a little later keeps its first due time (dueAt) but
+    // is not overdue before its new likely.
+    const isOverdue = isDue && nowMs >= (feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS;
     const times = rowTimesById.get(row.id);
     if (isDue && times && hasFeedFromWindowLead(times, unseenFeeds)) continue;
     if (activeRowSnoozeUntil(row.id, liveEvents, nowMs)) continue;
@@ -1006,7 +1019,9 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     if (!likely || !end) continue;
     add("feed_upcoming", row.id, new Date(likely.getTime() - FEED_LEAD_MS));
     add("feed_due", row.id, likely);
-    add("feed_overdue", row.id, new Date(likely.getTime() + OVERDUE_AFTER_MS));
+    // Never before feed_due: overdue at (dueAt ?? likely) + 15 min, but not before likely.
+    const overdueMs = (feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS;
+    add("feed_overdue", row.id, new Date(Math.max(likely.getTime(), overdueMs)));
     add("feed_end", row.id, end);
   }
 
