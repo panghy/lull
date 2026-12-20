@@ -1664,29 +1664,72 @@ import SwiftUI
         XCTAssertLessThanOrEqual(fittedWidth(LullIslandMinimal(p: family)), 24, "the initial goes inside the ring")
     }
 
-    /// The count-up reserved room for "18:00:00" and ticked seconds, so the timer was cut off. Now it is hours and minutes, 13 pt rounded.
-    func testTheIslandTimerHasNoSecondsAndFits() throws {
-        let now = Date(timeIntervalSince1970: 1_796_752_800)
-        XCTAssertEqual(LullIslandTimerText.label(for: now, now: now), "0m")
-        XCTAssertEqual(LullIslandTimerText.label(for: now.addingTimeInterval(45 * 60), now: now), "45m", "a countdown")
-        XCTAssertEqual(LullIslandTimerText.label(for: now.addingTimeInterval(-(59 * 60 + 59)), now: now), "59m", "no seconds, floored")
-        XCTAssertEqual(LullIslandTimerText.label(for: now.addingTimeInterval(-3600), now: now), "1h00m")
-        XCTAssertEqual(LullIslandTimerText.label(for: now.addingTimeInterval(-(2 * 3600 + 14 * 60 + 30)), now: now), "2h14m", "a count-up")
-        XCTAssertEqual(LullIslandTimerText.label(for: now.addingTimeInterval(10 * 3600 + 5 * 60), now: now), "10h05m")
-        XCTAssertEqual(LullIslandTimerText.label(seconds: 754), "12m", "a paused feed")
-
+    /// The count-up reserved room for "18:00:00" in a fixed 56 pt, so the timer was cut off. Now it follows the timer's own rule ("45:12"
+    /// under an hour, "2:14:05" over), at 13 pt rounded, in a slot pinned to its widest case ("0:00:00"), so the Island never jumps at the
+    /// hour or every second, and fits the compact trailing slot. The check is on what is drawn: an offset text ("2 hours, 14 minutes"), or
+    /// a range reserving "18:00:00", is wider.
+    func testTheIslandTimerIsPinnedToItsWidestCaseAndFits() throws {
         let faces = try islandFaces()
         let soon = try XCTUnwrap(faces.first { $0.0 == "under-60m" }?.1), long = try XCTUnwrap(faces.first { $0.0 == "60m-plus" }?.1)
-        guard case .countDown(let to) = soon.islandTimer else { return XCTFail("a countdown: \(soon.islandTimer)") }
-        XCTAssertEqual(LullIslandTimerText.label(for: to, now: Date()), "44m", "45 minutes ahead, floored once a moment has passed")
-        guard case .countUp(let from) = long.islandTimer else { return XCTFail("a count-up: \(long.islandTimer)") }
-        XCTAssertEqual(LullIslandTimerText.label(for: from, now: Date()), "2h14m")
-        var paused = long; paused.clock = .paused(seconds: 754)
-        XCTAssertEqual(paused.islandTimer, .paused(seconds: 754))
+        guard case .countDown = soon.islandTimer else { return XCTFail("a countdown: \(soon.islandTimer)") }
+        guard case .countUp = long.islandTimer else { return XCTFail("a count-up: \(long.islandTimer)") }
+        let pin = fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+        XCTAssertLessThanOrEqual(pin, 52, "the widest case fits the compact trailing slot (\(pin))")
+        let w45 = fittedWidth(LullIslandCompactTrailing(p: soon)), w2h = fittedWidth(LullIslandCompactTrailing(p: long))
+        XCTAssertEqual(w45, w2h, accuracy: 0.5, "45:12 and 2:14:05 take the same width: no jump at the hour")
         for (name, p) in faces {
             let w = fittedWidth(LullIslandCompactTrailing(p: p))
-            XCTAssertGreaterThan(w, 0, name)
+            XCTAssertEqual(w, pin, accuracy: 1, "\(name): pinned to \"0:00:00\" (\(w) vs \(pin))")
             XCTAssertLessThanOrEqual(w, 52, "\(name): fits the compact trailing slot whole, at 13 pt (\(w))")
+        }
+    }
+
+    /// A paused feed is still and reads as the timer does: "12:34", "2:14:05".
+    func testAPausedIslandTimerReadsAsTheTimer() throws {
+        XCTAssertEqual(LullIslandTimerText.label(seconds: 754), "12:34")
+        XCTAssertEqual(LullIslandTimerText.label(seconds: 2 * 3600 + 14 * 60 + 5), "2:14:05")
+        XCTAssertEqual(LullIslandTimerText.label(seconds: -5), "0:00", "never negative")
+        var p = try XCTUnwrap(try islandFaces().first { $0.0 == "60m-plus" }?.1)
+        p.clock = .paused(seconds: 754)
+        XCTAssertEqual(p.islandTimer, .paused(seconds: 754))
+        XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
+                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1, "pinned too")
+    }
+
+    /// A countdown stops at 0:00 and the card hands over to its due or overdue state: the range is never reversed (a target already past is
+    /// an empty range at it, so nothing crashes and no minus sign shows).
+    func testAnIslandCountdownStopsAtZeroAndNeverReverses() throws {
+        let now = Date(timeIntervalSince1970: 1_796_752_800)
+        let ahead = now.addingTimeInterval(45 * 60), past = now.addingTimeInterval(-90)
+        XCTAssertEqual(LullIslandTimerText.countdownRange(to: ahead, now: now), now...ahead)
+        XCTAssertEqual(LullIslandTimerText.countdownRange(to: past, now: now), past...past, "past: empty, at the target")
+        XCTAssertEqual(LullIslandTimerText.countdownRange(to: now, now: now), now...now)
+        // drawn with a target already past: it renders (no trap) in the same pinned slot
+        var s = base(.napWakeSoon)
+        s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(Date().addingTimeInterval(-90))
+        let p = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        guard case .countDown = p.islandTimer else { return XCTFail("a countdown: \(p.islandTimer)") }
+        XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
+                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1)
+    }
+
+    /// Minimal (two activities side by side): the ring only, never the timer's text, which could not fit its ~24 pt.
+    func testTheMinimalIslandIsTheRingWithNoTimer() throws {
+        for (name, p) in try islandFaces() {
+            XCTAssertLessThanOrEqual(fittedWidth(LullIslandMinimal(p: p)), 24, name)
+            XCTAssertEqual(fittedWidth(LullIslandMinimal(p: p)), LullIsland.ringSize, accuracy: 0.5, name)
+        }
+    }
+
+    /// VoiceOver reads words on the leading face ("Wake in 45 minutes"), never the timer's digits; the trailing timer is hidden from it.
+    func testTheIslandSpeaksWordsNotDigits() throws {
+        let faces = Dictionary(uniqueKeysWithValues: try islandFaces().map { ($0.0, $0.1) })
+        let soon = try XCTUnwrap(faces["under-60m"]), long = try XCTUnwrap(faces["60m-plus"])
+        XCTAssertTrue(soon.accessibilityLabel.contains("Wake in 45 minutes"), soon.accessibilityLabel)
+        XCTAssertTrue(long.accessibilityLabel.contains("Asleep for 2 hours"), long.accessibilityLabel)
+        for (name, p) in faces {
+            XCTAssertNil(p.accessibilityLabel.range(of: #"\b\d+:\d\d:\d\d\b|\b\d+:\d\d\b(?! ?[ap]m)"#, options: .regularExpression),
+                         "\(name): no timer digits in \(p.accessibilityLabel)")
         }
     }
 

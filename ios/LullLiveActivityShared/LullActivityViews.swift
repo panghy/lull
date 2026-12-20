@@ -367,12 +367,17 @@ struct LullWatchFitText: View {
 
 // MARK: Dynamic Island
 
+/// LUL-57: the Island's sizes.
+nonisolated enum LullIsland {
+    /// The mini ring (and the Undo check in its place).
+    static let ringSize: CGFloat = 22
+}
+
 /// LUL-57: the Island's mini ring, about 22 pt: a circular native progress over the bar's range, or a still halo when the phase has no
 /// bounded end. It never ticks a model of its own.
 struct LullIslandRing<Content: View>: View {
     let p: LullActivityPresentation
     @ViewBuilder var content: Content
-    static var size: CGFloat { 22 }
 
     var body: some View {
         ZStack {
@@ -386,7 +391,7 @@ struct LullIslandRing<Content: View>: View {
             }
             content
         }
-        .frame(width: Self.size, height: Self.size)
+        .frame(width: LullIsland.ringSize, height: LullIsland.ringSize)
     }
 }
 
@@ -398,7 +403,7 @@ struct LullIslandCompactLeading: View {
         Group {
             if p.undo != nil {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.tint.color)
-                    .frame(width: LullIslandRing<EmptyView>.size, height: LullIslandRing<EmptyView>.size)
+                    .frame(width: LullIsland.ringSize, height: LullIsland.ringSize)
             } else {
                 LullIslandRing(p: p) {
                     Image(systemName: p.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.tint.color)
@@ -474,7 +479,7 @@ struct LullIslandMinimal: View {
         Group {
             if p.undo != nil {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.tint.color)
-                    .frame(width: LullIslandRing<EmptyView>.size, height: LullIslandRing<EmptyView>.size)
+                    .frame(width: LullIsland.ringSize, height: LullIsland.ringSize)
             } else {
                 LullIslandRing(p: p) {
                     if p.isMultiBaby {
