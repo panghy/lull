@@ -19,6 +19,17 @@ export function hourCycleOf(value: string | null | undefined): HourCycle {
 }
 
 /**
+ * The cycle a request names, when it names one: "h12", or "h23" (also "h24"). Undefined with no
+ * header or any other value, so a device's stored setting (LUL-93) is written from a clear
+ * value only and is never cleared by a request that says nothing (older apps, the Watch).
+ */
+export function hourCycleSent(value: string | null | undefined): HourCycle | undefined {
+  const cycle = value?.trim().toLowerCase();
+  if (cycle === "h12") return "h12";
+  return cycle === "h23" || cycle === "h24" ? "h23" : undefined;
+}
+
+/**
  * A 12-hour text in `cycle`. Only times with an AM/PM change ("4:55 PM" → "16:55"); with no
  * reference a bare "4:00" stays as written, as it was stored. The zone is not used without one.
  */

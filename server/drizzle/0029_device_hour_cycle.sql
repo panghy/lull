@@ -1,0 +1,2 @@
+ALTER TABLE "device" ADD COLUMN "hour_cycle" text;--> statement-breakpoint
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lull_ro') THEN GRANT SELECT (hour_cycle) ON public.device TO lull_ro; END IF; END $$;

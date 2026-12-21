@@ -3,8 +3,10 @@
  * its words. The words are the ones the app uses for its local backup notifications.
  */
 import type { NudgeKind } from "../db/schema";
+import type { HourCycle } from "../hour-cycle";
 import type { GradientPoint } from "../planner";
 import { babyWords, capitalize, type BabyNaming } from "../pronoun";
+import { localParts } from "../time";
 
 export const NUDGE_KINDS = [
   "must_put_down",
@@ -102,16 +104,16 @@ export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active" | "time
   act: "time-sensitive",
 };
 
-/** A time as the app shows it: "4:00", "3:45" (12-hour, no am or pm), in the family's zone. */
-export function clock(at: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  }).formatToParts(at);
-  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  return `${part("hour")}:${part("minute")}`;
+/**
+ * The time in an alert, in the family's zone, in the hour cycle of the device it goes to
+ * (LUL-93): "4:00 PM", "12:05 AM" (h12, the default: a device that never sent its setting), or
+ * "16:00", "07:05" (h23, two digits for the hour, as the app writes it).
+ */
+export function clock(at: Date, timeZone: string, hourCycle: HourCycle = "h12"): string {
+  const { hour, minute } = localParts(at, timeZone);
+  const mm = String(minute).padStart(2, "0");
+  if (hourCycle === "h23") return `${String(hour).padStart(2, "0")}:${mm}`;
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${mm} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 /** A longer name would push the time out of an alert's title: the pronoun stands in. */
@@ -119,19 +121,22 @@ export const MAX_NAME_IN_ALERT = 20;
 
 /**
  * The alert of a nudge that fires at `at`. For a single-baby family it leads with the baby's
- * name ("Put Milo down now", "Wake Milo by 4:00"), or the pronoun when there is no name. When
+ * name ("Put Milo down now", "Wake Milo by 4:00 PM"), or the pronoun when there is no name. When
  * `alertPrefix` is supplied (2+ babies), the title leads with `"<prefix>: "` so the parent sees
- * which baby the alert is about at a glance ("Mia: Wake her by 4:00", "Mia: Dream feed").
+ * which baby the alert is about at a glance ("Mia: Wake her by 4:00 PM", "Mia: Dream feed").
+ * `hourCycle` is the receiving device's (LUL-93): "h23" writes "Wake Milo by 16:00". Only the
+ * should-wake title has a time.
  */
 export function nudgeCopy(
   kind: NudgeKind,
   at: Date,
   timeZone: string,
   who: BabyNaming,
-  options: { alertPrefix?: string } = {},
+  options: { alertPrefix?: string; hourCycle?: HourCycle } = {},
 ): { title: string; body: string } {
   const baby = babyWords(who, { maxNameLength: MAX_NAME_IN_ALERT });
   const prefix = options.alertPrefix;
+  const by = () => clock(at, timeZone, options.hourCycle);
   switch (kind) {
     case "must_put_down":
       return {
@@ -143,8 +148,8 @@ export function nudgeCopy(
     case "should_wake":
       return {
         title: prefix
-          ? `${prefix}: Wake ${baby.object} by ${clock(at, timeZone)}`
-          : `Wake ${baby.nameOrObject} by ${clock(at, timeZone)}`,
+          ? `${prefix}: Wake ${baby.object} by ${by()}`
+          : `Wake ${baby.nameOrObject} by ${by()}`,
         body: "This protects the next nap and bedtime.",
       };
     case "must_wake":

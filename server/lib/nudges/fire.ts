@@ -8,7 +8,7 @@
  *    another re-plan. If the point is gone, do not send.
  * 3. Read the log: a wake alert needs a sleep in progress, "put him down" needs none.
  * 4. Apply the no-nag rules (policy.ts).
- * 5. Push to every device of the family.
+ * 5. Push to every device of the family, each in its own 12/24-hour setting (LUL-93).
  */
 import { and, eq, isNotNull, lt, or } from "drizzle-orm";
 
@@ -16,6 +16,7 @@ import { resolveEntitlement } from "../billing/entitlement";
 import type { Db } from "../db/client";
 import { device, member, nudge, type NudgeKind } from "../db/schema";
 import { getDeps } from "../deps";
+import type { HourCycle } from "../hour-cycle";
 import { replan, ROUTE_MAX_DURATION_MS, runPendingReplan } from "../planner";
 import type { ApnsResult } from "../push/apns";
 
@@ -292,26 +293,41 @@ async function fire(
   const { subject } = checked;
 
   const devices = await db
-    .select({ id: device.id, apnsToken: device.apnsToken, environment: device.apnsEnvironment })
+    .select({
+      id: device.id,
+      apnsToken: device.apnsToken,
+      environment: device.apnsEnvironment,
+      hourCycle: device.hourCycle,
+    })
     .from(device)
     .innerJoin(member, eq(member.id, device.memberId))
     .where(and(eq(member.familyId, home.familyId), isNotNull(device.apnsToken)));
   if (devices.length === 0) return skip("no device is registered for pushes");
 
+  // LUL-93: each device reads the time the way it shows a clock: "16:00" on one that last
+  // said h23, "4:00 PM" on one that said h12 or never said (null: older apps, and every row
+  // from before the column). One payload per cycle in use. The row keeps the 12-hour words.
+  const decisionId = rowId ? promptIdOf(rowId, row.kind) : row.id;
+  const payloads = new Map<HourCycle, Record<string, unknown>>();
+  const payloadFor = (hourCycle: HourCycle): Record<string, unknown> => {
+    let payload = payloads.get(hourCycle);
+    if (!payload) {
+      const words = nudgeCopy(row.kind, at, home.timeZone, home, {
+        alertPrefix: home.alertPrefix,
+        hourCycle,
+      });
+      payload = nudgePayload(decisionId, row.kind, words, subject, row.babyId);
+      payloads.set(hourCycle, payload);
+    }
+    return payload;
+  };
   const copy = nudgeCopy(row.kind, at, home.timeZone, home, { alertPrefix: home.alertPrefix });
-  const payload = nudgePayload(
-    rowId ? promptIdOf(rowId, row.kind) : row.id,
-    row.kind,
-    copy,
-    subject,
-    row.babyId,
-  );
   const results = await Promise.all(
     devices.map((target) =>
       services.apns.send({
         deviceToken: target.apnsToken!,
         environment: target.environment,
-        payload,
+        payload: payloadFor(target.hourCycle === "h23" ? "h23" : "h12"),
         collapseId: subject.key,
         expiresAt: new Date(now.getTime() + PUSH_EXPIRES_MS),
       }),

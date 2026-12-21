@@ -5,7 +5,12 @@ import { and, eq, lt } from "drizzle-orm";
 import type { Db, Tx } from "../db/client";
 import { device, member, type DevicePlatform, type MemberRole } from "../db/schema";
 import { getDeps } from "../deps";
-import { hourCycleOf, LULL_HOUR_CYCLE_HEADER, type HourCycle } from "../hour-cycle";
+import {
+  hourCycleOf,
+  hourCycleSent,
+  LULL_HOUR_CYCLE_HEADER,
+  type HourCycle,
+} from "../hour-cycle";
 import { HttpError, ownerRequired, route, unauthorized } from "../http";
 
 /**
@@ -65,6 +70,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
       role: member.role,
       platform: device.platform,
       lastSeenAt: device.lastSeenAt,
+      hourCycle: device.hourCycle,
     })
     .from(device)
     .innerJoin(member, eq(member.id, device.memberId))
@@ -79,6 +85,15 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
       .update(device)
       .set({ lastSeenAt: now })
       .where(and(eq(device.id, row.deviceId), lt(device.lastSeenAt, now)));
+  }
+
+  // LUL-93: pushes to this device follow its 12/24-hour setting. One write when the setting
+  // changes, none while it stays the same, and none for a request that names no cycle (older
+  // apps, the Watch): that one never clears what the device said before.
+  const hourCycleHeader = request.headers.get(LULL_HOUR_CYCLE_HEADER);
+  const sentCycle = hourCycleSent(hourCycleHeader);
+  if (sentCycle && sentCycle !== row.hourCycle) {
+    await db.update(device).set({ hourCycle: sentCycle }).where(eq(device.id, row.deviceId));
   }
 
   const rawDeviceHeader = request.headers.get(LULL_DEVICE_HEADER)?.trim();
@@ -97,7 +112,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
     ...(deviceHeader ? { deviceHeader } : {}),
     ...(babyHeader ? { babyHeader } : {}),
     ...(widgetAction ? { widgetAction } : {}),
-    hourCycle: hourCycleOf(request.headers.get(LULL_HOUR_CYCLE_HEADER)),
+    hourCycle: hourCycleOf(hourCycleHeader),
   };
 }
 
