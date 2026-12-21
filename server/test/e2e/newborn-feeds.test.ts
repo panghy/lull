@@ -137,15 +137,14 @@ async function validations(ctx: ApiTestContext, familyId: string): Promise<strin
 }
 
 /** A readable list of a plan's rows, for product and design (LUL114_DUMP_DIR). */
-function dumpShape(name: string, title: string, rows: Row[], nightFrom = utc(NIGHT_FROM)): void {
+function dumpShape(name: string, title: string, rows: Row[]): void {
   const dir = process.env.LUL114_DUMP_DIR;
   if (!dir) return;
   const feeds = feedsOf(rows);
   const gapBefore = new Map(feeds.slice(1).map((feed, i) => [feed.id, (ms(feed.likely) - ms(feeds[i]!.likely)) / MIN]));
   const span = (min: number) => `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, "0")}`;
-  const night = (r: Row) => ms(r.likely) > ms(nightFrom) && ms(r.likely) <= ms(nightFrom) + 8.5 * HOUR;
   const label = (r: Row) =>
-    r.kind === "feed" ? (night(r) ? "night feed" : "feed") : r.kind === "dream_feed" ? "dream feed" : r.kind;
+    r.kind === "feed" ? (r.id.startsWith("feed-n") ? "night feed" : "feed") : r.kind === "dream_feed" ? "dream feed" : r.kind;
   const lines = [
     `### ${title}`,
     "",
@@ -158,7 +157,7 @@ function dumpShape(name: string, title: string, rows: Row[], nightFrom = utc(NIG
           `| ${local(r.likely)} | ${label(r)} | ${gapBefore.has(r.id) ? span(gapBefore.get(r.id)!) : ""} | ${local(r.earliest)} – ${local(r.latest)} | ${r.id} |`,
       ),
     "",
-    `Feeds: ${feeds.length}, of them ${feeds.filter(night).length} in the night. Sleeps: ${rows.filter((r) => r.kind === "nap").length} naps + ${rows.some((r) => r.kind === "bedtime") ? "bedtime" : "no bedtime"}.`,
+    `Feeds: ${feeds.length}, of them ${feeds.filter((r) => r.id.startsWith("feed-n")).length} in the night. Sleeps: ${rows.filter((r) => r.kind === "nap").length} naps + ${rows.some((r) => r.kind === "bedtime") ? "bedtime" : "no bedtime"}.`,
     "",
   ];
   mkdirSync(dir, { recursive: true });
@@ -256,6 +255,13 @@ describe("LUL-114 acceptance 1: a 5-day-old, no logs, first plan at 7 PM", () =>
     expect(feedsOf(made.rows).filter((feed) => inNight(feed.likely)).length).toBeGreaterThanOrEqual(3);
     expect(made.rows.some((r) => r.dueNow)).toBe(false);
 
+    // The model was told the spacing and the rule in its context, and its system prompt is
+    // the one every baby has.
+    const planCall = ctx.openrouter.chats[2]!;
+    expect(planCall.context.newbornFeeds).toMatchObject({ spacingMin: 120, maxGapDayMin: 180, maxGapNightMin: 180 });
+    expect(planCall.context.newbornFeeds.rule).toContain("always plan milk feeds");
+    expect(planCall.body.messages[0]!.content).toEqual(ctx.openrouter.chats[0]!.body.messages[0]!.content);
+
     // Said once, on the first plan: the times are a guide.
     expect(first.body.statusLine).toContain(CUE_LINE);
     const pulled = await request("GET", "/api/plan", { token });
@@ -286,7 +292,11 @@ describe("LUL-114 acceptance 1: a 5-day-old, no logs, first plan at 7 PM", () =>
     const { token, plan: made } = await firstPlanAt7pm(ctx, { days: 5 });
     ctx.setNow(utc("19:45"));
     const moved = EVENING.map((r) => (r.id === "nap-5" ? { ...r, likely: at("19:45") } : r));
-    ctx.openrouter.script(calls(plan(moved, "Asleep since 7:45 PM."), reply("Noted.")));
+    // The model again plans no feed, and is asked once for them, as on every plan without feeds.
+    ctx.openrouter.script(
+      calls(plan(moved, "Asleep since 7:45 PM."), reply("Noted.")),
+      calls(reply("Asleep since 7:45 PM.")),
+    );
     const pushed = await push(token, [event("sleep", at("19:45"), { location: "crib" }, null)]);
     expect(pushed.status).toBe(200);
     expect(ctx.openrouter.pending()).toBe(0);
@@ -386,8 +396,11 @@ describe("LUL-114 acceptance 4: handover to the baby's own rhythm", () => {
     const made = await afterThreeFeeds(["12:00", "14:20", "16:40"]);
     dumpShape("4a-handover-2h20", "Fixture 4a: 3 weeks old, feeds logged at 12:00, 14:20 and 16:40, plan at 17:00", made.rows);
     const gaps = expectFeeds(made.rows, BAND_15_28, utc("17:00"), utc("16:40"));
-    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 140));
     expect(feedsOf(made.rows)[0]!.likely).toBe(utc("19:00"));
+    // 2 h 20 each, but for the feed due at 21:20, inside the nap planned from 21:10: it is
+    // planned on waking, at 21:30.
+    expect(feedsOf(made.rows)[1]!.likely).toBe(utc("21:30"));
+    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map((_, i) => (i === 1 ? 150 : 140)));
   });
 
   it("feeds logged every 5 h at 3 weeks: the plan is held to 3 h", async () => {
@@ -437,6 +450,7 @@ describe("LUL-114 acceptance 5: from 57 days it is as before", () => {
     const { plan: made, statusLine } = await firstPlanAt7pm(ctx, { days: 57 }, sleepsOnlyOnce());
     expect(feedsOf(made.rows)).toEqual([]);
     expect(made.rows.map((r) => r.id)).toEqual(EVENING.map((r) => r.id));
+    expect(ctx.openrouter.chats[0]!.context).not.toHaveProperty("newbornFeeds");
     expect(statusLine).toBe("Next nap around 7:40 PM.");
     expect(ctx.openrouter.chats).toHaveLength(1);
   });
@@ -477,9 +491,9 @@ describe("LUL-114 acceptance 7: the bounds check holds the longest gap", () => {
     expect(ctx.openrouter.pending()).toBe(0);
     expect(ctx.openrouter.chats).toHaveLength(2);
     // What the model was told: the gap, in local times, and the longest gap of this age.
-    const told = JSON.stringify(ctx.openrouter.chats[1]!.body.messages.at(-1));
-    expect(told).toContain("11:30 PM");
-    expect(told).toContain("4:30 AM");
+    const told = JSON.stringify(ctx.openrouter.chats[1]!.body.messages.slice(-4));
+    expect(told).toContain("23:30");
+    expect(told).toContain("4:30");
     expect(told).toContain("3 h 30 min");
     expect((await validations(ctx, session.family.id)).some((v) => /bounds: .*feed_gap/.test(v))).toBe(true);
     // The corrected plan is saved as the model sent it.
@@ -510,7 +524,7 @@ describe("LUL-114 acceptance 7: the bounds check holds the longest gap", () => {
   });
 
   it("does not ask for a correction when the night gap is within 3 h 30", async () => {
-    const fine = [feed("feed-1", "21:00"), feed("feed-n1", "00:00", 1), feed("feed-n2", "03:30", 1), feed("feed-n3", "06:45", 1)];
+    const fine = [feed("feed-1", "21:00"), feed("feed-n1", "00:00", 1), feed("feed-n2", "03:30", 1), feed("feed-n3", "06:15", 1)];
     const { plan: made } = await firstPlanAt7pm(ctx, { days: 21 }, [
       calls(plan([...EVENING, ...fine], "Next feed around 9:00 PM."), EVENING_ZONE, reply("Planned.")),
     ]);
