@@ -427,6 +427,7 @@ final class GlassContrastUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled, "still going: not an overlap with the open night (LUL-112 asks instead)")
         app.buttons["start.minus5"].tap(); app.buttons["start.minus5"].tap()
         let still = app.switches["stillAsleep"]
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
         if (still.value as? String) != "0" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
         XCTAssertEqual(still.value as? String, "0", "Still asleep is off: the sleep ended now")
         XCTAssertTrue(app.descendants(matching: .any)["overlapWarning"].waitForExistence(timeout: 5))
@@ -539,7 +540,13 @@ extension LargeTextAuditShots {
         func shot(_ name: String) { sleep(2); try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png")) }
         let l = "UICTContentSizeCategoryL"
         var app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"], category: l)
-        tap(app, "logButton"); tap(app, "tile.sleep"); XCTAssertTrue(el(app, "sleep.save").waitForExistence(timeout: 8)); shot("1-log-sleep-off"); app.terminate()
+        tap(app, "logButton"); tap(app, "tile.sleep"); XCTAssertTrue(el(app, "sleep.save").waitForExistence(timeout: 8))
+        // a finished sleep inside the open night overlaps (since LUL-112 a still-going one asks instead, so Save would be on)
+        tap(app, "start.minus5"); tap(app, "start.minus5")
+        let still = app.switches["stillAsleep"]
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
+        if (still.value as? String) != "0" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["overlapWarning"].waitForExistence(timeout: 5)); shot("1-log-sleep-off"); app.terminate()
         app = launch(["LULL_SHEET": "chat"], category: l)
         XCTAssertTrue(el(app, "chatSend").waitForExistence(timeout: 10)); shot("2-send-off")
         tap(app, "chatInput"); app.textFields["chatInput"].typeText("How is the day going"); shot("3-send-on"); app.terminate()
