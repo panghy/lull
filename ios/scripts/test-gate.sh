@@ -4,7 +4,8 @@
 #   ios/scripts/test-gate.sh [options] OUT_DIR
 #
 #   --os "26.5 27.3"            iOS runtimes to test on (default: both). Each OS gets its own iPhone and iPad.
-#   --suites "phone pad unit watch"   which suites to run (default: all four). watch runs once, on the newest watchOS.
+#   --suites "phone pad unit watch"   which suites to run (default: all four). watch runs once, on the newest watchOS, with the
+#                               first --os version (--tier full: with the smoke pass, below)
 #   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 2; raise it only after measuring peak swap)
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
@@ -12,10 +13,12 @@
 #   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. change needs --primary-os.
 #                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas only (the
 #                                         iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
-#                                 full:   everything on --primary-os first, then on each other --os version the unit suite and
-#                                         the smoke set (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check
-#                                         per screen, and what covers Home, logging, chat, the Watch and the Live Activity);
-#                                         the watch suite runs once, with --primary-os. Defaults (Clement, LUL-84):
+#                                 full:   everything on --primary-os first, the iPad suite started first (the slowest after the
+#                                         iPhone's), then on each other --os version the unit suite and the smoke set
+#                                         (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check per screen,
+#                                         and what covers Home, logging, chat, the Watch and the Live Activity); the watch suite
+#                                         runs once, with the first of those other versions, where the load is low (with
+#                                         --primary-os if it is the only one). Defaults (Clement, LUL-84):
 #                                         --primary-os 27.3 and --os "27.3 26.5", the smoke pass on 26.5; an explicit
 #                                         --primary-os or --os overrides them (review if the users' iOS mix moves to 26)
 #   --areas "AREA ..."          with --tier change: the areas to test (gate/areas.tsv maps each to its UI classes)
@@ -37,7 +40,8 @@
 # each with its device and reason; --include-device-tier runs them, as does naming one in --only.
 #
 # Writes OUT_DIR/dd (DerivedData) and, per run and iOS version, OUT_DIR/run-K/<os>/: expected (the jobs), <suite>-<os>.xcresult,
-# .log and .time, mem.log (swap, free memory and load every 15 s; the memory guard stops the run past --swap-limit-gb or under --min-free-pct) and summary.txt: simulator boot time, wall time per suite, the test
+# .log and .time, mem.log (swap, free memory and load every 15 s, and once more after the suites end; the memory guard stops the run
+# past --swap-limit-gb or under --min-free-pct) and summary.txt: simulator boot time, the guard's limits, wall time per suite, the test
 # phase's wall time, the lowest free memory and every failing test. Exit status is 0 only if every expected suite reported, ran at
 # least one test and nothing failed (test_gate.py summary). Benchmarking aids: --repeat, the boot timing and the memory log.
 #
@@ -120,6 +124,11 @@ if [ -n "$TIER" ]; then
 else
   [ -z "$PRIMARY_OS" ] || refuse "--primary-os goes with --tier"
 fi
+# the iOS pass the watch suite rides with (once per run): it has its own watch simulator, paired with no iPhone, so the iOS version
+# does not reach it. --tier full: the first version after the primary, the smoke pass, where the load is low (LUL-84 Mac, Dec 21:
+# beside the primary's suites the iPad ran 22.0 min, 15.7 in TF43); the primary if it is the only one. Otherwise the first version.
+WATCH_WITH="${OSES%% *}"
+if [ "$TIER" = full ] && [ "$OSES" != "$PRIMARY_OS" ]; then WATCH_WITH="${OSES#"$PRIMARY_OS" }"; WATCH_WITH="${WATCH_WITH%% *}"; fi
 if [ "$TIER" = change ]; then
   [ -n "$AREAS" ] || refuse "--tier change needs --areas (gate/areas.tsv)"
   AREA_CLASSES="$(python3 "$GATE_PY" area-classes "$AREAS_FILE" "$AREAS")" || exit 2
@@ -139,6 +148,11 @@ case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a posit
 STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-0}"   # 0: no settle before a later suite, the stagger only
 case "$STAGGER_SETTLE_MAX" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
 STAGGER="${LULL_GATE_STAGGER:-30}"
+# how often the gate looks at its jobs and the clock while it waits (seconds, decimals allowed): 1, shorter only in test-gate.test.sh
+POLL="${LULL_GATE_POLL:-1}"
+# over 0: at 0 both poll loops would spin
+python3 "$GATE_PY" number "$POLL" && case "$POLL" in *[1-9]*) true ;; *) false ;; esac \
+  || { echo "LULL_GATE_POLL must be a number of seconds over 0: \"$POLL\"" >&2; exit 2; }
 # 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
 case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do
@@ -174,7 +188,7 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] swap-limit=[$SWAP_LIMIT_GB] min-free=[$MIN_FREE_PCT] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -302,13 +316,12 @@ filters_for() { # suite os -> FILTERS: the -only-testing selection (empty: this 
   return 0   # the last in_area may be false: under set -e that must not end the job that asked
 }
 # whether a suite runs on this version: --tier full's other versions run the unit suite and the smoke set (phone, pad), the watch
-# suite rides with the primary only, and a suite whose
-# selection is empty (--tier change with no iPad test in its areas) does not run
+# suite rides with WATCH_WITH only, and a suite whose selection is empty (--tier change with no iPad test in its areas) does not run
 suite_runs() { # suite os
   has_suite "$1" || return 1
   case "$1" in
     phone|pad) filters_for "$1" "$2"; [ "${#FILTERS[@]}" -gt 0 ] ;;
-    watch) [ "$TIER" != full ] || [ "$2" = "$PRIMARY_OS" ] ;;
+    watch) [ "$2" = "$WATCH_WITH" ] ;;
     *) return 0 ;;
   esac
 }
@@ -362,20 +375,33 @@ sim_for() { # suite os -> udid (a fresh simulator)
 mem_sampler() { # RUN_DIR: swap and free memory every 15 s; the memory guard stops the run before the Mac's session gives way
   # (04:17 UTC 2026-12-20: ~20 GB of swap ended in a WindowServer restart that took every simulator and app with it).
   # Raw values go to mem.log and test_gate.py reads them: a value it cannot read counts against the run, it is never skipped.
-  local rd="$1" reason rc
+  local rd="$1"
   while true; do
-    printf "%s swap=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
-      "$(sysctl -n vm.swapusage 2>/dev/null | sed -n -E 's/.*used = ([^ ]*).*/\1/p')" \
-      "$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
-      "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')" >> "$rd/mem.log"
-    rc=0; reason="$(python3 "$GATE_PY" mem-guard "$rd/mem.log" "$SWAP_LIMIT_GB" "$MIN_FREE_PCT" 2>> "$rd/mem.err")" || rc=$?
-    [ "$rc" -eq 0 ] || reason="the memory guard could not run (exit $rc, see mem.err)"
-    if [ -n "$reason" ]; then
-      echo "$reason" > "$rd/memory-guard"   # the main loop sees it within a second and stops the jobs
-      return 0
-    fi
+    mem_sample "$rd"
+    mem_check "$rd" && return 0   # the main loop sees RD/memory-guard within a second and stops the jobs
     sleep "${LULL_GATE_SAMPLE_SECONDS:-15}"   # shorter only in test-gate.test.sh
   done
+}
+mem_sample() { # RUN_DIR: one line of mem.log
+  printf "%s swap=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
+    "$(sysctl -n vm.swapusage 2>/dev/null | sed -n -E 's/.*used = ([^ ]*).*/\1/p')" \
+    "$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
+    "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')" >> "$1/mem.log"
+}
+mem_check() { # RUN_DIR: the guard over the whole mem.log; true (and RD/memory-guard written) if the run must stop
+  local reason rc=0
+  reason="$(python3 "$GATE_PY" mem-guard "$1/mem.log" "$SWAP_LIMIT_GB" "$MIN_FREE_PCT" 2>> "$1/mem.err")" || rc=$?
+  [ "$rc" -eq 0 ] || reason="the memory guard could not run (exit $rc, see mem.err)"
+  [ -n "$reason" ] || return 1
+  echo "$reason" > "$1/memory-guard"
+}
+# The guard's last word, once the suites have ended and the sampler is stopped (LUL-84): one more sample, and the check over the whole
+# log. Swap that passed the limit after the last regular sample (up to 15 s), or a sample the sampler wrote but was stopped before it
+# checked, still fails the run.
+mem_last_word() { # RUN_DIR
+  [ ! -f "$1/memory-guard" ] || return 0
+  mem_sample "$1"
+  if mem_check "$1"; then : > "$1/memory-guard-at-end"; fi   # the summary says when: after the suites ended, nothing was stopped
 }
 
 GUARD_SINCE=""
@@ -427,7 +453,7 @@ sampler_check() {
 # at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
 stagger() {
   local end=$(( $(date +%s) + STAGGER ))
-  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep 1; done
+  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep "$POLL"; done
   if [ "$STAGGER_SETTLE_MAX" = 0 ]; then
     SETTLE_LOAD="$(load_now)"
     SETTLE_LOAD="${SETTLE_LOAD:-unknown} (limit $(load_limit)), no settle (stagger only)"
@@ -442,11 +468,11 @@ stagger() {
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version the suites
-# run side by side, started one after the other (stagger). The watch suite rides with the first version.
+# run side by side, started one after the other (stagger): the iPhone first, except on --tier full's primary, where the iPad starts
+# first (after the iPhone it is the longest suite there, and the one the load slows most). The watch suite rides with WATCH_WITH.
 overall=0
 RAN_ANY=0
 for k in $(seq 1 "$REPEAT"); do
-  first_os=1
   for os in $OSES; do
     RD="$OUT_DIR/run-$k/$os"
     # --resume: the pairs already green here are kept, the others run again (test_gate.py green)
@@ -454,15 +480,15 @@ for k in $(seq 1 "$REPEAT"); do
     [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
     kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    for suite in phone pad unit; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
-    if [ "$first_os" = 1 ] && suite_runs watch "$os"; then
+    order="phone pad unit"; [ "$TIER" = full ] && [ "$os" = "$PRIMARY_OS" ] && order="pad phone unit"
+    for suite in $order; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    if suite_runs watch "$os"; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
       kept watch "$wv" || JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
-    first_os=0
     if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
       RAN_ANY=1
-      rm -f "$RD/memory-guard"   # a stop that came after every suite had finished green does not count against them
+      rm -f "$RD/memory-guard" "$RD/memory-guard-at-end"   # a stop that came after every suite had finished green does not count against them
       { echo "== run $k, iOS $os (resumed: every suite already green)"
         python3 "$GATE_PY" summary "$RD" 0 0 || true; } | tee "$RD/summary.txt"
       grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
@@ -473,7 +499,7 @@ for k in $(seq 1 "$REPEAT"); do
     if [ -n "$KEEP" ]; then
       # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
       for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
-      rm -f "$RD/memory-guard" "$RD/summary.txt"
+      rm -f "$RD/memory-guard" "$RD/memory-guard-at-end" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
       echo "$RUN_STAMP" > "$RD/head"
@@ -510,20 +536,28 @@ for k in $(seq 1 "$REPEAT"); do
       # a sampler that died cannot guard anything: that stops the run too
       sampler_check
       if [ -f "$RD/memory-guard" ]; then stop_jobs; fi
-      sleep 1
+      sleep "$POLL"
     done
     RAN_ANY=1
     for p in "${JOB_PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
     JOB_PIDS=()
     T1="$(now)"
-    kill "$MEM_PID" 2>/dev/null || true
+    # stop the sampler and what it had started (its sleep would hold the output open), before the guard's last word. Frozen first, so
+    # it cannot start another child between the list and the kill; the TERM it gets while frozen ends it once it runs again.
+    kill -STOP "$MEM_PID" 2>/dev/null || true
+    mem_kids="$(pgrep -P "$MEM_PID" 2>/dev/null || true)"
+    kill "$MEM_PID" $mem_kids 2>/dev/null || true
+    kill -CONT "$MEM_PID" 2>/dev/null || true
+    wait "$MEM_PID" 2>/dev/null || true
     MEM_PID=""
+    mem_last_word "$RD"
     {
       echo "== run $k, iOS $os$(if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then echo " (tier full: unit and the smoke set)"; elif [ -n "$TIER" ]; then echo " (tier $TIER)"; fi)"
       [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
       python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$FIRST_SETTLE_LOAD"
       cat "$RD/starts.log"
+      echo "memory guard: limit $SWAP_LIMIT_GB GB of swap, free memory $MIN_FREE_PCT% at least"
       # the test phase's clock: the boot counts, the settle wait does not
       T0_PHASE="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) + float(sys.argv[3]) - float(sys.argv[2]):.1f}")' "$T0" "$T_BOOTED" "$T_SETTLED")"
       python3 "$GATE_PY" summary "$RD" "$T0_PHASE" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
