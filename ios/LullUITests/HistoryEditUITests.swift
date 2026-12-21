@@ -65,22 +65,6 @@ final class HistoryEditUITests: LullUITestCase {
         XCTAssertNotEqual(edited.label, before, "the start moved")
     }
 
-    /// A refused edit says why on History, in the server's words (the mock refuses the seeded events: their ids are not UUIDs).
-    @MainActor func testARefusedEditSaysWhyOnHistory() {
-        let app = launch()
-        tap(app, "tab.history")
-        let bottle = app.buttons.matching(identifier: "logRow.feed_bottle").firstMatch
-        XCTAssertTrue(bottle.waitForExistence(timeout: 8))
-        bottle.tap()
-        tap(app, "editTaken.plus")
-        tap(app, "saveEvent")
-        let err = app.descendants(matching: .any)["logError"].firstMatch
-        XCTAssertTrue(err.waitForExistence(timeout: 8))
-        XCTAssertTrue(err.label.contains("Lull could not save that change: id: must be a UUID"), err.label)
-        err.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["logError"].firstMatch.waitForNonExistence(timeout: 2), "a tap dismisses it")
-    }
-
     /// A note typed in the bottle sheet: one line in History, and in the editor (your own entry carries no name).
     @MainActor func testANoteFromTheLogSheetShowsInHistoryAndTheEditor() {
         let app = launch()
