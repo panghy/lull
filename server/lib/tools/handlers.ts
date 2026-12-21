@@ -396,11 +396,12 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
 function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolOutcome {
   draft.planAttempted = true;
   if (!draft.rows || draft.rows.length === 0) {
-    return fail("There is no plan yet to edit. Call update_plan first.");
+    // Both refusals start with the field (edits) so the refusal log can name it (LUL-80).
+    return fail("edits: there is no plan yet to edit. Call update_plan first.");
   }
   if (draft.purpose !== "chat" && !draft.planSent && !draft.correctionPending) {
     return fail(
-      "edit_plan_rows fixes rows of a plan sent in this turn; it is not for a new plan. Send " +
+      "edits: edit_plan_rows fixes rows of a plan sent in this turn; it is not for a new plan. Send " +
         "update_plan with the whole plan.",
     );
   }
