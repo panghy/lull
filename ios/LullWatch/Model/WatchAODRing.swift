@@ -36,8 +36,10 @@ nonisolated enum WatchAODRing {
         var showsPip: Bool { arc != .halo }
 
         static func from(state s: WatchNowState, now: Date) -> Model {
-            // P&D: count-ups read "Asleep for" / "Awake for"; every other label is Watch Now's own
-            let label = s.mode == .awake && s.phaseLabel == "Awake" ? "Awake for" : s.phaseLabel
+            // P&D: count-ups read "Asleep for" / "Awake for"; every other label is Watch Now's own. With no clock (no wake logged) there is
+            // no number, so plain "Awake"
+            let counts: Bool = if case .countUp = s.clock { true } else { false }
+            let label = s.mode == .awake && s.phaseLabel == "Awake" && counts ? "Awake for" : s.phaseLabel
             let since: Date? = switch s.clock {
             case .countUp(let from): from
             case .countDown(let to): to
@@ -45,12 +47,15 @@ nonisolated enum WatchAODRing {
             case .none: nil
             }
             let timer = since.map { ComplicationFormatter.reducedTimer(target: $0, now: now) } ?? ""
-            let subline: String?
+            let subline: String?, spokenSubline: String?
             if let start = s.elapsedSince, let word = s.elapsedWord {
-                // LUL-70's elapsed line, in whole minutes (no seconds wrist down)
-                subline = word + " " + WatchFmt.duration(max(0, now.timeIntervalSince(start)))
+                // LUL-70's elapsed line, kept wrist down as on Watch Now (E&R), in whole minutes (no seconds); VoiceOver hears the units
+                let elapsed = max(0, now.timeIntervalSince(start))
+                subline = word + " " + WatchFmt.duration(elapsed)
+                spokenSubline = WatchAODRing.spokenElapsed(word: word, seconds: elapsed)
             } else {
                 subline = s.subline.map(WatchAODRing.sentenceCase)
+                spokenSubline = subline
             }
             let arc: Arc
             if s.isOverdue { arc = .progress(1) }
@@ -58,7 +63,7 @@ nonisolated enum WatchAODRing {
             else { arc = .halo }
             var parts = [label.replacingOccurrences(of: " · ", with: ", ")]
             if let since { parts.append(WatchAODRing.spokenMinutes(ComplicationFormatter.totalMinutes(target: since, now: now))) }
-            if let subline { parts.append(subline) }
+            if let spokenSubline { parts.append(spokenSubline) }
             return Model(label: label, timer: timer, subline: subline, tint: s.isOverdue ? .overdue : s.tint, arc: arc, overdue: s.isOverdue,
                          spoken: parts.joined(separator: ", "))
         }
@@ -66,6 +71,11 @@ nonisolated enum WatchAODRing {
 
     /// "Wake by 3:00p" from Watch Now's "wake by 3:00p": the first letter up.
     static func sentenceCase(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
+    /// The elapsed line for VoiceOver: "Asleep 38 minutes", "Awake 1 hour 20 minutes" (the screen's "38m" would be read as metres).
+    static func spokenElapsed(word: String, seconds: TimeInterval) -> String {
+        word + " " + spokenMinutes(Int(max(0, seconds) / 60))
+    }
 
     /// "under a minute", "12 minutes", "1 hour 26 minutes".
     static func spokenMinutes(_ total: Int) -> String {

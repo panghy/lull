@@ -3,13 +3,12 @@ import WatchKit
 
 /// The primary pill ("Asleep" / "Woke up"): a 2-second press and hold with a left-to-right fill. Resting, a solid capsule with dark ink; held, a
 /// recessed tinted track that the solid fill sweeps across, the dark label masked to the fill so the ink stays readable at 0%, 50% and 100%.
-/// A quick tap flashes "Hold 2s". Disabled while dimmed.
+/// A quick tap flashes "Hold 2s". Never drawn wrist down: the Always-On ring takes the screen (LUL-53).
 struct HoldToConfirmButton: View {
     let title: String
     let symbol: String
     let fill: Color
     let height: CGFloat
-    let dimmed: Bool
     let onConfirm: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -32,15 +31,13 @@ struct HoldToConfirmButton: View {
             pill(progress: progress, hint: hint)
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-        .opacity(dimmed ? 0.18 : 1)
-        .onChange(of: dimmed) { _, now in if now { cancelHold() } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { cancelHold() } }
         .onDisappear { cancelHold() }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(title)
         .accessibilityHint("Press and hold for 2 seconds")
-        .accessibilityAction { if !dimmed { onConfirm() } }
+        .accessibilityAction { onConfirm() }
     }
 
     private func pill(progress: Double, hint: Bool) -> some View {
@@ -78,14 +75,14 @@ struct HoldToConfirmButton: View {
     }
 
     private func press() {
-        guard machine.press(at: .now, dimmed: dimmed) == .started else { return }
+        guard machine.press(at: .now, dimmed: false) == .started else { return }
         hintClear?.cancel()
         WKInterfaceDevice.current().play(.start)
     }
 
     /// SwiftUI's 2-second recognizer succeeded with the finger still down (it may report the press ending first): fires once.
     private func complete() {
-        guard !dimmed, machine.gesturePerformed() == .completed else { return }
+        guard machine.gesturePerformed() == .completed else { return }
         hintClear?.cancel()
         WKInterfaceDevice.current().play(.success)
         onConfirm()

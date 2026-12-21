@@ -98,7 +98,7 @@ struct NowView: View {
         let action = WatchQuickLog.primary(for: state)
         let fill = state.isAsleep ? LullPalette.lavender : (state.isOverdue ? LullPalette.overdue : LullPalette.sun)
         return HoldToConfirmButton(title: WatchQuickLog.title(of: action, snapshot: store.snapshot), symbol: WatchQuickLog.symbol(of: action), fill: fill,
-                                   height: NowLayout.primaryHeight(compact: compact), dimmed: dimmed) { store.perform(action) }
+                                   height: NowLayout.primaryHeight(compact: compact)) { store.perform(action) }
             .accessibilityIdentifier("primaryPill")
     }
 
