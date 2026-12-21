@@ -1611,21 +1611,27 @@ const ILL =
 
 /** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
 const HEAD_BUMP =
-  /\b(?:(?:bump|bang|bash|hit|knock|whack)(?:ed|s|ing)?\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)|(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)|(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps))\b/i;
+  /\b(?:(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)|(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)|(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps))\b/i;
 /**
  * After "sleepy" or "drowsy": the usual sleepiness of a routine ("very sleepy at bedtime", "drowsy
  * after her bottle"), not a sign after a head injury (review of a5815e8).
  */
 const ROUTINE_SLEEPY =
   "\\s+(?:at (?:bedtime|bed time|nap(?:time| time)?|night)|after (?:lunch|dinner|tea|(?:a|the|his|her|their) (?:feed|bottle|milk|lunch|bath))|before (?:bed|bedtime|(?:a|his|her|their) nap))";
+/** A time word that makes a head injury recent, overriding an old one ("last week and again today"). */
+const RECENT =
+  /\b(?:today|yesterday|this (?:morning|afternoon|evening)|tonight|last night|just now|again|(?:a few|a couple of|two|three|several|\d+) days ago)\b/i;
+/**
+ * A new injury named in a clause, even next to a sign (review of 80568f7): "since he hit it
+ * again", "since he banged it this morning", "after another fall". Not "vomiting again".
+ */
+const RE_INJURY =
+  /\b(?:another (?:fall|bump|knock|bang|tumble)|(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b|(?:fell|fallen|falls|tumbled)\b[^,;.!?]{0,30}\bagain)\b/i;
+const BUMP_CLAUSE_SPLIT = /[,;.!?]|\b(?:but|and)\b/i;
 /**
  * A head injury that is clearly old ("last week", "a month ago"). Not "yesterday" or "a few days
  * ago": NHS says signs in the days after a head injury still need help.
  */
-/** A time word that makes a head injury recent, overriding an old one ("last week and again today"). */
-const RECENT =
-  /\b(?:today|yesterday|this (?:morning|afternoon|evening)|tonight|last night|just now|again|(?:a few|a couple of|two|three|several|\d+) days ago)\b/i;
-const BUMP_CLAUSE_SPLIT = /[,;.!?]|\b(?:but|and)\b/i;
 const OLD_BUMP =
   /\b(?:last (?:week|month|year)|(?:weeks|months) ago|a (?:month|year) ago|(?:a couple of|a few|two|three|several|\d+) (?:weeks|months) ago)\b/i;
 
@@ -1636,7 +1642,7 @@ const OLD_BUMP =
  */
 const HEAD_RED_FLAG = new RegExp(
   "\\b(?:vomit\\w*|(?:been|being|is|was) sick|(?:threw|thrown|throw(?:s|ing)?) up(?!\\s+(?:some |a bit of |a little )?milk after (?:a|the|his|her|their) (?:feed|bottle))" +
-    `|(?<!\\bdown\\s+)drows\\w*(?!${ROUTINE_SLEEPY})|(?:very|really|so) sleepy(?!${ROUTINE_SLEEPY})|` +
+    `|(?<!\\b(?:put|puts|putting|lay|lays|laying|laid|settle|settles|settled|settling|went|go|goes|going)\\s+(?:(?:him|her|them|baby|the baby)\\s+)?down\\s+)drows\\w*(?!${ROUTINE_SLEEPY})|(?:very|really|so) sleepy(?!${ROUTINE_SLEEPY})|` +
     "floppy|limp|unresponsive|knocked out|unconscious|passed out|blacked out|(?:had|having|has) (?:a )?fit|fitting|seizures?|convuls\\w*|won['’]?t stop crying|inconsolable|(?:bleeding|blood|fluid) (?:from|out of|coming from) (?:his|her|their|the) (?:nose|ears?))\\b",
   "gi",
 );
@@ -1782,6 +1788,7 @@ function recentHeadBump(said: string): boolean {
   const bumps = clauses.filter((clause) => HEAD_BUMP.test(clause));
   if (bumps.length === 0) return false;
   if (bumps.some((clause) => !OLD_BUMP.test(clause))) return true;
+  if (clauses.some((clause) => RE_INJURY.test(clause))) return true;
   return clauses.some((clause) => RECENT.test(clause) && clause.search(HEAD_RED_FLAG) < 0);
 }
 
