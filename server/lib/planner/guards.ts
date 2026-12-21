@@ -25,6 +25,7 @@ import {
 } from "../tools/schemas";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
+import { newbornFeedBand, newbornFeedGaps, type NewbornFeedPlan } from "./newborn-feeds";
 import type { PlanRow } from "./types";
 
 export interface BoundsInput {
@@ -70,7 +71,8 @@ export type BoundsProblemKind =
   | "feed_horizon"
   | "feed_due_now"
   | "feed_inside_nap"
-  | "missing_feeds";
+  | "missing_feeds"
+  | "feed_gap";
 
 /** Words for each kind in the usage list. */
 export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
@@ -85,6 +87,7 @@ export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
   feed_due_now: "feed due now",
   feed_inside_nap: "feed inside nap",
   missing_feeds: "missing feeds",
+  feed_gap: "feed gap too long",
 };
 
 /** One problem as the model is told it: row ids, local times and a concrete fix. */
@@ -487,7 +490,11 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
           "dueNow to false.",
       );
     }
-    const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);
+    // LUL-114: up to 8 weeks feeding comes before sleep, so a feed inside a nap (wake to feed) stands.
+    const overlappingNap =
+      newbornFeedBand(input.ageDays) === null
+        ? napSpans.find((span) => likely > span.start && likely < span.end)
+        : undefined;
     if (overlappingNap) {
       feedProblem(
         "feed_inside_nap",
@@ -498,6 +505,28 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     }
   }
   return { sleepProblems, feedProblems, details };
+}
+
+/**
+ * LUL-114: the longest gap between two feeds of a baby of up to 8 weeks. A check of its own,
+ * beside `inspectBounds`, and for the log only (`feed_gap`): a gap is never sent back to the
+ * model and never flags the plan. The server plans the feeds that are missing
+ * (newborn-feeds.ts), so the saved plan has no such gap whatever the model sent.
+ */
+export function newbornFeedGapProblems(
+  rows: PlanRow[],
+  plan: NewbornFeedPlan,
+  timeZone = "UTC",
+): BoundsProblem[] {
+  const local = (at: Date) => clock(at, timeZone);
+  return newbornFeedGaps(rows, plan).map((gap) => ({
+    kind: "feed_gap" as const,
+    detail:
+      `No milk feed is planned between ${local(gap.from)} and ${local(gap.to)}` +
+      `${gap.toEnd ? " (where the plan ends)" : ""}: ${duration(gap.gapMin)}. At this age the ` +
+      `longest gap between two feeds is ${duration(gap.maxMin)} ` +
+      `${gap.night ? "at night" : "by day"}. The server plans the missing feeds.`,
+  }));
 }
 
 /**

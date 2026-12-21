@@ -71,7 +71,11 @@ describe("LUL-110: a sleep that was likely not logged", () => {
       expect(ctx.openrouter.pending()).toBe(0);
       expect(res.body.update.plan).toMatchObject({
         status: "fresh",
-        rows: [{ id: "nap-3", likely: utc(napAt) }, { id: "feed-3" }],
+        // LUL-114: a newborn's plan also has the feeds the server plans after the model's.
+        rows: expect.arrayContaining([
+          expect.objectContaining({ id: "nap-3", likely: utc(napAt) }),
+          expect.objectContaining({ id: "feed-3" }),
+        ]),
         likelyUnloggedSleep: { lastWakeAt: utc("08:40") },
       });
       expect(res.body.update.plan.note).toBeUndefined();
@@ -140,7 +144,11 @@ describe("LUL-110: a sleep that was likely not logged", () => {
     expect(check).toContain("Move nap-2 so its likely time is 13:00 or earlier");
     expect(res.body.update.plan).toMatchObject({
       status: "fresh",
-      rows: [{ id: "nap-2", likely: utc("11:30") }, { id: "feed-2" }],
+      // LUL-114: a newborn's plan also has the feeds the server plans after the model's.
+      rows: expect.arrayContaining([
+        expect.objectContaining({ id: "nap-2", likely: utc("11:30") }),
+        expect.objectContaining({ id: "feed-2" }),
+      ]),
       likelyUnloggedSleep: { lastWakeAt: utc("08:40") },
     });
     expect(res.body.update.plan.note).toBeUndefined();
