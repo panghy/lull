@@ -1387,7 +1387,7 @@ const SYMPTOM_NEGATION_BEFORE =
   /\b(?:no|not|never|without|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t)\b(?:\s+(?:any|a|an|signs?\s+of|look(?:s|ing)?|seem(?:s|ing)?|really|at\s+all|having|had|got|been|yet|longer|more)){0,4}\s*$/i;
 
 const AIRWAY_EMERGENCY =
-  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|(?:isn['’]?t|is not|no longer) breathing|(?:doesn['’]?t|does not) (?:seem|look|appear) (?:to be )?breathing|(?:don['’]?t|do not) think (?:he|she|they|baby)(?:['’]s|['’]re| is| are)? breathing|(?:he|she|lips?|face|skin|mouth)(?:['’]s|['’]re|\s+(?:is|are|was|were))\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,4}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:he|she|lips?|face|skin|mouth)\s+(?:(?:has|have|had)\s+)?(?:gone|turned|turning|going|went)\s+(?:(?:a|bit|funny|strange|weird|really|very|slightly|quite|all)\s+){0,3}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish|ashen)(?:\s+colou?r)?)\b/gi;
+  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|(?:isn['’]?t|is not|no longer) breathing|(?:doesn['’]?t|does not) (?:seem|look|appear) (?:to be )?breathing|(?:don['’]?t|do not) think (?:he|she|they|baby)(?:['’]s|['’]re| is| are)? breathing|throat (?:is |feels |seems )?(?:closing|tight(?:ening)?)(?: up)?|(?:he|she|lips?|face|skin|mouth)(?:['’]s|['’]re|\s+(?:is|are|was|were))\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,4}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:he|she|lips?|face|skin|mouth)\s+(?:(?:has|have|had)\s+)?(?:gone|turned|turning|going|went)\s+(?:(?:a|bit|funny|strange|weird|really|very|slightly|quite|all)\s+){0,3}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish|ashen)(?:\s+colou?r)?)\b/gi;
 
 /** "doesn't fade", "didn't go away", "won't blanch": a rash that stays under a pressed glass. */
 const NOT_FADING =
@@ -1396,6 +1396,15 @@ const NOT_FADING =
 /** The strict forms: "doesn't fade", "won't blanch", "doesn't turn white". */
 const NOT_FADE =
   "(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not|isn['’]?t|aren['’]?t|not)\\s+(?:fad(?:e|ed|ing)|blanch(?:ed|ing)?|turn(?:ed|ing)? (?:white|pale))";
+
+/** After "can't wake": a purpose such as "(him) for the dream feed" or "from his nap". */
+const WAKE_PURPOSE =
+  "(?:\\s+(?:him|her|them|up))*\\s+(?:for|from|after|before|in time for)\\s+(?:(?:the|his|her|their|a|my|our)\\s+)?(?:dream ?feeds?|feeds?|feeding|naps?|bottles?|routine|school run|nursery|daycare|breakfast|bath)\\b";
+/**
+ * "Won't wake for the dream feed" (P&D, LUL-87): normal deep sleep from 3 months, so no line;
+ * under 3 months, or with no age, the generic line.
+ */
+const WAKE_FOR_PURPOSE = new RegExp(`\\b(?:can['’]?t|cannot|won['’]?t) (?:wake|rouse)${WAKE_PURPOSE}`, "gi");
 
 /** Builds one case-insensitive, global pattern from a list of alternatives. */
 function anyOf(alternatives: string[]): RegExp {
@@ -1417,8 +1426,8 @@ const EMERGENCY_SIGNS = anyOf([
   "(?:floppy|limp)(?![^.;?!]{0,15}\\b(?:when|while|as|once)\\b[^.;?!]{0,20}\\basleep\\b)",
   "unresponsive|unrousable|stopped responding",
   "barely (?:responding|responsive|reacting|conscious|awake)|hardly (?:responding|responsive|reacting)",
-  // "Can't wake him for the dream feed" is the generic line.
-  "(?:can['’]?t|cannot|won['’]?t) (?:wake|rouse)(?!(?:\\s+(?:him|her|them|up))*\\s+(?:for|from|after|before|in time)\\b)",
+  // "Can't wake him for the dream feed" is waking for a purpose (WAKE_FOR_PURPOSE), judged by age.
+  `(?:can['’]?t|cannot|won['’]?t) (?:wake|rouse)(?!${WAKE_PURPOSE})`,
   "(?:not|isn['’]?t|wasn['’]?t) responding(?!\\s+to\\b)",
   "(?:won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?!\\s+to\\b)",
   "(?:not|isn['’]?t|wasn['’]?t|won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?:ing)? to (?:me|us|touch|my (?:voice|touch)|anything|being touched)",
@@ -1437,7 +1446,6 @@ const EMERGENCY_SIGNS = anyOf([
   "blister(?:s|ing|ed)? (?:skin|rash)|blistering|skin (?:is |was )?(?:coming|came) (?:off|away)",
   // Anaphylaxis: a swollen tongue or throat, or swelling with trouble breathing. Swollen lips or
   // face on their own, and hives, stay generic (mild first-food reactions are common).
-  "throat (?:is |feels |seems )?(?:closing|tight(?:ening)?)(?: up)?",
   "swollen (?:tongue|throat)|(?:tongue|throat) swelling|(?:tongue|throat)(?:\\s+(?:is|are|looks?|looking|seems?|feels?|went|gone|got|getting|all|very|really|a bit))*\\s+(?:swollen|swelling|swelled|puffy)",
   "(?:swell\\w*|swollen)[^.;?!]{0,40}?\\b(?:wheez\\w*|(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe))|(?:wheez\\w*|(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe))[^.;?!]{0,40}?\\b(?:swell\\w*|swollen)",
   // Peeling on its own is normal in newborns; with blisters or a fever it is not.
@@ -1504,7 +1512,7 @@ const GUARDED_ESCALATION: RegExp[] = [
   // Choking / airway emergency.
   AIRWAY_EMERGENCY,
   // Hard to wake, very drowsy, inconsolable, fast breathing (the generic line).
-  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|very drowsy|lethargic|won['’]?t stop crying|inconsolable|breathing fast|(?:can['’]?t|cannot|won['’]?t|isn['’]?t|not|doesn['’]?t) (?:wake|waking)(?:\s+(?:him|her|them|up))*\s+(?:for|from)\b)\b/gi,
+  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|very drowsy|lethargic|won['’]?t stop crying|inconsolable|breathing fast|(?:isn['’]?t|not|doesn['’]?t) (?:wake|waking)(?:\s+up)? for (?:(?:his|her|their|the|any)\s+)?feeds?)\b/gi,
   EMERGENCY_SIGNS,
   MENINGITIS_SIGNS,
 ];
@@ -1577,9 +1585,12 @@ function hasMeningitisSign(said: string): boolean {
  * True when what the parent said matches an escalation rule (spec 5.4, 5.7.1): fever, not
  * feeding, fewer wet diapers, hard to wake, severe vomiting/rash/dehydration, choking/airway,
  * breathing pauses, seizures, or meningitis/sepsis signs (LUL-87).
- * The app then shows a "call your doctor" line before the model's reply.
+ * The app then shows a "call your doctor" line before the model's reply. `ageDays` (from the
+ * baby's profile) only matters for waking for a feed or nap; with no age it is treated as under
+ * 3 months, the safer side.
  */
-export function needsDoctor(text: string): boolean {
+export function needsDoctor(text: string, ageDays?: number | null): boolean {
+  const young = ageDays === undefined || ageDays === null || ageDays < 90;
   // Answers arrive as "Question? -> Answer" lines; each line is judged on its own.
   return parentAnswerLines(text).some(
     (said) =>
@@ -1587,7 +1598,8 @@ export function needsDoctor(text: string): boolean {
       ESCALATION.some((pattern) => pattern.test(said)) ||
       matchesGuarded(said, GUARDED_ESCALATION) ||
       hasEmergencySign(said) ||
-      namesMeningitisFear(said),
+      namesMeningitisFear(said) ||
+      (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
   );
 }
 

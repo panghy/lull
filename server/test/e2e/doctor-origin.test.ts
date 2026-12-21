@@ -288,31 +288,30 @@ describe("LUL-86: where a doctor line came from", () => {
     expect(doctorLines(res.body.messages)).toHaveLength(count);
   });
 
-  it("judges a Home answer 'won't wake for the dream feed' by age", async () => {
-    for (const [birthDate, count] of [
-      ["2026-06-01", 0],
-      ["2026-10-20", 1],
-    ] as const) {
-      const session = await ctx.signInReady({ birthDate });
-      ctx.setNow(utc("10:00"));
-      ctx.openrouter.script(
-        calls(tool("ask_question", { questions: [{ text: "How was the night?", options: ["Fine"], allowText: true }] })),
-        say("One question."),
-      );
-      const set = (await chat(session.token, "long night")).body.update.question;
-      ctx.setNow(utc("10:01"));
-      ctx.openrouter.script(say("Thanks."));
+  it.each([
+    ["2026-06-01", 0],
+    ["2026-10-20", 1],
+  ])("judges a Home answer 'won't wake for the dream feed' by age (born %s)", async (birthDate, count) => {
+    const session = await ctx.signInReady({ birthDate });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How was the night?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "long night")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Thanks."));
 
-      const res = await answer(
-        session.token,
-        set.id,
-        [{ itemId: set.items[0].id, text: "he won't wake for the dream feed", skipped: false }],
-        "home",
-      );
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "he won't wake for the dream feed", skipped: false }],
+      "home",
+    );
 
-      expect(res.status).toBe(200);
-      expect(doctorLines(res.body.messages)).toHaveLength(count);
-    }
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages)).toHaveLength(count);
+    if (count) expect(doctorLines(res.body.messages)[0].safetyOrigin).toBe("home");
   });
 
   it("adds no doctor line for a decision answered on Home", async () => {

@@ -1352,7 +1352,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         },
       });
     }
-    if (needsDoctor(input.opening.text)) {
+    if (needsDoctor(input.opening.text, babyAgeDays)) {
       rowsToAdd.push({
         kind: "model_text",
         visible: true,

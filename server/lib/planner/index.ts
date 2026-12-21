@@ -1869,7 +1869,7 @@ export async function answerQuestion(
               },
             ]
           : []),
-        ...(needsDoctor(said)
+        ...(needsDoctor(said, prepared.context.age?.ageDays ?? null)
           ? [
               {
                 kind: "model_text" as const,
