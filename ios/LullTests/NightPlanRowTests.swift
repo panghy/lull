@@ -4,7 +4,7 @@ import XCTest
 /// LUL-121 r2: with a night in progress the plan holds TWO bedtime rows (the night, with `sleepEventId`, and tonight's). Everything that
 /// reads "the morning" must read the night's row: the ring's end, the morning window, the centre's wake, the plan-ready line.
 @MainActor final class NightPlanRowTests: XCTestCase {
-    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c }()
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; c.locale = Locale(identifier: "en_US"); return c }()
     func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: d, hour: h, minute: m))! }
 
     func plan() -> PlanDTO {

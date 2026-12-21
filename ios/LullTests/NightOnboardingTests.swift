@@ -6,7 +6,7 @@ import SwiftData
 /// writes ordinary sleep and feed events, each exactly once.
 @MainActor final class NightOnboardingTests: XCTestCase {
     var cal: Calendar = {
-        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; c.locale = Locale(identifier: "en_US"); return c
     }()
     var clockNow = Date()
     var containers: [ModelContainer] = []
@@ -222,9 +222,9 @@ import SwiftData
         m.chooseNight(.asleep); m.setDownAt(at(8, 19, 30))
         _ = await m.writeBackfill()
         XCTAssertNotNil(m.existingOpenSleep)
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 7:30 PM · Morning 6:00–7:15 AM · Next nap about 9:30 AM")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 7:30 PM\nMorning 6:00–7:15 AM\nNext nap about 9:30 AM")
         Fmt.use24hOverride = true
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 19:30 · Morning 06:00–07:15 · Next nap about 09:30")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 19:30\nMorning 06:00–07:15\nNext nap about 09:30")
     }
 
     func testNightSummaryAwakeInTheNightUsesTheNightBeganLine() async throws {
@@ -232,13 +232,24 @@ import SwiftData
         m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(9, 2, 0))
         _ = await m.writeBackfill()
         XCTAssertNil(m.existingOpenSleep)
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 7:30 PM · Morning 6:00–7:15 AM · Next nap about 9:30 AM")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 7:30 PM\nMorning 6:00–7:15 AM\nNext nap about 9:30 AM")
         Fmt.use24hOverride = true
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 19:30 · Morning 06:00–07:15 · Next nap about 09:30")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 19:30\nMorning 06:00–07:15\nNext nap about 09:30")
     }
 
     func testTheNightExampleIsAboutNaps() {
         XCTAssertEqual(OnboardingText.nightExample, "For example: a 40-minute nap around 3.")
+    }
+
+    func testTheNightLineLeavesOutWhatIsMissingAndNeverUsesADot() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(9, 2, 0))
+        _ = await m.writeBackfill()
+        var p = nightPlan()
+        p.rows[2].gradient = Gradient(canWakeFrom: nil, shouldWakeBy: at(9, 6, 45), mustWakeBy: at(9, 7, 15))
+        XCTAssertEqual(m.planSummaryText(p), "Night began 7:30 PM\nNext nap about 9:30 AM", "no canWakeFrom: no Morning line")
+        p = nightPlan(); p.rows.removeAll { $0.kind == PlanKind.nap }
+        XCTAssertEqual(m.planSummaryText(p), "Night began 7:30 PM\nMorning 6:00–7:15 AM", "no next nap: no nap line")
     }
 
     func testAnEndedNightGetsTheDayLine() async throws {
