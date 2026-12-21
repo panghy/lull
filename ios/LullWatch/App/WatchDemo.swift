@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Debug builds only: `LULL_WATCH_DEMO=<scenario>` fills the Watch with made-up data and no network, so each screen can be looked at (and
 /// photographed) in the simulator. Scenarios: awake (cue zone), precue, nap, overdue, night (asleep overnight), hold (mid-hold), holdhint (quick-tap cue), wakein, timetowake, dreamfeed, dreamoverdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect.
-/// LUL-53: asleeplong (asleep 1 h 26 m, wake ahead), feedin, bedtimein, noplan (awake, no plan), nursingright, nursingnoside (no side), and
+/// LUL-53: asleeplong (asleep 1 h 26 m, wake ahead), feedin, bedtimein, noplan (awake, no plan), nursingright, nursingnoside (no side), breastrunright (the breast sheet on the right), and
 /// `LULL_WATCH_AOD=1` for the wrist-down look on any scenario. The baby is always the made-up "Arden" (CISO: mock data only).
 enum WatchDemo {
     static var scenario: String? { ProcessInfo.processInfo.environment["LULL_WATCH_DEMO"] }
@@ -92,6 +92,8 @@ enum WatchDemo {
             snap.plans[arden.id] = plan(likely: -40 * 60, latest: -8 * 60)
         case "nursing", "breastrun":
             events = [ev(EventKind.breast, 8, payload: ["sides": ["left"]])]
+        case "breastrunright":
+            events = [ev(EventKind.breast, 8, payload: ["sides": ["right"]])]
         case "nursingright":
             events = [ev(EventKind.breast, 14, payload: ["sides": ["left", "right"]])]
         case "nursingnoside":

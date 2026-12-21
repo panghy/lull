@@ -90,6 +90,21 @@ nonisolated enum WatchAODRing {
     /// The wrapped form never shrinks.
     static let oneLineMinimumScale: CGFloat = 0.9
 
+    /// P&D (B, NoMac run 3): the label whose width decides one line or two, and the shrink: for "Feeding · <side>" the wider
+    /// "Feeding · Right", so Left and Right render the same and Switch never changes the text. Any other label is its own reference.
+    static func fitReference(_ label: String) -> String {
+        guard let parts = wrappedLabel(label) else { return label }
+        return parts[0] + " · Right"
+    }
+
+    /// The one scale a line is drawn at: 1 when the reference fits `available`, down to `minimum`; nil past that (two lines).
+    static func sharedLineScale(available: Double, referenceWidth: Double, minimum: Double) -> Double? {
+        guard referenceWidth > 0 else { return 1 }
+        let s = available / referenceWidth
+        if s >= 1 { return 1 }
+        return s >= minimum - 1e-9 ? s : nil
+    }
+
     static func wrappedLabel(_ label: String) -> [String]? {
         let parts = label.components(separatedBy: " · ")
         guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }) else { return nil }

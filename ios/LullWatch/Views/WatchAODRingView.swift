@@ -84,8 +84,10 @@ struct WatchAODRingLabel: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            // ViewThatFits judges a child by its ideal width; ShrinkableLine offers 90% of it, so a line that fits once shrunk is chosen
+            // ViewThatFits judges a child by its ideal width; ShrinkableLine offers 90% of its reference's ("Feeding · Right" for either
+            // side), so a line that fits once shrunk is chosen, and the label is drawn at the reference's scale: Switch changes nothing
             ShrinkableLine(minimumScale: WatchAODRing.oneLineMinimumScale) {
+                Text(WatchAODRing.fitReference(label)).lineLimit(1).hidden()
                 Text(label).lineLimit(1).minimumScaleFactor(WatchAODRing.oneLineMinimumScale)
             }
             if let lines = WatchAODRing.wrappedLabel(label) {
@@ -101,21 +103,30 @@ struct WatchAODRingLabel: View {
     }
 }
 
-/// One child whose ideal width is reported as `minimumScale` of its own: a `minimumScaleFactor` Text inside then shrinks into the width it
-/// is given. With a real width it is the child's own answer.
+/// Two children: the hidden reference line, then the shown line. Its ideal width is `minimumScale` of the reference's, so ViewThatFits
+/// takes it whenever the reference fits once shrunk; the shown line is then drawn at the reference's scale
+/// (`WatchAODRing.sharedLineScale`), so two labels with one reference render the same. Its size is the reference's.
 struct ShrinkableLine: Layout {
     let minimumScale: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        if proposal.width != nil, proposal.width != .infinity { return child.sizeThatFits(proposal) }
-        let ideal = child.sizeThatFits(.unspecified)
-        return CGSize(width: ideal.width * minimumScale, height: ideal.height)
+        guard let reference = subviews.first else { return .zero }
+        let ideal = reference.sizeThatFits(.unspecified)
+        guard let width = proposal.width, width != .infinity else { return CGSize(width: ideal.width * minimumScale, height: ideal.height) }
+        return CGSize(width: min(width, ideal.width), height: ideal.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
-                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        guard let reference = subviews.first else { return }
+        let ideal = reference.sizeThatFits(.unspecified)
+        let scale = WatchAODRing.sharedLineScale(available: Double(bounds.width), referenceWidth: Double(ideal.width),
+                                                 minimum: Double(minimumScale)) ?? Double(minimumScale)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        reference.place(at: center, anchor: .center, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        for shown in subviews.dropFirst() {
+            let own = shown.sizeThatFits(.unspecified)
+            shown.place(at: center, anchor: .center, proposal: ProposedViewSize(width: own.width * CGFloat(scale), height: bounds.height))
+        }
     }
 }
 
