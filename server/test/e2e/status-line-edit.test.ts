@@ -142,6 +142,10 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     expect(res.status).toBe(200);
     expect(res.body.update.statusLine ?? null).toBeNull();
     expect(await storedLine(session.baby.id)).toBeNull();
+    // An explicit null, so an app can tell "cleared" from "not sent" (LUL-82).
+    expect(res.body.update).toHaveProperty("statusLine", null);
+    const read = await request("GET", "/api/plan", { token: session.token });
+    expect(read.body).toHaveProperty("statusLine", null);
   });
 
   it("3. a chat turn that does not change the plan keeps the line", async () => {
@@ -152,6 +156,18 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
 
     expect(res.body.update.statusLine).toBe(OLD_LINE);
     expect(await storedLine(session.baby.id)).toBe(OLD_LINE);
+    const read = await request("GET", "/api/plan", { token: session.token });
+    expect(read.body.statusLine).toBe(OLD_LINE);
+  });
+
+  it("8. an update with no planner state yet has no statusLine at all", async () => {
+    const session = await ctx.signInReady({ toolManifest: [] });
+    ctx.setNow(utc("09:00"));
+
+    const res = await push(session.token, scenario().events);
+
+    expect(res.status).toBe(200);
+    expect(res.body.update).not.toHaveProperty("statusLine");
   });
 
   it("4. a chat edit the bounds check sends back drops the line written with it", async () => {

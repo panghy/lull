@@ -36,6 +36,34 @@ describe("edit_plan_rows statusLine", () => {
   });
 });
 
+describe("edit_plan_rows why", () => {
+  const withWhy = (why: string) => ({
+    edits: [{ rowId: "feed-3", likely: "2026-12-08T12:00:00-05:00", why }],
+  });
+
+  it("is leak-checked like update_plan's rows[].why", () => {
+    expect(internalLeakInTool("edit_plan_rows", withWhy("Moved after let_sleep."))).toBe("let_sleep");
+    expect(internalLeakInTool("edit_plan_rows", withWhy("Before the midday nap."))).toBeUndefined();
+    expect(
+      internalLeakInTool("edit_plan_rows", { edits: [{ rowId: "feed-3", remove: true }] }),
+    ).toBeUndefined();
+  });
+
+  it("has the identifier stripped, keeping the rest of the edit", () => {
+    const cleaned = stripInternalLeaksInTool("edit_plan_rows", withWhy("Moved after let_sleep."));
+    expect(cleaned.ok).toBe(true);
+    const edit = (cleaned as { args: { edits: { rowId: string; why: string; likely: string }[] } })
+      .args.edits[0]!;
+    expect(edit.why).not.toContain("let_sleep");
+    expect(edit.rowId).toBe("feed-3");
+    expect(edit.likely).toBe("2026-12-08T12:00:00-05:00");
+  });
+
+  it("is refused when nothing is left of the why", () => {
+    expect(stripInternalLeaksInTool("edit_plan_rows", withWhy("let_sleep")).ok).toBe(false);
+  });
+});
+
 describe("statusLineFromReply", () => {
   it("takes a short reply as it is", () => {
     expect(statusLineFromReply("Next bottle around 12:00.")).toBe("Next bottle around 12:00.");
