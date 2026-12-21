@@ -106,6 +106,26 @@ export interface BoundsReport {
   details: BoundsProblem[];
 }
 
+/**
+ * LUL-110: what the parent reads on a flagged plan, whatever flagged it. The check's own words
+ * (`sleepProblems`) stay on the server: in the stored plan's `note`, and in the model's
+ * correction round. Apps show `plan.note` as it comes, so this is set where the plan is sent.
+ */
+export const FLAGGED_PLAN_NOTE =
+  "Some of today's times may be off. Check that recent sleeps and feeds are logged.";
+
+/** The fixed sentence of each message that flags a plan (`sleepProblems`), one per kind. */
+const TOO_MANY_ROWS_TEXT = "keep it to at most";
+const WAKE_WINDOW_TEXT = "That is more than twice the top of the usual range at this age";
+const NO_DAY_SLEEP_TEXT = "The plan has no day sleep, and none is logged today.";
+
+/** Every message that can flag a plan holds exactly one of these. None may reach the parent. */
+export const GUARD_MESSAGE_MARKERS: readonly string[] = [
+  TOO_MANY_ROWS_TEXT,
+  WAKE_WINDOW_TEXT,
+  NO_DAY_SLEEP_TEXT,
+];
+
 /** The plan has no predicted milk feed though feeds are logged (checked by the turn). */
 export const MISSING_FEEDS_DETAIL =
   "Milk feeds are logged in the last 24 h, but the plan has no predicted milk feed. Send " +
@@ -211,6 +231,26 @@ function expectedWake(
   return new Date(Date.parse(row.likely) + longestNapMin * 60_000);
 }
 
+/** A last wake older than this says nothing about today: neither the check nor the hint uses it. */
+const UNLOGGED_SLEEP_MAX_AGE_MS = 24 * HOUR_MS;
+
+/**
+ * LUL-110: the last logged wake is already longer ago than the wake-window limit of this age
+ * (twice the top of the usual range), so a sleep since then was most likely not logged. The
+ * bounds check measures the next wake window from now and not from that wake, and the plan
+ * carries this as `likelyUnloggedSleep` for the app. Null while asleep, inside the limit, or a day later.
+ */
+export function likelyUnloggedSleep(
+  input: Pick<BoundsInput, "now" | "lastWakeAt" | "reference">,
+): { lastWakeAt: Date } | null {
+  if (!input.lastWakeAt) return null;
+  const awakeMs = input.now.getTime() - input.lastWakeAt.getTime();
+  const limitMs = input.reference.wakeWindowMin[1] * 2 * MINUTE_MS;
+  return awakeMs > limitMs && awakeMs < UNLOGGED_SLEEP_MAX_AGE_MS
+    ? { lastWakeAt: input.lastWakeAt }
+    : null;
+}
+
 /**
  * Checks the wide bounds of a plan and separates plan/sleep problems (which flag the plan)
  * from per-row feed problems (which trigger a retry, then drop only the offending feed row
@@ -234,7 +274,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
   if (input.rows.length > MAX_PLAN_ROWS) {
     sleepProblems.push(
-      `The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`,
+      `The plan has ${input.rows.length} rows; ${TOO_MANY_ROWS_TEXT} ${MAX_PLAN_ROWS}.`,
     );
     details.push({
       kind: "too_many_rows",
@@ -251,18 +291,20 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     (row) => !row.sleepEventId && Date.parse(row.latest) >= input.now.getTime(),
   );
 
-  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null) => {
+  // `unloggedSince`: `from` is now, because the last logged wake is already past the limit.
+  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null, unloggedSince?: Date) => {
     const awake = minutesBetween(from, new Date(row.likely));
     if (awake > limit) {
       const label = row.kind === "bedtime" ? "bedtime" : "a planned nap";
       const top = duration(input.reference.wakeWindowMin[1]);
       sleepProblems.push(
-        `The wake window before ${label} is ${duration(awake)}. That is more than twice the ` +
-          `top of the usual range at this age (${top}).`,
+        `The wake window before ${label} is ${duration(awake)}. ${WAKE_WINDOW_TEXT} (${top}).`,
       );
       const since = after
         ? `from the expected end of ${after.id} at ${local(from)}`
-        : `from the wake at ${local(from)}`;
+        : unloggedSince
+          ? `from now (${local(from)}), as no sleep is logged since the wake at ${local(unloggedSince)}`
+          : `from the wake at ${local(from)}`;
       details.push({
         kind: "wake_window",
         rowId: row.id,
@@ -276,8 +318,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
 
   const first = upcoming[0];
-  if (first && input.lastWakeAt && input.now.getTime() - input.lastWakeAt.getTime() < 86_400_000) {
-    tooLong(input.lastWakeAt, first, null);
+  // LUL-110: a wake that is already past the limit is not measured from. No plan can fix that
+  // (the nap would have to be in the past), so the check would flag every plan until a sleep
+  // is logged. The first sleep is measured from now instead, which the model can fix, and the
+  // plan says `likelyUnloggedSleep` (see `likelyUnloggedSleep`).
+  if (
+    first &&
+    input.lastWakeAt &&
+    input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS
+  ) {
+    if (likelyUnloggedSleep(input)) tooLong(input.now, first, null, input.lastWakeAt);
+    else tooLong(input.lastWakeAt, first, null);
   }
   for (let i = 0; i + 1 < sleeps.length; i += 1) {
     const wake = expectedWake(
@@ -299,7 +350,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     input.rows.some((row) => row.kind === "bedtime")
   ) {
     sleepProblems.push(
-      "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
+      `${NO_DAY_SLEEP_TEXT} Under 15 months a day needs naps.`,
     );
     details.push({
       kind: "no_day_sleep",
