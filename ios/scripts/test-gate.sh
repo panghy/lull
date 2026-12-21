@@ -150,7 +150,9 @@ case "$STAGGER_SETTLE_MAX" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETT
 STAGGER="${LULL_GATE_STAGGER:-30}"
 # how often the gate looks at its jobs and the clock while it waits (seconds, decimals allowed): 1, shorter only in test-gate.test.sh
 POLL="${LULL_GATE_POLL:-1}"
-python3 "$GATE_PY" number "$POLL" || { echo "LULL_GATE_POLL must be a number of seconds: \"$POLL\"" >&2; exit 2; }
+# over 0: at 0 both poll loops would spin
+python3 "$GATE_PY" number "$POLL" && case "$POLL" in *[1-9]*) true ;; *) false ;; esac \
+  || { echo "LULL_GATE_POLL must be a number of seconds over 0: \"$POLL\"" >&2; exit 2; }
 # 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
 case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do

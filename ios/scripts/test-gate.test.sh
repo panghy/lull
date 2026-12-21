@@ -131,6 +131,10 @@ bad_flag "--swap-limit-gb must be a number" --swap-limit-gb 7,5
 bad_flag "unknown suite unti" --suites unti
 rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_POLL=abc bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/bad" 2>&1)" || rc=$?
 [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_POLL must be a number of seconds" || fail "4: a bad LULL_GATE_POLL is refused: $out"
+for poll in 0 0.0; do # 0 would make both poll loops spin
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_POLL=$poll timeout 20 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/bad" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_POLL must be a number of seconds over 0" || fail "4: LULL_GATE_POLL=$poll is refused: rc=$rc $out"
+done
 mkdir -p "$tmp/empty/dd/Build/Products"
 rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" bash "$here/test-gate.sh" --skip-build --os "" --suites unit "$tmp/empty" 2>&1)" || rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q "^RESULT: FAIL" && echo "$out" | grep -q "no test job ran" || fail "a run with no jobs fails: $out"
@@ -329,7 +333,7 @@ done
 rm -rf "$tmp/stagger" "$tmp/state/load"; mkdir -p "$tmp/stagger/dd/Build/Products"
 start=$(date +%s)
 rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_LOAD=3.00 \
-  FAKE_TEST_SECONDS=0.3 FAKE_TEST_SECONDS_phone=6 FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=1 LULL_GATE_SETTLE_MAX=300 LULL_GATE_STAGGER_SETTLE_MAX=3 \
+  FAKE_TEST_SECONDS=0.3 FAKE_TEST_SECONDS_phone=10 FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=1 LULL_GATE_SETTLE_MAX=300 LULL_GATE_STAGGER_SETTLE_MAX=3 \
   LULL_GATE_SETTLE_STEP=1 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$tmp/stagger" 2>&1)" || rc=$?
 took=$(( $(date +%s) - start )); rm -f "$tmp/state/load"
 [ "$rc" -eq 0 ] || fail "15: a staggered run passes: $out"
