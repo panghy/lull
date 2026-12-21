@@ -4,7 +4,7 @@ import SwiftData
 
 /// LUL-110 (app half): `plan.likelyUnloggedSleep` -> one dim line on Home, and never the server's raw guard text.
 @MainActor final class Lul110UnloggedSleepTests: XCTestCase {
-    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; c.locale = Locale(identifier: "en_US"); return c }()   // locale pinned: the weekday and date words must not follow the machine
     var containers: [ModelContainer] = []
     var noon: Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 14, minute: 10))! }
     let raw = "The wake window before a planned nap is 6 h. That is more than twice the top of the usual range at this age (1 h)."

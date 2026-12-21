@@ -5,7 +5,7 @@ import SwiftData
 /// LUL-110 round 4: the unlogged-sleep line and the ring's "Awake for" count from the same last wake (the app's own log).
 /// The server's `likelyUnloggedSleep` only decides whether the line shows; the time shown is the app's awake-since, else the server's.
 @MainActor final class Lul110WakeSourceTests: XCTestCase {
-    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; c.locale = Locale(identifier: "en_US"); return c }()   // locale pinned: the weekday and date words must not follow the machine
     var containers: [ModelContainer] = []
     override func tearDown() { Fmt.use24hOverride = nil }
 
