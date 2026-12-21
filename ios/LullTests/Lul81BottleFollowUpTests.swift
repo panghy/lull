@@ -454,4 +454,40 @@ import SwiftData
         XCTAssertEqual(store.bottleFollowUp(now: now)?.phase, .asking, "asked again")
         XCTAssertNil(mock.events[bottle().id]?.payload["followUp"], "the server has it back as logged")
     }
+
+    // MARK: Round 5 (reviewer): the editor normalises on save, so a note or milk edit must not look like an amount/time edit
+
+    /// A bottle as chat logs it, 45 minutes ago: no end, one amount.
+    func chatBottle(offeredOnly: Bool) -> EventDTO {
+        let t = now.addingTimeInterval(-m(45))
+        let key = offeredOnly ? "offeredMl" : "takenMl"
+        return EventDTO(id: bottle().id, type: EventKind.bottle, start: t, end: nil,
+                        payload: ["milk": .string("formula"), key: .number(90)], updatedAt: t)
+    }
+
+    /// An edit saved the way the editor saves it: through EventDraft, which sets end = start and fills the other amount.
+    func editInEditor(_ store: AppStore, _ edit: (inout EventDraft) -> Void) async throws {
+        let e = try XCTUnwrap(store.event(id: bottle().id))
+        var d = EventDraft(event: e); edit(&d)
+        store.update(d.event(id: e.id))
+        await store.flush()
+    }
+
+    func runEditorCases(offeredOnly: Bool) async throws {
+        for (name, edit, asks) in [
+            ("note", { (d: inout EventDraft) in d.note = "spat up a little" }, false),
+            ("milk", { (d: inout EventDraft) in d.milk = "breast milk" }, false),
+            ("amount", { (d: inout EventDraft) in d.ml = "150" }, true),
+        ] as [(String, (inout EventDraft) -> Void, Bool)] {
+            let (store, mock) = try makeStore()
+            mock.serverUpsert(chatBottle(offeredOnly: offeredOnly))
+            await store.refresh()
+            XCTAssertNil(store.bottleFollowUp(now: now), "\(name): past its window before the edit")
+            try await editInEditor(store, edit)
+            XCTAssertEqual(store.bottleFollowUp(now: now) != nil, asks, "\(name) edit of a chat-logged bottle (offeredOnly \(offeredOnly))")
+        }
+    }
+
+    func testEditorEditsOfAChatBottleWithTakenOnly() async throws { try await runEditorCases(offeredOnly: false) }
+    func testEditorEditsOfAChatBottleWithOfferedOnly() async throws { try await runEditorCases(offeredOnly: true) }
 }
