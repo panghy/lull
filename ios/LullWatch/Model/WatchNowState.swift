@@ -163,8 +163,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         // 2. Past the should-wake time
         if let wakeBy, now >= wakeBy {
             let must = mustWake.flatMap { $0 > now ? $0 : nil }
-            return make("Time to wake", "sun.horizon.fill", .sand, clock: .countUp(from: s.startAt),
-                        track: must.map { .progress(s.startAt...$0) } ?? .solid, subline: (mustWake ?? wakeBy).map(wakeBySubline))
+            // LUL-54: counts down to the must-wake, as the Live Activity does, over its ideal → must bar; with no must-wake, how long it has slept
+            return make("Time to wake", "sun.horizon.fill", .sand, clock: must.map { .countDown(to: $0) } ?? .countUp(from: s.startAt),
+                        track: timeToWakeTrack(idealWake: wakeBy, mustWake: must), subline: (mustWake ?? wakeBy).map(wakeBySubline))
         }
         // 3. A dream feed that is due: only in the night's sleep (a 9 AM nap never says "dream feed 10:30p")
         let dreams = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNight).filter(\.isDreamFeed)
@@ -192,6 +193,13 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         }
         return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
                     track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline))
+    }
+
+    /// LUL-54 (P&D option B): the "Time to wake" bar, as the Lock Screen card's for this phase: the ideal (should) wake → the must-wake. No
+    /// must-wake: solid. An ideal wake at or after the must-wake (bad data): an empty bar (a zero-length range, never a reversed one).
+    static func timeToWakeTrack(idealWake: Date, mustWake: Date?) -> LullActivityPresentation.Track {
+        guard let mustWake else { return .solid }
+        return mustWake > idealWake ? .progress(idealWake...mustWake) : .progress(mustWake...mustWake)
     }
 
     /// How long after the night began a sleep with no morning to go by can still be the night's.

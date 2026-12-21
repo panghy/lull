@@ -26,9 +26,9 @@
       "startedAt": 1796752800,
       "staleAt": 1796780700,
       "phase": "nap_stirring",
-      "targetKind": "wake_by",
+      "targetKind": "wake_in",
       "targetTimeAt": 1796758200,
-      "windowStartAt": 1796752800,
+      "windowStartAt": 1796754600,
       "windowEndAt": 1796758200
     },
     "nap_wake_soon": {
@@ -41,7 +41,7 @@
       "startedAt": 1796752800,
       "staleAt": 1796780700,
       "phase": "nap_wake_soon",
-      "windowStartAt": 1796756400,
+      "windowStartAt": 1796754600,
       "windowEndAt": 1796758200,
       "targetKind": "wake_in",
       "targetTimeAt": 1796758200
@@ -98,7 +98,7 @@
       "startedAt": 1796778000,
       "staleAt": 1796826600,
       "phase": "night_wake_soon",
-      "windowStartAt": 1796815800,
+      "windowStartAt": 1796814000,
       "windowEndAt": 1796817600,
       "targetKind": "wake_in",
       "targetTimeAt": 1796817600
