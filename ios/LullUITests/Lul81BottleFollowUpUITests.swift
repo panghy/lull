@@ -19,9 +19,10 @@ final class Lul81BottleFollowUpUITests: XCTestCase {
         while !e.isEnabled && Date() < deadline { usleep(200_000) }
         e.tap()
     }
-    @MainActor private func launch(_ now: String = "2026-12-08T16:14", textSize: String? = nil) -> XCUIApplication {
+    @MainActor private func launch(_ now: String = "2026-12-08T16:14", textSize: String? = nil, evening: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_BOTTLE_FOLLOWUP": "1"]
+        if evening { app.launchEnvironment["LULL_EVENING"] = "1" }
         if let textSize { app.launchArguments = ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app
@@ -93,7 +94,7 @@ final class Lul81BottleFollowUpUITests: XCTestCase {
         sleep(1); shot("4-card-xxxl")
         app.terminate()
 
-        app = launch("2026-12-08T21:44")
+        app = launch("2026-12-08T21:44", evening: true)
         XCTAssertTrue(card(app).waitForExistence(timeout: 10))
         sleep(1); shot("5-night")
     }

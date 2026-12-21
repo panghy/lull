@@ -33,7 +33,7 @@ final class AppStore {
     var chatDraft: String?
     /// What is typed in the Ask field: here, not in the page, so building the page again (folding or unfolding the phone) keeps it.
     var chatInput = ""
-    private(set) var plan: PlanDTO? { didSet { onFeedsChanged?() } }
+    private(set) var plan: PlanDTO? { didSet { onFeedsChanged?(); bottlePlanChanged() } }
     /// The plan or the log changed: the predicted feeds may have (the prepare-bottle alerts follow them).
     @ObservationIgnored var onFeedsChanged: (() -> Void)?
     private(set) var statusLine: String?
@@ -171,6 +171,10 @@ final class AppStore {
     }
     /// "Diaper saved · Undo": the last quick entry, for a few seconds.
     var lastSaved: SavedLine?
+    /// LUL-81: the bottle follow-up answered on this phone (its Noted / Updating / new time line), and a tick that redraws the card when
+    /// that line runs out.
+    var bottleAnswer: BottleAnswer?
+    var bottleTick = 0
 
     var now: Date { clock() }
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }

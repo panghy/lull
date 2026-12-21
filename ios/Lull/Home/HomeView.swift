@@ -28,6 +28,8 @@ struct HomeView: View {
     @State private var stirCard: StirCardItem?
     /// The status in full, opened from a cut status card.
     @State private var statusFull: StatusFull?
+    /// LUL-81: the bottle whose Took less editor is open.
+    @State private var tookLessFor: EventDTO?
     /// Back asleep (after a stir) or Up for the day (awake late at night), from the status card's line.
     @State private var nightCard: NightCardItem?
     enum NightCardItem: String, Identifiable { case backAsleep, upForTheDay; var id: String { rawValue } }
@@ -130,6 +132,9 @@ struct HomeView: View {
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
         .sheet(item: $statusFull) { f in StatusFullCard(full: f, now: store.now, calendar: store.calendar).formSheet() }
+        .sheet(item: $tookLessFor) { e in
+            TookLessSheet(event: e, unit: store.volumeUnit) { d in store.answerBottle(e, .less, offered: d.offered, took: d.took) }
+        }
         .sheet(item: $nightCard) { c in
             switch c {
             case .backAsleep: BackAsleepSheet(store: store).formSheet()
@@ -802,6 +807,10 @@ struct HomeView: View {
             DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
                 if let follow = store.choose($0, in: d) { openDecision(follow) }
             }
+        } else if let c = store.bottleFollowUp(now: store.now) {
+            // LUL-81: how the bottle just logged went, in the decision card's place (the big buttons stay: the next feed or a nap may start)
+            BottleFollowUpBanner(card: c, unit: store.volumeUnit, calendar: store.calendar,
+                                 onAnswer: { store.answerBottle(c.event, $0) }, onTookLess: { tookLessFor = c.event })
         } else if let q = store.question, q.expiresAt > now {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
