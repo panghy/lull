@@ -186,7 +186,7 @@ export type HourCycle = "h12" | "h23";
  * minute (when written) and AM/PM letter.
  */
 const SHARED_HALF = new RegExp(
-  String.raw`^[*_»›]*(?:\s*[-–—]\s*|\s+(?:to|and|until|till)\s+)[~≈*_«‹]*(\d{1,2})(?::([0-5]\d))?\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])(?!-[A-Za-z])`,
+  String.raw`^[*_»›]*(?:\s*[-–—]\s*|\s+(?:to|and|until|till)\s+)[~≈*_«‹]*(\d{1,2})(?::([0-5]\d))?\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`,
 );
 
 /**
@@ -208,10 +208,11 @@ function sharedHour(hour: number, minute: number, after: string): number | undef
 
 /**
  * An hour with no minutes, with its AM/PM ("7 PM", "7pm.", "2 a.m.") or bare (then only as the
- * start of a range with one AM/PM: "9 to 10 PM"). "5 PMs" and "5 Pm-ish" are not times.
+ * start of a range with one AM/PM: "from 9 to 10 PM", "3-5 PM"). "7 PM-ish" is a time; "5 PMs"
+ * is not.
  */
 const HOUR_TOKEN = new RegExp(
-  `${BEFORE}(\\d{1,2})(?:\\s?([AaPp])(\\.?)[Mm](\\.?)(?![A-Za-z])(?!-[A-Za-z]))?${AFTER}`,
+  `${BEFORE}(\\d{1,2})(?:\\s?([AaPp])(\\.?)[Mm](\\.?)(?![A-Za-z]))?${AFTER}`,
   "g",
 );
 
@@ -307,9 +308,12 @@ export function cardTimes(
 }
 
 /**
- * Hour-only times in 24-hour time: the bare starts of ranges with one AM/PM ("9 to 10 PM" →
- * "21:00 to 10 PM"), or the hours with an AM/PM ("7 PM" → "19:00"). Others are left alone.
+ * Hour-only times in 24-hour time: the bare starts of ranges with one AM/PM ("from 9 to 10 PM"
+ * → "from 21:00 to 10 PM"), or the hours with an AM/PM ("7 PM" → "19:00"). Others are left
+ * alone. A bare number is a range's start only after "from" / "between" or right before a dash
+ * ("3-5 PM"): in "Day 2 – 3 PM nap" or "Naps: 2 - 7 PM" it is not a time.
  */
+const RANGE_OPENER = /(?:^|\s)(?:from|between)\s+$/i;
 function hourOnly(text: string, which: "bare" | "half"): string {
   return text.replace(HOUR_TOKEN, (match: string, ...groups: unknown[]) => {
     const [h, half, innerDot, trailingDot] = groups as [string, string?, string?, string?];
@@ -320,7 +324,7 @@ function hourOnly(text: string, which: "bare" | "half"): string {
     const hour =
       half !== undefined
         ? (bare % 12) + (half.toLowerCase() === "p" ? 12 : 0)
-        : h.startsWith("0")
+        : h.startsWith("0") || !(/^[-–—]/.test(after) || RANGE_OPENER.test(text.slice(0, offset)))
           ? undefined
           : sharedHour(bare, 0, after);
     if (hour === undefined) return match;
