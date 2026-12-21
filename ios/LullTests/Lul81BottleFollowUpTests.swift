@@ -90,6 +90,8 @@ import SwiftData
         XCTAssertEqual(BottleFollowUp.title(b, calendar: cal), "How did the 4:10 bottle go?")
         XCTAssertEqual(BottleFollowUp.detail(b, unit: .ml), "120 ml formula")
         XCTAssertEqual(BottleFollowUp.detail(bottle(offered: 90, taken: 90, milk: "breast_milk"), unit: .ml), "90 ml breast milk")
+        XCTAssertEqual(BottleFollowUp.detail(BottleFollowUp.answered(b, .none), unit: .ml), "120 ml formula", "the bottle as given, not what was taken")
+        XCTAssertEqual(BottleFollowUp.detail(BottleFollowUp.answered(b, .less, offered: 150, took: 90), unit: .ml), "150 ml formula")
         Fmt.use24hOverride = true
         XCTAssertEqual(BottleFollowUp.title(b, calendar: cal), "How did the 16:10 bottle go?")
     }
