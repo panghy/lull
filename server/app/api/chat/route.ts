@@ -53,7 +53,7 @@ export const POST = authedRoute(async (request, { db, session }) => {
           session.memberId,
           text,
           session.deviceHeader,
-          { hourCycle: session.hourCycle },
+          { hourCycle: session.hourCycle, openSleepAsk: session.openSleepAsk },
         ),
         session.hourCycle,
       ),
@@ -118,7 +118,11 @@ export const POST = authedRoute(async (request, { db, session }) => {
             session.memberId,
             text,
             session.deviceHeader,
-            { onStreamEvent: send, hourCycle: session.hourCycle },
+            {
+              onStreamEvent: send,
+              hourCycle: session.hourCycle,
+              openSleepAsk: session.openSleepAsk,
+            },
           );
           // LUL-75: the deltas are the reply only; the card and the status line come in `done`.
           send({ type: "done", turn: bodyInHourCycle(turn, session.hourCycle) });

@@ -95,6 +95,8 @@ export const PAYLOAD_SCHEMAS = {
     milk: z.enum(["breast_milk", "formula"]).optional(),
     offeredMl: millilitres.optional(),
     takenMl: millilitres.optional(),
+    /** LUL-81: the Home follow-up card's answer (Took it all / Took less / Didn't take it). */
+    followUp: z.enum(["all", "less", "none"]).optional(),
     note: eventNote.optional(),
   }),
   diaper: z.looseObject({

@@ -451,6 +451,37 @@ describe("POST /api/chat streaming (SSE)", () => {
     );
   });
 
+  it("streams a name the model wrapped in <name>…</name> clean, with no reset and no retry (LUL-115)", async () => {
+    const session = await ctx.signInReady({ name: "Milo", pronoun: "he" });
+    ctx.setNow(utc("15:30"));
+
+    ctx.openrouter.script({
+      text: "<name>Milo</name> is stirring at 35 minutes. <b>Wait</b> a little.",
+      chunks: ["<na", "me>Milo</na", "me> is", " stirring at 35 minutes. <b>Wa", "it</b> a little."],
+    });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "How is he doing?" },
+    });
+
+    const events = await readAllSse(raw);
+    const shown = "Milo is stirring at 35 minutes. Wait a little.";
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+    expect(
+      events
+        .filter((e) => e.event === "delta")
+        .map((e) => e.data.text)
+        .join(""),
+    ).toBe(shown);
+    const done = events.at(-1)!;
+    expect(done.event).toBe("done");
+    expect(done.data.turn.messages.map((m: any) => m.text)).toEqual([shown]);
+    expect(JSON.stringify(done.data)).not.toMatch(/<\/?(name|b)>/i);
+  });
+
   it("blocks unsafe advice from streaming, resets any prefix, and emits safe replacement in done", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("15:30"));
@@ -584,7 +615,8 @@ describe("POST /api/chat streaming (SSE)", () => {
   it("handles OpenRouter failure gracefully and emits done with the server failure message", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("15:30"));
-    ctx.openrouter.script({ fail: 503, message: "service unavailable" });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503, message: "service unavailable" }, { fail: 503, message: "service unavailable" });
 
     const raw = await rawRequest("POST", "/api/chat", {
       token: session.token,

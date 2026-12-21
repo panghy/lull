@@ -26,6 +26,9 @@ final class CachedEvent {
     var memberId: String?
     /// LUL-112: "auto" when the server closed this sleep (`EventDTO.endedBy`). Nil for older rows.
     var endedBy: String?
+    /// LUL-81: when a bottle was logged, or its amounts or time edited, on this phone (the follow-up card's window runs from it, within
+    /// an hour of the bottle). Local only: a sync, a server re-save or another phone's edit never sets it (`apply` leaves it).
+    var loggedHereAt: Date? = nil
 
     init(_ e: EventDTO, localOnly: Bool = false, babyId: String = "") {
         self.babyId = babyId

@@ -148,32 +148,39 @@ import XCTest
     }
 
     /// Was HomeUITests.testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt. At 14:40 (55 minutes before the nap's ideal 3:35)
-    /// the headline is the countdown, the longest case (a nap with its length); at 14:30 (65 minutes) it is the line beyond the hour. On
-    /// the 17 Pro (402) both are one line: the same height, under 30. Where only the headline differs (the zone bar the same at both
-    /// times) the ring keeps its width and top; where the bar comes too, it may shrink only for the bar, never below 230.
+    /// the headline is the countdown, one line; at 14:30 (65 minutes) it is the line beyond the hour, "Next nap around 3:35 PM for ~45
+    /// minutes.", which LUL-100's "PM" may wrap onto a second line (the card allows two). The status box is `.fixedSize(vertical:)`, so
+    /// the ring must not change size for that second line (LUL-84: "the status box never grows and the ring never shrinks for it"):
+    /// on the 17 Pro (402) and on the SE (375) the ring at 65 minutes is at its widest (the screen less the side margins) with the two-line headline;
+    /// at 55 minutes the zone bar may narrow it (never below 230 pt, never wider than at 65), and on the 17 Pro it costs no width at all.
     /// VoiceOver's sentence, which the UI test read from the label, is the model's: the same call HomeView makes, on the same mock day.
     /// That the label reaches VoiceOver stays a UI test: HomeUITests.testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt.
-    func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() async throws {
-        let farStore = try await mockStore(now: "2026-12-08T14:30")
-        let far = try await render(farStore, settled: ["dayRing", "headline"])
-        let farRing = far.frame("dayRing"), farHeadline = far.frame("headline"), farBar = far.frames["zoneBar"] != nil
-        await far.close()
-        harness = nil
-        let store = try await mockStore(now: "2026-12-08T14:40")
-        let spoken = store.home.headlineLine(now: store.now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)?.spoken
-        XCTAssertTrue(spoken?.hasPrefix("Next nap in 55 minutes, around 3:35") == true, "VoiceOver reads the sentence: \(spoken ?? "none")")
-        let near = try await render(store, settled: ["dayRing", "headline"])
-        let ring = near.frame("dayRing"), headline = near.frame("headline"), nearBar = near.frames["zoneBar"] != nil
-        print("LUL-84 layout: testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt 14:30 dayRing=\(farRing) headline=\(farHeadline) bar=\(farBar) 14:40 dayRing=\(ring) headline=\(headline) bar=\(nearBar)")
-        XCTAssertEqual(headline.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.height) vs \(farHeadline.height)")
-        XCTAssertLessThan(headline.height, 30)
-        if abs(headline.height - farHeadline.height) < 0.5 {
-            if nearBar == farBar {
-                XCTAssertEqual(ring.width, farRing.width, accuracy: 0.5, "the ring does not shrink for the countdown")
-                XCTAssertEqual(ring.minY, farRing.minY, accuracy: 0.5)
-            } else {
-                XCTAssertGreaterThanOrEqual(ring.width, min(farRing.width, 230) - 0.5, "only the bar may shrink it, never below 230 pt")
-            }
+    func testTheRingKeepsItsSizeWhenTheFarHeadlineWrapsAndTheCountdownIsOneLine() async throws {
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
+            let farStore = try await mockStore(now: "2026-12-08T14:30")
+            let far = try await render(farStore, settled: ["dayRing", "headline"], device: device)
+            let farRing = far.frame("dayRing"), farHeadline = far.frame("headline"), farBar = far.frames["zoneBar"] != nil
+            await far.close()
+            harness = nil
+            let store = try await mockStore(now: "2026-12-08T14:40")
+            let spoken = store.home.headlineLine(now: store.now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)?.spoken
+            XCTAssertTrue(spoken?.hasPrefix("Next nap in 55 minutes, around 3:35") == true, "VoiceOver reads the sentence: \(spoken ?? "none")")
+            let near = try await render(store, settled: ["dayRing", "headline"], device: device)
+            let ring = near.frame("dayRing"), headline = near.frame("headline"), nearBar = near.frames["zoneBar"] != nil
+            print("LUL-100 ring: \(device.name) 65min dayRing=\(farRing) headline=\(farHeadline) bar=\(farBar) | 55min dayRing=\(ring) headline=\(headline) bar=\(nearBar)")
+            XCTAssertLessThan(farHeadline.height, 50, "\(device.name): at most two lines: \(farHeadline.height)")
+            XCTAssertLessThan(headline.height, 30, "\(device.name): the countdown is one line")
+            // The zone bar comes at the 60-minute mark with the countdown, so the two rings differ for the bar (LUL-84 allowed it:
+            // never below 230 pt); the second headline line must cost the ring nothing. At 65 minutes, no bar, a two-line headline,
+            // the ring is at its widest: the screen's width less the side margins, so nothing the box needs has shrunk it
+            XCTAssertFalse(farBar, "\(device.name): no zone bar at 65 minutes")
+            XCTAssertTrue(nearBar, "\(device.name): the bar is there at 55")
+            XCTAssertEqual(farRing.width, device.size.width - 40, accuracy: 0.5, "\(device.name): the ring is not smaller for the wrapped headline: \(farRing)")
+            XCTAssertGreaterThanOrEqual(ring.width, 230 - 0.5, "\(device.name): only the bar may shrink it, never below 230 pt: \(ring)")
+            XCTAssertLessThanOrEqual(ring.width, farRing.width + 0.5, "\(device.name): and never larger at 55 than at 65")
+            if device.size.width > 390 { XCTAssertEqual(ring.width, farRing.width, accuracy: 0.5, "\(device.name): on the 17 Pro the bar costs the ring no width") }
+            await near.close()
+            harness = nil
         }
     }
 

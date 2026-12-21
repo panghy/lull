@@ -871,7 +871,7 @@ struct DebugView: View {
         if open.contains(id) { open.remove(id) } else { open.insert(id) }
     }
 
-    /// "8:13 pm · model", or the time alone when the call is redacted.
+    /// "8:13 PM · model", or the time alone when the call is redacted.
     private func when(_ d: Date, _ modelName: String?) -> String {
         [DebugCallText.time(d, now: model.store.now, calendar: model.store.calendar), modelName].compactMap { $0 }.joined(separator: " · ")
     }
@@ -879,7 +879,7 @@ struct DebugView: View {
 
 /// A debug row's words: when the call ran, and its outcome with a timeout's kind.
 enum DebugCallText {
-    /// "8:13 pm" today, "Yesterday 10:02 pm", else "Dec 12, 10:02 pm", in the phone's time zone (24-hour phones: "22:02").
+    /// "8:13 PM" today, "Yesterday 10:02 PM", else "Dec 12, 10:02 PM", in the phone's time zone (24-hour phones: "22:02").
     static func time(_ d: Date, now: Date, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent) -> String {
         let clock = Fmt.clockAmPm(d, calendar: calendar)
         if calendar.isDate(d, inSameDayAs: now) { return clock }

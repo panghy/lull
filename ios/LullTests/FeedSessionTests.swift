@@ -176,7 +176,7 @@ import SwiftData
         store.startFeed(side: "left", at: t(13, 50))
         clockNow = t(14, 50)
         store.logSleep(start: t(14, 10), end: nil, location: "crib")
-        XCTAssertEqual(store.lastSaved?.text, "Feed ended at 2:10 when they fell asleep")
+        XCTAssertEqual(store.lastSaved?.text, "Feed ended at 2:10 PM when they fell asleep")
         XCTAssertFalse(store.lastSaved?.canUndo ?? true, "nothing to undo: the line only says it")
     }
 

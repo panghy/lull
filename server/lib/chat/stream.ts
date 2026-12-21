@@ -6,7 +6,15 @@
  * (`findInternalLeak`, `holdsNamePlaceholder`, `unsafeAdvice`) plus API/session secret key
  * checks before any `delta` leaves the server. A leaked id or key is never streamed.
  */
-import { findInternalLeak, holdsNamePlaceholder, unsafeAdvice } from "../planner/guards";
+import {
+  findInternalLeak,
+  findRunawayTag,
+  holdsNamePlaceholder,
+  markupCutIndex,
+  markupHoldIndex,
+  stripParentMarkup,
+  unsafeAdvice,
+} from "../planner/guards";
 
 import { storable } from "./store";
 
@@ -160,14 +168,19 @@ function classifySuggestLinePrefix(rawPrefix: string): "match" | "prefix" | "no"
   return "no";
 }
 
+/** A held-back piece longer than this is read for a leak before more of it is waited for. */
+const MAX_HELD_BEFORE_LEAK_CHECK = 256;
+
 /**
  * Hold-back buffer that gates streamed reply text through Lull's leak and safety checks.
  *
  * Every whitespace-delimited token is held until a trailing whitespace character arrives (or
  * `flush()` is called at the end of the step) so an identifier, UUID, snake_case key,
  * `<name>` placeholder, or secret key split across chunks is checked in full before a single
- * character of it can be emitted. If any check trips after clean text was already streamed,
- * the gate blocks further emission for this step and emits `reset`.
+ * character of it can be emitted. A tag is held until it is whole, and then taken out as
+ * `cleanParentMarkup` does ("<name>Milo</name>" streams as "Milo", LUL-115). If any check
+ * trips after clean text was already streamed, the gate blocks further emission for this step
+ * and emits `reset`.
  */
 export function createStreamTextGate(options: StreamTextGateOptions = {}): StreamTextGate {
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
@@ -302,18 +315,32 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
         if (pending.length === 0) return [];
       }
 
-      // Find the last whitespace character so any incomplete trailing token stays buffered.
-      let lastWs = -1;
-      for (let i = pending.length - 1; i >= 0; i -= 1) {
-        if (/\s/.test(pending[i]!)) {
-          lastWs = i;
-          break;
+      // Cut after the last whitespace character so any incomplete trailing token stays
+      // buffered. LUL-115: a tag ("<na", "<name>Milo</na", '<a href="x">') stays whole, with
+      // the spaces inside it, until it can be cleaned or checked.
+      // A tag that never closes is not waited for without end: it is a leak as it is.
+      if (findRunawayTag(pending) !== undefined) return trip();
+      const lastWs = markupCutIndex(pending) - 1;
+      if (lastWs === -1) {
+        // Nothing to release yet. A long piece with no space outside its tags is not kept
+        // growing when a whole tag in it is a leak already ("x<a b=1 c>y" again and again).
+        if (
+          pending.length > MAX_HELD_BEFORE_LEAK_CHECK &&
+          findInternalLeak(stripParentMarkup(pending.slice(0, markupHoldIndex(pending)))) !==
+            undefined
+        ) {
+          return trip();
         }
+        return [];
       }
-      if (lastWs === -1) return [];
 
-      const fullReleasable = pending.slice(0, lastWs + 1);
+      let fullReleasable = stripParentMarkup(pending.slice(0, lastWs + 1));
       const remainder = pending.slice(lastWs + 1);
+      if (emitted.length === 0) fullReleasable = fullReleasable.trimStart();
+      if (fullReleasable.length === 0) {
+        pending = remainder;
+        return [];
+      }
 
       // Always run leak & safety checks on the complete tokens before applying maxChars so a
       // disallowed token straddling the cap is caught and never emitted even partially.
@@ -348,7 +375,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
         return [];
       }
       pending += flushLineFilter();
-      let tail = pending.trimEnd();
+      let tail = stripParentMarkup(pending).trimEnd();
       if (emitted.length === 0) tail = tail.trimStart();
       pending = "";
       if (tail.length === 0) return [];

@@ -7,9 +7,11 @@
  * otherwise callers fall back to `DEFAULT_CHAT_SUGGESTION`.
  */
 import {
+  cleanParentMarkup,
   findInternalLeak,
   holdsNamePlaceholder,
   NAME_PLACEHOLDER,
+  writeBabyName,
   PLAN_ROW_ID_RE,
   unsafeAdvice,
 } from "../planner/guards";
@@ -92,10 +94,12 @@ function sanitizeSuggestion(
   let cleaned = unwrapCandidate(raw);
   if (!cleaned) return null;
 
+  // LUL-115: "<name>Milo</name>" reads "Milo", and a simple tag goes, before the name is put in.
+  cleaned = cleanParentMarkup(cleaned);
   if (cleaned.includes(NAME_PLACEHOLDER)) {
     const name = options.babyName?.trim();
     if (!name) return null;
-    cleaned = cleaned.replaceAll(NAME_PLACEHOLDER, name);
+    cleaned = writeBabyName(cleaned, name);
   }
   if (holdsNamePlaceholder(cleaned)) return null;
   if (!/\p{L}|\p{N}/u.test(cleaned)) return null;

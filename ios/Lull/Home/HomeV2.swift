@@ -237,7 +237,7 @@ struct OverdueSleep: Equatable {
     var overdueAt: Date { downBy ?? ideal.addingTimeInterval(LiveActivityProjection.overdueAfter) }
     var isBedtime: Bool { row.kind == PlanKind.bedtime }
     var label: String { (isBedtime ? "Bedtime" : "Nap") + (pastDownBy ? " overdue" : " now") }
-    /// "was due 2:55 pm · down by 3:10 pm".
+    /// "was due 2:55 PM · down by 3:10 PM".
     func detail(calendar: Calendar) -> String {
         "was due \(Fmt.clockAmPm(ideal, calendar: calendar))" + (downBy.map { " · down by \(Fmt.clockAmPm($0, calendar: calendar))" } ?? "")
     }
@@ -536,7 +536,9 @@ extension HomeModel {
     /// The planner's own line under the headline, when it says more than the headline; none while a nap (or bedtime) is overdue (its
     /// "Nap near 3:45" would contradict "Nap now").
     static func statusDetail(statusLine: String?, headline: String, home: HomeModel, plan: PlanDTO?, now: Date) -> String? {
-        guard let s = statusLine, s != headline else { return nil }
+        // the headline's clock has a no-break space before AM/PM (LUL-100); the planner's line has a plain one: same words, same line
+        func plain(_ t: String) -> String { t.replacingOccurrences(of: "\u{00A0}", with: " ") }
+        guard let s = statusLine, plain(s) != plain(headline) else { return nil }
         return OverdueSleep.find(home: home, plan: plan, now: now) == nil ? s : nil
     }
 
@@ -666,7 +668,8 @@ extension HomeModel {
     /// A specific status line from the plan, for example "Wake by 1:10."
     /// The headline as VoiceOver should say it: "~" is "about", "h" and "min" are hours and minutes.
     static func spoken(_ headline: String) -> String {
-        var t = headline.replacingOccurrences(of: "~", with: "about ")
+        // VoiceOver reads a plain space, not the headline's no-break one (LUL-100)
+        var t = headline.replacingOccurrences(of: "\u{00A0}", with: " ").replacingOccurrences(of: "~", with: "about ")
         t = t.replacingOccurrences(of: #"\b1 h\b"#, with: "1 hour", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\b(\d+) h\b"#, with: "$1 hours", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\b(\d+) min\b(?!utes)"#, with: "$1 minutes", options: .regularExpression)
@@ -674,8 +677,8 @@ extension HomeModel {
     }
 
     /// The status box's line and what VoiceOver reads. Within the hour, as the centre counts, a short line that fits on one line of a
-    /// phone ("Nap in 55 min · 3:35pm · ~1 h 45 min"), so the status box never grows and the ring never shrinks for it; VoiceOver reads the
-    /// sentence ("Next nap in 55 minutes, around 3:35pm, for about 1 hour 45 minutes."). Beyond the hour, the sentence itself.
+    /// phone ("Nap in 55 min · 3:35 PM · ~1 h 45 min"), so the status box never grows and the ring never shrinks for it; VoiceOver reads the
+    /// sentence ("Next nap in 55 minutes, around 3:35 PM, for about 1 hour 45 minutes."). Beyond the hour, the sentence itself.
     struct HeadlineLine: Equatable {
         var text: String
         var spoken: String
@@ -767,6 +770,9 @@ struct DayRingGeometry: Equatable {
     var isNight = false
     var startIsGuess = false
     var endIsGuess = false
+    /// LUL-104: by day, the planned bedtime the ring's end was taken from (nil when the day fell back to 13 hours, and at night). The ring
+    /// itself may run on past it; this is the one place the bedtime is derived.
+    var plannedEnd: Date? = nil
     /// An anchor that is a guess, not the plan's: shown with a "~".
     var isGuess: Bool { startIsGuess || endIsGuess }
     /// The dome's sweep (230 recommended; 250 for comparison): everything else follows from it.
@@ -813,8 +819,14 @@ struct DayRingGeometry: Equatable {
         // the ring ends at bedtime's ideal put-down time (else its likely time): the time the chip and the bedtime card say
         let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }).map { $0.gradient?.idealDown ?? $0.likely }
         var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
-        if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }
-        return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil)
+        var plannedEnd = bed
+        if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600); plannedEnd = nil }
+        // LUL-104: while it is still a day ring the ring does not end before now, nor before the last thing logged today: past bedtime it
+        // runs on (the bedtime marker keeps its own time), so what happens then draws at its own angle instead of piling up at the end
+        let lastLogged = events.filter { !$0.deleted && $0.start >= d0 && $0.start <= now }.map { $0.end ?? $0.start }.max()
+        // only while the day is today's: yesterday's plan the next morning (its day start and bedtime both yesterday) must not stretch the ring
+        if now.timeIntervalSince(d0) < 18 * 3600 { d1 = max(d1, now, lastLogged ?? d1) }
+        return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil, plannedEnd: plannedEnd)
     }
 
     /// `at`: the nap's time (its ideal put-down time, else likely), what its label says. `start`: where the pill begins, never before now.
@@ -861,12 +873,21 @@ struct DayRingGeometry: Equatable {
     }
 }
 
-/// Which ring labels fit: not two within 40 minutes of each other.
+/// Which ring labels fit (LUL-105): when two would overlap as drawn, the label of the longer sleep stays and the other is hidden (the
+/// later one on a tie). A chain is settled longest first: a label stays unless it overlaps one already kept, so a label that touches no
+/// kept one is never hidden. The hidden time stays in Coming up, History and VoiceOver.
 enum RingLabels {
-    static func visible(_ times: [Date], minGap: TimeInterval = 40 * 60) -> [Date] {
-        var out: [Date] = []
-        for t in times.sorted() where out.last.map({ t.timeIntervalSince($0) >= minGap }) ?? true { out.append(t) }
-        return out
+    struct Candidate { var length: TimeInterval; var time: Date; var box: DayRingLayout.LabelBox }
+    /// The indices (into `items`) of the labels that stay.
+    static func kept(_ items: [Candidate]) -> Set<Int> {
+        // lengths compare in whole minutes as they are shown (the app floors: 38 min 40 s reads "38 min"): it ties 38 min 00 s, and the later sleep wins
+        func minutes(_ i: Int) -> Int { Int(items[i].length / 60) }
+        let order = items.indices.sorted {
+            minutes($0) != minutes($1) ? minutes($0) > minutes($1) : items[$0].time > items[$1].time
+        }
+        var kept: [Int] = []
+        for i in order where !kept.contains(where: { items[$0].box.intersects(items[i].box) }) { kept.append(i) }
+        return Set(kept)
     }
 }
 

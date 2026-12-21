@@ -1,6 +1,7 @@
 import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { emitEventsWritten } from "@/lib/events/hooks";
+import { OpenSleepConflict } from "@/lib/events/open-sleep";
 import { reloadEvents, upsertEventsWithBefore, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
 import { bodyInHourCycle } from "@/lib/hour-cycle";
@@ -40,24 +41,41 @@ export const POST = authedRoute(
       babyHeader: session.babyHeader,
       write: true,
     });
-    const { results, beforeById } = await upsertEventsWithBefore(
-      db,
-      { ...session, babyId: babyRow.id },
-      events,
-      now,
-    );
+    let stored: Awaited<ReturnType<typeof upsertEventsWithBefore>>;
+    try {
+      stored = await upsertEventsWithBefore(db, { ...session, babyId: babyRow.id }, events, now, {
+        openSleepAsk: session.openSleepAsk === true,
+      });
+    } catch (error) {
+      // LUL-112: a sleep is in progress and this build asks the parent itself. Nothing of
+      // the push was stored.
+      if (error instanceof OpenSleepConflict) return json(error.body(), 409);
+      throw error;
+    }
+    const { results, beforeById, autoClosed } = stored;
     // The nudges hear about the write first, so a decision cancels its prompts before the
     // re-plan saves a plan.
     await emitEventsWritten({
       familyId: session.familyId,
-      events: results.flatMap((result) =>
-        result.status === "created" || result.status === "updated" ? [result.event] : [],
-      ),
+      events: [
+        ...results.flatMap((result) =>
+          result.status === "created" || result.status === "updated" ? [result.event] : [],
+        ),
+        ...autoClosed.map((closed) => closed.event),
+      ],
       sourceDevice: session.deviceHeader,
       sourceDeviceId: session.deviceId,
       ...(session.widgetAction ? { widgetAction: session.widgetAction } : {}),
     });
-    const changes = changedEvents(results, beforeById);
+    // A sleep the server closed for this push (LUL-112) is a change of the log like any other.
+    const changes = [
+      ...autoClosed.map((closed) => ({
+        event: closed.event,
+        change: "updated" as const,
+        beforeEvent: closed.before,
+      })),
+      ...changedEvents(results, beforeById),
+    ];
     const single = changes.length === 1 ? changes[0] : undefined;
     const { update, replanPending } = await planAfterEventChange(
       session.familyId,
@@ -99,7 +117,14 @@ export const POST = authedRoute(
           });
     return json(
       bodyInHourCycle(
-        { results: finalResults.map(resultJson), ...(update ? { update } : {}), replanPending },
+        {
+          results: finalResults.map(resultJson),
+          ...(autoClosed.length > 0
+            ? { autoClosed: autoClosed.map((closed) => eventJson(closed.event)) }
+            : {}),
+          ...(update ? { update } : {}),
+          replanPending,
+        },
         session.hourCycle,
       ),
     );

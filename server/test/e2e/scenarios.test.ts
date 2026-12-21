@@ -862,7 +862,8 @@ describe("scenario replay", () => {
     // 12:55 — asleep 15 min after the planned put-down. OpenRouter answers 503.
     ctx.setNow(utc("12:55"));
     const nap2 = event("sleep", at("12:55"), {});
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const down = await rec.send("asleep at 12:55 while OpenRouter is down", "POST", "/api/events", {
       token,
       body: { events: [nap2] },
@@ -925,7 +926,8 @@ describe("scenario replay", () => {
     const outcomes = (await ctx.db.select().from(llmCall).orderBy(llmCall.createdAt)).map(
       (call) => call.outcome,
     );
-    expect(outcomes).toEqual(["ok", "unavailable", "timeout", "ok"]);
+    // The 503 is two calls: the failed one and its one quick retry (LUL-119).
+    expect(outcomes).toEqual(["ok", "unavailable:503", "unavailable:503", "timeout", "ok"]);
     const statuses = (await ctx.db.select().from(planTable).orderBy(planTable.seq)).map(
       (p) => p.status,
     );
@@ -936,7 +938,8 @@ describe("scenario replay", () => {
   it("answers without a plan when the model fails before the first plan exists", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("11:00"));
-    ctx.openrouter.script({ fail: "network" });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: "network" }, { fail: "network" });
 
     const res = await push(session.token, [event("sleep", at("09:30"), {}, at("11:00"))]);
 

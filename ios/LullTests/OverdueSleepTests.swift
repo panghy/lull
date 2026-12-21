@@ -32,7 +32,7 @@ import XCTest
         let o = try XCTUnwrap(overdue(t(15, 0)))
         XCTAssertEqual(o.label, "Nap now")
         XCTAssertFalse(o.pastDownBy)
-        XCTAssertEqual(o.detail(calendar: cal), "was due 2:55 pm · down by 3:10 pm")
+        XCTAssertEqual(o.detail(calendar: cal), "was due 2:55 PM · down by 3:10 PM")
     }
 
     /// As the Live Activity (`LiveActivityProjection.putDownEnd`): shown 2 hours past its down-by, never before its planned end.
@@ -75,7 +75,7 @@ import XCTest
         XCTAssertNil(overdue(t(18, 59), events: ev))
         let o = try XCTUnwrap(overdue(t(19, 5), events: ev))
         XCTAssertEqual(o.label, "Bedtime now")
-        XCTAssertEqual(o.detail(calendar: cal), "was due 7:00 pm · down by 7:20 pm")
+        XCTAssertEqual(o.detail(calendar: cal), "was due 7:00 PM · down by 7:20 PM")
         let late = try XCTUnwrap(overdue(t(19, 21), events: ev), "past its down-by: overdue, not gone")
         XCTAssertEqual(late.label, "Bedtime overdue")
         XCTAssertEqual(late.end, t(21, 20))
@@ -132,9 +132,9 @@ import XCTest
     func testTheHeadline() {
         let now = t(15, 0)
         let h = HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal)
-        XCTAssertEqual(h.headline(now: now, calendar: cal, baby: baby, plan: plan()), "Nap now · was due 2:55pm · down by 3:10pm")
+        XCTAssertEqual(h.headline(now: now, calendar: cal, baby: baby, plan: plan()), "Nap now · was due 2:55\u{00A0}PM · down by 3:10\u{00A0}PM")
         let late = HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal)
-        XCTAssertEqual(late.headline(now: t(15, 20), calendar: cal, baby: baby, plan: plan()), "Nap overdue · was due 2:55pm")
+        XCTAssertEqual(late.headline(now: t(15, 20), calendar: cal, baby: baby, plan: plan()), "Nap overdue · was due 2:55\u{00A0}PM")
     }
 
     func testComingUpShowsItFirst() throws {
@@ -142,7 +142,7 @@ import XCTest
         let up = try XCTUnwrap(TodayTimeline.sections(events: napEvents(), plan: plan(), now: now, calendar: cal, baby: baby)
             .first { $0.id == .comingUp }).entries
         XCTAssertEqual(up.first?.title, "Nap now")
-        XCTAssertEqual(up.first?.detail, "was due 2:55 pm · down by 3:10 pm")
+        XCTAssertEqual(up.first?.detail, "was due 2:55 PM · down by 3:10 PM")
         XCTAssertEqual(up.filter { $0.id == "plan-n2" }.count, 1, "the nap once")
         let gone = TodayTimeline.sections(events: napEvents(), plan: plan(), now: t(17, 10), calendar: cal, baby: baby).first { $0.id == .comingUp }
         XCTAssertFalse(gone?.entries.contains { $0.id == "plan-n2" } ?? false, "2 hours past its down-by")
