@@ -310,10 +310,12 @@ export function cardTimes(
 /**
  * Hour-only times in 24-hour time: the bare starts of ranges with one AM/PM ("from 9 to 10 PM"
  * → "from 21:00 to 10 PM"), or the hours with an AM/PM ("7 PM" → "19:00"). Others are left
- * alone. A bare number is a range's start only after "from" / "between" or right before a dash
- * ("3-5 PM"): in "Day 2 – 3 PM nap" or "Naps: 2 - 7 PM" it is not a time.
+ * alone. Before a spaced dash a bare number is a range's start only after "from" / "between":
+ * in "Day 2 – 3 PM nap" or "Naps: 2 - 7 PM" it is not a time, in "from 2 - 3 PM" it is. "to",
+ * "until", "till", "and" and a dash with no spaces ("3-5 PM") need nothing before.
  */
-const RANGE_OPENER = /(?:^|\s)(?:from|between)\s+$/i;
+const SPACED_DASH = /^[*_»›]*\s+[-–—]/;
+const RANGE_OPENER = /(?:^|\s)(?:from|between)\s+[~≈*_«‹]*$/i;
 function hourOnly(text: string, which: "bare" | "half"): string {
   return text.replace(HOUR_TOKEN, (match: string, ...groups: unknown[]) => {
     const [h, half, innerDot, trailingDot] = groups as [string, string?, string?, string?];
@@ -324,7 +326,7 @@ function hourOnly(text: string, which: "bare" | "half"): string {
     const hour =
       half !== undefined
         ? (bare % 12) + (half.toLowerCase() === "p" ? 12 : 0)
-        : h.startsWith("0") || !(/^[-–—]/.test(after) || RANGE_OPENER.test(text.slice(0, offset)))
+        : h.startsWith("0") || (SPACED_DASH.test(after) && !RANGE_OPENER.test(text.slice(0, offset)))
           ? undefined
           : sharedHour(bare, 0, after);
     if (hour === undefined) return match;
