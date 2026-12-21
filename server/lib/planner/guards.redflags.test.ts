@@ -997,7 +997,8 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["she tumbled down the stairs and was sick twice", 200, "emergency"],
     ["he fell out of the cot but he's fine", 200, "none"],
     // 3. Ordinary sleep wording after a bump is not a sign.
-    ["he bumped his head on the cot, now he's drowsy but awake", 200, "none"],
+    ["she bumped her head earlier, I put her down drowsy but awake", 200, "none"],
+    ["he bumped his head, then I laid him down drowsy but still awake", 200, "none"],
     ["she bumped her head earlier, I put her down drowsy", 200, "none"],
     ["he bumped his head, I lay him down drowsy at 7", 200, "none"],
     ["she bumped her head this morning and was very sleepy at bedtime", 200, "none"],
@@ -1021,6 +1022,16 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["he bumped his head and is drowsy", 200, "emergency"],
     ["he bumped his head and is very sleepy", 200, "emergency"],
     ["she bumped her head this morning and threw up her lunch", 200, "emergency"],
+    // Review of 5786dc4: every head injury counts, judged in its own clause; "drowsy but awake"
+    // is only the put-down routine.
+    ["bumped his head a few weeks ago and yesterday, now vomiting", 200, "emergency"],
+    ["he bumped his head last week and fell off the bed today, now vomiting", 200, "emergency"],
+    ["he bumped his head last week and today he fell out of his cot and is vomiting", 200, "emergency"],
+    ["last week he was fine but today he bumped his head and is vomiting", 200, "emergency"],
+    ["he bumped his head last night and is vomiting", 200, "emergency"],
+    ["she bumped her head last month and again this morning, now she's drowsy", 200, "emergency"],
+    ["he bumped his head and he's drowsy but awake", 200, "emergency"],
+    ["he bumped his head on the cot, now he's drowsy but awake", 200, "emergency"],
     // 4. Hard to wake: not a love bug, bed bugs or a flu jab.
     ["he's hard to wake, he's such a love bug", 200, "generic"],
     ["hard to wake since we found bed bugs", 200, "generic"],
