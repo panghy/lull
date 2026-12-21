@@ -1,0 +1,41 @@
+import SwiftUI
+
+// LUL-84 step 6: LullTests' layout harness (LayoutHarness) reads the frames of named views, in the window's space, through these probes:
+// what a UI test reads from accessibility frames, without launching the app. Debug builds only: the harness puts a sink in the
+// environment; with none (the app itself) a probe adds nothing, and a release build has neither.
+
+#if DEBUG
+private struct LayoutProbeKey: EnvironmentKey { static let defaultValue: ((String, CGRect) -> Void)? = nil }
+
+extension EnvironmentValues {
+    /// Where the probes report: (the view's name, its frame in the window). nil: no harness, the probes add nothing.
+    var layoutProbe: ((String, CGRect) -> Void)? {
+        get { self[LayoutProbeKey.self] }
+        set { self[LayoutProbeKey.self] = newValue }
+    }
+}
+
+private struct LayoutProbeModifier: ViewModifier {
+    let id: String
+    @Environment(\.layoutProbe) private var sink
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let sink {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sink(id, $0) }
+        } else {
+            content
+        }
+    }
+}
+#endif
+
+extension View {
+    /// Names this view's frame for LullTests' layout harness (LUL-84). Nothing in a release build, nor in the app.
+    func layoutProbe(_ id: String) -> some View {
+        #if DEBUG
+        modifier(LayoutProbeModifier(id: id))
+        #else
+        self
+        #endif
+    }
+}

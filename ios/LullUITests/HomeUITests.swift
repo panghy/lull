@@ -256,7 +256,7 @@ final class HomeUITests: LullUITestCase {
         XCTAssertEqual(chip.frame.minY, before.minY, accuracy: 1, "the header does not scroll")
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         app.scrollViews["homeScroll"].swipeDown()
-        // the ring is under the header, centred between it and the status (HomeFitUITests checks the centring)
+        // the ring is under the header, centred between it and the status (HomeLayoutTests checks the centring)
         XCTAssertGreaterThanOrEqual(ring.frame.minY, before.maxY - 0.5, "the ring is under the header")
         XCTAssertLessThan(ring.frame.minY, app.buttons["btn.asleep"].frame.minY, "and above the buttons")
     }

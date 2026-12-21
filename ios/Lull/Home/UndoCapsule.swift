@@ -121,6 +121,7 @@ struct UndoCapsule<Mark: View>: View {
         .contentShape(.accessibility, Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("undoCapsule")
+        .layoutProbe("undoCapsule")   // LUL-84: LullTests' layout harness (debug only)
         .glassEffect(GlassRole.plain.glass, in: .capsule)   // the shared light glass of the buttons (#182)
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         // VoiceOver hears it as it comes (the capsule is new for each message: it has its own id)

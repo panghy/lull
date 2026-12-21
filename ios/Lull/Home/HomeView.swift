@@ -359,6 +359,7 @@ struct HomeView: View {
                 .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
+        .layoutProbe("dayRing")   // LUL-84: LullTests' layout harness (debug only)
     }
 
     /// The zone bar, the one thing to read or answer, the buttons and the running feed.
@@ -431,6 +432,7 @@ struct HomeView: View {
             .refreshable { await store.pullToRefresh() }
             .mask(fadeMask(chevron: pinned && homeScroll.showsChevron(dismissed: chevronDismissed)))
             .accessibilityIdentifier("homeScroll")   // before the overlay, or the hint inherits it
+            .layoutProbe("homeScroll")
             .overlay(alignment: .bottom) {
                 // more below than fits (large text, a short phone): a small glass chevron, until the first scroll
                 if pinned && homeScroll.showsChevron(dismissed: chevronDismissed) {
