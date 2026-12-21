@@ -286,7 +286,7 @@ struct ChatView: View {
             let answered = ChatQuestionLayout.isAnswered(m, chat: store.chat, answeredHere: answeredHere, attempt: store.answerAttempt)
             VStack(alignment: .leading, spacing: 8) {
                 if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15.5)).lineSpacing(3).accessibilityIdentifier("chatQuestionText") }
-                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in answeredHere.insert("\(q.id)-\(store.answerAttempt)"); Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
+                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in answeredHere.insert("\(q.id)-\(store.answerAttempt)"); Task { await store.answer(q, answers: a, on: .chat) } }.id("\(q.id)-\(store.answerAttempt)") }
             }
             .padding(.horizontal, 14).padding(.vertical, 12).background(Self.bubble(mine: false).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")

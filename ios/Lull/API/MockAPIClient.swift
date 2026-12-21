@@ -402,8 +402,12 @@ final class MockAPIClient: APIClient {
 
     /// The planner's escalation rule, simplified: the word "fever" in what the parent wrote or answered.
     static func escalates(_ text: String) -> Bool { text.lowercased().contains("fever") }
-    private func doctorLine(_ now: Date) -> ChatMessageDTO {
-        ChatMessageDTO(kind: "model", text: "A fever in a baby needs a doctor. Please call your doctor now.", createdAt: now, safety: "doctor")
+    /// As a server from before LUL-86 (or rolled back past it): doctor lines carry no `safetyOrigin`.
+    var untaggedDoctorLines = false
+    /// The server's `safetyOrigin` (LUL-86): where the words that triggered the line were given.
+    private func doctorLine(_ now: Date, origin: DoctorLineOrigin) -> ChatMessageDTO {
+        ChatMessageDTO(kind: "model", text: "A fever in a baby needs a doctor. Please call your doctor now.", createdAt: now, safety: "doctor",
+                       safetyOrigin: untaggedDoctorLines ? nil : origin.rawValue)
     }
     private func update(line: String? = nil, replanAt: Date? = nil) -> PlanUpdate {
         var p: PlanDTO? = plan.rows.isEmpty ? nil : plan
@@ -742,7 +746,7 @@ final class MockAPIClient: APIClient {
         }
         let lower = text.lowercased()
         var out: [ChatMessageDTO] = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
-        if Self.escalates(text) { out.append(doctorLine(now)) }
+        if Self.escalates(text) { out.append(doctorLine(now, origin: .chat)) }
         var evs: [EventDTO] = []
         if lower.contains("asleep") || lower.contains("nap") || lower.contains("slept") {
             let start = parseTime(lower) ?? now
@@ -782,8 +786,11 @@ final class MockAPIClient: APIClient {
 
     /// How many times the answers route was called.
     private(set) var answerCalls = 0
-    func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
+    /// The `X-Lull-Surface` of the last answer.
+    private(set) var lastAnswerSurface: DoctorLineOrigin?
+    func answerQuestion(id: String, answers: [QuestionAnswer], surface: DoctorLineOrigin?) async throws -> ChatTurn {
         answerCalls += 1
+        lastAnswerSurface = surface
         try gate("answer"); try scope(write: true)
         try missing("questions")
         if let onAnswer { await onAnswer() }
@@ -791,19 +798,21 @@ final class MockAPIClient: APIClient {
         let escalates = answers.contains { Self.escalates($0.option ?? $0.text ?? "") }
         if id == Self.onboardingSetID {
             lastAnswers = answers
-            return ChatTurn(messages: escalates ? [doctorLine(now)] : [], update: servesPlan ? update() : nil, events: nil)
+            return ChatTurn(messages: escalates ? [doctorLine(now, origin: .onboarding)] : [], update: servesPlan ? update() : nil, events: nil)
         }
+        // as the server: an answer that does not say where is Home's
+        let origin: DoctorLineOrigin = surface == .chat ? .chat : .home
         if id == "q1" {
             // Items left out stay open; the answer to this request still carries the doctor line.
             answeredItemIDs.formUnion(answers.map(\.itemId))
             if answeredItemIDs.count < 2 {
-                return ChatTurn(messages: escalates ? [doctorLine(now)] : [], update: update(), events: nil)
+                return ChatTurn(messages: escalates ? [doctorLine(now, origin: origin)] : [], update: update(), events: nil)
             }
             answeredItemIDs = []
         }
         hasQuestion = false
         var msgs = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
-        if escalates { msgs.append(doctorLine(now)) }
+        if escalates { msgs.append(doctorLine(now, origin: origin)) }
         if id == "tq" || id == "uq" {
             let kind = id == "tq" ? "teething" : "unwell"
             statuses.append(kind)

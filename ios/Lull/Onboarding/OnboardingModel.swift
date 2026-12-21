@@ -744,7 +744,7 @@ struct BackfillDraft: Equatable {
             // Signed out while it was on the wire: the answer is for the old account.
             guard adding || store.currentEpoch == epoch else { return false }
             // a doctor line in the answer reaches the parent (the new baby's is in its chat when it is shown)
-            if !adding { store.receive(turn: turn) }
+            if !adding { store.receive(turn: turn, answeredOn: .onboarding) }
             answersSent = true
             step = .backfill
             return true
