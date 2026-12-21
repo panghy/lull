@@ -1460,6 +1460,40 @@ describe("a sleep that was likely not logged (LUL-110)", () => {
     },
   );
 
+  it("past the limit, measures the first sleep from now: a nap too far ahead is still flagged", () => {
+    // 10:41, two hours and a minute after the wake. The only nap is eight hours away.
+    const report = inspectBounds(base(NEWBORN, "10:41", [nap("nap-2", "18:41")]));
+    expect(report.sleepProblems).toEqual([
+      "The wake window before a planned nap is 8 h. That is more than twice the top of the usual range at this age (1 h).",
+    ]);
+    expect(report.details).toHaveLength(1);
+    expect(report.details[0]).toMatchObject({ kind: "wake_window", rowId: "nap-2" });
+    expect(report.details[0]!.detail).toBe(
+      "The wake window before nap-2 (likely 18:41) is 8 h, from now (10:41), as no sleep is " +
+        "logged since the wake at 8:40. That is more than twice the top of the usual range at " +
+        "this age (1 h). Move nap-2 so its likely time is 12:41 or earlier (set earliest, " +
+        "likely and latest).",
+    );
+  });
+
+  it("past the limit, a bedtime twelve hours from now is still flagged", () => {
+    const bedtime: PlanRow = { ...nap("bedtime", "22:41"), kind: "bedtime" };
+    const report = inspectBounds(base(NEWBORN, "10:41", [bedtime]));
+    expect(report.sleepProblems).toEqual([
+      "The wake window before bedtime is 12 h. That is more than twice the top of the usual range at this age (1 h).",
+    ]);
+  });
+
+  it("past the limit, a first sleep up to the limit from now passes", () => {
+    expect(inspectBounds(base(NEWBORN, "10:41", [nap("nap-2", "12:41")])).details).toEqual([]);
+    expect(
+      inspectBounds(base(NEWBORN, "10:41", [nap("nap-2", "12:42")])).details.map((d) => d.kind),
+    ).toEqual(["wake_window"]);
+    // A nap whose likely time has just passed but is still open is not too late.
+    const open = { ...nap("nap-2", "10:30"), latest: ny("11:00").toISOString() };
+    expect(inspectBounds(base(NEWBORN, "10:41", [open])).details).toEqual([]);
+  });
+
   it("still flags a wake window the model planned too long after a recent wake", () => {
     const input = base(NEWBORN, "10:35", [nap("nap-2", "13:00")], ny("10:30"));
     const report = inspectBounds(input);

@@ -8,7 +8,7 @@
  * `likelyUnloggedSleep` instead.
  */
 import { desc, eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { llmCall, plan as planTable } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
@@ -116,14 +116,101 @@ describe("LUL-110: a sleep that was likely not logged", () => {
     expect(ctx.openrouter.chats).toHaveLength(1);
   });
 
+  it("past the limit, a nap the model plans too far from now gets one correction round", async () => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    ctx.setNow(utc("11:00"));
+    // 14:00 is 3 h from now; the limit is 2 h. The model can fix this one: the nap is ahead.
+    ctx.openrouter.script(
+      calls(plan([napRow("nap-2", "14:00"), feedRow("feed-2", "13:45")]), reply("Next nap 2:00.")),
+      calls(plan([napRow("nap-2", "11:30"), feedRow("feed-2", "13:45")]), reply("Next nap 11:30.")),
+    );
+
+    const res = await push(session.token, [...morning(), breast("11:00")]);
+
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(await retryReasons(session.family.id)).toEqual([null, "bounds"]);
+    const check = ctx.openrouter.chats[1]!.body.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => messageText(m.content))
+      .find((text) => text.includes("Server check"))!;
+    expect(check).toContain(
+      "The wake window before nap-2 (likely 14:00) is 3 h, from now (11:00), as no sleep is " +
+        "logged since the wake at 8:40.",
+    );
+    expect(check).toContain("Move nap-2 so its likely time is 13:00 or earlier");
+    expect(res.body.update.plan).toMatchObject({
+      status: "fresh",
+      rows: [{ id: "nap-2", likely: utc("11:30") }, { id: "feed-2" }],
+      likelyUnloggedSleep: { lastWakeAt: utc("08:40") },
+    });
+    expect(res.body.update.plan.note).toBeUndefined();
+  });
+
+  it("past the limit, a nap the model keeps too far from now flags the plan", async () => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    ctx.setNow(utc("11:00"));
+    const tooFar = plan([napRow("nap-2", "14:00"), feedRow("feed-2", "13:45")]);
+    ctx.openrouter.script(calls(tooFar, reply("Next nap 2:00.")), calls(tooFar, reply("It stays.")));
+
+    const res = await push(session.token, [...morning(), breast("11:00")]);
+
+    expect(res.body.update.plan).toMatchObject({
+      status: "flagged",
+      note: FLAGGED_PLAN_NOTE,
+      likelyUnloggedSleep: { lastWakeAt: utc("08:40") },
+    });
+  });
+
+  it("counts a logged morning (day_start) as the last wake when the night was not logged", async () => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    // Yesterday's last logged sleep ended at 18:00. The night was not logged; "Up for the
+    // day" was, at 7:00.
+    ctx.setNow(utc("07:30"));
+    ctx.openrouter.script(
+      calls(plan([napRow("nap-1", "08:00"), feedRow("feed-2", "10:00")]), reply("Next nap 8:00.")),
+    );
+    const res = await push(session.token, [
+      event("sleep", at("17:00", -1), { location: "crib" }, at("18:00", -1)),
+      event("day_start", at("07:00"), {}),
+      breast("07:30"),
+    ]);
+    // Half an hour after the morning: inside the limit, so no hint (not "since 6:00 PM").
+    expect(res.body.update.plan).toMatchObject({ status: "fresh" });
+    expect(res.body.update.plan.likelyUnloggedSleep).toBeUndefined();
+
+    // Two hours and a minute after the morning, with no sleep logged: the hint, from 7:00.
+    ctx.setNow(utc("09:01"));
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    expect(pulled.body.plan.likelyUnloggedSleep).toEqual({ lastWakeAt: utc("07:00") });
+    expect(ctx.openrouter.chats).toHaveLength(1);
+  });
+
   it("still flags a newborn's plan whose next nap the model put too late, after one correction round", async () => {
     const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
     ctx.setNow(utc("08:45"));
     // He woke five minutes ago; 11:30 is 2 h 50 min after the wake, and the limit is 2 h.
     const tooLate = plan([napRow("nap-2", "11:30"), feedRow("feed-2", "10:45")]);
     ctx.openrouter.script(calls(tooLate, reply("Next nap 11:30.")), calls(tooLate, reply("He needs it.")));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const res = await push(session.token, morning());
+
+    // The server log has the reasons, in the parent-safe words only: no row ids, no details.
+    const flaggedLogs = warn.mock.calls.filter(([message]) => message === "planner saved a flagged plan");
+    warn.mockRestore();
+    expect(flaggedLogs).toEqual([
+      [
+        "planner saved a flagged plan",
+        {
+          event: "plan_flagged",
+          turnId: expect.any(String),
+          problems: [
+            "The wake window before a planned nap is 2 h 50 min. That is more than twice the top of the usual range at this age (1 h).",
+          ],
+        },
+      ],
+    ]);
+    expect(JSON.stringify(flaggedLogs)).not.toContain("nap-2");
 
     expect(ctx.openrouter.chats).toHaveLength(2);
     expect(await retryReasons(session.family.id)).toEqual([null, "bounds"]);
