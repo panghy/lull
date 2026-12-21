@@ -128,3 +128,34 @@ describe("published post: iPhone baby sleep planners under $15", () => {
     for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
   });
 });
+
+describe("published post: iPad baby nap and bedtime planners with free trials", () => {
+  const IPAD = "best-baby-nap-and-bedtime-planners-for-i-pad-with-free-trials";
+
+  // Pins the article text: the 2026-12-21 agency download plus a final newline, with exactly the
+  // two standard edits: `utm_source=openai` stripped from the 10 links that had it (keeping
+  // `?scrollTo=true` on the Huckleberry pricing links), and "Lull: Nap Planner" renamed to
+  // "Lull: Baby Sleep & Nap Tracker" (the live App Store name).
+  it("keeps the agency article text as supplied, apart from the two standard edits", () => {
+    const source = POST_SOURCES[IPAD] ?? "";
+    expect(createHash("sha256").update(source).digest("hex")).toBe(
+      "683719af2938cbd3b9d5c7ed8dc5439ffcc6cb6f3cc40b855c3d587ea21950ec",
+    );
+    expect(source).not.toMatch(/utm_[a-z]+=/);
+    expect(source).not.toContain("Lull: Nap Planner");
+    expect(source).toContain("| Lull: Baby Sleep & Nap Tracker |");
+    expect(source).toContain("https://huckleberrycare.com/pricing?scrollTo=true)");
+  });
+
+  it("parses with its title, date, table, and only https or site links", () => {
+    const post = getPost(IPAD);
+    expect(post).toBeDefined();
+    expect(post!.title).toBe("Best Baby Nap and Bedtime Planners for iPad With Free Trials");
+    expect(post!.date).toBe("2026-12-19");
+    expect(post!.blocks.map((block) => block.type)).toContain("table");
+
+    const hrefs = links(post!.blocks);
+    expect(hrefs.length).toBeGreaterThan(15);
+    for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
+  });
+});
