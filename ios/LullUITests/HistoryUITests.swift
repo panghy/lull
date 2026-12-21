@@ -115,9 +115,12 @@ final class HistoryUITests: LullUITestCase {
         // idle alone took 60 s (TF44 full2: "2:11 pm"). So "now" is any minute from 2:10 to 2:10 plus the whole minutes this test has
         // run (the app started after `started`). This still catches an entry at midnight, noon or any time not "now".
         // (LULL_SCREENSHOT=1 would stop the clock, but it also stills the ambient motion and the horizon wave: a different app.)
+        // \b before the hour: a plain "contains 2:10 pm" also matched "12:10 pm".
         let ran = Int(Date().timeIntervalSince(started) / 60)
         let now = (0...min(ran, 49)).map { "2:\(10 + $0) pm" }
-        XCTAssertTrue(now.contains { row.label.contains($0) }, "at the time it is now (\(now.joined(separator: " – "))): \(row.label)")
+        let atNow = "\\b(" + now.joined(separator: "|") + ")"
+        XCTAssertNotNil(row.label.range(of: atNow, options: .regularExpression),
+                        "at the time it is now (\(now.joined(separator: " – "))): \(row.label)")
         XCTAssertEqual(app.staticTexts["dayTitle"].label, "Monday 7 December")
         XCTAssertFalse(app.staticTexts["emptyDay"].exists)
         XCTAssertTrue(app.buttons["dayChip.2026-12-07"].label.contains("has entries"))
