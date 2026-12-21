@@ -1691,6 +1691,19 @@ describe("no day sleep is not raised when no nap could fit before bedtime (LUL-1
     expect(kinds("19:30", [bedtime("19:15")])).toEqual([]);
   });
 
+  it("a plan with no bedtime row at all is not a day without naps, as before LUL-121", () => {
+    const feed: PlanRow = { ...bedtime("10:00"), id: "feed-1", kind: "feed", why: "Feed." };
+    expect(kinds("09:00", [feed])).toEqual([]);
+    expect(inspectBounds(base("09:00", [feed])).sleepProblems).toEqual([]);
+    expect(kinds("09:00", [])).toEqual([]);
+  });
+
+  it("a plan whose only bedtime is the night in progress is still a day without naps, as before", () => {
+    const night: PlanRow = { ...bedtime("20:00"), sleepEventId: "s1" };
+    night.likely = new Date("2026-12-07T20:00:00-05:00").toISOString();
+    expect(kinds("03:15", [night])).toEqual(["no_day_sleep"]);
+  });
+
   // P&D's three cases. Both conditions are needed: an evening bedtime (16:00 or later, or
   // before 5:00) and less than the age's longest wake window from now to it.
   it("P&D: 21:00, bedtime only: not flagged", () => {
