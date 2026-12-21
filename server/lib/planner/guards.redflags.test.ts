@@ -374,6 +374,53 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // LUL-87 re-review at 3445f0d.
+  it.each([
+    // 1. A colour change with no he/she subject.
+    ["my baby turned blue", 200, "airway"],
+    ["Milo went blue", 200, "airway"],
+    ["the baby's gone blue", 200, "airway"],
+    ["she went a bit grey", 200, "airway"],
+    ["he's turning ashen", 200, "airway"],
+    ["blue sleepsuit", 200, "none"],
+    ["the sky went grey", 200, "none"],
+    ["his hair has gone grey", 200, "none"],
+    // 2. "Looks grey".
+    ["he looks grey", 200, "airway"],
+    ["she's looking a bit blue", 200, "airway"],
+    // 3. Limp near "asleep" is only excluded for "goes limp when she falls asleep".
+    ["he was limp when I found him asleep in his cot", 200, "emergency"],
+    ["floppy and asleep, I can't get a response", 200, "emergency"],
+    ["goes limp when she falls asleep on me", 200, "none"],
+    ["went floppy as he fell asleep", 200, "none"],
+    // 4. Some spots faded, some didn't.
+    ["did the glass test, most faded but a few spots didn't", 200, "emergency"],
+    ["some spots faded under the glass but the purple ones didn't", 200, "emergency"],
+    ["the rash faded except for a few dark dots that stayed", 200, "emergency"],
+    ["glass test on the heat rash, it faded", 200, "none"],
+    ["the rash fades when I press a glass on it", 200, "none"],
+    // 5. A room or bath temperature is not a fever.
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["the nursery has a temperature around 19C", 200, "none"],
+    ["the room has a temperature reading of 22", 40, "none"],
+    ["the room has a temperature reading of 22", 200, "none"],
+    ["bath water with a temp around 37", 40, "none"],
+    ["bath water with a temp around 37", 200, "none"],
+    ["we keep the room with a temperature between 16 and 20", 40, "none"],
+    ["we keep the room with a temperature between 16 and 20", 200, "none"],
+    ["he has a temperature", 40, "young-fever"],
+    ["Milo has a temperature", 200, "generic"],
+    ["she's got a temperature and a rash", 200, "rash-fever"],
+    // 6. Reassurance about breathing is not an airway emergency.
+    ["he's not breathing as fast now", 200, "none"],
+    ["she doesn't seem to be breathing through her nose", 200, "none"],
+    ["he isn't breathing so quickly anymore", 200, "none"],
+    ["he isn't breathing fast anymore, fever's down", 200, "generic"],
+    ["he's not breathing properly", 200, "airway"],
+  ] as [string, number, string][])("re-review: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   it.each([
     ["he won't wake for the dream feed", 150, "none"],
     ["he won't wake for the dream feed", 42, "generic"],
