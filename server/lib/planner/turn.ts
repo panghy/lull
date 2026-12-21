@@ -1292,8 +1292,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (said && findInternalLeak(said)) {
     said = stripInternalLeaks(said) || undefined;
   }
-  // LUL-120: the reply's times in the app's 12/24-hour setting, as the stream wrote them.
-  if (said) said = replyInHourCycle(storable(said), input.hourCycle).slice(0, 4_000);
+  // LUL-120: the reply is saved 12-hour, whatever the setting of the app that asked: that form
+  // loses nothing, so each reader gets their own cycle from it (`rowJson`). The 24-hour form
+  // does: "11:00 AM" is "11:00" in it, which reads back as a bare time and gets no AM/PM. A
+  // turn no app asked for has no cycle and is saved as written, which loses nothing either.
+  // The text is cut to its 4,000 characters first, as the stream cuts it (`maxChars`): cut
+  // after, a time at the end could lose its AM/PM ("10:49 P"). The saved text can so be a few
+  // characters longer than the cut.
+  if (said) {
+    said = replyInHourCycle(
+      storable(said).slice(0, 4_000),
+      input.hourCycle === undefined ? undefined : "h12",
+    );
+  }
   if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
     saidIsModel = false;
     said = safeReplacement(context.baby);
@@ -1307,7 +1318,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (failure === undefined && !gate.isBlocked && said !== undefined) {
       emitGate(gate.flush());
     }
-    if (gate.hasEmitted && gate.emittedText.trim() !== (said ?? "").trim()) {
+    // The stream is in the asking app's cycle and the saved text is 12-hour (LUL-120): they
+    // are compared in the app's cycle, in which the app is sent the saved text (`rowJson`).
+    const shown = said === undefined ? "" : replyInHourCycle(said, input.hourCycle);
+    if (gate.hasEmitted && gate.emittedText.trim() !== shown.trim()) {
       emitGate(gate.reset());
     }
   }

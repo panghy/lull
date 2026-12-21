@@ -2,8 +2,9 @@
  * LUL-120: the model's chat reply follows the app's 12/24-hour setting (`X-Lull-Hour-Cycle`,
  * LUL-75). One reply mixed both ("dream feed at 22:49 … around 3:45 AM"). The server writes
  * every time that says which half of the day it is in the request's cycle, in the streamed
- * deltas and in the saved message, which are the same text. A bare "4:15" stays (LUL-99).
- * A saved reply is then sent to each phone in that phone's own cycle, like a receipt (LUL-93).
+ * deltas and in the message of the response, which are the same text. A bare "4:15" stays
+ * (LUL-99). The reply is saved 12-hour and sent to each phone in that phone's own cycle, like a
+ * receipt (LUL-93).
  *
  * The clock is set in UTC (`utc`) and the family zone is pinned (America/New_York); the times under test
  * are the ones written in the reply text, which no zone or locale changes.

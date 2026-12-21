@@ -115,7 +115,13 @@ const ZERO_HOUR = /(?<![\d:])0:([0-5]\d)(?![\d:])(?!\s?[ap]\.?m\.?(?![a-z]))/gi;
  * a card (`cardTimes`, LUL-75): "22:49" is "10:49 PM" in h12, "3:45 AM" is "03:45" in h23. One
  * reply had both. Only a time that says which half of the day it is changes: a bare "4:15"
  * stays as written (LUL-99), and so does a length of time ("2:30 h", "0:45"), a score, and a
- * time inside a link or code. No `cycle` (a turn that no app request asked for): as written.
+ * time inside a link or inline code (`at 22:49`). A fenced code block is not known as one: its
+ * times are rewritten like the text around it. No `cycle` (a turn that no app request asked
+ * for): as written.
+ *
+ * The 12-hour form loses nothing: the 24-hour text of it is the 24-hour text of what the model
+ * wrote, and it is its own 12-hour text. The 24-hour form does lose ("11:00 AM" is "11:00",
+ * a bare time when read back), so a reply is saved 12-hour (`runTurn`) and read per phone.
  */
 export function replyInHourCycle(text: string, cycle: HourCycle | undefined): string {
   if (cycle === undefined) return text;

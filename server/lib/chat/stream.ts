@@ -110,7 +110,11 @@ export interface StreamTextGateOptions {
   secretKey?: string;
   /** Maximum characters to emit (matches `turn.ts`'s 4,000-char stored reply cap). */
   maxChars?: number;
-  /** LUL-120: the app's 12/24-hour setting. The times of the text are streamed in it. */
+  /**
+   * LUL-120: the app's 12/24-hour setting. The times of the text are streamed in it. The text is
+   * cut to `maxChars` as the model wrote it, before its times are rewritten, as the saved reply
+   * is (`runTurn`): what is sent can be a few characters longer than `maxChars`.
+   */
   hourCycle?: HourCycle;
 }
 
@@ -231,7 +235,9 @@ function timesInHourCycle(gate: StreamTextGate, cycle: HourCycle): StreamTextGat
     const cuts = [open, ...starts.filter((start) => start < open).reverse()];
     for (const cut of cuts.slice(0, MAX_CUT_TRIES)) {
       const head = rewrite(raw.slice(0, cut));
-      if (head.length <= emitted.length) return undefined;
+      // Nothing new at this cut. An earlier cut gives a shorter text still in all but odd
+      // cases, and it is checked like any other, so the search goes on to its end.
+      if (head.length <= emitted.length) continue;
       if (head.startsWith(emitted) && head + rewrite(raw.slice(cut)) === whole) return head;
     }
     return undefined;
