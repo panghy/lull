@@ -83,6 +83,10 @@ final class MockAPIClient: APIClient {
     var planFlaggedNote: String?
     /// LUL-110: the plan carries `likelyUnloggedSleep` with this wake time.
     var planUnloggedSleepSince: Date?
+    /// LUL-110: the sleeps the unlogged-sleep switch says were never logged: those running or ended after `t` leave the seeded day.
+    func dropSleeps(endingAfter t: Date) {
+        for (id, v) in stored where v.event.type == EventKind.sleep && (v.event.endAt.map { $0 > t } ?? true) { stored[id] = nil }
+    }
     func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
     /// The plan the server has is a shifted one (the model did not answer), until a re-plan works.

@@ -50,8 +50,8 @@ struct UnloggedSleepLine: View {
     var body: some View {
         Button { Haptics.tap(); PlanNotice.openSleepLog() } label: {
             (Text(notice.leadText(calendar: calendar, now: now)).foregroundStyle(Theme.textDim)
-                + Text(PlanNotice.actionPhrase + "\u{2060}").foregroundStyle(Theme.accent)
-                + Text(Image(systemName: "chevron.right")).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                + Text(PlanNotice.actionPhrase.replacingOccurrences(of: " ", with: "\u{00A0}") + "\u{2060}").foregroundStyle(Theme.accent)
+                + Text(Image(systemName: "chevron.right")).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.accent)
                 + Text(notice.trailText).foregroundStyle(Theme.textDim))
                 .font(Theme.ui(13)).multilineTextAlignment(.leading).layoutProbe("unloggedSleepText")
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

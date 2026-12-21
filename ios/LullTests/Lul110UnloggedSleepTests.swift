@@ -81,6 +81,19 @@ import SwiftData
         XCTAssertEqual(store.planNotice, .unloggedSleep(since: wake(8, 40)))
     }
 
+    /// The mock behind LULL_UNLOGGED_SLEEP=1: no seeded sleep runs or ends after the wake, or the line would hide itself.
+    func testTheMockDropsTheSleepsSinceTheWake() {
+        let local = Calendar.current   // the mock seeds its day in the device's calendar, as LULL_NOW reads it
+        let now = local.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 14, minute: 10))!
+        let t = now.addingTimeInterval(-5.5 * 3600)   // 8:40, the switch's wake
+        let mock = MockAPIClient(clock: { now })
+        func since() -> Bool { mock.events.values.contains { $0.type == EventKind.sleep && ($0.endAt ?? .distantFuture) > t } }
+        XCTAssertTrue(since(), "the seeded day has naps")
+        mock.dropSleeps(endingAfter: t)
+        XCTAssertFalse(since())
+        XCTAssertTrue(mock.events.values.contains { $0.type != EventKind.sleep }, "the day's feeds and diapers stay")
+    }
+
     // MARK: an old wake
 
     private func day(_ d: Int, _ h: Int, _ m: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: d, hour: h, minute: m))! }
