@@ -1618,10 +1618,174 @@ import SwiftUI
         try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("tf31-watch-smart-stack.png"))
     }
 
+    // MARK: The Dynamic Island's compact and minimal faces (LUL-57)
+
+    /// The width a view takes when it is offered all it wants.
+    func fittedWidth(_ view: some View) -> CGFloat {
+        UIHostingController(rootView: AnyView(view)).sizeThatFits(in: CGSize(width: 2000, height: 200)).width
+    }
+
+    /// The Island's faces as a parent would see them now: under an hour, an hour or more, nursing, and a family of two.
+    func islandFaces(now: Date = Date()) throws -> [(String, LullActivityPresentation)] {
+        let (babyId, states) = try fixture()
+        var soon = base(.napWakeSoon)
+        soon.startedAt = sec(now.addingTimeInterval(-3600)); soon.targetKind = LullActivityTargetKind.wakeIn.rawValue
+        soon.targetTimeAt = sec(now.addingTimeInterval(45 * 60)); soon.windowStartAt = sec(now.addingTimeInterval(-15 * 60)); soon.windowEndAt = soon.targetTimeAt
+        var long = base(.nap)
+        long.startedAt = sec(now.addingTimeInterval(-(2 * 3600 + 14 * 60)))
+        let nursing = Self.shifted(try decode(try XCTUnwrap(states["feed_breast_overlap_night"])), to: now)
+        let family = Self.shifted(try decode(try XCTUnwrap(states["nap_stirring"])), to: now)
+        return [("under-60m", soon), ("60m-plus", long), ("nursing", nursing), ("multi-baby", family)].map {
+            ($0.0, LullActivityPresentation(babyId: babyId, state: $0.1, now: now, calendar: .current))
+        }
+    }
+
+    /// The compact Island read "🌅 ◐2:...": the baby's dot was always drawn (`babyName` is always set), cut in half beside the icon. Now the dot
+    /// shows only for a family of two or more, over the ring's corner, so the leading face is the ring's width either way.
+    func testTheIslandShowsTheBabyOnlyForTwoBabiesOrMore() throws {
+        var s = base(.napWakeSoon)
+        s.startedAt = sec(Date().addingTimeInterval(-3600)); s.windowStartAt = sec(Date().addingTimeInterval(-600))
+        s.windowEndAt = sec(Date().addingTimeInterval(1800))
+        XCTAssertNil(s.isMultiBaby)
+        let single = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        XCTAssertFalse(single.isMultiBaby, "no key: one baby")
+        XCTAssertNotNil(single.babyName, "the name is always set, so it cannot be the test for the dot")
+        s.isMultiBaby = true
+        let family = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        XCTAssertTrue(family.isMultiBaby)
+        s.isMultiBaby = false
+        XCTAssertFalse(LullActivityPresentation(babyId: "b", state: s, calendar: cal).isMultiBaby)
+
+        let w1 = fittedWidth(LullIslandCompactLeading(p: single)), w2 = fittedWidth(LullIslandCompactLeading(p: family))
+        XCTAssertGreaterThan(w1, 0)
+        XCTAssertLessThanOrEqual(w1, 24, "the ring alone, about 22 pt (\(w1))")
+        XCTAssertEqual(w1, w2, accuracy: 0.5, "the baby's dot sits over the ring: no extra width")
+        XCTAssertLessThanOrEqual(fittedWidth(LullIslandMinimal(p: single)), 24)
+        XCTAssertLessThanOrEqual(fittedWidth(LullIslandMinimal(p: family)), 24, "the initial goes inside the ring")
+    }
+
+    /// The count-up reserved room for "18:00:00" in a fixed 56 pt, so the timer was cut off. Now it follows the timer's own rule ("45:12"
+    /// under an hour, "2:14:05" over), at 13 pt rounded, in a slot pinned to its widest case ("0:00:00"), so the Island never jumps at the
+    /// hour or every second, and fits the compact trailing slot. The check is on what is drawn: an offset text ("2 hours, 14 minutes"), or
+    /// a range reserving "18:00:00", is wider.
+    func testTheIslandTimerIsPinnedToItsWidestCaseAndFits() throws {
+        let faces = try islandFaces()
+        let soon = try XCTUnwrap(faces.first { $0.0 == "under-60m" }?.1), long = try XCTUnwrap(faces.first { $0.0 == "60m-plus" }?.1)
+        guard case .countDown = soon.islandTimer else { return XCTFail("a countdown: \(soon.islandTimer)") }
+        guard case .countUp = long.islandTimer else { return XCTFail("a count-up: \(long.islandTimer)") }
+        let pin = fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+        XCTAssertLessThanOrEqual(pin, 52, "the widest case fits the compact trailing slot (\(pin))")
+        let w45 = fittedWidth(LullIslandCompactTrailing(p: soon)), w2h = fittedWidth(LullIslandCompactTrailing(p: long))
+        XCTAssertEqual(w45, w2h, accuracy: 0.5, "45:12 and 2:14:05 take the same width: no jump at the hour")
+        var fresh = base(.nap); fresh.startedAt = sec(Date().addingTimeInterval(-5 * 60))
+        let w5 = fittedWidth(LullIslandCompactTrailing(p: LullActivityPresentation(babyId: "b", state: fresh, calendar: cal)))
+        XCTAssertEqual(w5, w45, accuracy: 0.5, "a count-up at 5:00 takes the same pinned width as the 45-minute countdown")
+        XCTAssertGreaterThanOrEqual(LullIslandTimerText.countUpSpan, LiveActivityProjection.activeStale,
+                                    "the count-up's cap is never reached before the card goes stale")
+        XCTAssertLessThan(LullIslandTimerText.countUpSpan, 10 * 3600, "under ten hours, so it never reserves more than \"0:00:00\"")
+        for (name, p) in faces {
+            let w = fittedWidth(LullIslandCompactTrailing(p: p))
+            XCTAssertEqual(w, pin, accuracy: 1, "\(name): pinned to \"0:00:00\" (\(w) vs \(pin))")
+            XCTAssertLessThanOrEqual(w, 52, "\(name): fits the compact trailing slot whole, at 13 pt (\(w))")
+        }
+    }
+
+    /// A paused feed is still and reads as the timer does: "12:34", "2:14:05".
+    func testAPausedIslandTimerReadsAsTheTimer() throws {
+        XCTAssertEqual(LullIslandTimerText.label(seconds: 754), "12:34")
+        XCTAssertEqual(LullIslandTimerText.label(seconds: 2 * 3600 + 14 * 60 + 5), "2:14:05")
+        XCTAssertEqual(LullIslandTimerText.label(seconds: -5), "0:00", "never negative")
+        var p = try XCTUnwrap(try islandFaces().first { $0.0 == "60m-plus" }?.1)
+        p.clock = .paused(seconds: 754)
+        XCTAssertEqual(p.islandTimer, .paused(seconds: 754))
+        XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
+                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1, "pinned too")
+    }
+
+    /// A countdown stops at 0:00 and the card hands over to its due or overdue state: the range is never reversed (a target already past is
+    /// an empty range at it, so nothing crashes and no minus sign shows).
+    func testAnIslandCountdownStopsAtZeroAndNeverReverses() throws {
+        let now = Date(timeIntervalSince1970: 1_796_752_800)
+        let ahead = now.addingTimeInterval(45 * 60), past = now.addingTimeInterval(-90)
+        XCTAssertEqual(LullIslandTimerText.countdownRange(to: ahead, now: now), now...ahead)
+        XCTAssertEqual(LullIslandTimerText.countdownRange(to: past, now: now), past...past, "past: empty, at the target")
+        XCTAssertEqual(LullIslandTimerText.countdownRange(to: now, now: now), now...now)
+        // drawn with a target already past: it renders (no trap) in the same pinned slot
+        var s = base(.napWakeSoon)
+        s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(Date().addingTimeInterval(-90))
+        let p = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        guard case .countDown = p.islandTimer else { return XCTFail("a countdown: \(p.islandTimer)") }
+        XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
+                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1)
+    }
+
+    /// Minimal (two activities side by side): the ring only, never the timer's text, which could not fit its ~24 pt.
+    func testTheMinimalIslandIsTheRingWithNoTimer() throws {
+        for (name, p) in try islandFaces() {
+            XCTAssertLessThanOrEqual(fittedWidth(LullIslandMinimal(p: p)), 24, name)
+            XCTAssertEqual(fittedWidth(LullIslandMinimal(p: p)), LullIsland.ringSize, accuracy: 0.5, name)
+        }
+    }
+
+    /// VoiceOver reads words on the leading face ("Wake in 45 minutes"), never the timer's digits; the trailing timer is hidden from it.
+    func testTheIslandSpeaksWordsNotDigits() throws {
+        let faces = Dictionary(uniqueKeysWithValues: try islandFaces().map { ($0.0, $0.1) })
+        let soon = try XCTUnwrap(faces["under-60m"]), long = try XCTUnwrap(faces["60m-plus"])
+        XCTAssertTrue(soon.accessibilityLabel.contains("Wake in 45 minutes"), soon.accessibilityLabel)
+        XCTAssertTrue(long.accessibilityLabel.contains("Asleep for 2 hours"), long.accessibilityLabel)
+        for (name, p) in faces {
+            XCTAssertNil(p.accessibilityLabel.range(of: #"\b\d+:\d\d:\d\d\b|\b\d+:\d\d\b(?! ?[ap]m)"#, options: .regularExpression),
+                         "\(name): no timer digits in \(p.accessibilityLabel)")
+        }
+    }
+
+    func testTheProjectionSetsIsMultiBabyFromTheFamilySize() throws {
+        var i = input(rows: [], events: [sleep("s1", t(13))], now: t(13, 20))
+        XCTAssertEqual(i.babyCount, 1)
+        XCTAssertNil(try XCTUnwrap(LiveActivityProjection.project(i)).isMultiBaby, "one baby: no key, as the server")
+        i.babyCount = 2
+        XCTAssertEqual(try XCTUnwrap(LiveActivityProjection.project(i)).isMultiBaby, true)
+        i.babyCount = 3
+        XCTAssertEqual(try XCTUnwrap(LiveActivityProjection.project(i)).isMultiBaby, true)
+    }
+
+    func testTheFixtureCarriesIsMultiBabyOnFamilyStates() throws {
+        let (_, states) = try fixture()
+        let family: Set = ["nap_stirring", "night_wake_soon", "feed_breast_overlap_night", "dream_feed_night_upcoming"]
+        for (name, raw) in states {
+            let s = try decode(raw)
+            if family.contains(name) {
+                XCTAssertEqual(s.isMultiBaby, true, name); XCTAssertTrue(s.multiBaby, name)
+            } else {
+                XCTAssertNil(s.isMultiBaby, name); XCTAssertFalse(s.multiBaby, name)
+            }
+        }
+        // the key is optional on the wire: a payload with no key still decodes
+        var raw = try XCTUnwrap(states["nap_stirring"] as? [String: Any]); raw["isMultiBaby"] = nil
+        XCTAssertNil(try decode(raw).isMultiBaby)
+    }
+
+    func testIslandRingIsProgressForBoundedTracksAndAHaloForOpenCountUps() throws {
+        let (babyId, states) = try fixture()
+        func p(_ name: String) throws -> LullActivityPresentation {
+            LullActivityPresentation(babyId: babyId, state: try decode(try XCTUnwrap(states[name], name)), calendar: cal)
+        }
+        let soon = try p("nap_wake_soon")
+        guard case .progress(let range) = soon.track else { return XCTFail("nap_wake_soon has a bar") }
+        XCTAssertEqual(soon.islandTrack, .progress(range, countsDown: false), "the ring fills as the bar does")
+        XCTAssertEqual(try p("feed_breast_overlap_night").islandTrack, .halo, "nursing counts up with no end")
+        XCTAssertEqual(try p("nap_wake_open").islandTrack, .halo)
+        var asleep = base(.nap); asleep.startedAt = sec(t(13))
+        XCTAssertEqual(LullActivityPresentation(babyId: babyId, state: asleep, calendar: cal).islandTrack, .halo, "an open sleep with no window")
+        let mustWake = try p("nap_must_wake")
+        XCTAssertEqual(mustWake.track, .solid)
+        XCTAssertEqual(mustWake.islandTrack, .halo)
+    }
+
     // MARK: Screenshots (an artifact, written only when asked)
 
-    /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, and
-    /// the Watch card, as PNGs.
+    /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, the
+    /// Watch card, and the Island's compact and minimal faces (LUL-57), as PNGs.
     func testRenderCardsForReview() async throws {
         guard let dir = ProcessInfo.processInfo.environment["LULL_LA_SHOTS"] else { throw XCTSkip("LULL_LA_SHOTS is not set") }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -1647,6 +1811,20 @@ import SwiftUI
                 try await snapshot(card, in: window, width: 370, to: "\(dir)/lock-\(name)\(suffix).png")
             }
             try await snapshot(LullWatchCard(p: p).frame(width: 170).background(Color.black), in: window, width: 170, to: "\(dir)/watch-\(name).png")
+        }
+        // LUL-57: the Island's compact pill (leading ring, trailing timer either side of the camera) and its minimal face
+        for (name, p) in try islandFaces() {
+            let faces = HStack(spacing: 16) {
+                HStack(spacing: 0) {
+                    LullIslandCompactLeading(p: p).frame(width: 52, alignment: .leading)
+                    Color.clear.frame(width: 126)
+                    LullIslandCompactTrailing(p: p).frame(width: 52, alignment: .trailing)
+                }
+                .padding(.horizontal, 14).frame(height: 37).background(Capsule().fill(Color.black))
+                LullIslandMinimal(p: p).frame(width: 37, height: 37).background(Circle().fill(Color.black))
+            }
+            .padding(16).frame(width: 402).background(Color(white: 0.3))
+            try await snapshot(faces, in: window, width: 402, to: "\(dir)/island-\(name).png")
         }
         window.isHidden = true
     }

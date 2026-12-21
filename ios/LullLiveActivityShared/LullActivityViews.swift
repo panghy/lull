@@ -367,57 +367,136 @@ struct LullWatchFitText: View {
 
 // MARK: Dynamic Island
 
-/// Compact leading: the phase icon (and the baby's dot with two babies or more); a check during the Undo hold.
+/// LUL-57: the Island's sizes.
+nonisolated enum LullIsland {
+    /// The mini ring (and the Undo check in its place).
+    static let ringSize: CGFloat = 22
+}
+
+/// LUL-57: the Island's mini ring, about 22 pt: a circular native progress over the bar's range, or a still halo when the phase has no
+/// bounded end. It never ticks a model of its own.
+struct LullIslandRing<Content: View>: View {
+    let p: LullActivityPresentation
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ZStack {
+            switch p.islandTrack {
+            case .progress(let range, let countsDown):
+                ProgressView(timerInterval: range, countsDown: countsDown) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.circular)
+                    .tint(p.tint.color)
+            case .halo:
+                Circle().stroke(p.tint.color.opacity(0.35), lineWidth: 2)
+            }
+            content
+        }
+        .frame(width: LullIsland.ringSize, height: LullIsland.ringSize)
+    }
+}
+
+/// Compact leading: the phase icon in its mini ring; a check during the Undo hold (no ring). With two babies or more, the baby's 5 pt dot
+/// sits on the ring's lower right, over it, so it adds no width (LUL-57).
 struct LullIslandCompactLeading: View {
     let p: LullActivityPresentation
     var body: some View {
-        HStack(spacing: 4) {
+        Group {
             if p.undo != nil {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(p.tint.color)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.tint.color)
+                    .frame(width: LullIsland.ringSize, height: LullIsland.ringSize)
             } else {
-                Image(systemName: p.symbol).foregroundStyle(p.tint.color)
+                LullIslandRing(p: p) {
+                    Image(systemName: p.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.tint.color)
+                }
             }
-            if p.babyName != nil { LullBabyDot(index: p.babyColorIndex, size: 6) }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if p.isMultiBaby { LullBabyDot(index: p.babyColorIndex, size: 5) }
+        }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(p.accessibilityLabel)
     }
 }
 
-/// Compact trailing: the live timer; "Undo" during the hold (nothing ticks then).
+/// LUL-57: the Island's timer, by the timer's own rule: "45:12" under an hour, "2:14:05" over. Its slot is pinned to the widest case
+/// ("0:00:00", a hidden placeholder under the live text), so the Island never jumps at the hour or every second. Both directions are
+/// native timer text: count-ups over a range just under ten hours (not the Lock Screen's 18, which reserves "18:00:00"); countdowns stop
+/// at 0:00, where the card hands over to its due or overdue state, never a minus. Paused, the still feeding time.
+struct LullIslandTimerText: View {
+    let timer: LullActivityPresentation.IslandTimer
+    static let font = Font.system(size: 13, weight: .semibold, design: .rounded)
+    /// The widest the timer reads (under ten hours): the slot's width.
+    static let widest = "0:00:00"
+    /// How long a count-up runs: just under ten hours, so its reserved width is "0:00:00" (never "10:00:00"); a card goes stale well before.
+    nonisolated static let countUpSpan: TimeInterval = 10 * 3600 - 1
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Text(Self.widest).hidden()
+            switch timer {
+            case .countUp(let from):
+                Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false)
+            case .countDown(let to):
+                Text(timerInterval: Self.countdownRange(to: to, now: Date()), countsDown: true)
+            case .paused(let seconds):
+                Text(Self.label(seconds: seconds))
+            case .none:
+                EmptyView()
+            }
+        }
+        .font(Self.font)
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+    }
+
+    /// `now...to`, or an empty range at `to` once it has passed: never reversed (a reversed range traps), so the countdown rests at 0:00.
+    nonisolated static func countdownRange(to: Date, now: Date) -> ClosedRange<Date> { min(now, to)...to }
+
+    /// A still time as the timer reads it: "12:34", "2:14:05"; never negative.
+    nonisolated static func label(seconds: Int) -> String { Fmt.timer(TimeInterval(max(0, seconds))) }
+}
+
+/// Compact trailing: the hours-and-minutes timer; "Undo" during the hold (nothing ticks then).
 struct LullIslandCompactTrailing: View {
     let p: LullActivityPresentation
     var body: some View {
         Group {
             if p.undo != nil {
-                Text("Undo").font(LullActivityFont.ui(14, .semibold))
+                Text("Undo").font(LullIslandTimerText.font).lineLimit(1).minimumScaleFactor(0.75)
             } else {
-                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound).font(LullActivityFont.ui(14, .semibold))
-                    .multilineTextAlignment(.trailing)
+                LullIslandTimerText(timer: p.islandTimer).multilineTextAlignment(.trailing)
             }
         }
         .foregroundStyle(p.tint.color)
-        .frame(maxWidth: 56)
         .accessibilityHidden(true)
     }
 }
 
-/// Minimal: with two babies or more, only the baby's initial on its colour (two cards side by side tell the babies apart); otherwise the
-/// phase icon, or a check during the hold.
+/// Minimal: the mini ring with, for two babies or more, the baby's initial on its colour inside it (two cards side by side tell the babies
+/// apart); otherwise the phase icon; a check during the hold.
 struct LullIslandMinimal: View {
     let p: LullActivityPresentation
     var body: some View {
         Group {
-            if p.babyName != nil {
-                ZStack {
-                    Circle().fill(LullBabyColours.colour(p.babyColorIndex))
-                    Text(p.babyInitial).font(.system(size: 11, weight: .bold)).foregroundStyle(LullPalette.onAccent)
-                }
-            } else if p.undo != nil {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(p.tint.color)
+            if p.undo != nil {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.tint.color)
+                    .frame(width: LullIsland.ringSize, height: LullIsland.ringSize)
             } else {
-                Image(systemName: p.symbol).foregroundStyle(p.tint.color)
+                LullIslandRing(p: p) {
+                    if p.isMultiBaby {
+                        ZStack {
+                            Circle().fill(LullBabyColours.colour(p.babyColorIndex))
+                            Text(p.babyInitial).font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(LullPalette.onAccent)
+                        }
+                        .frame(width: 15, height: 15)
+                    } else {
+                        Image(systemName: p.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.tint.color)
+                    }
+                }
             }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(p.accessibilityLabel)
     }
 }

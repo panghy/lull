@@ -26,6 +26,22 @@ nonisolated struct LullActivityPresentation: Equatable {
         case solid
     }
 
+    /// LUL-57: the Island's mini ring around the phase icon.
+    enum IslandRing: Equatable {
+        /// `ProgressView(timerInterval:countsDown:)`, circular, over the bar's range.
+        case progress(ClosedRange<Date>, countsDown: Bool)
+        /// No bounded end (an open count-up, a must-wake): a still, faint ring.
+        case halo
+    }
+
+    /// LUL-57: the Island's compact timer, hours and minutes only ("2h14m", "45m"). It mirrors `clock`.
+    enum IslandTimer: Equatable {
+        case countUp(from: Date)
+        case countDown(to: Date)
+        case paused(seconds: Int)
+        case none
+    }
+
     struct Pill: Equatable {
         var title: String
         var request: LullActivityRequest
@@ -41,6 +57,8 @@ nonisolated struct LullActivityPresentation: Equatable {
     var babyName: String?
     var babyColorIndex: Int
     var babyInitial: String
+    /// LUL-57: two babies or more in the family: only then does the Island show the baby's dot or initial.
+    var isMultiBaby: Bool
     var phaseLabel: String
     var symbol: String
     var tint: Tint
@@ -65,6 +83,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         babyName = name.isEmpty ? "Baby" : name
         babyColorIndex = s.babyColorIndex
         babyInitial = name.first.map { String($0).uppercased() } ?? "B"
+        isMultiBaby = s.multiBaby
         bodyURL = LullDeepLink.baby(babyId).url
         staleLine = phase.isSleep ? "Still asleep? Open Lull" : (phase == .feedBreast ? "Still feeding? Open Lull" : "Open Lull for the latest")
         tint = Self.tint(phase)
@@ -84,6 +103,22 @@ nonisolated struct LullActivityPresentation: Equatable {
         }
         accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: targetLabel, undo: s.localUndo,
                                          phase: phase, state: s, now: now, calendar: calendar)
+    }
+
+    /// The Island's ring: the bar's progress when it has a range, else a halo.
+    var islandTrack: IslandRing {
+        if case .progress(let range) = track { return .progress(range, countsDown: false) }
+        return .halo
+    }
+
+    /// The Island's timer: the card's clock, drawn as hours and minutes.
+    var islandTimer: IslandTimer {
+        switch clock {
+        case .countUp(let from): .countUp(from: from)
+        case .countDown(let to): .countDown(to: to)
+        case .paused(let seconds): .paused(seconds: seconds)
+        case .none: .none
+        }
     }
 
     // MARK: Words and colours

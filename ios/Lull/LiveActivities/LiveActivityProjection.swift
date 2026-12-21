@@ -98,6 +98,8 @@ enum LiveActivityProjection {
     static func project(_ i: Input) -> State? {
         guard var s = projectBase(i) else { return nil }
         if i.volumeUnit != .ml { s.volumeUnit = i.volumeUnit.rawValue }
+        // LUL-57: as the server's `familyBabyCount >= 2`; nothing for one baby
+        if i.babyCount >= 2 { s.isMultiBaby = true }
         return s
     }
 
