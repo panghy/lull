@@ -21,6 +21,8 @@ import {
   decisionPhrase,
   doctorLine,
   findInternalLeak,
+  FLAGGED_PLAN_NOTE,
+  GUARD_MESSAGE_MARKERS,
   inspectBounds,
   isSafeReplacement,
   likelyUnloggedSleep,
@@ -1512,5 +1514,50 @@ describe("a sleep that was likely not logged (LUL-110)", () => {
     expect(
       likelyUnloggedSleep({ now: new Date(dayLater.getTime() - 60_000), lastWakeAt: lastWake, reference }),
     ).toEqual({ lastWakeAt: lastWake });
+  });
+});
+
+describe("the words of the bounds check stay on the server (LUL-110)", () => {
+  const ny = (hhmm: string) => new Date(`2026-12-08T${hhmm}:00-05:00`);
+  const sleep = (id: string, kind: "nap" | "bedtime", likely: string): PlanRow => ({
+    id,
+    kind,
+    earliest: ny(likely).toISOString(),
+    likely: ny(likely).toISOString(),
+    latest: ny(likely).toISOString(),
+    why: "Sleep.",
+  });
+  const base = (rows: PlanRow[], napsLoggedToday = 1) => ({
+    rows,
+    now: ny("08:45"),
+    ageDays: 14,
+    reference: referenceRow(14),
+    lastWakeAt: ny("08:40"),
+    openSleepId: null,
+    napsLoggedToday,
+  });
+
+  it("lists a fixed sentence of every message that can flag a plan", () => {
+    const many = Array.from({ length: 25 }, (_, i) => sleep(`nap-${i}`, "nap", "09:00"));
+    const problems = [
+      ...inspectBounds(base([sleep("nap-2", "nap", "11:30")])).sleepProblems,
+      ...inspectBounds(base([sleep("bedtime", "bedtime", "09:10")], 0)).sleepProblems,
+      ...inspectBounds(base(many)).sleepProblems,
+    ];
+    expect(problems).toHaveLength(3);
+    for (const problem of problems) {
+      expect(GUARD_MESSAGE_MARKERS.filter((marker) => problem.includes(marker))).toHaveLength(1);
+    }
+    expect(new Set(GUARD_MESSAGE_MARKERS.map((m) => problems.findIndex((p) => p.includes(m)))).size).toBe(
+      GUARD_MESSAGE_MARKERS.length,
+    );
+  });
+
+  it("the line the parent gets has none of them", () => {
+    expect(FLAGGED_PLAN_NOTE).toBe(
+      "Some of today's times may be off. Check that recent sleeps and feeds are logged.",
+    );
+    for (const marker of GUARD_MESSAGE_MARKERS) expect(FLAGGED_PLAN_NOTE).not.toContain(marker);
+    expect(findInternalLeak(FLAGGED_PLAN_NOTE)).toBeUndefined();
   });
 });

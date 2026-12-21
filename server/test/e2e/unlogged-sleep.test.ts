@@ -7,10 +7,12 @@
  * was logged. Now a wake that is already past the limit is not checked: the plan says
  * `likelyUnloggedSleep` instead.
  */
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { llmCall } from "@/lib/db/schema";
+import { llmCall, plan as planTable } from "@/lib/db/schema";
+import { messageText } from "@/lib/llm/cache";
+import { FLAGGED_PLAN_NOTE, GUARD_MESSAGE_MARKERS } from "@/lib/planner/guards";
 
 import { request, setupApi } from "../harness";
 import { calls } from "../openrouter-mock";
@@ -127,7 +129,7 @@ describe("LUL-110: a sleep that was likely not logged", () => {
     expect(await retryReasons(session.family.id)).toEqual([null, "bounds"]);
     expect(res.body.update.plan).toMatchObject({
       status: "flagged",
-      note: expect.stringContaining("The wake window before a planned nap is 2 h 50 min."),
+      note: FLAGGED_PLAN_NOTE,
     });
     expect(res.body.update.plan.likelyUnloggedSleep).toBeUndefined();
   });
@@ -164,8 +166,112 @@ describe("LUL-110: a sleep that was likely not logged", () => {
     expect(await retryReasons(session.family.id)).toEqual([null, "bounds"]);
     expect(res.body.update.plan).toMatchObject({
       status: "flagged",
-      note: expect.stringContaining("The wake window before a planned nap is 6 h 20 min."),
+      note: FLAGGED_PLAN_NOTE,
     });
     expect(res.body.update.plan.likelyUnloggedSleep).toBeUndefined();
+  });
+});
+
+describe("LUL-110: the parent never gets the bounds check's own words", () => {
+  const ctx = setupApi();
+  const PLAIN = "Some of today's times may be off. Check that recent sleeps and feeds are logged.";
+
+  /** No message of the check, and none of its fixed sentences, in what the app receives. */
+  const expectNoGuardText = (body: unknown) => {
+    const text = JSON.stringify(body);
+    for (const marker of GUARD_MESSAGE_MARKERS) expect(text).not.toContain(marker);
+    expect(text).not.toContain("twice the top of the usual range");
+  };
+
+  const lastPlan = async () =>
+    (await ctx.db.select().from(planTable).orderBy(desc(planTable.seq)).limit(1))[0]!;
+
+  it.each([
+    [
+      "a wake window that is too long",
+      () => [napRow("nap-2", "11:30"), feedRow("feed-2", "10:45")],
+      "twice the top of the usual range",
+    ],
+    [
+      "no day sleep",
+      () => [
+        row("bedtime", "bedtime", at("09:00"), at("09:10"), at("09:20"), "Straight to bed."),
+        feedRow("feed-2", "10:45"),
+      ],
+      "The plan has no nap, and none is logged today.",
+    ],
+    [
+      "too many rows",
+      () => [
+        napRow("nap-2", "09:30"),
+        ...Array.from({ length: 24 }, (_, i) =>
+          feedRow(`feed-${i + 2}`, `${String(10 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "45" : "15"}`),
+        ),
+      ],
+      "keep it to at most 24",
+    ],
+  ] as const)("a plan flagged for %s shows the plain line", async (_label, rows, correction) => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    ctx.setNow(utc("08:45"));
+    const bad = plan(rows());
+    ctx.openrouter.script(calls(bad, reply("Here is today.")), calls(bad, reply("It stays.")));
+    // The night before, so that "no day sleep" has no nap logged today to lean on.
+    const events =
+      correction === "The plan has no nap, and none is logged today."
+        ? [event("sleep", at("23:00", -1), { location: "crib" }, at("08:40"))]
+        : morning();
+
+    const res = await push(session.token, events);
+
+    expect(res.body.update.plan).toMatchObject({ status: "flagged", note: PLAIN });
+    expect(FLAGGED_PLAN_NOTE).toBe(PLAIN);
+    expectNoGuardText(res.body);
+    // The same on a pull and on a sync.
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    expect(pulled.body.plan).toMatchObject({ status: "flagged", note: PLAIN });
+    expectNoGuardText(pulled.body);
+    const synced = await request("GET", "/api/sync", { token: session.token });
+    expectNoGuardText(synced.body);
+
+    // The model's correction round still gets the check's own words...
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const results = ctx.openrouter.chats[1]!.body.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => messageText(m.content));
+    const check = results.find((text) => text.includes("Server check"))!;
+    expect(check).toContain(correction);
+    // ...and the server keeps them with the plan, for logs and debugging.
+    const saved = await lastPlan();
+    expect(saved.status).toBe("flagged");
+    expect(GUARD_MESSAGE_MARKERS.some((marker) => saved.note!.includes(marker))).toBe(true);
+  });
+
+  it("a plan that was flagged before this change shows the plain line too", async () => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    ctx.setNow(utc("08:45"));
+    ctx.openrouter.script(
+      calls(plan([napRow("nap-2", "09:30"), feedRow("feed-2", "10:45")]), reply("Next nap 9:30.")),
+    );
+    await push(session.token, morning());
+    const old =
+      "The wake window before a planned nap is 8 h 50 min. That is more than twice the top of " +
+      "the usual range at this age (1 h).";
+    await ctx.db.update(planTable).set({ status: "flagged", note: old });
+
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+
+    expect(pulled.body.plan).toMatchObject({ status: "flagged", note: PLAIN });
+    expectNoGuardText(pulled.body);
+  });
+
+  it("a plan that is not flagged has no note", async () => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    ctx.setNow(utc("08:45"));
+    ctx.openrouter.script(
+      calls(plan([napRow("nap-2", "09:30"), feedRow("feed-2", "10:45")]), reply("Next nap 9:30.")),
+    );
+    const res = await push(session.token, morning());
+    expect(res.body.update.plan.status).toBe("fresh");
+    expect(res.body.update.plan.note).toBeUndefined();
   });
 });

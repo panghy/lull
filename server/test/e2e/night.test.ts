@@ -13,6 +13,7 @@ import { asc } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { messageText } from "@/lib/llm/cache";
+import { FLAGGED_PLAN_NOTE } from "@/lib/planner/guards";
 
 import { baby as babyTable, family as familyTable, plannerState, plan as planTable } from "@/lib/db/schema";
 import { onPlanSaved } from "@/lib/planner";
@@ -545,7 +546,8 @@ describe("plan.night", () => {
       ctx.setNow(utc("22:20"));
       const res = await pulled(token);
 
-      expect(res.plan).toMatchObject({ status: "flagged", note: "The bedtime is late." });
+      // LUL-110: the app gets the plain line; the stored note stays as it was.
+      expect(res.plan).toMatchObject({ status: "flagged", note: FLAGGED_PLAN_NOTE });
       expect((await plans()).at(-1)).toMatchObject({
         id: res.plan.id,
         status: "flagged",
