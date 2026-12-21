@@ -67,7 +67,7 @@ struct ZoneBarView: View {
                 HStack {
                     Spacer()
                     Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Self.timeLeftColor(bar: bar, now: now, night: night))
-                        .accessibilityIdentifier("zoneLeft")
+                        .accessibilityIdentifier("zoneLeft").layoutProbe("zoneLeft")
                 }
             }
             GeometryReader { g in
@@ -114,5 +114,6 @@ struct ZoneBarView: View {
         // the marks changed: forget the widths of labels that are gone
         .onChange(of: bar.marks.map(\.key)) { _, keys in widths = widths.filter { keys.contains($0.key) } }
         .accessibilityElement(children: .combine).accessibilityLabel(bar.accessibilityLabel(now: now, calendar: calendar)).accessibilityIdentifier("zoneBar")
+        .layoutProbe("zoneBar")   // LUL-84: LullTests' layout harness (debug only)
     }
 }

@@ -334,6 +334,12 @@ struct DecisionDTO: Codable, Hashable, Identifiable {
     var text: String
     var actions: [DecisionAction]
     var deadline: Date?
+    /// LUL-74/75: the plan time the card is about, when it has one. The server writes the times of `text` in the hour cycle the app
+    /// sends; a time the app draws itself goes through `pointAtText`.
+    var pointAt: Date?
+
+    /// The card's time, by the shared helper: "4:55 PM", or "16:55" on a 24-hour device.
+    func pointAtText(calendar: Calendar = .current) -> String? { pointAt.map { Fmt.time($0, calendar: calendar) } }
 }
 
 struct QuestionItem: Codable, Hashable, Identifiable {

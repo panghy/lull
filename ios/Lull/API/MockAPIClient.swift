@@ -651,6 +651,9 @@ final class MockAPIClient: APIClient {
     /// A message already on the server (for tests).
     func addChatRow(_ m: ChatMessageDTO) { chat.append(m) }
 
+    /// LULL_SEED_CHAT_COUNT, the long seeded thread's length: 24 unless it is a number, and never negative (0..<-1 traps) (LUL-67).
+    static func longSeedChatCount(_ raw: String?) -> Int { max(0, Int(raw ?? "") ?? 24) }
+
     func chatHistory() async throws -> ChatHistoryDTO {
         try check(); try scope(write: false)
         chatHistoryCalls += 1
@@ -660,7 +663,7 @@ final class MockAPIClient: APIClient {
             // server keeps (its 300 visible messages), to check a full thread stays responsive
             let t = clock()
             var long: [ChatMessageDTO] = []
-            let count = Int(ProcessInfo.processInfo.environment["LULL_SEED_CHAT_COUNT"] ?? "") ?? 24
+            let count = Self.longSeedChatCount(ProcessInfo.processInfo.environment["LULL_SEED_CHAT_COUNT"])
             for i in 0..<count {
                 let n = i / 2 + 1
                 let mine = i % 2 == 0

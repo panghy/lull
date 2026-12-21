@@ -696,8 +696,10 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
   draft.decision = {
     // A decision about a gradient point shares its id with the push for that point.
     id: args.rowId && args.point ? `${args.rowId}:${args.point}` : randomUUID(),
+    // Stored 12-hour; a bare "4:00" is read against the card's point, or left as written when
+    // the card has none (LUL-75). The response writes it in the app's hour cycle.
     text: draft.context.timeZone
-      ? cardTimes(args.text, draft.context.timeZone, new Date(pointAt ?? draft.context.now))
+      ? cardTimes(args.text, draft.context.timeZone, pointAt ? new Date(pointAt) : undefined)
       : args.text,
     ...(args.reason ? { reason: args.reason } : {}),
     ...(args.recommended ? { recommended: args.recommended } : {}),

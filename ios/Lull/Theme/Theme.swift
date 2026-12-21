@@ -355,7 +355,7 @@ struct GlassActionButton: View {
             .glassButton(action.isProminent(in: phase) ? .prominent(action.tint) : .plain, in: shape)
         .hoverEffect(.lift)
         .disabled(locked)   // off: no glass and a faint label (glassButton), not an opacity the glass ignores
-        .accessibilityIdentifier(id)
+        .accessibilityIdentifier(id).layoutProbe(id)
     }
 }
 

@@ -54,6 +54,8 @@ final class ChatUITests: LullUITestCase {
     /// other on every pass: the main thread at 100%, memory climbing, the page frozen as the sent message came in, and XCUITest timing
     /// out after 60 s waiting for the app to idle. It happened on about one run in three, so this sends several in a row with the
     /// keyboard up, each also moving the state pill to a new text, and checks each lands promptly.
+    /// The clock starts before the tap on Send (LUL-67): XCUITest's tap waits for the app to idle after it, so a freeze the send sets
+    /// off is spent inside the tap, and a clock started after it never sees it.
     @MainActor func testTheChatStaysResponsiveWhenEachSendChangesTheStatePill() {
         let app = launch(extra: ["LULL_SEED_CHAT": "long"])
         tap(app, "tab.chat")
@@ -62,20 +64,21 @@ final class ChatUITests: LullUITestCase {
         input.tap()
         XCTAssertTrue(waitKeyboardSettled(app), "the keyboard came up")
         let pill = app.descendants(matching: .any)["chatStatePill"].firstMatch
-        var seen: Set<String> = [pill.label]
+        var seen: [String] = [pill.label]
         for time in ["11:15", "12:05", "12:40", "1:05", "1:50", "2:10"] {
             input.typeText("he fell asleep at \(time)")
-            tap(app, "chatSend")
             let start = Date()
+            tap(app, "chatSend")
             let receipt = app.staticTexts["Logged sleep from \(time)"]
             XCTAssertTrue(receipt.waitForExistence(timeout: 8), "the reply to \(time) arrives")
-            // a hung app answers this only after XCUITest's 60 s wait for it to idle
+            // a hung app answers the tap (and this) only after XCUITest's 60 s wait for it to idle
             XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the app answered promptly after sending \(time)")
             XCTAssertTrue(pill.label.hasPrefix("Asleep"), "the pill follows the logged sleep: \(pill.label)")
-            seen.insert(pill.label)
+            // each sleep starts at a new time, so the pill shows a text it has not shown before
+            XCTAssertFalse(seen.contains(pill.label), "the send of \(time) moved the pill to a new text: \(pill.label), after \(seen)")
+            seen.append(pill.label)
             XCTAssertTrue(input.waitForExistence(timeout: 2))
         }
-        XCTAssertGreaterThanOrEqual(seen.count, 4, "each send moved the pill to a new text: \(seen)")
     }
 
     @MainActor func testChatKeepsItsDraftAndTheBarGoesWithTheKeyboard() throws {

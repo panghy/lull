@@ -3,6 +3,7 @@ import { authedRoute } from "@/lib/auth/session";
 import { emitEventsWritten } from "@/lib/events/hooks";
 import { reloadEvents, upsertEventsWithBefore, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
+import { bodyInHourCycle } from "@/lib/hour-cycle";
 import { badRequest, json, readJson } from "@/lib/http";
 import { changedEvents, planAfterEventChange } from "@/lib/planner";
 import { eventJson } from "@/lib/serialize";
@@ -96,11 +97,12 @@ export const POST = authedRoute(
                 }
               : result;
           });
-    return json({
-      results: finalResults.map(resultJson),
-      ...(update ? { update } : {}),
-      replanPending,
-    });
+    return json(
+      bodyInHourCycle(
+        { results: finalResults.map(resultJson), ...(update ? { update } : {}), replanPending },
+        session.hourCycle,
+      ),
+    );
   },
   { allowWatch: true },
 );
