@@ -143,6 +143,80 @@ struct DayRingLayout: Equatable {
         return (point(a, radius: labelRadius), .degrees(flipped ? mock + 180 : mock))
     }
 
+    /// A drawn time label's footprint along the ring: where it is centred and how long its text is along the label circle, with `labelGapSpaces` of a space
+    /// more (the clear gap two labels need between them). Labels all sit on one circle, turned to its tangent, so the room they take
+    /// is measured along the ring (not across it, where a neighbour's tilt would eat into the gap).
+    struct LabelBox: Equatable {
+        var degrees: Double
+        var radius: CGFloat
+        /// The text's length along the ring plus `labelGapSpaces` of a space.
+        var length: CGFloat
+
+        /// Whether two labels would overlap, or touch, or leave less than `labelGapSpaces` of a space between their texts.
+        func intersects(_ o: LabelBox) -> Bool {
+            abs(degrees - o.degrees) * .pi / 180 * radius <= (length + o.length) / 2
+        }
+    }
+    static func uiCategory(_ t: DynamicTypeSize) -> UIContentSizeCategory {
+        switch t {
+        case .xSmall: .extraSmall
+        case .small: .small
+        case .medium: .medium
+        case .large: .large
+        case .xLarge: .extraLarge
+        case .xxLarge: .extraExtraLarge
+        case .xxxLarge: .extraExtraExtraLarge
+        case .accessibility1: .accessibilityMedium
+        case .accessibility2: .accessibilityLarge
+        case .accessibility3: .accessibilityExtraLarge
+        case .accessibility4: .accessibilityExtraExtraLarge
+        case .accessibility5: .accessibilityExtraExtraExtraLarge
+        @unknown default: .large
+        }
+    }
+    /// The two fonts a ring's labels are set in, built once for a drawing or a measuring pass: one (size, weight) source for both, so what is
+    /// measured is what is drawn. A planned time is 12.5 u semibold, the rest 12 u medium, scaled to the text size (the ring stops growing at
+    /// `Theme.ringTypeLimit`); Inter, else the system font at the same size and weight.
+    struct LabelFonts {
+        /// What is measured.
+        var planned: UIFont, regular: UIFont
+        /// What is drawn: the same design size and weight through `Theme.ui`, so the pixels are the ones the ring has always drawn.
+        var plannedText: Font, regularText: Font
+        func uiFont(_ style: DayRingModel.Label.Style) -> UIFont { style == .planned ? planned : regular }
+        func text(_ style: DayRingModel.Label.Style) -> Font { style == .planned ? plannedText : regularText }
+    }
+    func labelFonts(typeSize: DynamicTypeSize) -> LabelFonts {
+        let category = Self.uiCategory(min(typeSize, Theme.ringTypeLimit))
+        func font(_ spec: Spec) -> UIFont {
+            // the design size times the text size's factor (what Font.custom relative to its style does); `scaledValue` of the size itself
+            // would round it to a third of a point
+            let size = spec.design * u
+            let factor = UIFontMetrics(forTextStyle: Theme.textStyle(forSize: size))
+                .scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)) / 100
+            let f = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: spec.uiWeight]]), size: size * factor)
+            return f.familyName == "Inter" ? f : .systemFont(ofSize: size * factor, weight: spec.uiWeight)
+        }
+        func text(_ spec: Spec) -> Font { Theme.ui(spec.design * u, weight: spec.weight) }
+        return LabelFonts(planned: font(Self.plannedSpec), regular: font(Self.regularSpec), plannedText: text(Self.plannedSpec), regularText: text(Self.regularSpec))
+    }
+    /// A label's design size (in units) and weight, written once: a planned time is 12.5 u semibold, the rest 12 u medium.
+    typealias Spec = (design: CGFloat, weight: Font.Weight, uiWeight: UIFont.Weight)
+    static let plannedSpec: Spec = (12.5, .semibold, .semibold)
+    static let regularSpec: Spec = (12, .medium, .medium)
+    /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures),
+    /// and 3/4 of a space more along the ring.
+    func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, typeSize: DynamicTypeSize = .large) -> LabelBox {
+        labelBox(text: text, style: style, degrees: degrees, fonts: labelFonts(typeSize: typeSize))
+    }
+    /// The clear gap two labels need between their texts, in spaces of the label's own font: 3/4 (P&D). It is the floor: below it long labels' boxes cross.
+    static let labelGapSpaces: CGFloat = 0.75
+    func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, fonts: LabelFonts) -> LabelBox {
+        let font = fonts.uiFont(style)
+        let measured = String(text.map { $0.isNumber ? "0" : $0 })
+        let space = (" " as NSString).size(withAttributes: [.font: font]).width
+        return LabelBox(degrees: degrees, radius: labelRadius, length: (measured as NSString).size(withAttributes: [.font: font]).width + Self.labelGapSpaces * space)
+    }
+
     /// Degrees after the time at which its label is centred.
     enum LabelKind { case past, open, planned }
     static func labelOffset(_ k: LabelKind) -> Double { k == .planned ? 6 : 5 }
