@@ -13,7 +13,7 @@ import {
   type BabyNaming,
   type Pronoun,
 } from "../pronoun";
-import { clock, duration, minutesBetween } from "../time";
+import { clock, duration, localParts, minutesBetween } from "../time";
 import {
   DECISION_CHOICES,
   GRADIENT_POINTS,
@@ -46,6 +46,12 @@ export interface BoundsInput {
   timeZone?: string;
   /** When the sleep in progress started (the logged event), for the model's problem details. */
   openSleepStartAt?: Date | null;
+  /**
+   * LUL-121: set while the night is in progress (night.ts), asleep or awake in it: the time
+   * from which a wake-up is the morning. A waking in the night does not start the wake window
+   * of a sleep planned for after that morning, and the day's naps come with the morning's plan.
+   */
+  nightMorningAt?: Date | null;
 }
 
 const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
@@ -72,7 +78,9 @@ export type BoundsProblemKind =
   | "feed_due_now"
   | "feed_inside_nap"
   | "missing_feeds"
-  | "feed_gap";
+  | "feed_gap"
+  | "night_row"
+  | "sleep_before_morning";
 
 /** Words for each kind in the usage list. */
 export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
@@ -88,6 +96,8 @@ export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
   feed_inside_nap: "feed inside nap",
   missing_feeds: "missing feeds",
   feed_gap: "feed gap too long",
+  night_row: "no row for the night in progress",
+  sleep_before_morning: "sleep planned before the morning wake",
 };
 
 /** One problem as the model is told it: row ids, local times and a concrete fix. */
@@ -322,9 +332,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   // (the nap would have to be in the past), so the check would flag every plan until a sleep
   // is logged. The first sleep is measured from now instead, which the model can fix, and the
   // plan says `likelyUnloggedSleep` (see `likelyUnloggedSleep`).
+  // LUL-121: awake in a night that is in progress, the last wake is a night waking. A sleep
+  // planned for after the morning is measured from the morning wake, not from that waking; a
+  // sleep planned before it (a re-settle) is measured as before.
+  const afterNight =
+    first !== undefined &&
+    input.nightMorningAt != null &&
+    Date.parse(first.likely) >= input.nightMorningAt.getTime();
   if (
     first &&
     input.lastWakeAt &&
+    !afterNight &&
     input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS
   ) {
     if (likelyUnloggedSleep(input)) tooLong(input.now, first, null, input.lastWakeAt);
@@ -343,11 +361,29 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   }
 
   const plannedNaps = sleeps.filter((row) => row.kind === "nap");
+  // LUL-121: with less than the top of the age's wake window left before the planned bedtime,
+  // no nap could fit: an evening plan of the bedtime alone is not a day without naps. Counted
+  // from now (where the plan starts) to the likely time of the first bedtime that has not
+  // started. Only for a bedtime in the evening or the night (from 16:00, before 5:00): a
+  // "bedtime" at 9:10 in the morning is still a day without naps. As before, a plan with no
+  // bedtime row at all is never "no day sleep" (the condition below), and a plan whose only
+  // bedtime is the night in progress is judged as it was.
+  const nextBedtime = sleeps.find((row) => row.kind === "bedtime" && !row.sleepEventId);
+  const bedtimeHour = nextBedtime ? localParts(new Date(nextBedtime.likely), zone).hour : null;
+  const eveningBedtime = bedtimeHour !== null && (bedtimeHour >= 16 || bedtimeHour < 5);
+  const napCouldFit =
+    nextBedtime === undefined ||
+    !eveningBedtime ||
+    minutesBetween(input.now, new Date(nextBedtime.likely)) >= input.reference.wakeWindowMin[1];
   if (
     input.ageDays < DAY_SLEEP_REQUIRED_UNTIL_DAYS &&
     plannedNaps.length === 0 &&
     input.napsLoggedToday === 0 &&
-    input.rows.some((row) => row.kind === "bedtime")
+    // LUL-121: in a night that is in progress the day has not begun; its naps come with the
+    // plan of the morning wake.
+    input.nightMorningAt == null &&
+    input.rows.some((row) => row.kind === "bedtime") &&
+    napCouldFit
   ) {
     sleepProblems.push(
       `${NO_DAY_SLEEP_TEXT} Under 15 months a day needs naps.`,
