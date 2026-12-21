@@ -98,7 +98,7 @@ describe("statusLineFromReply skips filler (review)", () => {
     ["Sure!\nThe next bottle is now around 12:00.", "The next bottle is now around 12:00."],
     ["Done.\nThe next bottle is now around 12:00.\nAnything else?", "The next bottle is now around 12:00."],
     ["Here's what I changed:\n- The next bottle is now around 12:00.", "The next bottle is now around 12:00."],
-    ["Okay, done!\nNap two moves to 12:30. Bedtime stays at 7:00.", "Nap two moves to 12:30. Bedtime stays at 7:00."],
+    ["Okay, done!\nNap two moves to 12:30. Bedtime stays at 7:00.", "Nap two moves to 12:30."],
     ["Sure! I moved the next bottle to around 12:00. " + "It keeps the rest of the day as it was planned. ".repeat(4), "I moved the next bottle to around 12:00."],
   ])("%j -> %j", (reply, line) => {
     expect(statusLineFromReply(reply)).toBe(line);

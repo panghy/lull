@@ -1081,9 +1081,14 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
   const obj = args as Record<string, unknown>;
   const check = (value: unknown): string | undefined =>
     typeof value === "string" ? findInternalLeak(value) : undefined;
+  // A status line names no plan row either (LUL-82): "feed-3" means nothing on Home.
+  const checkStatus = (value: unknown): string | undefined =>
+    typeof value === "string"
+      ? (findInternalLeak(value) ?? PLAN_ROW_ID_RE.exec(value)?.[0])
+      : undefined;
   switch (name) {
     case "edit_plan_rows": {
-      const fromStatus = check(obj.statusLine);
+      const fromStatus = checkStatus(obj.statusLine);
       if (fromStatus) return fromStatus;
       if (Array.isArray(obj.edits)) {
         for (const edit of obj.edits) {
@@ -1094,7 +1099,7 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
       return undefined;
     }
     case "update_plan": {
-      const fromStatus = check(obj.statusLine);
+      const fromStatus = checkStatus(obj.statusLine);
       if (fromStatus) return fromStatus;
       if (Array.isArray(obj.rows)) {
         for (const row of obj.rows) {
@@ -1176,11 +1181,15 @@ export function stripInternalLeaksInTool(
     const stripped = stripInternalLeaks(value);
     return stripped.length > 0 ? stripped : undefined;
   };
+  const cleanStatus = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    return cleanOptional(stripPlanRowIds(value));
+  };
 
   let cleaned: Record<string, unknown>;
   switch (name) {
     case "update_plan": {
-      const statusLine = cleanOptional(obj.statusLine);
+      const statusLine = cleanStatus(obj.statusLine);
       cleaned = {
         ...obj,
         ...(statusLine === undefined ? {} : { statusLine }),
@@ -1195,7 +1204,7 @@ export function stripInternalLeaksInTool(
       break;
     }
     case "edit_plan_rows": {
-      const statusLine = cleanOptional(obj.statusLine);
+      const statusLine = cleanStatus(obj.statusLine);
       cleaned = {
         ...obj,
         ...(statusLine === undefined ? {} : { statusLine }),
@@ -1473,19 +1482,57 @@ export function parentSupportLine(): string {
   return PARENT_SUPPORT_LINE;
 }
 
+/** Numbered plan row ids (nap-2, feed-1, feed-n1): never in a chip or a status line. */
+export const PLAN_ROW_ID_RE = /\b(?:nap-\d+|feed-n?\d+)\b/i;
+const PLAN_ROW_ID_GLOBAL = new RegExp(PLAN_ROW_ID_RE.source, "gi");
+
+/** The text without its plan row ids, spaces tidied. */
+function stripPlanRowIds(text: string): string {
+  return text
+    .replace(PLAN_ROW_ID_GLOBAL, "")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 /** The longest status line a tool may send (update_plan, edit_plan_rows). */
 export const STATUS_LINE_MAX = 160;
 
+/** A line that says nothing about the plan: "Sure!", "Done.", "Here's what I changed:". */
+function isFiller(text: string): boolean {
+  return text.endsWith(":") || text.split(/\s+/).filter(Boolean).length < 3;
+}
+
+/** A line fit for the Home card: not filler, short enough, and no plan row id. */
+function fitsStatus(text: string): boolean {
+  return (
+    text.length > 0 &&
+    text.length <= STATUS_LINE_MAX &&
+    !isFiller(text) &&
+    !PLAN_ROW_ID_RE.test(text)
+  );
+}
+
 /**
- * The Home status line made from a chat reply, when the plan changed and the model sent no
- * statusLine (LUL-82): the first line of the reply when it is short enough, else its first
- * sentence, else nothing (the caller clears the stored line then). The reply comes without its
- * "Suggest:" line; the caller still runs unsafeAdvice on the result.
+ * The Home status line made from a reply, when the plan changed and the model sent no
+ * statusLine (LUL-82). The reply comes without its "Suggest:" line. The first line of the
+ * reply when it fits; else the first sentence that fits, from the rest of the reply (a first
+ * line that is filler is skipped), else nothing: the caller clears the stored line then. A
+ * line never holds a plan row id. The caller still runs unsafeAdvice on the result.
  */
 export function statusLineFromReply(reply: string | undefined): string | undefined {
-  const first = reply?.trim().split("\n")[0]?.trim();
-  if (!first) return undefined;
-  if (first.length <= STATUS_LINE_MAX) return first;
-  const sentence = /^.*?[.!?](?=\s|$)/.exec(first)?.[0];
-  return sentence && sentence.length <= STATUS_LINE_MAX ? sentence : undefined;
+  const lines = (reply ?? "")
+    .split("\n")
+    .map((line) => line.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, "").trim())
+    .filter(Boolean);
+  if (lines.length === 0) return undefined;
+  if (fitsStatus(lines[0]!)) return lines[0];
+  const rest = isFiller(lines[0]!) ? lines.slice(1) : lines;
+  for (const line of rest) {
+    for (const sentence of line.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) ?? []) {
+      const text = sentence.trim();
+      if (fitsStatus(text)) return text;
+    }
+  }
+  return undefined;
 }

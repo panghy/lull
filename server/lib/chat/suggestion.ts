@@ -10,6 +10,7 @@ import {
   findInternalLeak,
   holdsNamePlaceholder,
   NAME_PLACEHOLDER,
+  PLAN_ROW_ID_RE,
   unsafeAdvice,
 } from "../planner/guards";
 
@@ -40,9 +41,6 @@ const MAX_SUGGESTION_WORDS = 10;
 
 const SUGGEST_LINE_RE =
   /^[ \t]*(?:[-•*][ \t]+)?(?:\*\*suggest(?::\*\*|\*\*:|:)|suggest:)[ \t]*(.*)$/i;
-
-/** Reject numbered internal plan row ids (nap-2, feed-1, feed-n1) in suggestion chips. */
-const PLAN_ROW_ID_RE = /\b(?:nap-\d+|feed-n?\d+)\b/i;
 
 /** Reject medical dosing/medication/diagnosis questions as tappable suggestions. */
 const MEDICAL_SUGGESTION_RE =

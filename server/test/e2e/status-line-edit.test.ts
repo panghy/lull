@@ -290,7 +290,7 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     expect(res.body.update.statusLine).not.toContain("feed-3");
     expect(res.body.update.statusLine).toBe("Next bottle around 12:00.");
     // The first call was sent back for its row id (review).
-    const messages = ctx.openrouter.chats[1]!.body.messages as { role: string; content: unknown }[];
+    const messages = ctx.openrouter.chats.at(-1)!.body.messages as { role: string; content: unknown }[];
     const answer = messages.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content)).join(" ");
     expect(answer).toContain("feed-3");
     expect(answer).toContain("internal identifier");

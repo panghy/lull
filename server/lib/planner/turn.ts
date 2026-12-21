@@ -114,6 +114,7 @@ import {
   needsDoctor,
   needsParentSupport,
   parentSupportLine,
+  PLAN_ROW_ID_RE,
   safeReplacement,
   statusLineFromReply,
   stripInternalLeaks,
@@ -1290,7 +1291,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     isManagedTier(prepared.entitlement.tier) && prepared.preferByok,
   );
   let statusLine: string | undefined = draft.statusLine;
-  if (isPlanTurn && !statusLine && said) statusLine = said;
+  if (isPlanTurn && !statusLine && said && !PLAN_ROW_ID_RE.test(said)) statusLine = said;
   if (planStatus === "shifted") {
     // A key or model problem does not pass on its own: say what to do, not "try again".
     statusLine = toFix
@@ -1306,7 +1307,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // LUL-82: the rows changed in this turn (a chat edit too) and the model sent no line: the
   // line comes from the reply, or the old one is cleared below. It never describes a plan
   // that is gone. A reply the server wrote in place of the model's is not a status line.
-  const rowsChanged = draft.planChanged && planRows !== null && planStatus !== "shifted";
+  // "Changed" is what the parent would see: a row added or removed, a kind, a time or
+  // "Feed now". The same plan sent again (a silent re-plan) keeps the line.
+  const rowsChanged =
+    draft.planChanged &&
+    planRows !== null &&
+    planStatus !== "shifted" &&
+    planRowsDiffer(inForce, planRows);
   if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
     statusLine = statusLineFromReply(said);
   }
@@ -1751,4 +1758,21 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     events: written,
     question: saved.set ?? null,
   };
+}
+
+/**
+ * Whether the rows in force differ in what the parent sees (LUL-82): ids, kinds, the start
+ * times and "Feed now". A feed that is due now has its likely time pinned to now on every
+ * turn, so that time alone is not a change.
+ */
+function planRowsDiffer(before: PlanRow[] | null, after: PlanRow[]): boolean {
+  if (!before || before.length !== after.length) return true;
+  const at = (time: string | undefined) => (time === undefined ? NaN : Date.parse(time));
+  const old = new Map(before.map((row) => [row.id, row]));
+  return after.some((row) => {
+    const was = old.get(row.id);
+    if (!was || was.kind !== row.kind || Boolean(was.dueNow) !== Boolean(row.dueNow)) return true;
+    if (at(was.earliest) !== at(row.earliest) || at(was.latest) !== at(row.latest)) return true;
+    return !(row.dueNow && was.dueNow) && at(was.likely) !== at(row.likely);
+  });
 }
