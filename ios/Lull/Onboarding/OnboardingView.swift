@@ -592,6 +592,7 @@ struct LastFeedRow: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             Button { model.addLastFeed() } label: { Label("Add last feed", systemImage: "plus").chip() }.accessibilityIdentifier("addLastFeed")

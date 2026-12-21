@@ -172,7 +172,8 @@ struct TimeSelector: View {
         if Self.stacksTime(typeSize) {
             VStack(alignment: .leading, spacing: 4) { labels; timeButton(s) }.frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s) }
+            // the time wins the width: a long label ("Down for the night at") wraps before "Yesterday 7:30 PM" is cut
+            HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s).layoutPriority(2) }
         }
     }
 
