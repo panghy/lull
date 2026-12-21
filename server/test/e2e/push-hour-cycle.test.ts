@@ -159,6 +159,33 @@ describe("pushes follow each device's 12/24-hour setting (LUL-93)", () => {
     expect(await version(deviceId)).toBe(afterChange);
   });
 
+  it("a burst of parallel first requests with the same setting writes the row once", async () => {
+    const { token, deviceId } = await parent();
+    // Counts the rows that UPDATEs of `device` really change, for this test only.
+    await ctx.db.execute(sql`CREATE TABLE lul93_device_writes (id uuid)`);
+    await ctx.db.execute(sql.raw(`
+      CREATE FUNCTION lul93_count_write() RETURNS trigger AS $$
+      BEGIN INSERT INTO lul93_device_writes VALUES (NEW.id); RETURN NEW; END $$ LANGUAGE plpgsql`));
+    await ctx.db.execute(sql.raw(`
+      CREATE TRIGGER lul93_count_write AFTER UPDATE ON device
+      FOR EACH ROW EXECUTE FUNCTION lul93_count_write()`));
+    try {
+      // The app's first launch after the deploy: several requests at once, all saying h23,
+      // and each reads the still-empty field before any of them has written it.
+      const answers = await Promise.all(Array.from({ length: 6 }, () => ping(token, H23)));
+      expect(answers.map((res) => res.status)).toEqual(Array(6).fill(200));
+      expect(await stored(deviceId)).toBe("h23");
+      const writes = rowsOf<{ n: number }>(
+        await ctx.db.execute(sql`SELECT count(*)::int AS n FROM lul93_device_writes`),
+      );
+      expect(writes).toEqual([{ n: 1 }]);
+    } finally {
+      await ctx.db.execute(sql`DROP TRIGGER lul93_count_write ON device`);
+      await ctx.db.execute(sql`DROP FUNCTION lul93_count_write()`);
+      await ctx.db.execute(sql`DROP TABLE lul93_device_writes`);
+    }
+  });
+
   it("two devices of one parent with different settings each get their own", async () => {
     const first = await parent();
     const second = await secondPhone();
