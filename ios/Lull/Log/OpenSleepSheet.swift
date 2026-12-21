@@ -38,6 +38,8 @@ struct OpenSleepSheet: View {
                     Task { if await store.answerWokeEarlier(at: wake) { dismiss() } else { failed = true } }
                 } label: { Text("Save and start sleep").frame(maxWidth: .infinity) }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("open.save")
+            } else if ask.reopening {
+                stillAsleep()
             } else if ask.isForgotten {
                 wokeEarlier(); stillAsleep()
             } else {

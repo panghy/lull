@@ -868,6 +868,7 @@ final class AppStore {
     /// `forcePut`: sent with POST /events even though the server has the event, so it can go in one batch with the next write (LUL-112).
     func update(_ e: EventDTO, forcePut: Bool = false) {
         var e = e; e.updatedAt = stamp(after: cached(e.id)?.updatedAt)
+        if let c = cached(e.id), c.end != e.end { e.endedBy = nil }   // LUL-112: a new end removes the server's "closed automatically" mark
         // An edit of an event the server has is a PATCH, so it cannot bring back an event another phone deleted.
         // A new event, an event the server may not have, and a restore of a deleted event are pushed with POST.
         var kind = "put"
@@ -1237,6 +1238,13 @@ final class AppStore {
                 try? context.save(); reloadEvents()
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
+            case .openSleep(let info):
+                // LUL-112: re-opening a sleep while another is open: nothing changed on the server; ask in the same sheet, and the
+                // next pull brings the server's copy back
+                dropRejected(opID: opID, eventID: eventID, kind: "patch")
+                lastError = nil
+                if op.babyId == currentKey { askAfterConflict(info, rejected: event, reopening: true) }
+                return .done(needsPlan: true)
             default:
                 if e.isBabyNotFound { return .babyGone }
                 if Self.isEventNotFound(e) {

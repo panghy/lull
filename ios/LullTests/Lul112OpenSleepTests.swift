@@ -303,7 +303,7 @@ import SwiftData
         await store.flush()
         let other = info(start: at(14, 30), by: .init(memberId: "m-sam", name: "Sam"), id: "7a7a7a7a-0000-4000-8000-000000000002")
         mock.openSleepConflict = other
-        store.reopenSleep(eventId: nap.id, forBaby: store.currentBabyID)
+        store.reopenSleep(eventId: nap.id, forBaby: store.currentBabyID ?? "")
         await store.flush()
         let a = try XCTUnwrap(store.openSleepAsk, "the same sheet opens")
         XCTAssertEqual(a.open, other)

@@ -35,6 +35,8 @@ struct OpenSleepAsk: Equatable, Identifiable {
     /// The latest wake the plan allowed for the open sleep, when it said.
     var latestWake: Date? = nil
     var calendar: Calendar = .current
+    /// The new sleep is an old one the parent re-opened: Woke earlier makes no sense (the open sleep began after it), so it is not offered.
+    var reopening = false
     var id: String { open.id }
 
     /// A sleep still open more than 2 h after the plan's latest wake was most likely forgotten: the sheet leads with "Woke earlier".
@@ -101,9 +103,9 @@ extension AppStore {
     }
 
     /// The server said 409 `open_sleep` to a sleep this phone started: drop that sleep and ask with the server's open sleep.
-    func askAfterConflict(_ info: OpenSleepInfo, rejected e: EventDTO) {
+    func askAfterConflict(_ info: OpenSleepInfo, rejected e: EventDTO, reopening: Bool = false) {
         openSleepAsk = OpenSleepAsk(open: info, newStart: e.start, location: e.text("location") ?? prefs.lastLocation, now: now, baby: ref,
-                                    latestWake: nil, calendar: calendar)
+                                    latestWake: nil, calendar: calendar, reopening: reopening)
     }
 
     /// Still asleep: the new sleep is cancelled.
