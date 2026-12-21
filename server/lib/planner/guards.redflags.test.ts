@@ -975,6 +975,71 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     expect(tierOf(text, ageDays)).toBe(tier);
   });
 
+  // Review of a5815e8 (LUL-89/90): the bump exemption, the head-injury tier and the vague rules.
+  it.each([
+    // 1. A bruise-like rash with no bump to explain it stays the emergency line.
+    ["it looks like bruising after she fell asleep", 200, "emergency"],
+    ["spots that look like bruises after she fell asleep", 200, "emergency"],
+    ["looks like a bruise from when he fell asleep in the car seat", 200, "emergency"],
+    ["looks like a bruise from when he rolled over in his sleep", 200, "emergency"],
+    ["looks like a bruise from when she fell off to sleep", 200, "emergency"],
+    ["rash that looks like bruising when he hit 3 days of fever", 200, "emergency"],
+    ["looks like a bruise from when she rolled off the sofa", 200, "none"],
+    ["looks like a bruise from where he fell over", 200, "none"],
+    ["looks like a bruise from when she fell down the step", 200, "none"],
+    ["looks like a bruise from when he hit the table", 200, "none"],
+    ["looks like a bruise from where he knocked into the door", 200, "none"],
+    ["looks like a bruise from falling off the bed", 200, "none"],
+    // 2. Falls out of a cot or down the stairs are head injuries.
+    ["he fell out of the cot and is vomiting", 200, "emergency"],
+    ["she fell out of her high chair and now she's drowsy", 200, "emergency"],
+    ["he fell down the stairs and is vomiting", 200, "emergency"],
+    ["she tumbled down the stairs and was sick twice", 200, "emergency"],
+    ["he fell out of the cot but he's fine", 200, "none"],
+    // 3. Ordinary sleep wording after a bump is not a sign.
+    ["he bumped his head on the cot, now he's drowsy but awake", 200, "none"],
+    ["she bumped her head earlier, I put her down drowsy", 200, "none"],
+    ["he bumped his head, I lay him down drowsy at 7", 200, "none"],
+    ["she bumped her head this morning and was very sleepy at bedtime", 200, "none"],
+    ["he bumped his head and was drowsy at naptime", 200, "none"],
+    ["she bumped her head and is very sleepy after her bottle", 200, "none"],
+    ["he bumped his head, he's really sleepy after lunch", 200, "none"],
+    ["she bumped her head and gets drowsy before bed", 200, "none"],
+    ["he bumped his head last week and now he's drowsy", 200, "none"],
+    ["last month she banged her head, today she's very sleepy", 200, "none"],
+    ["he bumped his head weeks ago and was sick today", 200, "none"],
+    ["she hit her head a month ago and threw up today", 200, "none"],
+    ["he bumped his head and spat up after his feed", 200, "none"],
+    ["she bumped her head and then threw up some milk after the feed", 200, "none"],
+    ["he bumped his head and has been posseting", 200, "none"],
+    ["he bumped his head, a bit of spit up after the bottle", 200, "none"],
+    // 3. A recent bump with a real sign stays the emergency line (NHS: the days after count).
+    ["bumped his head yesterday and now he keeps vomiting", 200, "emergency"],
+    ["she bumped her head a few days ago and now she's very drowsy", 200, "emergency"],
+    ["he bumped his head and vomited twice", 200, "emergency"],
+    ["she bumped her head and keeps being sick", 200, "emergency"],
+    ["he bumped his head and is drowsy", 200, "emergency"],
+    ["he bumped his head and is very sleepy", 200, "emergency"],
+    ["she bumped her head this morning and threw up her lunch", 200, "emergency"],
+    // 4. Hard to wake: not a love bug, bed bugs or a flu jab.
+    ["he's hard to wake, he's such a love bug", 200, "generic"],
+    ["hard to wake since we found bed bugs", 200, "generic"],
+    ["she's hard to wake after her flu jab", 200, "generic"],
+    ["hard to wake after the flu vaccine", 200, "generic"],
+    ["hard to wake and has the flu", 200, "emergency"],
+    ["he's hard to wake, he has a tummy bug", 200, "emergency"],
+    // 5. "Not right in himself / herself".
+    ["he's just not right in himself", 200, "generic"],
+    ["she's not right in herself", 200, "generic"],
+    // 6. "Off" in sleep: not off his feeds, not off the bed.
+    ["he moans when he went off his feeds", 200, "generic"],
+    ["he moans when he falls off the bed", 200, "generic"],
+    ["she moans as she drifts off", 200, "none"],
+    ["he moans when he goes off to sleep", 200, "none"],
+  ] as [string, number, string][])("review of a5815e8: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   it.each(VAGUE)("LUL-90: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
   });
