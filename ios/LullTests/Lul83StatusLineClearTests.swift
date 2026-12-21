@@ -49,6 +49,27 @@ import SwiftData
         XCTAssertNotEqual(missing, null, "a cleared line is not the same answer as one that says nothing about the line")
     }
 
+    func testTheThreeCasesDecodeToTheirChange() throws {
+        XCTAssertEqual(try decode(#"{}"#).statusLineChange, .unchanged)
+        XCTAssertEqual(try decode(#"{"statusLine":null}"#).statusLineChange, .clear)
+        XCTAssertEqual(try decode(#"{"statusLine":"Nap around 2"}"#).statusLineChange, .set("Nap around 2"))
+        XCTAssertEqual(try decode(#"{"statusLine":42}"#).statusLineChange, .unchanged, "an unexpected shape is dropped, as before")
+    }
+
+    func testTheChangeAppliesToTheCurrentLine() {
+        XCTAssertEqual(StatusLineChange.unchanged.applied(to: "old"), "old")
+        XCTAssertNil(StatusLineChange.clear.applied(to: "old"))
+        XCTAssertEqual(StatusLineChange.set("new").applied(to: "old"), "new")
+        XCTAssertNil(StatusLineChange.unchanged.applied(to: nil))
+    }
+
+    func testTheInitializerAndSetterKeepTheOldMeaning() {
+        XCTAssertEqual(PlanUpdate(statusLine: nil).statusLineChange, .unchanged)
+        XCTAssertEqual(PlanUpdate(statusLine: "x").statusLineChange, .set("x"))
+        var u = PlanUpdate(); u.statusLineChange = .clear
+        XCTAssertNil(u.statusLine)
+    }
+
     func testAStringDecodesAsTheLine() throws {
         XCTAssertEqual(try decode(#"{"statusLine":"Nap around 2"}"#).statusLine, "Nap around 2")
     }
