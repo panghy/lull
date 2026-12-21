@@ -104,7 +104,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         if let f = openFeed {
             // LUL-53 (P&D: one word across surfaces, as the Lock Screen): "Feeding · Left" / "Feeding · Right", else "Feeding"; the side only
             // through the allowlist (CISO), never the payload's own text
-            let side = validatedSide(WatchQuickLog.currentSide(of: f))
+            // the same lookup as WatchQuickLog.currentSide (Watch-only; this file is also built into the iPhone app)
+            let side = validatedSide(f.payload["sides"]?.arrayValue?.last?.stringValue ?? f.text("side"))
             return WatchNowState(mode: .nursing, phaseLabel: side.map { "Feeding · " + $0.capitalized } ?? "Feeding", symbol: "drop.fill", tint: .mint,
                                  clock: .countUp(from: f.startAt), track: .solid, subline: "Started " + WatchFmt.short(f.startAt), isOverdue: false,
                                  openSleepId: nil, openFeedId: f.id)
