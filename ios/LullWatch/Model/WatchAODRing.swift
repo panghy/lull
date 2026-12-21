@@ -1,0 +1,89 @@
+import Foundation
+
+/// LUL-53 (TF43): what the Watch's Always-On (wrist-down) ring shows for a `WatchNowState`. Pure values: `WatchAODRingView` draws them, the
+/// tests read them.
+///
+/// P&D reconcile: the arc is the same track decision as the Live Activity and the Watch Now bar. A bounded phase fills as the Lock Screen
+/// does (`LullZoneBar.filled`; a zero-length range is an empty arc); a phase with no end (`Track.solid`: nursing, awake with no plan, asleep
+/// with no wake target) is a still halo; overdue is a full amber arc with the pip.
+/// CISO: the label and the subline are fixed strings and formatted times only (`allowedLabels`, `isAllowedSubline`); no name, note, payload
+/// text, planner text or decision text reaches the ring.
+nonisolated enum WatchAODRing {
+    /// The wrist-raise cross-fade, in seconds (instant under Reduce Motion).
+    static let crossFade: TimeInterval = 0.22
+    /// The halo: the phase tint at 30%, the progress stroke's width, no pip and no grey track behind it.
+    static let haloOpacity: Double = 0.3
+
+    struct Model: Equatable, Sendable {
+        enum Arc: Equatable, Sendable {
+            /// 0...1 of the ring, in the phase tint at full opacity, with the pip.
+            case progress(Double)
+            /// No bounded end: a still circle at `haloOpacity`.
+            case halo
+        }
+
+        var label: String
+        /// `12:—` under an hour, `1h26m` from an hour (`ComplicationFormatter.reducedTimer`): one redraw a minute, never live seconds.
+        var timer: String
+        var subline: String?
+        var tint: LullActivityPresentation.Tint
+        var arc: Arc
+        var overdue: Bool
+        /// VoiceOver: the label, the timer, the subline.
+        var spoken: String
+
+        /// A progress arc ends in the pip; the halo has none.
+        var showsPip: Bool { arc != .halo }
+
+        static func from(state s: WatchNowState, now: Date) -> Model {
+            // P&D: count-ups read "Asleep for" / "Awake for"; every other label is Watch Now's own
+            let label = s.mode == .awake && s.phaseLabel == "Awake" ? "Awake for" : s.phaseLabel
+            let since: Date? = switch s.clock {
+            case .countUp(let from): from
+            case .countDown(let to): to
+            case .paused(let seconds): now.addingTimeInterval(-TimeInterval(max(0, seconds)))
+            case .none: nil
+            }
+            let timer = since.map { ComplicationFormatter.reducedTimer(target: $0, now: now) } ?? ""
+            let subline: String?
+            if let start = s.elapsedSince, let word = s.elapsedWord {
+                // LUL-70's elapsed line, in whole minutes (no seconds wrist down)
+                subline = word + " " + WatchFmt.duration(max(0, now.timeIntervalSince(start)))
+            } else {
+                subline = s.subline.map(WatchAODRing.sentenceCase)
+            }
+            let arc: Arc
+            if s.isOverdue { arc = .progress(1) }
+            else if let range = s.track.bar { arc = .progress(LullZoneBar.filled(range, at: now)) }
+            else { arc = .halo }
+            var parts = [label.replacingOccurrences(of: " · ", with: ", ")]
+            if let since { parts.append(WatchAODRing.spokenMinutes(ComplicationFormatter.totalMinutes(target: since, now: now))) }
+            if let subline { parts.append(subline) }
+            return Model(label: label, timer: timer, subline: subline, tint: s.isOverdue ? .overdue : s.tint, arc: arc, overdue: s.isOverdue,
+                         spoken: parts.joined(separator: ", "))
+        }
+    }
+
+    /// "Wake by 3:00p" from Watch Now's "wake by 3:00p": the first letter up.
+    static func sentenceCase(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
+    /// "under a minute", "12 minutes", "1 hour 26 minutes".
+    static func spokenMinutes(_ total: Int) -> String {
+        if total < 1 { return "under a minute" }
+        return ComplicationFormatter.spokenDuration(hours: total / 60, minutes: total % 60)
+    }
+
+    /// Every label the ring can show: Watch Now's phases (`WatchNowState`), with "Awake for" for the plain awake count-up.
+    static let allowedLabels: Set<String> = [
+        "Wake in", "Time to wake", "Wake now", "Asleep for", "Awake for", "Nap in", "Bedtime in", "Nap now", "Bedtime now", "Overdue",
+        "Feed in", "Dream feed in", "Feed now", "Feed overdue", "Dream feed now", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right",
+    ]
+
+    /// A subline is one fixed prefix and a time ("Wake by 3:00p", "Ideal 15:35", "Started 4:40p"), or the elapsed word and a duration
+    /// ("Awake 1h 20m", "Asleep 42m").
+    static func isAllowedSubline(_ s: String) -> Bool {
+        let at = #"^(Wake by|Ideal|Down by|Due|Feed|Dream feed|Nap|Bed|Started) \d{1,2}:\d{2}[ap]?$"#
+        let elapsed = #"^(Awake|Asleep) (\d+h \d{2}m|\d+m)$"#
+        return s.range(of: at, options: .regularExpression) != nil || s.range(of: elapsed, options: .regularExpression) != nil
+    }
+}

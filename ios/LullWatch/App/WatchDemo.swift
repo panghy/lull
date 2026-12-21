@@ -4,8 +4,12 @@ import SwiftUI
 
 /// Debug builds only: `LULL_WATCH_DEMO=<scenario>` fills the Watch with made-up data and no network, so each screen can be looked at (and
 /// photographed) in the simulator. Scenarios: awake (cue zone), precue, nap, overdue, night (asleep overnight), hold (mid-hold), holdhint (quick-tap cue), wakein, timetowake, dreamfeed, dreamoverdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect.
+/// LUL-53: asleeplong (asleep 1 h 26 m, wake ahead), feedin, bedtimein, noplan (awake, no plan), nursingright, nursingnoside (no side), and
+/// `LULL_WATCH_AOD=1` for the wrist-down look on any scenario. The baby is always the made-up "Arden" (CISO: mock data only).
 enum WatchDemo {
     static var scenario: String? { ProcessInfo.processInfo.environment["LULL_WATCH_DEMO"] }
+    /// The wrist-down (Always-On) look: `LULL_WATCH_DEMO=aod`, or `LULL_WATCH_AOD=1` with any demo scenario.
+    static var forcesAOD: Bool { scenario == "aod" || (scenario != nil && ProcessInfo.processInfo.environment["LULL_WATCH_AOD"] == "1") }
 
     private struct OfflineTransport: WatchTransport {
         func data(for request: URLRequest) async throws -> (Data, URLResponse) { throw URLError(.notConnectedToInternet) }
@@ -88,6 +92,26 @@ enum WatchDemo {
             snap.plans[arden.id] = plan(likely: -40 * 60, latest: -8 * 60)
         case "nursing", "breastrun":
             events = [ev(EventKind.breast, 8, payload: ["sides": ["left"]])]
+        case "nursingright":
+            events = [ev(EventKind.breast, 14, payload: ["sides": ["left", "right"]])]
+        case "nursingnoside":
+            events = [ev(EventKind.breast, 3)]
+        case "asleeplong":
+            // asleep 1 h 26 m with the wake 75 minutes ahead: bounded (put-down → wake-by), so the ring fills
+            let id = UUID().uuidString.lowercased()
+            events = [ev(EventKind.sleep, 86, payload: ["location": "crib"], id: id)]
+            snap.plans[arden.id] = plan(sleepId: id, likely: -86 * 60, latest: 75 * 60)
+        case "feedin":
+            events = [ev(EventKind.sleep, 120, end: 60, payload: ["location": "crib"])]
+            var rows = plan(likely: 90 * 60, latest: 110 * 60).plan?.rows ?? []
+            rows.append(PlanRow(id: "f1", kind: PlanKind.feed, earliest: now.addingTimeInterval(10 * 60), likely: now.addingTimeInterval(25 * 60),
+                                latest: now.addingTimeInterval(45 * 60), hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil))
+            snap.plans[arden.id] = PlanUpdate(plan: PlanDTO(rows: rows))
+        case "bedtimein":
+            events = [ev(EventKind.sleep, 200, end: 150, payload: ["location": "crib"])]
+            snap.plans[arden.id] = plan(likely: 40 * 60, latest: 60 * 60, kind: PlanKind.bedtime)
+        case "noplan":
+            events = [ev(EventKind.sleep, 140, end: 80, payload: ["location": "crib"])]
         case "precue":
             events = [ev(EventKind.sleep, 120, end: 80, payload: ["location": "crib"])]
             snap.plans[arden.id] = plan(likely: 50 * 60, latest: 70 * 60)

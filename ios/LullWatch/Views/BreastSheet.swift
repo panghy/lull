@@ -5,6 +5,16 @@ import SwiftUI
 struct BreastSheet: View {
     let store: WatchStore
     let close: () -> Void
+    @Environment(\.isLuminanceReduced) private var systemDimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Wrist down (LUL-53): the same ring as Now, in place of the card.
+    private var dimmed: Bool {
+        #if DEBUG
+        if WatchDemo.forcesAOD { return true }
+        #endif
+        return systemDimmed
+    }
 
     private var openFeed: EventDTO? {
         guard let id = store.nowState(at: store.clock()).openFeedId else { return nil }
@@ -12,10 +22,21 @@ struct BreastSheet: View {
     }
 
     var body: some View {
-        Group {
-            if let feed = openFeed { nursing(feed) } else { idle }
+        ZStack {
+            if dimmed {
+                TimelineView(.everyMinute) { context in WatchAODScreen(store: store, date: context.date) }
+                    .transition(.opacity)
+            } else {
+                Group {
+                    if let feed = openFeed { nursing(feed) } else { idle }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("breastCard")
+                .transition(.opacity)
+            }
         }
-        .navigationTitle("Breast")
+        .animation(reduceMotion ? nil : .easeInOut(duration: WatchAODRing.crossFade), value: dimmed)
+        .navigationTitle(dimmed ? "" : "Breast")
     }
 
     private var idle: some View {
@@ -50,7 +71,8 @@ struct BreastSheet: View {
                 Text(timerInterval: feed.startAt...feed.startAt.addingTimeInterval(18 * 3600), countsDown: false)
                     .font(LullActivityFont.display(30, .bold, relativeTo: .title)).monospacedDigit().foregroundStyle(LullPalette.text)
                     .lineLimit(1).minimumScaleFactor(0.75)
-                Text(side.map { "Feeding · \($0.capitalized)" } ?? "Feeding").font(LullActivityFont.ui(12, .medium)).foregroundStyle(LullPalette.dim)
+                // LUL-53: the Now screen's words, the side through the allowlist
+                Text(WatchNowState.validatedSide(side).map { "Feeding · \($0.capitalized)" } ?? "Feeding").font(LullActivityFont.ui(12, .medium)).foregroundStyle(LullPalette.dim)
             }
             Button {
                 store.perform(.breastSwitch(to: other))
