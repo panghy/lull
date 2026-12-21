@@ -168,7 +168,8 @@ struct ChatView: View {
         // the focus trace's keyboard steps (LULL_CHAT_TRACE=1 and LULL_FOLD_DIAG=1 only; ChatTrace.mark does nothing otherwise)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in ChatTrace.shared.mark("kb-show") }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in ChatTrace.shared.mark("kb-hide") }
-        // the keyboard is down with the field unfocused: the person put it away, nothing brings it back (LUL-85); a hardware keyboard
+        // a backup to the hold's settle (the LUL-85 fix, in send()): the keyboard is down with the field unfocused, so the person put it
+        // away and any hold left ends; it arrives after the animation, too late to cancel a take-back already run. A hardware keyboard
         // attached on the iPad hides the on-screen one with the field still focused, and changes nothing
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             ChatTrace.shared.mark("kb-didhide focus=\(focused)")
@@ -473,8 +474,10 @@ enum ChatComposer {
             pending = true
             return true
         }
-        /// The keyboard went down. With the field unfocused the person put it away: the hold ends and a pending take-back is dropped.
-        /// With the field still focused (a hardware keyboard attached on the iPad hides the on-screen one) nothing changes.
+        /// A backup only: `settle()` is the fix. keyboardDidHide arrives after the keyboard's animation, well after a take-back's one
+        /// main-queue turn, so it never cancels a take-back already run; it ends a hold still open (the frame never came) and drops a
+        /// take-back still pending. With the field unfocused the person put the keyboard away: the hold ends. With the field still
+        /// focused (a hardware keyboard attached on the iPad hides the on-screen one) nothing changes.
         mutating func keyboardHid(fieldFocused: Bool) { if !fieldFocused { end() } }
         /// Take the focus back (true) the first time, inside the hold or for a loss seen inside it; after that the hold ends.
         mutating func takeBack(at now: Date) -> Bool {

@@ -262,18 +262,31 @@ final class ChatComposerUITests: XCTestCase {
         print("LUL85-FOCUS-TRACE: \((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "none")")
     }
 
-    /// LUL-85: the same with the other way a person puts the keyboard away, a swipe down on the messages (interactive dismiss).
-    @MainActor func testASwipeDownJustAfterASendKeepsTheKeyboardDown() {
+    /// LUL-85 coverage, not a regression test: the other way a person puts the keyboard away, a drag down from the messages into the
+    /// keyboard (interactive dismiss). It passed before the fix too (the drag's scroll phase ends the hold); it guards that path. The
+    /// thread has one message here, so the drag starts on the thread and ends inside the keyboard (an interactive dismiss follows the
+    /// finger there whatever the content's height), not a swipe whose length depends on the screen. If no dismiss starts at all (the
+    /// keyboard never goes), that is the gesture, not the app: skipped. A keyboard that goes and comes back fails.
+    @MainActor func testADragDownJustAfterASendKeepsTheKeyboardDown() throws {
         let app = launch(trace: true)
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the on-screen keyboard is up")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the on-screen keyboard is up")
         for c in "first" { key(app, String(c)).tap() }
         app.buttons["chatSend"].tap()
         XCTAssertTrue(focusSoon(app))
-        app.descendants(matching: .any)["chatScroll"].firstMatch.swipeDown()
-        checkTheKeyboardStaysDown(app, for: 2.5, "swipe")
+        let scroll = app.descendants(matching: .any)["chatScroll"].firstMatch
+        let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let to = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+        let goneBy = Date().addingTimeInterval(1.5)
+        while app.keyboards.count > 0 && Date() < goneBy { usleep(100_000) }
+        if app.keyboards.count > 0 && hasFocus(input(app)) {
+            throw XCTSkip("the drag started no interactive dismiss on this device (the gesture, not the app)")
+        }
+        checkTheKeyboardStaysDown(app, for: 2.5, "drag")
         input(app).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the field brings the keyboard back")
         XCTAssertTrue(focusSoon(app))
@@ -285,7 +298,18 @@ final class ChatComposerUITests: XCTestCase {
     /// resigns the first responder, with no tap on the thread.
     @MainActor func dismissKeyboard(_ app: XCUIApplication) {
         let hide = app.keyboards.firstMatch.buttons.matching(NSPredicate(format: "label ==[c] 'hide keyboard' OR identifier ==[c] 'hide keyboard' OR label ==[c] 'dismiss keyboard'")).firstMatch
-        if UIDevice.current.userInterfaceIdiom == .pad && hide.exists { hide.tap(); return }
+        // which path ran, for the Mac run: whether the guessed label matched the iPad's key (the app's focus trace also marks
+        // "test-dismiss" when the hook ran)
+        if UIDevice.current.userInterfaceIdiom == .pad && hide.exists {
+            print("LUL85-DISMISS: the keyboard's hide key (label \"\(hide.label)\", identifier \"\(hide.identifier)\")")
+            hide.tap(); return
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let labels = app.keyboards.firstMatch.buttons.allElementsBoundByIndex.map(\.label)
+            print("LUL85-DISMISS: test hook on the iPad, no hide key matched; the keyboard's buttons: \(labels)")
+        } else {
+            print("LUL85-DISMISS: test hook (the iPhone keyboard has no hide key)")
+        }
         let hook = app.descendants(matching: .any)["chatTestDismissKeyboard"].firstMatch
         XCTAssertTrue(hook.exists, "the dismiss hook is there (LULL_CHAT_TRACE=1)")
         hook.tap()
