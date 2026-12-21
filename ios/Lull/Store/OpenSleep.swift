@@ -40,6 +40,10 @@ struct OpenSleepAsk: Equatable, Identifiable {
     var reopening = false
     var id: String { open.id }
 
+    /// A new sleep that starts less than this long after the open one's start is a double tap (or two caregivers tapping together).
+    static let doubleTapWindow: TimeInterval = 2 * 60
+    static func isDoubleTap(openStart: Date, newStart: Date) -> Bool { false }
+
     /// A sleep still open more than 2 h after the plan's latest wake was most likely forgotten: the sheet leads with "Woke earlier".
     static let forgottenAfter: TimeInterval = 2 * 3600
     var isForgotten: Bool { latestWake.map { now > $0.addingTimeInterval(Self.forgottenAfter) } ?? false }
@@ -104,7 +108,7 @@ enum OpenSleepPresentation {
 enum WokeEarlierResult: Equatable { case saved, beforeStart, unreachable }
 
 extension AppStore {
-    enum SleepStart: Equatable { case started(EventDTO), ask(OpenSleepAsk), refused }
+    enum SleepStart: Equatable { case started(EventDTO), ask(OpenSleepAsk), refused, dropped }
 
     /// The ask for `open`, as this phone knows the sleep (its plan row, who started it).
     func openSleepAsk(for open: EventDTO, newStart: Date, location: String) -> OpenSleepAsk {

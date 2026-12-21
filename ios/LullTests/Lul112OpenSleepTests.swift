@@ -540,19 +540,94 @@ import SwiftUI
         XCTAssertFalse(P.needsRetry(askID: "b", requestedID: "a", shownID: nil), "another ask replaced it")
     }
 
-    /// The double-tap rule (P&D): a second Asleep within 2 minutes of this phone's own start is a double tap, not a question.
-    func testASecondAsleepWithinTwoMinutesIsADoubleTapAndDoesNotAsk() throws {
-        let (store, _) = try makeStore()
-        _ = store.logSleep(start: clockNow.addingTimeInterval(-90), end: nil, location: "crib")
-        let r = store.startSleep(.asleep(now: clockNow, location: "crib"))
-        XCTAssertEqual(r, .refused)
+    // MARK: The double-tap rule (P&D): a new start less than 2 minutes after the open sleep's start is not a question
+
+    private func twoMinutes(_ delta: TimeInterval) -> Date { at(14, 10).addingTimeInterval(delta) }
+
+    func testTheDoubleTapWindowIsOneNamedConstant() { XCTAssertEqual(OpenSleepAsk.doubleTapWindow, 120) }
+
+    func testALocalSecondStartAt159IsDroppedAndNothingIsQueued() async throws {
+        let (store, mock) = try makeStore()
+        _ = openNap(store); await store.flush()
+        let puts = mock.pushBatches.count
+        XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(119), location: "crib")), .dropped)
         XCTAssertNil(store.openSleepAsk)
         XCTAssertEqual(sleeps(store).count, 1)
+        XCTAssertEqual(store.pendingCount, 0)
+        await store.flush()
+        XCTAssertEqual(mock.pushBatches.count, puts, "nothing was sent")
     }
 
-    func testASecondAsleepAfterTwoMinutesAsks() throws {
+    func testALocalSecondStartAtExactlyTwoMinutesAsks() throws {
         let (store, _) = try makeStore()
-        _ = store.logSleep(start: clockNow.addingTimeInterval(-150), end: nil, location: "crib")
+        _ = openNap(store)
+        guard case .ask = store.startSleep(.asleep(now: twoMinutes(120), location: "crib")) else { return XCTFail("expected an ask at 2:00") }
+    }
+
+    func testTheDistanceIsFromTheOpenStartNotFromNow() throws {
+        let (store, _) = try makeStore()
+        _ = openNap(store)   // opened at 14:10; it is 14:50 now
+        XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(30), location: "crib")), .dropped, "a back-dated start 30 s after the open one")
+        guard case .ask = store.startSleep(.asleep(now: clockNow, location: "crib")) else { return XCTFail("40 minutes after the open start: ask") }
+    }
+
+    func testANewStartThreeHoursAfterAJustCreatedOpenSleepAsks() throws {
+        let (store, _) = try makeStore()
+        let nap = store.logSleep(start: clockNow, end: nil, location: "crib")
+        clockNow = nap.start.addingTimeInterval(3 * 3600)
         guard case .ask = store.startSleep(.asleep(now: clockNow, location: "crib")) else { return XCTFail("expected an ask") }
+    }
+
+    private enum Who { case sam, unnamed, me }
+    private func race409(_ who: Who, at delta: TimeInterval) async throws -> (AppStore, MockAPIClient) {
+        let (store, mock) = try makeStore()
+        let me = MemberDTO(id: "m-me", displayName: "Clement", role: .owner)
+        let sam = MemberDTO(id: "m-sam", displayName: "Sam", role: .caregiver)
+        store.familyAccount = { AccountDTO(member: me, members: [me, sam]) }
+        let by: OpenSleepInfo.StartedBy = switch who {
+        case .sam: .init(memberId: "m-sam", name: "Sam")
+        case .unnamed: .init(memberId: "m-x", name: nil)
+        case .me: .init(memberId: "m-me", name: "Clement")
+        }
+        mock.openSleepConflict = info(start: at(14, 10), by: by, id: "7a7a7a7a-0000-4000-8000-000000000002")
+        _ = store.startSleep(.asleep(now: twoMinutes(delta), location: "crib"))
+        await store.flush()
+        return (store, mock)
+    }
+
+    func testA409At159FromANamedCaregiverNoticesWithTheirName() async throws {
+        let (store, _) = try await race409(.sam, at: 119)
+        XCTAssertNil(store.openSleepAsk); XCTAssertEqual(store.openSleepNotice, "Sam started this sleep at 2:10 PM.")
+        XCTAssertEqual(store.pendingCount, 0); XCTAssertTrue(sleeps(store).filter { $0.end == nil }.isEmpty)
+    }
+    func testA409At159FromAnUnnamedCaregiverNoticesWithoutAName() async throws {
+        let (store, _) = try await race409(.unnamed, at: 119)
+        XCTAssertNil(store.openSleepAsk); XCTAssertEqual(store.openSleepNotice, "This sleep was started at 2:10 PM.")
+    }
+    func testA409At159FromMyselfIsSilent() async throws {
+        let (store, _) = try await race409(.me, at: 119)
+        XCTAssertNil(store.openSleepAsk); XCTAssertNil(store.openSleepNotice)
+    }
+    func testA409AtExactlyTwoMinutesAsksAndHasNoNotice() async throws {
+        for who in [Who.sam, .unnamed, .me] {
+            let (store, _) = try await race409(who, at: 120)
+            XCTAssertNotNil(store.openSleepAsk, "\(who)"); XCTAssertNil(store.openSleepNotice, "\(who)")
+        }
+    }
+    func testTheNoticeFollowsThe24HourSetting() async throws {
+        Fmt.use24hOverride = true
+        let (store, _) = try await race409(.sam, at: 119)
+        XCTAssertEqual(store.openSleepNotice, "Sam started this sleep at 14:10.")
+    }
+
+    func testALocalDoubleTapOnAnotherCaregiversSleepNoticesToo() async throws {
+        let (store, mock) = try makeStore()
+        let me = MemberDTO(id: "m-me", displayName: "Clement", role: .owner)
+        let sam = MemberDTO(id: "m-sam", displayName: "Sam", role: .caregiver)
+        store.familyAccount = { AccountDTO(member: me, members: [me, sam]) }
+        mock.seedServerEvent(EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 10), payload: ["location": "crib"], source: "tap", memberId: "m-sam"))
+        await store.refresh()
+        XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(90), location: "crib")), .dropped)
+        XCTAssertEqual(store.openSleepNotice, "Sam started this sleep at 2:10 PM.")
     }
 }
