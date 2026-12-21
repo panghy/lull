@@ -222,9 +222,9 @@ import SwiftData
         m.chooseNight(.asleep); m.setDownAt(at(8, 19, 30))
         _ = await m.writeBackfill()
         XCTAssertNotNil(m.existingOpenSleep)
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 7:30 PM\nMorning 6:00–7:15 AM\nNext nap about 9:30 AM")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 7:30 PM\nMorning 6:00\u{2060}–\u{2060}7:15\u{00A0}AM\nNext nap about 9:30 AM")
         Fmt.use24hOverride = true
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 19:30\nMorning 06:00–07:15\nNext nap about 09:30")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 19:30\nMorning 06:00\u{2060}–\u{2060}07:15\nNext nap about 09:30")
     }
 
     func testNightSummaryAwakeInTheNightUsesTheNightBeganLine() async throws {
@@ -232,13 +232,28 @@ import SwiftData
         m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(9, 2, 0))
         _ = await m.writeBackfill()
         XCTAssertNil(m.existingOpenSleep)
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 7:30 PM\nMorning 6:00–7:15 AM\nNext nap about 9:30 AM")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 7:30 PM\nMorning 6:00\u{2060}–\u{2060}7:15\u{00A0}AM\nNext nap about 9:30 AM")
         Fmt.use24hOverride = true
-        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 19:30\nMorning 06:00–07:15\nNext nap about 09:30")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 19:30\nMorning 06:00\u{2060}–\u{2060}07:15\nNext nap about 09:30")
     }
 
     func testTheNightExampleIsAboutNaps() {
         XCTAssertEqual(OnboardingText.nightExample, "For example: a 40-minute nap around 3.")
+    }
+
+    func testTheMorningRangeCannotBreakInsideItself() {
+        let from = at(9, 6, 0), to = at(9, 7, 15)
+        let line = OnboardingModel.morningWindow(from, to, calendar: cal)
+        XCTAssertEqual(line, "Morning 6:00\u{2060}–\u{2060}7:15\u{00A0}AM")
+        let range = String(line.dropFirst("Morning ".count))
+        XCTAssertFalse(range.contains(" "), "no breakable space in the range")
+        XCTAssertEqual(range.replacingOccurrences(of: "\u{2060}", with: "").replacingOccurrences(of: "\u{00A0}", with: " "),
+                       RingText.range(from, to, calendar: cal), "the same text as the ring's, only glued")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(OnboardingModel.morningWindow(from, to, calendar: cal), "Morning 06:00\u{2060}–\u{2060}07:15")
+        // a range across AM and PM keeps both halves together too
+        Fmt.use24hOverride = false
+        XCTAssertFalse(OnboardingModel.morningWindow(at(9, 11, 50), at(9, 12, 10), calendar: cal).dropFirst(8).contains(" "))
     }
 
     func testTheNightLineLeavesOutWhatIsMissingAndNeverUsesADot() async throws {
@@ -249,7 +264,7 @@ import SwiftData
         p.rows[2].gradient = Gradient(canWakeFrom: nil, shouldWakeBy: at(9, 6, 45), mustWakeBy: at(9, 7, 15))
         XCTAssertEqual(m.planSummaryText(p), "Night began 7:30 PM\nNext nap about 9:30 AM", "no canWakeFrom: no Morning line")
         p = nightPlan(); p.rows.removeAll { $0.kind == PlanKind.nap }
-        XCTAssertEqual(m.planSummaryText(p), "Night began 7:30 PM\nMorning 6:00–7:15 AM", "no next nap: no nap line")
+        XCTAssertEqual(m.planSummaryText(p), "Night began 7:30 PM\nMorning 6:00\u{2060}–\u{2060}7:15\u{00A0}AM", "no next nap: no nap line")
     }
 
     func testAnEndedNightGetsTheDayLine() async throws {
