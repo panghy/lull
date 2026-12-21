@@ -16,7 +16,7 @@ state="$FAKE_STATE"
 case "$1 $2" in
   "simctl list")
     if [ "$3" = runtimes ]; then
-      echo '{"runtimes":[{"isAvailable":true,"platform":"iOS","version":"26.5","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5"},{"isAvailable":true,"platform":"iOS","version":"27.3","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-27-3"}]}'
+      echo '{"runtimes":[{"isAvailable":true,"platform":"iOS","version":"26.5","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5"},{"isAvailable":true,"platform":"iOS","version":"27.3","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-27-3"},{"isAvailable":true,"platform":"watchOS","version":"27.0","identifier":"com.apple.CoreSimulator.SimRuntime.watchOS-27-0"}]}'
     else
       echo '{"devices":{"r":['; sep=""
       for f in "$state"/sim-*; do [ -e "$f" ] || continue; printf '%s{"name":"%s","udid":"%s"}' "$sep" "$(cat "$f")" "${f##*/sim-}"; sep=","; done
@@ -491,5 +491,35 @@ rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --resume --tier change --areas chat -
 printf 'phone\tHomeUITests/testHomeX\n' >> "$tmp/r19/ios/scripts/gate/smoke.tsv"
 rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --resume --tier change --areas chat --primary-os 26.5)" || rc=$?
 [ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "19: a changed smoke set is refused: $out"
+
+# 20. --tier full's defaults (Clement, LUL-84): --primary-os 27.3 and --os "27.3 26.5" (the smoke pass on 26.5); an explicit
+# --primary-os or --os still wins; the watch suite runs once, with the primary; without --tier the gate keeps 26.5 then 27.3
+jobs_in_order() { cut -d' ' -f1 "$tmp/state/args" | tr '\n' ' '; }
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t20a" --tier full --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] || fail "20: a full run with the defaults passes: $out"
+echo "$out" | grep -q "^tier full: everything on iOS 27.3; .* on 26.5$" || fail "20: 27.3 is the primary, 26.5 the smoke pass: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | grep -v '^27.0$' | uniq | tr '\n' ' ')" = "27.3 26.5 " ] || fail "20: 27.3 first: $(jobs_in_order)"
+[ "$(grep -c '^watch-' "$tmp/state/args")" = 1 ] || fail "20: the watch suite runs once: $(jobs_in_order)"
+grep -qx "watch 27.0" "$tmp/t20a/run-1/27.3/expected" || fail "20: with the primary: $(cat "$tmp/t20a/run-1/27.3/expected")"
+grep -q "^watch" "$tmp/t20a/run-1/26.5/expected" && fail "20: not with the smoke pass"
+grep -q "os=\[27.3 26.5\] .*primary=\[27.3\]" "$tmp/t20a/opts" || fail "20: the run records the defaults it used: $(cat "$tmp/t20a/opts")"
+cp "$tmp/state/args" "$tmp/t20a.args"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t20b" --tier full --primary-os 26.5)" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | uniq | tr '\n' ' ')" = "26.5 27.3 " ] || fail "20: an explicit --primary-os wins: $(jobs_in_order) $out"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t20c" --tier full --os 27.3)" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | sort -u | tr '\n' ' ')" = "27.3 " ] || fail "20: an explicit --os wins: $(jobs_in_order) $out"
+bad_flag "--primary-os 27.3 is not one of --os (26.5)" --tier full --os 26.5
+bad_flag "--tier change needs --primary-os" --tier change --areas chat
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t20d")" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | uniq | tr '\n' ' ')" = "26.5 27.3 " ] || fail "20: without --tier, 26.5 then 27.3 as before: $(jobs_in_order) $out"
+# the smoke pass's iPhone runs the UI rows only (the unit rows say what the unit suite covers there; it runs whole)
+grep -q "^unit" "$here/gate/smoke.tsv" || fail "20: smoke.tsv names the unit classes that cover the Watch and the Live Activity"
+for c in $(grep '^unit' "$here/gate/smoke.tsv" | cut -f2); do
+  grep -q "LullUITests/$c\b" "$tmp/t20a.args" && fail "20: $c is a unit class, never a UI filter"
+done
 
 echo "test-gate.test.sh: all passed"

@@ -1,20 +1,40 @@
-# The smoke set (LUL-84): the UI tests test-gate.sh --tier full runs on each iOS version after the primary one, beside the unit
-# suite (the primary runs everything; the watch suite runs once, with the primary).
+# The smoke set (LUL-84): the UI tests test-gate.sh --tier full runs on each iOS version after the primary one (by default the
+# primary is 27.3 and the smoke pass is 26.5), beside the whole unit suite. The primary runs everything; the watch suite runs once,
+# with the primary.
+#
+# Review the primary version (test-gate.sh's --tier full default) if the users' iOS mix shifts toward 26: Ops tracks it.
+#
 # It holds the guards of bugs that showed on one iOS version only (LUL-60: the field kept the sent text; LUL-63: the chat stopped
-# following and froze, on 26.5) and one quick check per main screen; the onboarding walk is
-# testBackAndForwardOverTheQuestionsHasNoError's (testTodayStepControlsRespond starts on its step, LUL-84). One test per line: suite (phone or pad)<TAB>Class/testName.
-phone	ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty
-phone	ChatComposerUITests/testTheFieldKeepsFocusAfterASend
-phone	ChatComposerUITests/testATapOnTheMessagesJustAfterASendPutsTheKeyboardAway
-phone	ChatRetryUITests/testTheCopyMenuStaysUsableWhileThePageRedraws
-phone	ChatRetryUITests/testLongPressCopiesOneMessage
-phone	ChatRetryUITests/testRetryAfterTheServerWasUnreachable
-phone	ChatStreamUITests/testAFullThreadOpensOnTheNewestAndStillFollowsALongReply
-phone	ChatStreamUITests/testADroppedConnectionStillEndsWithTheSavedReplyAndOneSentMessage
-phone	ChatUITests/testTheChatStaysResponsiveWhenEachSendChangesTheStatePill
-phone	OnboardingUITests/testTodayStepControlsRespond
-phone	OnboardingUITests/testBackAndForwardOverTheQuestionsHasNoError
-phone	BabiesUITests/testSettingsListsTheBabiesAndACardMakesCurrentAndRemoves
-phone	HomeUITests/testHomeHasTheTabBarAndNoCueChips
-pad	IPadUITests/testTheAskDraftSurvivesRotatingAcrossTheWideThreshold
-pad	IPadUITests/testLeavingTheChatTabJustAfterASendEndsTheKeptFocus
+# following and froze, on 26.5), and covers at least Home, logging, chat, the Watch and the Live Activity (test_gate_test.py checks
+# it). The onboarding walk is testBackAndForwardOverTheQuestionsHasNoError's (testTodayStepControlsRespond starts on its step).
+#
+# One row per line: suite<TAB>test<TAB>what it covers (comma-separated areas).
+#   phone, pad: a LullUITests Class/testName, run on that suite in the smoke pass.
+#   unit: a LullTests class. The unit suite runs whole on every version; these rows only say what covers an area there.
+#
+# The Watch: the watch suite runs on its own watch simulator (the newest watchOS, not paired with any iPhone), so the iOS version
+# does not reach it, and running it again with the smoke pass would test the same thing. What the iOS version can change is the
+# phone's side: the Watch bridge and the complication pushes, in the unit suite (below).
+# The Live Activity: no UI test checks the card itself. LiveActivityUITests only saves screenshots (opt-in) and leaves the
+# simulator locked, so it is not in the smoke set. A breast feed started, paused and finished in the app drives the real Live
+# Activity (UI tests run the app with ActivityKit); the card's content is checked by LiveActivitiesTests.
+phone	ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty	chat
+phone	ChatComposerUITests/testTheFieldKeepsFocusAfterASend	chat
+phone	ChatComposerUITests/testATapOnTheMessagesJustAfterASendPutsTheKeyboardAway	chat
+phone	ChatRetryUITests/testTheCopyMenuStaysUsableWhileThePageRedraws	chat
+phone	ChatRetryUITests/testLongPressCopiesOneMessage	chat
+phone	ChatRetryUITests/testRetryAfterTheServerWasUnreachable	chat
+phone	ChatStreamUITests/testAFullThreadOpensOnTheNewestAndStillFollowsALongReply	chat
+phone	ChatStreamUITests/testADroppedConnectionStillEndsWithTheSavedReplyAndOneSentMessage	chat
+phone	ChatUITests/testTheChatStaysResponsiveWhenEachSendChangesTheStatePill	chat
+phone	OnboardingUITests/testTodayStepControlsRespond	onboarding
+phone	OnboardingUITests/testBackAndForwardOverTheQuestionsHasNoError	onboarding
+phone	BabiesUITests/testSettingsListsTheBabiesAndACardMakesCurrentAndRemoves	settings
+phone	HomeUITests/testHomeHasTheTabBarAndNoCueChips	home
+phone	FeedUITests/testDiaperIsOneTapWithUndo	logging
+phone	FeedUITests/testBreastTimerFromFeedingSwitchPauseAndDone	logging,live-activity
+pad	IPadUITests/testTheAskDraftSurvivesRotatingAcrossTheWideThreshold	chat,ipad
+pad	IPadUITests/testLeavingTheChatTabJustAfterASendEndsTheKeptFocus	chat,ipad
+unit	LiveActivitiesTests	live-activity
+unit	PhoneWatchBridgeTests	watch
+unit	WatchComplicationPushTests	watch

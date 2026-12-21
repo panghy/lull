@@ -9,14 +9,18 @@
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
 #   --include-device-tier       also run the device tier (gate/device-tier.tsv, below), which is left out by default
-#   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. Both need --primary-os.
+#   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. change needs --primary-os.
 #                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas only (the
 #                                         iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
 #                                 full:   everything on --primary-os first, then on each other --os version the unit suite and
 #                                         the smoke set (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check
-#                                         per screen); the watch suite runs once, with --primary-os
+#                                         per screen, and what covers Home, logging, chat, the Watch and the Live Activity);
+#                                         the watch suite runs once, with --primary-os. Defaults (Clement, LUL-84):
+#                                         --primary-os 27.3 and --os "27.3 26.5", the smoke pass on 26.5; an explicit
+#                                         --primary-os or --os overrides them (review if the users' iOS mix moves to 26)
 #   --areas "AREA ..."          with --tier change: the areas to test (gate/areas.tsv maps each to its UI classes)
-#   --primary-os V              with --tier: the iOS version that runs everything (one of --os; no default yet)
+#   --primary-os V              with --tier: the iOS version that runs everything (one of --os). --tier full: 27.3 by default;
+#                               --tier change: no default
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
 #   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
@@ -50,6 +54,10 @@ set -euo pipefail
 
 IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OSES="26.5 27.3"
+OS_GIVEN=0
+# --tier full's defaults (Clement, LUL-84): everything on 27.3, the smoke pass on 26.5. Review if the users' iOS mix moves to 26.
+FULL_PRIMARY_OS_DEFAULT="27.3"
+FULL_OSES_DEFAULT="27.3 26.5"
 SUITES="phone pad unit watch"
 PHONE_WORKERS=2
 PAD_WORKERS=1
@@ -66,7 +74,7 @@ MIN_FREE_PCT=10
 OUT_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --os) OSES="$2"; shift 2 ;;
+    --os) OSES="$2"; OS_GIVEN=1; shift 2 ;;
     --suites) SUITES="$2"; shift 2 ;;
     --phone-workers) PHONE_WORKERS="$2"; shift 2 ;;
     --pad-workers) PAD_WORKERS="$2"; shift 2 ;;
@@ -96,8 +104,12 @@ SMOKE_FILE="$(dirname "$GATE_PY")/gate/smoke.tsv"
 refuse() { echo "$1" >&2; exit 2; }
 case "$TIER" in ''|change|full) ;; *) refuse "--tier must be change or full: \"$TIER\"" ;; esac
 AREA_CLASSES="" SMOKE_PHONE="" SMOKE_PAD=""
+if [ "$TIER" = full ]; then
+  [ -n "$PRIMARY_OS" ] || PRIMARY_OS="$FULL_PRIMARY_OS_DEFAULT"
+  [ "$OS_GIVEN" = 1 ] || OSES="$FULL_OSES_DEFAULT"
+fi
 if [ -n "$TIER" ]; then
-  [ -n "$PRIMARY_OS" ] || refuse "--tier $TIER needs --primary-os (the iOS version that runs everything; there is no default yet)"
+  [ -n "$PRIMARY_OS" ] || refuse "--tier $TIER needs --primary-os (the one iOS version it runs; only --tier full has a default)"
   in_oses=0; for o in $OSES; do [ "$o" = "$PRIMARY_OS" ] && in_oses=1; done
   [ "$in_oses" = 1 ] || refuse "--primary-os $PRIMARY_OS is not one of --os ($OSES)"
   [ -z "$ONLY" ] || refuse "--tier and --only do not go together: --only picks the tests itself"
