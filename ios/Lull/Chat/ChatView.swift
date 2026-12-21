@@ -555,21 +555,49 @@ extension UIResponder {
 /// UI tests only (LULL_CHAT_TRACE=1; debug builds only): after a send, reads the text the field's text view really holds on every frame
 /// for a second and marks in the focus trace (`ChatTrace.mark`, not the bubble's steps, which tests compare exactly) how many frames
 /// still held the sent text, and whether the send's work (the new bubble) had already run when the first frame came ("early 1": that
-/// work held the screen with the sent text still showing). "composer1:0/60 early 0 first 20ms gap 40ms@3.21": the first send, a box
-/// empty from the first frame on, drawn before the bubble's work; the times are for reading, not asserted (LUL-60).
+/// work held the screen with the sent text still showing). "composer1:0/60 early 0 first 20ms gap 40ms skip 1@3.21": the first send, a
+/// box empty from the first frame on, drawn before the bubble's work; the times and skips are for reading, not asserted (LUL-60).
+/// Only frames after the send's own run-loop turn committed count (LUL-80): a display-link tick in that turn read the text view before
+/// SwiftUI pushed "" into it, a frame never drawn ("composer5:1/43 ... first 0ms" in the TF42 gate). Such ticks are the "skip".
 @MainActor final class ComposerProbe: NSObject {
+    /// The counting, apart from the display link (unit-tested).
+    struct Count {
+        let sent: String
+        private(set) var frames = 0, stale = 0, skipped = 0
+        /// Whether the send's turn has committed (its "" reached the text view): ticks before it are not frames of the send.
+        private(set) var armed = false
+        init(sent: String) { self.sent = sent.trimmingCharacters(in: .whitespacesAndNewlines) }
+        mutating func committed() { armed = true }
+        /// One tick reading `text`; whether it counted as a frame.
+        @discardableResult mutating func tick(text: String) -> Bool {
+            guard armed else { skipped += 1; return false }
+            frames += 1
+            if !sent.isEmpty && text.contains(sent) { stale += 1 }
+            return true
+        }
+    }
+
+    /// Runs `body` once, after the current main run-loop turn's commit: a one-shot before-waiting observer ordered after Core
+    /// Animation's commit (2000000), where SwiftUI's pending updates (the field's "") have reached UIKit. Not a main-queue hop: the run
+    /// loop can drain the main queue and go round again without reaching before-waiting, so a hop can still land before the commit.
+    static func afterCommit(_ body: @escaping @MainActor () -> Void) {
+        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_100_000) { _, _ in
+            MainActor.assumeIsolated { body() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+    }
+
     private static var running: ComposerProbe?
     private static var count = 0
-    private let sent: String
+    private var counted: Count
     /// Whether the send's work (the new bubble) has run.
     private let sendRan: () -> Bool
     private var early = false
-    private var frames = 0, stale = 0
     private var link: CADisplayLink?
     private let start = CACurrentMediaTime()
     private var last: CFTimeInterval?, firstMs = 0, maxGapMs = 0
 
-    private init(sent: String, sendRan: @escaping () -> Bool) { self.sent = sent.trimmingCharacters(in: .whitespacesAndNewlines); self.sendRan = sendRan }
+    private init(sent: String, sendRan: @escaping () -> Bool) { counted = Count(sent: sent); self.sendRan = sendRan }
 
     static func watch(sent: String, sendRan: @escaping () -> Bool) {
         guard ChatTrace.enabled else { return }
@@ -577,27 +605,25 @@ extension UIResponder {
         let p = ComposerProbe(sent: sent, sendRan: sendRan)
         running = p
         let l = CADisplayLink(target: p, selector: #selector(tick)); l.add(to: .main, forMode: .common); p.link = l
-    }
-
-    private func sample() {
-        let r = FirstResponder.current
-        let text = (r as? UITextView)?.text ?? (r as? UITextField)?.text ?? ""
-        frames += 1
-        if !sent.isEmpty && text.contains(sent) { stale += 1 }
+        afterCommit { [weak p] in p?.counted.committed() }
     }
 
     @objc private func tick() {
         let t = CACurrentMediaTime()
+        if t >= start + 1 { finish(); return }
+        let r = FirstResponder.current
+        guard counted.tick(text: (r as? UITextView)?.text ?? (r as? UITextField)?.text ?? "") else { return }
+        // the first counted frame: its time, and whether the send's work had run by then
         if let l = last { maxGapMs = max(maxGapMs, Int((t - l) * 1000)) } else { firstMs = Int((t - start) * 1000); early = sendRan() }
         last = t
-        if t < start + 1 { sample() } else { finish() }
     }
 
     private func finish() {
         guard let l = link else { return }
         l.invalidate(); link = nil
         Self.count += 1
-        ChatTrace.shared.mark("composer\(Self.count):\(stale)/\(frames) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms")
+        let c = counted
+        ChatTrace.shared.mark("composer\(Self.count):\(c.stale)/\(c.frames) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms skip \(c.skipped)")
         if Self.running === self { Self.running = nil }
     }
 }
