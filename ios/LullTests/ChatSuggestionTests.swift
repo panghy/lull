@@ -92,6 +92,8 @@ import SwiftData
     func testHiddenWhileAReplyStreamsOrTheComposerHasText() {
         XCTAssertNil(ChatSuggestion.chip(suggestion: "When is bedtime?", threadEmpty: false, busy: true, input: ""))
         XCTAssertNil(ChatSuggestion.chip(suggestion: "When is bedtime?", threadEmpty: false, busy: false, input: "he"))
+        // LUL-84 step 5 (from ChatSuggestionUITests.testHiddenWhileTheComposerHasText): back once the field is empty again
+        XCTAssertEqual(ChatSuggestion.chip(suggestion: "When is bedtime?", threadEmpty: false, busy: false, input: ""), "When is bedtime?")
         XCTAssertNil(ChatSuggestion.chip(suggestion: nil, threadEmpty: true, busy: false, input: "he"))
         XCTAssertEqual(ChatSuggestion.chip(suggestion: "When is bedtime?", threadEmpty: false, busy: false, input: " \n"), "When is bedtime?",
                        "only spaces: nothing typed")
@@ -120,6 +122,34 @@ import SwiftData
         XCTAssertEqual(store.chatSuggestion, "When is bedtime?")
         await store.send("thanks")
         XCTAssertEqual(store.chatSuggestion, "Is he napping enough?", "varied: the next one")
+    }
+
+    /// What the chat passes the chip while a reply streams: the store is busy, so the chip is hidden; it is back with the reply.
+    /// LUL-84 step 5: replaces ChatSuggestionUITests.testHiddenWhileAReplyStreams (ChatView: busy = store.chatBusy || the send gate).
+    func testTheChipIsHiddenWhileAReplyStreamsAndBackAfter() async throws {
+        let (store, mock) = try makeStore()
+        mock.chatSuggestions = ["When is bedtime?"]
+        mock.streamScript = [.delta("Today "), .delta("he is on track.")]
+        func chip() -> String? { ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy, input: "") }
+        XCTAssertEqual(chip(), ChatSuggestion.fallback, "the default on an empty thread")
+        var during: [String?] = []
+        mock.onStreamStep = { _ in during.append(chip()) }
+        await store.send("how is the day going")
+        XCTAssertFalse(during.isEmpty)
+        XCTAssertEqual(during, Array(repeating: nil, count: during.count), "hidden at every step of the stream")
+        XCTAssertEqual(chip(), "When is bedtime?", "back with the reply, with its suggestion")
+    }
+
+    /// An older server sends no suggestion: the default stays after a reply, and a question still comes by typing.
+    /// LUL-84 step 5: replaces ChatSuggestionUITests.testAnOlderServerKeepsTheDefault.
+    func testAnOlderServerKeepsTheDefaultAndTheQuestionStillComes() async throws {
+        let (store, mock) = try makeStore()
+        mock.chatSuggestions = []
+        await store.send("I think he is teething")
+        XCTAssertTrue(store.chat.contains { $0.kind == "question" }, "the teething question still comes")
+        XCTAssertNil(store.chatSuggestion)
+        XCTAssertEqual(ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy, input: ""),
+                       "What can you do?")
     }
 
     func testAReplyWithoutOneClearsTheLastOne() async throws {
