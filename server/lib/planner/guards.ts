@@ -1571,6 +1571,13 @@ const NOT_SELF = anyOf([
 const BACK_TO_SELF =
   /\b(?:back to (?:(?:her|him|them)sel(?:f|ves)|(?:her|his|their) (?:usual|normal|old) self)|(?:her|him|them)sel(?:f|ves) again)\b/i;
 
+/** After "just lying there": awake in the cot at night, a sleep question ("in his cot not sleeping"). */
+const AWAKE_IN_BED =
+  "[^.;,?!]{0,40}?\\b(?:awake|not sleeping|won['’]?t sleep|can['’]?t sleep|stares?|staring|in (?:his|her|their|the) (?:cot|crib|bed|bassinet|moses basket)|at night|at \\d|\\d\\s*(?:am|pm)\\b)";
+/** After "moans": fussing when tired, put down or hungry ("moans when I put her down"). */
+const FUSSING =
+  "[^.;,?!]{0,30}?\\b(?:(?:over)?tired|put (?:him|her|them) down|bedtime|bed time|hungry|for (?:a|his|her|their) (?:feed|bottle))";
+
 /**
  * Vague worry about the baby (LUL-90, P&D: the generic line, at every age): "he's not right",
  * "something isn't right (with him)", listless, "just lying there", moaning. Not "not right now",
@@ -1578,10 +1585,10 @@ const BACK_TO_SELF =
  * awake" or "cooing", moaning in sleep, or a parent "moaning about" something.
  */
 const VAGUE_SIGNS = anyOf([
-  `(?:he|she|they|baby|the baby|my baby|lo|something)(?:['’]s|['’]re|\\s+(?:is|are|was|has been|seems?|looks?))?(?:\\s+(?:just|really|definitely|still|quite|been))*\\s+${NOT_WORD}(?:\\s+(?:just|quite|really|been|acting|seem(?:ing)?|look(?:ing)?))*\\s+right(?![- ](?:now|away|side|handed|hand|there|here|size|amount|time|way|after|before|on|for)\\b)(?!\\s+(?:with|about|in|on)\\s+(?!(?:him|her|them|my baby|the baby|baby)\\b))`,
+  `(?:he|she|they|baby|the baby|my baby|lo|something)(?:['’]s|['’]re|\\s+(?:is|are|was|has been|seems?|looks?))?(?:\\s+(?:just|really|definitely|still|quite|been))*\\s+${NOT_WORD}(?:\\s+(?:just|quite|really|been|acting|seem(?:ing)?|look(?:ing)?))*\\s+right(?![- ](?:now|away|side|handed|hand|there|here|size|amount|time|way|on|for)\\b)(?!\\s+(?:with|about|in|on)\\s+(?!(?:him|her|them|my baby|the baby|baby)\\b))`,
   "listless(?:ness)?",
-  "(?:just|only) (?:lying|lies|lay|laying|lie) (?:there|around|about)(?!\\s+(?:(?:so|very|quite)\\s+)?(?:awake|wide awake|babbling|cooing|smiling|happily|happy|chatting|kicking|playing|content(?:ed(?:ly)?)?|looking around|talking|singing|giggling|laughing|calmly))",
-  `moan(?:s|ing|ed)?(?!\\s+(?:about|at|that|on)\\b)(?!${IN_SLEEP})`,
+  `(?:just|only) (?:lying|lies|lay|laying|lie) (?:there|around|about)(?!\\s+(?:(?:so|very|quite)\\s+)?(?:awake|wide awake|babbling|cooing|smiling|happily|happy|chatting|kicking|playing|content(?:ed(?:ly)?)?|looking around|talking|singing|giggling|laughing|calmly))(?!${AWAKE_IN_BED})`,
+  `moan(?:s|ing|ed)?(?!\\s+(?:about|at|that|on)\\b)(?!${IN_SLEEP})(?!${FUSSING})`,
 ]);
 
 /** Hard to wake (LUL-90, P&D): the emergency line when the baby is ill, generic otherwise. */
