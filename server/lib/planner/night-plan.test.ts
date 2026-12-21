@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
 
+import { referenceRow } from "./age";
 import type { Night } from "./night";
 import { morningWakeOf, nightPlanProblems, repairNightPlan, type NightPlanInput } from "./night-plan";
 import type { PlanRow } from "./types";
@@ -236,5 +237,56 @@ describe("morningWakeOf", () => {
     const morning = morningWakeOf(new Date(t("20:00", 7)), ZONE, null);
     expect(morning).toEqual({ canWakeFrom: t("06:00") });
     expect(Object.keys(morning)).toEqual(["canWakeFrom"]);
+  });
+});
+
+// The review of round 1: with the real reference rows a night that began late got a morning
+// far into the day (14 weeks from 23:00: 9:00; from 1:00: 11:00; 2 weeks from 0:30: 8:30).
+describe("the server's morning for a night that began late (LUL-121, real reference rows)", () => {
+  const AGES = [
+    { name: "2 weeks", days: 14 },
+    { name: "14 weeks", days: 98 },
+  ];
+  // [start of the night, day of December]: the morning is always the 8th.
+  const STARTS: [string, number][] = [
+    ["22:20", 7],
+    ["23:00", 7],
+    ["00:30", 8],
+    ["03:00", 8],
+  ];
+
+  for (const age of AGES) {
+    for (const [start, day] of STARTS) {
+      it(`${age.name}, down at ${start}: the morning is not after 6:00`, () => {
+        const reference = referenceRow(age.days);
+        expect(morningWakeOf(new Date(t(start, day)), ZONE, reference)).toEqual({ canWakeFrom: t("06:00") });
+      });
+
+      it(`${age.name}, down at ${start}: the day's first naps are kept, and only a sleep before 5:00 goes`, () => {
+        const reference = referenceRow(age.days);
+        const night: Night = { sleepEventId: "s1", startedAt: t(start, day) };
+        const rows = [
+          planRow("nap-0", "nap", t("04:10")),
+          planRow("nap-1", "nap", t("05:30")),
+          planRow("nap-2", "nap", t("07:30")),
+          planRow("nap-3", "nap", t("08:30")),
+        ];
+        const fixed = repairNightPlan(input(rows, { night, sleeps: [sleep("s1", t(start, day))], reference }));
+
+        expect(fixed.rows.map((r) => r.id)).toEqual(["bedtime", "nap-1", "nap-2", "nap-3"]);
+        expect(fixed.rows[0]!.gradient).toEqual({ canWakeFrom: t("06:00"), ladder: [] });
+        expect(fixed.repairs).toEqual(["added the night's row", "morning wake estimated", "dropped nap-0"]);
+      });
+    }
+  }
+
+  it("is still the shortest usual night when that ends between 5:00 and 6:00", () => {
+    expect(morningWakeOf(new Date(t("21:30", 7)), ZONE, referenceRow(14))).toEqual({ canWakeFrom: t("05:30") });
+    expect(morningWakeOf(new Date(t("17:30", 7)), ZONE, referenceRow(98))).toEqual({ canWakeFrom: t("05:00") });
+  });
+
+  it("a morning the model gave is still the cut-off: a nap before it goes", () => {
+    const fixed = repairNightPlan(input([nightRow(), planRow("nap-0", "nap", t("05:30")), ...DAY]));
+    expect(fixed.rows.map((r) => r.id)).toEqual(["bedtime", "nap-1", "nap-2"]);
   });
 });

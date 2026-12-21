@@ -335,7 +335,7 @@ describe("plan.night", () => {
         kind: "bedtime",
         sleepEventId: sleep.id,
         likely: utc("20:45"),
-        gradient: { canWakeFrom: utc("06:45", 1) },
+        gradient: { canWakeFrom: utc("06:00", 1) },
       });
     });
 
