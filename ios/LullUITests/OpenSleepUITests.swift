@@ -50,24 +50,6 @@ final class OpenSleepUITests: LullUITestCase {
         XCTAssertFalse(app.staticTexts["history.autoEnded"].exists)
     }
 
-    /// History's own "+" presents the Log sheet from History: it closes first, so the ask always appears.
-    @MainActor func testTheAskAppearsWhenStartedFromHistorysPlus() {
-        let app = launch(extra: ["LULL_OPEN_SLEEP_OLD": "1"])
-        tap(app, "tab.history")
-        tap(app, "dayChip.2026-12-07")
-        tap(app, "addForDay")
-        tap(app, "tile.sleep")
-        let still = app.switches["stillAsleep"]
-        XCTAssertTrue(still.waitForExistence(timeout: 5))
-        if (still.value as? String) != "1" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-        XCTAssertEqual(still.value as? String, "1", "Still asleep is on")
-        tap(app, "sleep.save")
-        if !app.staticTexts["open.title"].waitForExistence(timeout: 8) {
-            let a = XCTAttachment(screenshot: app.screenshot()); a.name = "R112DBG-after-save"; a.lifetime = .keepAlways; add(a)
-        }
-        XCTAssertTrue(app.staticTexts["open.title"].exists, "the sheet asks")
-    }
-
     /// Another phone started a sleep (the server answers 409): Woke earlier ends it and starts this one.
     @MainActor func testARaceWithAnotherPhoneAsksAndWokeEarlierSaves() {
         let app = launch(extra: ["LULL_OPEN_SLEEP_RACE": "1"])

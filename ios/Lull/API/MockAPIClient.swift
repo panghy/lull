@@ -1142,12 +1142,6 @@ final class MockAPIClient: APIClient {
             openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t, isNight: false, expectedWakeAt: nil,
                                               startedBy: .init(memberId: "m-sam", name: "Sam"))
         }
-        if env["LULL_OPEN_SLEEP_OLD"] == "1" {
-            // a sleep forgotten open since the evening before last: History's empty day after it is where the parent adds one
-            let e = EventDTO(id: "7a7a7a7a-0000-4000-8000-0000000000b1", type: EventKind.sleep, start: clock().addingTimeInterval(-44 * 3600),
-                             payload: ["location": "crib"], source: "tap", updatedAt: clock().addingTimeInterval(-44 * 3600))
-            put(e)
-        }
         if env["LULL_AUTO_ENDED"] == "1",
            var e = stored.values.map(\.event).filter({ $0.type == EventKind.sleep && $0.end != nil && !$0.deleted }).max(by: { $0.start < $1.start }) {
             e.endedBy = "auto"; put(e)

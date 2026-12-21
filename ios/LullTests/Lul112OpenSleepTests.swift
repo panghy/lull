@@ -506,4 +506,17 @@ import SwiftUI
         XCTAssertEqual(mock.patchRequests.filter { $0.id == nap.id }.count, 1)
         XCTAssertEqual(store.event(id: nap.id)?.end, at(13, 40))
     }
+
+    func testTheSheetThatAskedClosesBeforeTheAskIsSet() throws {
+        let (store, _) = try makeStore()
+        _ = openNap(store)
+        var askWasStillNil: Bool?
+        let r = store.startSleep(.asleep(now: clockNow, location: "crib"), willAsk: { askWasStillNil = store.openSleepAsk == nil })
+        guard case .ask = r else { return XCTFail("expected an ask") }
+        XCTAssertEqual(askWasStillNil, true, "close() runs first, so a sheet presented by History's + is gone before the root shows the ask")
+        var calledWhenNothingIsOpen = false
+        let (other, _) = try makeStore()
+        _ = other.startSleep(.asleep(now: clockNow, location: "crib"), willAsk: { calledWhenNothingIsOpen = true })
+        XCTAssertFalse(calledWhenNothingIsOpen)
+    }
 }
