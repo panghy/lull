@@ -261,4 +261,22 @@ import SwiftData
         _ = try await api.answerQuestion(id: "q", answers: fever)
         XCTAssertEqual(HTTPStub.requests.map { $0.request.value(forHTTPHeaderField: "X-Lull-Surface") }, ["home", "chat", nil])
     }
+
+    func testACallersHeadersComeBeforeTheClientsOwn() async throws {
+        let s = try source("Lull/API/APIClient.swift")
+        let callers = try XCTUnwrap(s.range(of: "for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }"))
+        for own in ["forHTTPHeaderField: \"Authorization\")", "forHTTPHeaderField: \"X-Lull-Device\")", "forHTTPHeaderField: BabyScope.header)",
+                    "forHTTPHeaderField: WidgetActionScope.header)"] {
+            let at = try XCTUnwrap(s.range(of: own), own)
+            XCTAssertLessThan(callers.lowerBound, at.lowerBound, "\(own) is set after a caller's headers, so it cannot be overridden")
+        }
+        // and the scoped headers still go with an answer
+        HTTPStub.respond = { _, _ in (200, #"{"messages":[]}"#) }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [HTTPStub.self]
+        let api = HTTPAPIClient(session: URLSession(configuration: cfg), tokenProvider: { "tok" })
+        _ = try await BabyScope.$current.withValue("b1") { try await api.answerQuestion(id: "q", answers: fever, surface: .home) }
+        XCTAssertEqual(HTTPStub.requests.last?.request.value(forHTTPHeaderField: "X-Lull-Baby"), "b1")
+        XCTAssertEqual(HTTPStub.requests.last?.request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+    }
 }

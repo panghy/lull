@@ -278,11 +278,13 @@ final class HTTPAPIClient: APIClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
+        // A caller's headers first: the ones below (Authorization, X-Lull-Device, X-Lull-Baby, X-Lull-Widget-Action) are set after,
+        // so a caller can never override them.
+        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
         if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
         if let w = WidgetActionScope.current { req.setValue(w, forHTTPHeaderField: WidgetActionScope.header) }
-        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
