@@ -392,6 +392,7 @@ struct RingCentre: Equatable {
         chip = p.text; chipShort = p.short; chipSpoken = p.spoken; chipIsElapsed = true
     }
 
+    static func wakeGradient(isNight: Bool, own: Gradient?, plan: PlanDTO?) -> Gradient? { nil }  // STUB
     /// The gradient whose wake the centre counts to while asleep: the sleep's own row, else by night the plan's bedtime row (the morning).
     static func wakeGradient(home h: HomeModel, plan: PlanDTO?) -> Gradient? {
         let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }

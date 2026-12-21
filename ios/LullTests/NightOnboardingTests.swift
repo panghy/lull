@@ -207,17 +207,48 @@ import SwiftData
 
     // MARK: The plan-ready summary
 
-    func testSummarySkipsTheNightInProgressRowAndShowsTheMorningWake() async throws {
+    func testNightSummaryIsInTimeOrderFromTheNightAndUsesTheDeviceClock() async throws {
         let (m, _, _) = try await make(now: at(9, 3, 15))
-        let night = PlanRow(id: "b0", kind: PlanKind.bedtime, earliest: at(8, 20), likely: at(8, 20), latest: at(8, 20),
-                            gradient: Gradient(canWakeFrom: at(9, 6, 0), shouldWakeBy: at(9, 6, 45), mustWakeBy: at(9, 7, 30)), sleepEventId: "s1")
+        let night = PlanRow(id: "b0", kind: PlanKind.bedtime, earliest: at(8, 19, 30), likely: at(8, 19, 30), latest: at(8, 19, 30),
+                            gradient: Gradient(canWakeFrom: at(9, 6, 0), shouldWakeBy: at(9, 6, 45), mustWakeBy: at(9, 7, 15)), sleepEventId: "s1")
         let nap = PlanRow(id: "n1", kind: PlanKind.nap, earliest: at(9, 9), likely: at(9, 9, 30), latest: at(9, 10))
         let tonight = PlanRow(id: "b1", kind: PlanKind.bedtime, earliest: at(9, 19), likely: at(9, 19, 30), latest: at(9, 20))
-        let sum = try XCTUnwrap(m.planSummaryText(PlanDTO(rows: [night, nap, tonight], createdAt: at(9, 3))))
-        XCTAssertFalse(sum.contains("Bedtime about 8:00"), sum)
-        XCTAssertTrue(sum.contains("Wake about 6:45 am"), sum)
-        XCTAssertTrue(sum.contains("Next nap about 9:30 am"), sum)
-        XCTAssertTrue(sum.contains("Bedtime about 7:30 pm"), "tonight's own bedtime still reads as before: \(sum)")
+        var plan = PlanDTO(rows: [tonight, nap, night], createdAt: at(9, 3))
+        plan.night = NightDTO(sleepEventId: "s1", startedAt: at(8, 19, 30)); plan.nightKnown = true
+        let sum = try XCTUnwrap(m.planSummaryText(plan))
+        XCTAssertEqual(sum, "Asleep since 7:30 PM · Wake about 7:15 AM · Next nap about 9:30 AM")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(m.planSummaryText(plan), "Asleep since 19:30 · Wake about 07:15 · Next nap about 09:30")
+    }
+
+    func testTheDaySummaryIsUnchanged() async throws {
+        let (m, _, _) = try await make(now: at(9, 7, 0))
+        let nap = PlanRow(id: "n1", kind: PlanKind.nap, earliest: at(9, 9), likely: at(9, 9, 30), latest: at(9, 10))
+        let bed = PlanRow(id: "b1", kind: PlanKind.bedtime, earliest: at(9, 19), likely: at(9, 19, 30), latest: at(9, 20))
+        XCTAssertEqual(m.planSummaryText(PlanDTO(rows: [nap, bed], createdAt: at(9, 7))), "Next nap about 9:30 AM · Bedtime about 7:30 PM")
+    }
+
+    // MARK: Naps open for "Not in bed yet"; the one-line example
+
+    func testNotInBedOpensTheNapsAndOtherChoicesLeaveThemShut() async throws {
+        let (m, _, _) = try await make(now: at(8, 21, 0))
+        XCTAssertFalse(m.napsOpen)
+        m.chooseNight(.asleep)
+        XCTAssertFalse(m.napsOpen)
+        m.chooseNight(.notInBed)
+        XCTAssertTrue(m.napsOpen, "its only question is the naps")
+    }
+
+    func testTheOneLineExampleAtNightIsAboutTheNightExceptForNotInBed() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        XCTAssertEqual(m.oneLineExample, "For example: down at 7:30, up at 2 for a feed.")
+        m.chooseNight(.asleep)
+        XCTAssertEqual(m.oneLineExample, "For example: down at 7:30, up at 2 for a feed.")
+        let (d, _, _) = try await make(now: at(9, 7, 0))
+        XCTAssertEqual(d.oneLineExample, OnboardingText.example(d.babyRef), "the day flow is unchanged")
+        let (n, _, _) = try await make(now: at(8, 21, 0))
+        n.chooseNight(.notInBed)
+        XCTAssertEqual(n.oneLineExample, OnboardingText.example(n.babyRef), "naps: the nap example")
     }
 
     // MARK: 6–7. The last feed

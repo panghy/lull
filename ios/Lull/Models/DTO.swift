@@ -915,3 +915,8 @@ struct BabyList: Decodable, Equatable {
     var babies: [BabyDTO]
     var maxBabies: Int? = nil
 }
+
+extension PlanDTO {
+    /// STUB
+    var nightBedtimeRow: PlanRow? { rows.last(where: { $0.kind == PlanKind.bedtime }) }
+}

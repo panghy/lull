@@ -265,6 +265,9 @@ struct BackfillDraft: Equatable {
     func feedNotSure() { lastFeed = nil }
     func feedingNow() { setLastFeed(now()) }
     /// The "Add last feed" chip of an older baby: opens the row with a starting time.
+    var napsOpen = false  // STUB
+    var oneLineExample: String { "" }  // STUB
+    static func morningWake(of row: PlanRow?) -> Date? { nil }  // STUB
     func addLastFeed() { feedRowTouched = true; if lastFeed == nil { lastFeed = now().addingTimeInterval(-30 * 60) } }
 
     /// The night card's checks (before the shared nap checks). "A nap can't be after bedtime."
