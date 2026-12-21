@@ -168,7 +168,7 @@ import SwiftUI
         d.side = "left"; d.sideMinutes = ["left": 20]
         XCTAssertEqual(d.timesSummary(now: now), "Fed 20 min")
         d.end = nil
-        XCTAssertEqual(d.timesSummary(now: now), "Feeding for 20 min")
+        XCTAssertEqual(d.timesSummary(now: now), "Feeding for 20 min · paused 10 min", "still going, with its pauses so far, as \"Fed\" (P&D L3)")
     }
 
     // MARK: Shots for P&D (attached to the run, LUL-80)

@@ -84,8 +84,12 @@ import XCTest
         d.sideMinutes = ["left": 10, "right": 7]
         XCTAssertEqual(d.timesSummary(now: now), "Fed 17 min · paused 5 min", "the pauses, as before")
         d.end = nil
-        d.sideMinutes = ["left": 12, "right": 8]
-        XCTAssertEqual(d.timesSummary(now: now), "Feeding for 20 min", "\"Still feeding\" on: it is still going")
+        d.sideMinutes = ["left": 22, "right": 15]
+        XCTAssertEqual(d.timesSummary(now: now), "Feeding for 37 min · paused 3 min", "\"Still feeding\" on: still going, its pauses so far (P&D L3)")
+        d.sideMinutes = ["left": 25, "right": 15]
+        XCTAssertEqual(d.timesSummary(now: now), "Feeding for 40 min", "no pause: no pause part")
+        d.sideMinutes = ["left": 22]
+        XCTAssertEqual(d.timesSummary(now: now), "Feeding for 22 min", "a used side untimed: the pauses are not known")
         d.sideMinutes = [:]
         XCTAssertNil(d.timesSummary(now: now), "no minutes per side: no line")
     }
