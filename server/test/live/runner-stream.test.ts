@@ -374,7 +374,7 @@ describe("the live runner's recording fetch, with a streamed answer", () => {
     "when reading the finished answer throws, the call still counts once, as a failure",
     async () => {
       for (const route of ["null", "null-open"]) {
-        const run = liveRun(route);
+        const run = liveRun(`${route}~throws`);
         const inner = run as unknown as { afterCall(): void; count(...args: unknown[]): void };
         const afterCall = vi.spyOn(inner, "afterCall");
         // Whatever goes wrong while the answer is looked at: here, the first try to count it.
@@ -391,10 +391,10 @@ describe("the live runner's recording fetch, with a streamed answer", () => {
         expect(run.calls).toHaveLength(1);
         const call = run.calls[0]!;
         expect(call.error).toMatchObject({ kind: "harness", message: "the answer could not be read" });
-        // Counted by an estimate, once; and the caps were looked at, once.
+        // Counted once (the first try threw), by the cost that had arrived with the answer;
+        // and the caps were looked at, once.
         expect(count).toHaveBeenCalledTimes(2);
-        expect(call.costEstimated).toBe(true);
-        expect(call.costUsd).toBeGreaterThan(0);
+        expect(call).toMatchObject({ costUsd: 0.002, costEstimated: false });
         expect(afterCall).toHaveBeenCalledTimes(1);
       }
       await untilClosed("null-open~throws");
