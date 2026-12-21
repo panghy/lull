@@ -1032,6 +1032,43 @@ final class MockAPIClient: APIClient {
                       cachedTokens: i < 4 ? 1800 + i * 100 : nil, cacheWriteTokens: i < 4 ? (i == 2 ? 600 : 0) : nil)
         }
     }
+    /// LUL-68: the grouped Debug list, newest first. A chat turn (the same numbers as the newest flat call), a plan that timed out idle,
+    /// a plan that needed a bounds correction (two calls), and yesterday's redacted managed turn (no cost, no model).
+    /// `LULL_DEBUG_TURNS=off`, `missingRoutes` "debugTurns" or "debug": a 404, as from an older server.
+    func debugTurns() async throws -> [DebugTurn] {
+        try gate("settings"); try gate("debugTurns"); try missing("debug"); try missing("debugTurns")
+        if ProcessInfo.processInfo.environment["LULL_DEBUG_TURNS"] == "off" { throw APIError.server(404, "not found") }
+        let t0 = clock()
+        let tools = ["update_plan", "set_sleep_gradient"]
+        let chat = DebugCall(id: "tc0", createdAt: t0, purpose: "chat", model: model, totalTokens: 2400, costUsd: 0.004, latencyMs: 3100,
+                             outcome: "ok", tools: tools, validation: nil, cachedTokens: 1800, cacheWriteTokens: 0, turnId: "turn0", step: 1)
+        let timeout = DebugCall(id: "tc1", createdAt: t0.addingTimeInterval(-600), purpose: "plan", model: model, totalTokens: 2530,
+                                costUsd: 0.0047, latencyMs: 20012, outcome: "timeout", tools: [], validation: "idle_timeout", cachedTokens: 1900,
+                                cacheWriteTokens: 0, turnId: "turn1", step: 1)
+        let first = DebugCall(id: "tc2", createdAt: t0.addingTimeInterval(-1240), purpose: "plan", model: model, totalTokens: 13900,
+                              costUsd: 0.07, latencyMs: 20000, outcome: "ok", tools: tools, validation: "bounds: feed_inside_nap",
+                              cachedTokens: 11000, cacheWriteTokens: 600, turnId: "turn2", step: 1)
+        let fix = DebugCall(id: "tc3", createdAt: t0.addingTimeInterval(-1200), purpose: "plan", model: model, totalTokens: 13985,
+                            costUsd: 0.07, latencyMs: 21000, outcome: "ok", tools: tools, validation: nil, cachedTokens: 11518,
+                            cacheWriteTokens: 0, turnId: "turn2", step: 2, retryReason: "bounds")
+        let managed = DebugCall(id: "tc4", createdAt: t0.addingTimeInterval(-26 * 3600), purpose: "plan", model: nil, totalTokens: 2920,
+                                costUsd: nil, latencyMs: 3940, outcome: "ok", tools: tools, validation: nil, cachedTokens: 2000,
+                                cacheWriteTokens: 0, billingMode: "managed", turnId: "turn3", step: 1)
+        return [
+            DebugTurn(turnId: "turn0", createdAt: chat.createdAt, purpose: "chat", label: "Chat", callCount: 1, retryReasons: [],
+                      totalTokens: 2400, cachedTokens: 1800, cacheWriteTokens: 0, costUsd: 0.004, estimated: false, latencyMs: 3100,
+                      outcome: "ok", calls: [chat]),
+            DebugTurn(turnId: "turn1", createdAt: timeout.createdAt, purpose: "plan", label: "Plan", callCount: 1, retryReasons: [],
+                      totalTokens: 2530, cachedTokens: 1900, cacheWriteTokens: 0, costUsd: 0.0047, estimated: false, latencyMs: 20012,
+                      outcome: "timeout", calls: [timeout]),
+            DebugTurn(turnId: "turn2", createdAt: first.createdAt, purpose: "plan", label: "Plan · 2 model calls (correction: feed inside nap)",
+                      callCount: 2, retryReasons: ["bounds"], totalTokens: 27885, cachedTokens: 22518, cacheWriteTokens: 600, costUsd: 0.14,
+                      estimated: false, latencyMs: 41000, outcome: "ok", calls: [first, fix]),
+            DebugTurn(turnId: "turn3", createdAt: managed.createdAt, purpose: "plan", label: "Plan", callCount: 1, retryReasons: [],
+                      totalTokens: 2920, cachedTokens: 2000, cacheWriteTokens: 0, costUsd: nil, estimated: nil, latencyMs: 3940,
+                      outcome: "ok", calls: [managed]),
+        ]
+    }
     func signOut() async throws { try gate("signOut"); signedOut = true }
     func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
     /// The Watch tokens this mock has minted (the last one is the live one) and how many were revoked.

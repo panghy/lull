@@ -687,6 +687,37 @@ struct DebugCall: Codable, Identifiable, Hashable {
     var cachedTokens: Int? = nil
     var cacheWriteTokens: Int? = nil
     var billingMode: String? = nil
+    /// LUL-68: the planner turn the call belongs to, its step in that turn (1, 2, ...) and why it was retried ("bounds", "repair",
+    /// "leak", "read", "unknown_tool"). Nil on older servers and on calls logged before turn ids.
+    var turnId: String? = nil
+    var step: Int? = nil
+    var retryReason: String? = nil
+}
+
+/// One planner turn of `GET /debug/calls?group=turn` (LUL-68): its calls, with their tokens, cost and time summed by the server.
+/// `label` is ready to show ("Plan", or "Plan · 2 model calls (correction: feed inside nap)"). The sums are nil when no call has
+/// them; `costUsd` and `estimated` are absent on a redacted (managed) turn.
+struct DebugTurn: Codable, Identifiable, Hashable {
+    var turnId: String
+    var createdAt: Date
+    var purpose: String
+    var label: String
+    var callCount: Int
+    var retryReasons: [String]?
+    var totalTokens: Int?
+    var cachedTokens: Int?
+    var cacheWriteTokens: Int?
+    var costUsd: Double?
+    var estimated: Bool?
+    var latencyMs: Int?
+    var outcome: String
+    var calls: [DebugCall]
+    var id: String { turnId }
+}
+
+/// The answer of `GET /debug/calls?group=turn`: newest turn first.
+struct DebugTurns: Codable {
+    var turns: [DebugTurn]
 }
 
 /// The baby's profile (`baby` in the sign-in and sync answers, and the answer of `PATCH /api/baby`).
