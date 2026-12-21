@@ -453,7 +453,7 @@ struct DayRing: View {
             if lab.style == .planned { c2.opacity = plannedOpacity }
             c2.translateBy(x: place.point.x, y: place.point.y)
             c2.rotate(by: place.rotation)
-            let font = Font(fonts.uiFont(lab.style) as CTFont)
+            let font = fonts.text(lab.style)
             let color = lab.style == .past ? p.faint : (lab.style == .open ? p.dim : p.lavender)
             c2.draw(Text(lab.text).font(font).monospacedDigit().foregroundColor(color), at: .zero, anchor: .center)
         }

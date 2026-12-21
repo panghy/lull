@@ -178,8 +178,12 @@ struct DayRingLayout: Equatable {
     /// measured is what is drawn. A planned time is 12.5 u semibold, the rest 12 u medium, scaled to the text size (the ring stops growing at
     /// `Theme.ringTypeLimit`); Inter, else the system font at the same size and weight.
     struct LabelFonts {
+        /// What is measured.
         var planned: UIFont, regular: UIFont
+        /// What is drawn: the same design size and weight through `Theme.ui`, so the pixels are the ones the ring has always drawn.
+        var plannedText: Font, regularText: Font
         func uiFont(_ style: DayRingModel.Label.Style) -> UIFont { style == .planned ? planned : regular }
+        func text(_ style: DayRingModel.Label.Style) -> Font { style == .planned ? plannedText : regularText }
     }
     func labelFonts(typeSize: DynamicTypeSize) -> LabelFonts {
         let category = Self.uiCategory(min(typeSize, Theme.ringTypeLimit))
@@ -192,7 +196,8 @@ struct DayRingLayout: Equatable {
             let f = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: w]]), size: size * factor)
             return f.familyName == "Inter" ? f : .systemFont(ofSize: size * factor, weight: w)
         }
-        return LabelFonts(planned: font(12.5, .semibold), regular: font(12, .medium))
+        return LabelFonts(planned: font(12.5, .semibold), regular: font(12, .medium),
+                          plannedText: Theme.ui(12.5 * u, weight: .semibold), regularText: Theme.ui(12 * u, weight: .medium))
     }
     /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures),
     /// and 3/4 of a space more along the ring.
