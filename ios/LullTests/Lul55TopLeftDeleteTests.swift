@@ -90,7 +90,7 @@ import SwiftUI
         let s = try source("Lull/Log/EventForm.swift")
         let body = try section(s, from: "var body: some View", to: "@ViewBuilder private var fields")
         XCTAssertTrue(body.contains("GlassSection { TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel"), "the start or When")
-        XCTAssertTrue(body.contains("GlassSection { TimeSelector(label: draft.type == EventKind.sleep ? \"Woke up\""), "the end")
+        XCTAssertTrue(body.contains("TimeSelector(label: EventDraft.endLabel(type: draft.type)"), "the end, in the same card (LUL-78)")
     }
 
     // MARK: DecisionDetailView
