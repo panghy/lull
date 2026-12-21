@@ -209,7 +209,8 @@ const MAX_CUT_TRIES = 4;
  * number in it goes out as it comes. From a number on, the text waits until the number is
  * settled, so no part of a time is sent before the whole of it is known. All the text sent is
  * the start of the whole reply rewritten at once: nothing is lost or sent twice, and
- * `emittedText` after `flush()` is `replyInHourCycle` of what `gate` let through.
+ * `emittedText` after `flush()` is `replyInHourCycle` of what `gate` let through (with the
+ * space at its end, if any, put back after).
  */
 function timesInHourCycle(gate: StreamTextGate, cycle: HourCycle): StreamTextGate {
   // What `gate` released, as the model wrote it, and what was sent of it, rewritten.
@@ -249,7 +250,11 @@ function timesInHourCycle(gate: StreamTextGate, cycle: HourCycle): StreamTextGat
       if (event.type === "reset") out.push(...clear());
       else raw += event.text;
     }
-    const whole = rewrite(raw);
+    // At the end the times are read with no space after the text, as in the saved reply, which
+    // has none (`runTurn`): there "7 a.m." keeps its dot as the end of the sentence. The space
+    // is still sent, as it may have been already.
+    const body = final ? raw.trimEnd() : raw;
+    const whole = rewrite(body) + raw.slice(body.length);
     const ready = final ? whole : settled(whole);
     if (ready === undefined || ready === emitted) return out;
     // Only at the end, and not expected: text already sent that the whole reply does not start

@@ -145,7 +145,7 @@ function rowJson(
       return { ...base, kind: "question", text, ...(open ? { question: open } : {}) };
     }
     default:
-      // LUL-120: the reply's times in the reading app's hour cycle, whichever it was saved in.
+      // LUL-120: the reply is saved as the model wrote it; its times in the reading app's cycle.
       return {
         ...base,
         kind: "model",

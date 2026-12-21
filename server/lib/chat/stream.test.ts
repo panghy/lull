@@ -859,7 +859,7 @@ describe("LUL-120 StreamTextGate hourCycle (reply times in the app's cycle)", ()
     const HALVES = ["", "", "", " AM", " PM", "pm", " a.m.", " p.m.", " A.M."];
     const JOINS = [" to ", " and ", " until ", " through ", "–", "-", " - ", ", ", ". ", "\n- ", " to\n", " or "];
     const WORDS = ["nap", "from", "between", "bed by", "Milo slept", "about 120 ml", "2:30 h", "day", "at", "**", "then"];
-    for (let n = 0; n < 300; n += 1) {
+    for (let n = 0; n < 2000; n += 1) {
       let text = "";
       for (let parts = 1 + Math.floor(random() * 8); parts > 0; parts -= 1) {
         text += random() < 0.35 ? `${pick(WORDS)} ` : `${pick(TIMES)}${pick(HALVES)}${pick(JOINS)}`;
@@ -875,6 +875,7 @@ describe("LUL-120 StreamTextGate hourCycle (reply times in the app's cycle)", ()
         const out = streamed(chunks, cycle);
         expect(out.shown.trim(), JSON.stringify([cycle, text])).toBe(replyInHourCycle(text.trim(), cycle));
         expect(out.emitted, JSON.stringify([cycle, text])).toBe(out.shown);
+        expect(out.resets, JSON.stringify([cycle, text])).toBe(0);
       }
     }
   });
