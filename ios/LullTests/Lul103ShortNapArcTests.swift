@@ -172,4 +172,64 @@ import SwiftUI
         XCTAssertEqual(tube.span.to - tube.span.from, 2 * l.capDegrees(l.pillWidth), accuracy: 1e-9, "a dot as wide as the pill")
         XCTAssertFalse(tube.path.boundingRect.isEmpty)
     }
+
+    // MARK: Review round 1
+
+    /// The running feed never draws into the future: a feed younger than its two round caps (about 12 minutes on a 12 hour ring) is a
+    /// feed-wide dot whose tip is now, not a dot centred between its start and now (whose tip went about 2 degrees past now).
+    func testAJustStartedFeedEndsAtNow() throws {
+        for w in [230.0, 335.0, 362.0, 760.0] {
+            let l = DayRingLayout(boxWidth: CGFloat(w))
+            for minutes in [1, 5, 30] {
+                var m = ring(events())
+                m.runningFeed = DayRingModel.RunningFeed(start: now.addingTimeInterval(-Double(minutes) * 60), isPaused: false)
+                let path = try XCTUnwrap(DayRing.runningFeedPath(model: m, layout: l))
+                let nowD = m.degrees(at: now)
+                XCTAssertFalse(path.boundingRect.isEmpty, "\(minutes) min feed is drawn (\(w) pt)")
+                XCTAssertTrue(path.contains(l.point(.degrees(nowD - 0.3), radius: l.radius)), "\(minutes) min feed reaches now (\(w) pt)")
+                XCTAssertFalse(path.contains(l.point(.degrees(nowD + 0.3), radius: l.radius)), "\(minutes) min feed stops at now (\(w) pt)")
+            }
+        }
+    }
+
+    /// Three short naps in a row (4:00 to 4:03, 4:06 to 4:09, 4:12 to 4:15; the middle one is cut on both sides): every tube covers its
+    /// real span, none enters a neighbour's, and none is wider than it is long.
+    func testThreeShortNapsInARowEachCoverOnlyTheirOwnTimes() throws {
+        let naps = [("a", t(16), t(16, 3)), ("b", t(16, 6), t(16, 9)), ("c", t(16, 12), t(16, 15))]
+        let m = ring(events() + naps.map { sleep($0.0, $0.1, $0.2) })
+        for w in [230.0, 335.0, 362.0, 760.0] {
+            let l = DayRingLayout(boxWidth: CGFloat(w))
+            let spans = try naps.map { try span(m, l, $0.0) }
+            for (i, (id, s, e)) in naps.enumerated() {
+                let tube = spans[i]
+                XCTAssertLessThanOrEqual(tube.from, m.degrees(at: s) + 1e-9, "\(id) covers its start (\(w) pt)")
+                XCTAssertGreaterThanOrEqual(tube.to, m.degrees(at: e) - 1e-9, "\(id) covers its end (\(w) pt)")
+                if i > 0 { XCTAssertGreaterThanOrEqual(tube.from, m.degrees(at: naps[i - 1].2) - 1e-9, "\(id) stays out of the nap before (\(w) pt)") }
+                if i < naps.count - 1 { XCTAssertLessThanOrEqual(tube.to, m.degrees(at: naps[i + 1].1) + 1e-9, "\(id) stays out of the nap after (\(w) pt)") }
+                XCTAssertLessThanOrEqual(tube.width, CGFloat((tube.to - tube.from) * .pi / 180) * l.radius + 1e-6, "\(id): width <= length (\(w) pt)")
+                XCTAssertFalse(l.tubePath(tube).boundingRect.isEmpty)
+            }
+            let cutAB = m.degrees(at: t(16, 4).addingTimeInterval(30)), cutBC = m.degrees(at: t(16, 10).addingTimeInterval(30))
+            XCTAssertEqual(spans[1].from, cutAB, accuracy: 1e-9, "the middle nap is cut at 4:04:30"); XCTAssertEqual(spans[1].to, cutBC, accuracy: 1e-9, "and at 4:10:30")
+        }
+    }
+
+    /// A short nap right before an open sleep (nap 6:40 to 6:45, asleep again from 6:47, now 6:54): the open sleep's dot is cut at the
+    /// gap's middle (6:46) and its tip stays at now.
+    func testAShortNapRightBeforeAnOpenSleep() throws {
+        let m = ring(events() + [sleep("nap", t(18, 40), t(18, 45)), sleep("open", t(18, 47), nil)])
+        XCTAssertEqual(m.sleeps.last?.id, "open")
+        for w in [230.0, 335.0, 362.0, 760.0] {
+            let l = DayRingLayout(boxWidth: CGFloat(w))
+            let nap = try span(m, l, "nap"), open = try span(m, l, "open")
+            let cut = m.degrees(at: t(18, 46))
+            XCTAssertEqual(open.from, cut, accuracy: 1e-9, "the open dot is cut at the gap's middle (\(w) pt)")
+            XCTAssertEqual(nap.to, cut, accuracy: 1e-9, "the nap stops there too (\(w) pt)")
+            XCTAssertEqual(open.to, m.degrees(at: now), accuracy: 1e-9, "its tip is now (\(w) pt)")
+            XCTAssertLessThanOrEqual(open.width, CGFloat((open.to - open.from) * .pi / 180) * l.radius + 1e-6)
+            let path = l.tubePath(open), nowD = m.degrees(at: now)
+            XCTAssertFalse(path.contains(l.point(.degrees(nowD + 0.3), radius: l.radius)), "never past now (\(w) pt)")
+            XCTAssertFalse(path.contains(l.point(.degrees(cut - 0.3), radius: l.radius)), "never before the cut (\(w) pt)")
+        }
+    }
 }
