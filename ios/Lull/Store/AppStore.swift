@@ -489,6 +489,8 @@ final class AppStore {
 
     /// Onboarding ended in this run of the app: the reminders hint waits for the next open (LUL-108).
     private(set) var onboardedThisLaunch = false
+    /// Home's own notification prompt ran in this run of the app (the reminders hint waits for the next open).
+    private(set) var promptedThisLaunch = false
 
     private func setOnboardingPending(_ v: Bool) {
         onboardingPending = v

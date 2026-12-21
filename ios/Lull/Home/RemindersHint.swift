@@ -46,9 +46,25 @@ nonisolated enum RemindersHint {
         return out.sorted { $0.date < $1.date }
     }
 
+    /// LUL-108 r2: what else is in Home's notice stack. The hint yields to any of it: one notice card at a time.
+    struct Others: Equatable {
+        var decision = false, question = false, pronoun = false, doctor = false, planNote = false
+        var babyNotice = false, lastError = false, billingBanner = false, freePill = false, bottleCard = false
+        static let none = Others()
+        var any: Bool { false }   // STUB (red)
+    }
+
+    /// The full card, or the one-line form when the full card does not fit under the ring.
+    enum Form: Equatable { case full, compact }
+    /// Full only when the card's whole height fits in the room under the ring (measured, never by device or size class).
+    static func form(available: Double, fullHeight: Double) -> Form { .full }   // STUB (red)
+    static let gapBelowRing: Double = 12
+    /// The room under a ring that is centred in a scroll page: half the leftover, less the gap under the ring (0 when it does not fit).
+    static func availableBelowRing(pageHeight: Double, ringHeight: Double) -> Double { 0 }   // STUB (red)
+
     static func decide(now: Date, auth: UNAuthorizationStatus, plan: PlanDTO?, state: State, onboardingSession: Bool,
-                       higherPriorityShowing: Bool = false) -> Decision {
-        guard !onboardingSession, !higherPriorityShowing, !state.granted, !isOn(auth), state.notNowCount < 2, let plan else { return .hidden }
+                       others: Others = .none, events: [EventDTO] = [], systemPrompt: Bool = false) -> Decision {
+        guard !onboardingSession, !others.any, !state.granted, !isOn(auth), state.notNowCount < 2, let plan else { return .hidden }
         let upcoming = limits(plan).contains { $0 > now && $0 < now.addingTimeInterval(window) }
         guard state.notNowCount == 1 else { return upcoming ? .standard : .hidden }
         guard let last = state.lastNotNow else { return .hidden }
@@ -120,10 +136,14 @@ nonisolated enum RemindersHint {
         state.notNowCount += 1; state.lastNotNow = clock(); save()
     }
 
-    func decision(plan: PlanDTO?, onboardingSession: Bool, higherPriorityShowing: Bool) -> RemindersHint.Decision {
+    /// What Turn on and Not now do, for the card and the compact sheet alike; `done` runs after (the sheet closes).
+    func actions(done: @escaping () -> Void = {}) -> RemindersHintActions { RemindersHintActions(hint: self, done: done) }
+
+    func decision(plan: PlanDTO?, events: [EventDTO] = [], onboardingSession: Bool, others: RemindersHint.Others,
+                  systemPrompt: Bool = false) -> RemindersHint.Decision {
         guard let auth else { return .hidden }
         return RemindersHint.decide(now: clock(), auth: auth, plan: plan, state: state, onboardingSession: onboardingSession,
-                                    higherPriorityShowing: higherPriorityShowing)
+                                    others: others)
     }
 
     /// The missed-limit wording is shown for one limit only: remember which.
@@ -131,6 +151,29 @@ nonisolated enum RemindersHint {
         guard case .missed(let l) = d, state.missedShownFor == nil else { return }
         state.missedShownFor = l.date; save()
     }
+}
+
+private struct RemindersHintKey: EnvironmentKey { static let defaultValue: RemindersHintModel? = nil }
+extension EnvironmentValues {
+    /// The hint's model when a test supplies its own (the layout harness); nil: the app's.
+    var remindersHint: RemindersHintModel? {
+        get { self[RemindersHintKey.self] }
+        set { self[RemindersHintKey.self] = newValue }
+    }
+}
+
+@MainActor struct RemindersHintActions {
+    let hint: RemindersHintModel
+    let done: () -> Void
+    func turnOn() async { }   // STUB (red)
+    func notNow() { }   // STUB (red)
+}
+
+extension RemindersHint {
+    /// STUBS (red): the VoiceOver words of the full card.
+    static func fullCardLabel(title: String, body: String) -> String { body }
+    static let customActionNames = ["Turn on", "Later"]
+    static func turnOnHint(_ auth: UNAuthorizationStatus?) -> String? { "Asks to allow notifications" }
 }
 
 /// LUL-108: the compact card, last in Home's notice spot (below the plan note and the notices). A decision, a question or the doctor
@@ -143,8 +186,12 @@ struct RemindersHintCard: View {
     private var decision: RemindersHint.Decision {
         let higher = store.homeDecision(now: store.now) != nil || store.question.map { $0.expiresAt > store.now } == true
             || store.doctorNotice(on: .home) != nil
-        return hint.decision(plan: store.plan, onboardingSession: store.onboardingPending || store.onboardedThisLaunch, higherPriorityShowing: higher)
+        return hint.decision(plan: store.plan, onboardingSession: store.onboardingPending || store.onboardedThisLaunch,
+                             others: RemindersHint.Others(decision: higher))
     }
+
+    /// The "Turn on" text: the dark on-accent colour (as on the + button), not the system's light text on the yellow pill.
+    static func turnOnForeground(_ p: TintPalette) -> Color { p.text }   // STUB (red)
 
     var body: some View {
         let d = decision

@@ -22,7 +22,7 @@ import XCTest
 
     /// The app's mock store as `LULL_MOCK=1 LULL_NOW=<now>` builds it (AppEnvironment), with `LULL_BABIES=2` when `babies` is 2 and
     /// `LULL_DECISION=<decision>` ("1", "putdown") when set, pulled.
-    func mockStore(now: String = "2026-12-08T14:10", babies: Int = 1, decision: String? = nil) async throws -> AppStore {
+    func mockStore(now: String = "2026-12-08T14:10", babies: Int = 1, decision: String? = nil, noPronoun: Bool = false) async throws -> AppStore {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -30,6 +30,8 @@ import XCTest
         let clock: () -> Date = { base }
         let mock = MockAPIClient(clock: clock, decision: decision == "1" || decision == "putdown")
         mock.decisionIsPutDown = decision == "putdown"
+        // LULL_BABY=1: a baby with no pronoun yet, so Home asks "Lull says they for now. Which fits?"
+        if noPronoun { mock.baby = BabyDTO(id: mock.baby.id, name: "Mika", birthDate: "2026-09-16", dueDate: nil, feedingTypes: ["breast"]) }
         if babies == 2 {
             mock.baby = BabyDTO(id: mock.baby.id, name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast", "formula"], pronoun: "he")
             mock.addBaby(BabyDTO(id: MockAPIClient.secondBabyID, name: "Mia", birthDate: "2026-02-14", dueDate: "2026-03-08",
@@ -51,9 +53,11 @@ import XCTest
     /// babyChip can have two writers (Home's chip and Chat's). A Chat-tab test must not read Home probes or babyChip; gate the probes on
     /// tabActive first if one ever needs to.
     func render(_ store: AppStore, settled ids: [String], device: LayoutHarness.Device = .iPhone17Pro, typeSize: DynamicTypeSize? = nil,
-                tab: RootView.Tab? = nil, toast: BabySwitcher.Toast? = nil, file: StaticString = #filePath, line: UInt = #line)
+                tab: RootView.Tab? = nil, toast: BabySwitcher.Toast? = nil, hint: RemindersHintModel? = nil,
+                file: StaticString = #filePath, line: UInt = #line)
         async throws -> LayoutHarness {
         let root = RootView(store: store) { _, _ in .done }.environment(\.layoutInitialTab, tab).environment(\.layoutInitialBabyToast, toast)
+            .environment(\.remindersHint, hint)
         let h = try LayoutHarness(root, device: device, typeSize: typeSize)
         harness = h
         let settled = await h.settle(ids)
@@ -401,5 +405,66 @@ import XCTest
         XCTAssertEqual(h.frames["zoneBar"], frame, "the old instance's gone, after the new one's frame, forgets nothing")
         h.record("zoneBar", .null, new)
         XCTAssertNil(h.frames["zoneBar"], "the last reporter's gone forgets the frame")
+    }
+
+    // MARK: LUL-108 r2: the reminders hint under the ring
+
+    /// A phone with notifications off, the hint's model on the mock clock (14:10 on the mock's day: a limit is within three hours).
+    func hintModel() async -> RemindersHintModel {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm"; f.locale = Locale(identifier: "en_US_POSIX")
+        let base = f.date(from: "2026-12-08T14:10")!
+        let m = RemindersHintModel(defaults: UserDefaults(suiteName: "lull.layout.hint.\(UUID().uuidString)")!, clock: { base },
+                                   authStatus: { .denied }, requestPermission: { false }, registerForPush: {}, openSettings: {})
+        await m.refresh()
+        return m
+    }
+    /// The ring with no hint, then with the hint model on, on `device`: (ring without, ring with, the hint's probe that reported).
+    func ringWithAndWithoutHint(device: LayoutHarness.Device, typeSize: DynamicTypeSize? = nil, babyWithoutPronoun: Bool = false,
+                                file: StaticString = #filePath, line: UInt = #line) async throws -> (CGRect, CGRect, String?, LayoutHarness) {
+        let store = try await mockStore(noPronoun: babyWithoutPronoun)
+        if babyWithoutPronoun { XCTAssertTrue(store.shouldAskPronoun) }
+        let plain = try await render(store, settled: ["dayRing", "homeScroll"], device: device, typeSize: typeSize, file: file, line: line)
+        let without = plain.frame("dayRing", file: file, line: line)
+        await plain.close(); harness = nil
+        let m = await hintModel()
+        let shown = try await render(store, settled: ["dayRing", "homeScroll"], device: device, typeSize: typeSize, hint: m, file: file, line: line)
+        let probe = ["remindersHint.full", "remindersHint.compact"].first { shown.frames[$0] != nil }
+        return (without, shown.frame("dayRing", file: file, line: line), probe, shown)
+    }
+    func assertRingUnmoved(_ a: CGRect, _ b: CGRect, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(a.minX, b.minX, accuracy: 0.5, "\(what): x", file: file, line: line)
+        XCTAssertEqual(a.minY, b.minY, accuracy: 0.5, "\(what): y", file: file, line: line)
+        XCTAssertEqual(a.width, b.width, accuracy: 0.5, "\(what): width", file: file, line: line)
+        XCTAssertEqual(a.height, b.height, accuracy: 0.5, "\(what): height", file: file, line: line)
+    }
+
+    func testTheFullHintOn17ProKeepsTheRing() async throws {
+        let (without, with, probe, h) = try await ringWithAndWithoutHint(device: .iPhone17Pro)
+        print("LUL-108 layout: 17 Pro default ring without=\(without) with=\(with) hint=\(probe ?? "none") \(probe.flatMap { h.frames[$0] }.map { "\($0)" } ?? "")")
+        XCTAssertEqual(probe, "remindersHint.full", "the 17 Pro default shows the full card")
+        assertRingUnmoved(without, with, "17 Pro with the full hint")
+        if let p = probe, let f = h.frames[p] { XCTAssertGreaterThanOrEqual(f.minY, with.maxY, "directly under the ring: \(f) vs \(with)") }
+    }
+    func testTheCompactHintOnTheSEKeepsTheRing() async throws {
+        let (without, with, probe, h) = try await ringWithAndWithoutHint(device: .iPhoneSE)
+        print("LUL-108 layout: SE default ring without=\(without) with=\(with) hint=\(probe ?? "none") \(probe.flatMap { h.frames[$0] }.map { "\($0)" } ?? "")")
+        XCTAssertEqual(probe, "remindersHint.compact", "the SE default shows the one-line form")
+        assertRingUnmoved(without, with, "SE with the compact hint")
+    }
+    func testTheCompactHintAtAX5KeepsTheRing() async throws {
+        let (without, with, probe, h) = try await ringWithAndWithoutHint(device: .iPhone17Pro, typeSize: .accessibility5)
+        print("LUL-108 layout: 17 Pro AX5 ring without=\(without) with=\(with) hint=\(probe ?? "none") \(probe.flatMap { h.frames[$0] }.map { "\($0)" } ?? "")")
+        XCTAssertEqual(probe, "remindersHint.compact", "AX5 shows the one-line form")
+        assertRingUnmoved(without, with, "17 Pro AX5 with the compact hint")
+        if let p = probe, let f = h.frames[p] { XCTAssertLessThanOrEqual(f.maxX, h.device.size.width + 0.5, "the wrapped line stays on the screen: \(f)") }
+    }
+    func testTheHintYieldsToTheQuestionCardAndTheRingKeepsItsSize() async throws {
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
+            let (without, with, probe, _) = try await ringWithAndWithoutHint(device: device, babyWithoutPronoun: true)
+            print("LUL-108 layout: \(device.name) question card ring without=\(without) with=\(with) hint=\(probe ?? "none")")
+            XCTAssertNil(probe, "\(device.name): the pronoun question shows, the hint does not")
+            assertRingUnmoved(without, with, "\(device.name) with the question card")
+            await harness?.close(); harness = nil
+        }
     }
 }
