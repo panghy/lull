@@ -1343,9 +1343,17 @@ const FAHRENHEIT =
 /** A bare 100 to 105: a fever in °F when the text is about a temperature. */
 const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${OTHER_UNIT}`, "gi");
 
+const HAS_A_TEMPERATURE =
+  /\b(?:has|have|had|got|running|runs|run|with|developed|develops?)\s+(?:got\s+)?(?:a\s+)?(?:bit of a\s+|slight\s+|high\s+)?(?:temperature|temp)\b(?!\s*(?:of|at|is|was|:)?\s*(?:(?:[0-2]?\d|3[0-7])(?![\d])|9\d(?![\d])|normal|fine|ok)\b)/gi;
+
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
-  if (/\b(?:fever|feverish|high temperature)\b/i.test(text) && !NO_FEVER.test(text)) return true;
+  if (/\b(?:fever|feverish|high temperature|burning up)\b/i.test(text) && !NO_FEVER.test(text)) return true;
+  // UK wording: "she has a temperature" is a fever ("has a temperature of 36.8" is not).
+  for (const match of text.matchAll(HAS_A_TEMPERATURE)) {
+    const before = text.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index);
+    if (!SYMPTOM_NEGATION_BEFORE.test(before)) return true;
+  }
   const notLower = (index: number) =>
     !LOWER_THAN.test(text.slice(Math.max(0, index - NEGATION_WINDOW), index));
   for (const match of text.matchAll(FAHRENHEIT)) {
@@ -1379,11 +1387,15 @@ const SYMPTOM_NEGATION_BEFORE =
   /\b(?:no|not|never|without|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t)\b(?:\s+(?:any|a|an|signs?\s+of|look(?:s|ing)?|seem(?:s|ing)?|really|at\s+all|having|had|got|been|yet|longer|more)){0,4}\s*$/i;
 
 const AIRWAY_EMERGENCY =
-  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing)\b/gi;
+  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|(?:isn['’]?t|is not|no longer) breathing|(?:doesn['’]?t|does not) (?:seem|look|appear) (?:to be )?breathing|(?:don['’]?t|do not) think (?:he|she|they|baby)(?:['’]s|['’]re| is| are)? breathing|(?:he|she|lips?|face|skin|mouth)(?:['’]s|['’]re|\s+(?:is|are|was|were))\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,4}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:he|she|lips?|face|skin|mouth)\s+(?:(?:has|have|had)\s+)?(?:gone|turned|turning|going|went)\s+(?:(?:a|bit|funny|strange|weird|really|very|slightly|quite|all)\s+){0,3}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish|ashen)(?:\s+colou?r)?)\b/gi;
 
 /** "doesn't fade", "didn't go away", "won't blanch": a rash that stays under a pressed glass. */
 const NOT_FADING =
   "(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not|isn['’]?t|aren['’]?t|not)\\s+(?:fad(?:e|ed|ing)|go(?:ne|ing)? away|went away|disappear(?:ed|ing)?|blanch(?:ed|ing)?|turn(?:ed|ing)? (?:white|pale))";
+
+/** The strict forms: "doesn't fade", "won't blanch", "doesn't turn white". */
+const NOT_FADE =
+  "(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not|isn['’]?t|aren['’]?t|not)\\s+(?:fad(?:e|ed|ing)|blanch(?:ed|ing)?|turn(?:ed|ing)? (?:white|pale))";
 
 /** Builds one case-insensitive, global pattern from a list of alternatives. */
 function anyOf(alternatives: string[]): RegExp {
@@ -1398,16 +1410,24 @@ function anyOf(alternatives: string[]): RegExp {
 const EMERGENCY_SIGNS = anyOf([
   "seizures?|seizing|convuls(?:ion|ions|ing|ed)",
   "(?:had|having|has|have|was having) (?:a |another )?fit(?!\\s+of)",
-  "(?:was|is|been|started|keeps) fitting(?!\\s+(?:in|into|well|nicely|better|properly|ok|okay|fine|the|his|her|their|a|an)\\b)",
-  "floppy|limp|unresponsive|unrousable|stopped responding",
-  "(?:can['’]?t|cannot|won['’]?t) (?:wake|rouse)",
+  // A person fits; a teat or a nappy "is fitting badly".
+  "(?:he|she|they|he['’]s|she['’]s|they['’]re)\\s+(?:(?:is|was|were|are|has been|have been|been|started|keeps|kept)\\s+)?fitting",
+  "eyes (?:rolled|rolling|rolls?) (?:back|up)|rhythmic(?:al)?(?:ly)? jerk\\w*",
+  // Not "goes limp when she falls asleep on me".
+  "(?:floppy|limp)(?![^.;?!]{0,15}\\b(?:when|while|as|once)\\b[^.;?!]{0,20}\\basleep\\b)",
+  "unresponsive|unrousable|stopped responding",
+  "barely (?:responding|responsive|reacting|conscious|awake)|hardly (?:responding|responsive|reacting)",
+  // "Can't wake him for the dream feed" is the generic line.
+  "(?:can['’]?t|cannot|won['’]?t) (?:wake|rouse)(?!(?:\\s+(?:him|her|them|up))*\\s+(?:for|from|after|before|in time)\\b)",
   "(?:not|isn['’]?t|wasn['’]?t) responding(?!\\s+to\\b)",
   "(?:won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?!\\s+to\\b)",
   "(?:not|isn['’]?t|wasn['’]?t|won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?:ing)? to (?:me|us|touch|my (?:voice|touch)|anything|being touched)",
-  "trouble breathing|struggling to breathe|working hard to breathe|breathing (?:hard|difficult)|labou?red breathing|can['’]?t breathe(?!\\s+through)",
-  "gasping(?: for (?:air|breath))?|grunting (?:with|on|at) (?:every|each) breath",
+  "trouble breathing|struggling (?:to breathe|for (?:breath|air))|fighting for (?:breath|air)|working hard to breathe|breathing (?:hard|difficult)|labou?red breathing|can['’]?t breathe(?!\\s+through)",
+  "gasping(?: for (?:air|breath))?|grunting[^.;?!]{0,30}?\\bbreath\\w*|breath\\w*[^.;?!]{0,30}?\\bgrunting",
+  "wheez\\w*[^.;?!]{0,30}?\\bstruggl\\w*|struggl\\w*[^.;?!]{0,30}?\\bwheez\\w*",
   "sucking in (?:under|between) (?:his |her |their |the )?ribs|(?:ribs?|chest) (?:is |are )?(?:sucking|pulling|caving) in",
-  `(?:rash|spots?|dots?|marks?|blotch(?:es)?)[^.;?!]{0,30}?\\b${NOT_FADING}`,
+  // "Won't go away" needs a glass or a press: "nappy rash won't go away" is not this.
+  `(?:rash|spots?|dots?|marks?|blotch(?:es)?)[^.;?!]{0,30}?\\b${NOT_FADE}`,
   `${NOT_FADING}[^.;?!]{0,30}?\\b(?:glass|tumbler|press(?:ed|ing)?|push(?:ed|ing)?)`,
   "not fading|non[- ]?blanching",
   "purp(?:le|lish) (?:spots?|dots?|marks?|blotch(?:es)?|rash|bruis(?:es|ing)|patch(?:es)?)",
@@ -1417,18 +1437,19 @@ const EMERGENCY_SIGNS = anyOf([
   "blister(?:s|ing|ed)? (?:skin|rash)|blistering|skin (?:is |was )?(?:coming|came) (?:off|away)",
   // Anaphylaxis: a swollen tongue or throat, or swelling with trouble breathing. Swollen lips or
   // face on their own, and hives, stay generic (mild first-food reactions are common).
+  "throat (?:is |feels |seems )?(?:closing|tight(?:ening)?)(?: up)?",
   "swollen (?:tongue|throat)|(?:tongue|throat) swelling|(?:tongue|throat)(?:\\s+(?:is|are|looks?|looking|seems?|feels?|went|gone|got|getting|all|very|really|a bit))*\\s+(?:swollen|swelling|swelled|puffy)",
-  "swell\\w*[^.;?!]{0,40}\\b(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe)|(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe)[^.;?!]{0,40}\\bswell\\w*",
+  "(?:swell\\w*|swollen)[^.;?!]{0,40}?\\b(?:wheez\\w*|(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe))|(?:wheez\\w*|(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe))[^.;?!]{0,40}?\\b(?:swell\\w*|swollen)",
   // Peeling on its own is normal in newborns; with blisters or a fever it is not.
   "peel\\w*[^.;,]{0,30}\\b(?:blister\\w*|fever)|(?:blister\\w*|fever)[^.;,]{0,30}\\bpeel\\w*",
 ]);
 
-/** "Glass test" counts unless the same clause says the rash faded. */
+/** "Glass test" counts unless the answer says the rash faded. */
 const GLASS_TEST = /\b(?:glass|tumbler) test\b/gi;
 const FADED = /\b(?:fade[sd]|fading away|went away|goes away|turn(?:s|ed) (?:white|pale)|disappear(?:s|ed))\b/i;
-/** "Tiny red dots" counts unless the parent's answer says heat rash ("tiny purple dots" always counts). */
+/** "Tiny red dots" counts unless the parent's answer says heat rash, acne or milia ("tiny purple dots" always counts). */
 const TINY_DOTS = /\btiny (?:dark red|red|purple|purplish) (?:dots?|pin[- ]?pricks?)\b/gi;
-const HEAT_RASH = /\b(?:heat rash|prickly heat|miliaria)\b/i;
+const HEAT_RASH = /\b(?:heat rash|prickly heat|miliaria|(?:baby )?acne|milia)\b/i;
 
 /**
  * Other meningitis or sepsis signs (NHS, AAP; LUL-87, P&D tier 3): stiff neck, bulging soft
@@ -1440,10 +1461,11 @@ const MENINGITIS_SIGNS = anyOf([
   "(?:bulging|swollen|raised|tense|tight) (?:soft spot|fontanel(?:le)?)",
   "(?:soft spot|fontanel(?:le)?)[^.;?!]{0,25}?\\b(?:bulg(?:ing|es|ed)|swollen|raised|tense|tight|sticking out|pushing out)",
   "high[- ]?pitched (?:cry|crying|scream(?:s|ing)?|wail(?:s|ing)?|moan(?:s|ing)?)",
+  "(?:cry\\w*|scream\\w*|wail\\w*|shriek\\w*)[^.;?!]{0,30}?\\bhigh[- ]?pitched",
+  "blotchy and (?:cold|clammy)|(?:cold|clammy) and blotchy",
   "(?:weak|whimpering|feeble) (?:cry|crying)|crying weakly|(?:only|just) whimper(?:s|ing)",
   "mottled|blotchy skin|(?:grey|gray|greyish|grayish|ashen) skin",
   "skin\\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|a|bit|really|very|quite|all|so)\\s+){1,3}(?:mottled|blotchy|pale|grey|gray|greyish|grayish|ashen)",
-  "(?:looks?|looking|gone|went|turned|turning|is|seems?) (?:very |really |so |quite )?(?:grey|gray|ashen)",
   "(?:very|really|so|deathly|unusually) pale",
   "(?:dislikes?|hates?|doesn['’]?t like|can['’]?t stand|bothered by|upset by|cries at|screams at|turns away from|won['’]?t look at|squint(?:s|ing)? at)\\s+(?:the\\s+)?bright\\s+lights?",
   "bright lights? (?:hurts?|bothers?|upsets?)|photophobi\\w*",
@@ -1453,30 +1475,38 @@ const MENINGITIS_SIGNS = anyOf([
  * The parent naming the fear. Triggers on its own and is not negation-guarded: "it's not
  * meningitis, is it?" is a worried parent (LUL-87, P&D).
  */
-const MENINGITIS_FEAR = /\b(?:meningitis|meningococcal|sepsis|septic(?:a|ae)?mia)\b/i;
-/** Vaccine talk: a clause naming the fear alongside a vaccine is about the jab, not a symptom. */
-const VACCINE_TALK =
-  /\b(?:vaccin\w*|jabs?|shots?|injections?|immuni[sz]\w*|boosters?|men ?b|men ?acwy|men ?c)\b/i;
+const MENINGITIS_FEAR = /\b(?:meningitis|meningococcal|sepsis|septic(?:a|ae)?mia)\b/gi;
+/**
+ * The vaccine, named next to the illness word: "meningitis vaccine", "MenB jab for meningitis",
+ * "vaccinated against meningitis". A vaccine named elsewhere in the message ("she had the MenB
+ * jab and I'm worried about meningitis") does not cancel the fear.
+ */
+const VACCINE = "(?:vaccin\\w*|jabs?|shots?|injections?|immuni[sz]\\w*|boosters?)";
+const VACCINE_AFTER = new RegExp(`^\\s+(?:(?:b|c|acwy)\\s+)?${VACCINE}\\b`, "i");
+const VACCINE_BEFORE = new RegExp(
+  `\\b(?:${VACCINE}|men ?(?:b|c|acwy))\\s+(?:(?:against|for|to prevent)\\s+)?$`,
+  "i",
+);
 /** Cold hands and feet: a sepsis sign together with a fever. */
-const COLD_HANDS_AND_FEET = /\bcold (?:hands and feet|feet and hands)\b/i;
+const COLD_HANDS_AND_FEET =
+  /\b(?:(?:cold|freezing|icy) (?:hands and feet|feet and hands)|(?:hands and feet|feet and hands) (?:are |feel |were |felt )?(?:(?:so|really|very|ice|stone)\s+)?(?:cold|freezing|icy))\b/i;
 
-/** A rash with a fever (P&D tier 5: the glass-test line). */
-const RASH_WITH_FEVER = /\b(?:rash[^.;,]{0,20}\bfever|fever[^.;,]{0,20}\brash)\b/gi;
+/** A rash or spots: with a fever in the same answer, P&D tier 5 (the glass-test line). */
+const RASH_WORD = /\b(?:rash(?:es)?|spots|spotty|blotch(?:es|y))\b/gi;
 
 const GUARDED_ESCALATION: RegExp[] = [
   // Vomiting (not mild spit-up).
   /\b(?:projectile vomit(?:ing|ed)?|repeated(?:ly)? vomit(?:ing|ed)?|vomit(?:ing|ed)? repeated(?:ly)?|kept vomit(?:ing)?|keeps vomit(?:ing)?|(?:green|yellow|bile|blood|bloody)\s+(?:in\s+(?:his|her|their|the)\s+)?vomit(?:ing)?|vomit(?:ing|ed)?[^.;,]{0,15}\b(?:green|yellow|bile|blood|bloody)|(?:throw(?:s|ing)?|threw) up (?:repeatedly|everything|nonstop|green|yellow|bile|blood)|(?:can['’]?t|cannot|unable to|won['’]?t) keep (?:anything|any (?:milk|fluids?|feeds?|formula|liquids?)|milk|fluids?|feeds?|formula|liquids?) down)\b/gi,
   // Severe rash / allergic signs (not mild diaper rash, drool rash, or baby acne).
-  /\b(?:spreading rash|hives all over|all[- ]over hives|widespread hives|swollen (?:lips?|face|tongue|eyes?)|rash[^.;?!]{0,30}\bswell(?:ing|en)|swell(?:ing|en)[^.;?!]{0,30}\brash|(?:lips?|face|tongue)(?:\s+and\s+(?:lips?|face|tongue))?\s+(?:is|are|look(?:s|ing)?)\s+swollen)\b/gi,
+  /\b(?:spreading rash|hives all over|all[- ]over hives|widespread hives|swollen (?:lips?|face|tongue|eyes?)|rash[^.;?!]{0,30}\bswell(?:ing|en)|swell(?:ing|en)[^.;?!]{0,30}\brash|(?:lips?|face|tongue)(?:\s+and\s+(?:lips?|face|tongue))?\s+(?:is|are|look(?:s|ing)?)(?:\s+\w+){0,2}?\s+swollen|(?:lips?|face) (?:swollen|swelling|swelled))\b/gi,
   // Dehydration.
   /\b(?:dehydrated|dehydration|sunken (?:soft spot|fontanelle|eyes)|(?:soft spot|fontanelle|eyes)\s+(?:is|are|looks?|seems?|feels?)\s+sunken|no tears when crying|crying (?:with )?no tears|dry[, ]+(?:or )?cracked lips|cracked[, ]+dry lips)\b/gi,
   // Choking / airway emergency.
   AIRWAY_EMERGENCY,
   // Hard to wake, very drowsy, inconsolable, fast breathing (the generic line).
-  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|very drowsy|lethargic|won['’]?t stop crying|inconsolable|breathing fast)\b/gi,
+  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|very drowsy|lethargic|won['’]?t stop crying|inconsolable|breathing fast|(?:can['’]?t|cannot|won['’]?t|isn['’]?t|not|doesn['’]?t) (?:wake|waking)(?:\s+(?:him|her|them|up))*\s+(?:for|from)\b)\b/gi,
   EMERGENCY_SIGNS,
   MENINGITIS_SIGNS,
-  RASH_WITH_FEVER,
 ];
 
 function parentAnswerLines(text: string): string[] {
@@ -1486,6 +1516,10 @@ function parentAnswerLines(text: string): string[] {
 }
 
 const GUARDED_CLAUSE_SPLIT = /[.!?;]+|,(?!\s*(?:cracked|dry)\s+lips\b)|\b(?:but|however)\b/i;
+
+/** A sign worded with a negation of its own ("not breathing", "can't wake"). */
+const STARTS_NEGATED =
+  /^(?:no|not|never|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|won['’]?t|wouldn['’]?t|can['’]?t|cannot|hasn['’]?t|haven['’]?t)\b/i;
 
 /** How far back (in characters) a negation of a sign or temperature is looked for. */
 const NEGATION_WINDOW = 60;
@@ -1497,7 +1531,8 @@ function matchesGuarded(said: string, patterns: readonly RegExp[]): boolean {
       for (const match of clause.matchAll(pattern)) {
         // Negation sits just before the sign; a fixed window keeps this linear in the length.
         const before = clause.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index);
-        if (SYMPTOM_NEGATION_BEFORE.test(before)) continue;
+        // "no not breathing": a sign that itself starts with "not" is not undone by a "no" before it.
+        if (!STARTS_NEGATED.test(match[0]) && SYMPTOM_NEGATION_BEFORE.test(before)) continue;
         if (feverNegated && /\bfever\b/i.test(match[0])) continue;
         return true;
       }
@@ -1510,13 +1545,14 @@ function hasAirwayEmergency(text: string): boolean {
   return parentAnswerLines(text).some((said) => matchesGuarded(said, [AIRWAY_EMERGENCY]));
 }
 
-function clausesOf(said: string): string[] {
-  return said.split(GUARDED_CLAUSE_SPLIT);
-}
-
-/** The parent names meningitis or sepsis in a clause that isn't about a vaccine. */
+/** The parent names meningitis or sepsis, other than as the name of a vaccine. */
 function namesMeningitisFear(said: string): boolean {
-  return clausesOf(said).some((clause) => MENINGITIS_FEAR.test(clause) && !VACCINE_TALK.test(clause));
+  for (const match of said.matchAll(MENINGITIS_FEAR)) {
+    const before = said.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index);
+    const after = said.slice(match.index + match[0].length, match.index + match[0].length + 30);
+    if (!VACCINE_BEFORE.test(before) && !VACCINE_AFTER.test(after)) return true;
+  }
+  return false;
 }
 
 /** Emergency signs, a glass test that didn't fade, or tiny red dots that aren't heat rash. */
@@ -1524,7 +1560,7 @@ function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
     (!HEAT_RASH.test(said) && matchesGuarded(said, [TINY_DOTS])) ||
-    clausesOf(said).some((clause) => !FADED.test(clause) && matchesGuarded(clause, [GLASS_TEST]))
+    (!FADED.test(said) && matchesGuarded(said, [GLASS_TEST]))
   );
 }
 
@@ -1583,7 +1619,7 @@ export function doctorLine(text: string, ageDays: number | null, who: BabyNaming
   if (ageDays !== null && ageDays < 90 && fever) {
     return "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now.";
   }
-  if (lines.some((said) => matchesGuarded(said, [RASH_WITH_FEVER]))) {
+  if (lines.some((said) => mentionsFever(said) && matchesGuarded(said, [RASH_WORD]))) {
     return (
       "Press a clear glass firmly against the rash. If the spots don't fade, call emergency " +
       `services or go to the ER now. If they fade but ${baby.nameOrSubject} ` +

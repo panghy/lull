@@ -347,6 +347,9 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["he's fast asleep", "none"],
     ["baby blue sleepsuit", "none"],
     ["she has blue eyes", "none"],
+    ["the sky went grey", "none"],
+    ["his hair has gone grey", "none"],
+    ["she's looking grey", "airway"],
     // 5. Over-triggering of the emergency line.
     ["nappy rash won't go away", "none"],
     ["the rash didn't go away after a week of cream", "none"],
