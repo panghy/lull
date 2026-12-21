@@ -6,7 +6,7 @@ import SwiftUI
 /// LUL-112: starting a sleep while one is open asks instead (app half). The copy, the Woke earlier bounds, each button, a 409 from the
 /// server (two phones racing), the `X-Lull-Caps` header (app yes, Lock Screen / widget writes no), and History's "Ended automatically" note.
 @MainActor final class Lul112OpenSleepTests: XCTestCase {
-    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; c.locale = Locale(identifier: "en_US_POSIX"); return c }()
     var clockNow: Date!
     var containers: [ModelContainer] = []
     let milo = BabyRef(name: "Milo", pronoun: .he)

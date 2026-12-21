@@ -51,6 +51,12 @@ struct OpenSleepAsk: Equatable, Identifiable {
     static let forgottenAfter: TimeInterval = 2 * 3600
     var isForgotten: Bool { latestWake.map { now > $0.addingTimeInterval(Self.forgottenAfter) } ?? false }
 
+    // STUBS (red step): replaced in the green commit
+    static let staleAfter: TimeInterval = BackfillDraft.maxNight
+    var isStale: Bool { false }
+    var showsStillAsleep: Bool { true }
+    var staleSubline: String { "" }
+
     var startedByOther: String? {
         let n = open.startedBy?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return n.isEmpty ? nil : n
@@ -257,4 +263,9 @@ extension AppStore {
         openSleepAsk = nil
         return .saved
     }
+}
+
+extension Fmt {
+    // STUB (red step)
+    static func dayAndTime(_ d: Date, now: Date, calendar: Calendar) -> String { time(d, calendar: calendar) }
 }
