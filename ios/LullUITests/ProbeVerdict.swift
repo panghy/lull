@@ -23,6 +23,10 @@ enum ProbeVerdict: Equatable {
         // there ("ran 1") means it ran before any frame after the send, the LUL-60 ordering, whatever "sent" says. The one benign path
         // is OneFrame's 250 ms fallback (no frame came in that time), so only "via fallback" is exempt.
         let skip = SkipDiagnosis(body)
+        // a diagnosis that is there but does not read fails closed: a retry could hide its "ran 1"
+        if skip == nil, let at = body.range(of: "(sent ") {
+            return .fail("unreadable probe diagnosis: \(body[at.lowerBound...])")
+        }
         if let skip, skip.ran, skip.via != "fallback" {
             return .fail("the send's work had run at the first tick after the send \(skip.text), before any frame: the LUL-60 ordering: \(body)")
         }
