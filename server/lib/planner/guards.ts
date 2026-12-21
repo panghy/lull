@@ -1826,6 +1826,9 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
       hasEmergencySign(said) ||
       namesMeningitisFear(said) ||
       (matchesGuarded(said, [NOT_SELF]) && !BACK_TO_SELF.test(said)) ||
+      // P&D decision Dec 21: a head injury of any age with a sign is at least generic (a recent
+      // one is the emergency line, in hasEmergencySign).
+      (HEAD_BUMP.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
       (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
   );
 }
