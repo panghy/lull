@@ -2,8 +2,22 @@ import XCTest
 
 /// LUL-121: the night card of the back-fill step, in LULL_MOCK with a fixed clock (LULL_NOW, LULL_SCREENSHOT=1 holds it still).
 final class NightOnboardingUITests: LullUITestCase {
+    /// R121_VARIANT (the shots): 12h (default), 24h (a 24-hour phone) or ax5 (the largest accessibility text size).
+    let variant = ProcessInfo.processInfo.environment["R121_VARIANT"] ?? "12h"
+    @MainActor func shot(_ label: String) { keepLayoutShot("\(variant) \(label)") }
+    var variantArgs: [String] {
+        switch variant {
+        case "24h": ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        case "ax5": ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        default: []
+        }
+    }
     @MainActor func night(_ now: String, extra: [String: String] = [:]) -> XCUIApplication {
-        let app = launchOnboarding(extra: ["LULL_NOW": now, "LULL_SCREENSHOT": "1", "LULL_ONBOARDING_STEP": "today"].merging(extra) { $1 })
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_UITEST_NO_ANIM": "1", "LULL_ONBOARDING": "1", "LULL_TIER": "byok",
+                                 "LULL_SCREENSHOT": "1", "LULL_ONBOARDING_STEP": "today"].merging(extra) { $1 }
+        app.launchArguments = variantArgs
+        app.launch()
         tap(app, "mockSignIn")
         XCTAssertTrue(exists(app, "backfillTitle"))
         return app
@@ -18,21 +32,21 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertFalse(has(app, "includeNight"), "Add last night is hidden at night")
         XCTAssertFalse(app.buttons["backfillContinue"].isEnabled, "nothing is picked")
         XCTAssertFalse(app.buttons["night.asleep"].isSelected)
-        keepLayoutShot("0315 nothing picked")
+        shot("0315 nothing picked")
     }
 
     @MainActor func test0430OffersAsleepAwakeAndUpForTheDay() {
         let app = night("2026-12-09T04:30")
         XCTAssertTrue(exists(app, "night.asleep")); XCTAssertTrue(has(app, "night.awake")); XCTAssertTrue(has(app, "night.upForDay"))
         XCTAssertFalse(has(app, "night.notInBed"))
-        keepLayoutShot("0430 options")
+        shot("0430 options")
     }
 
     @MainActor func test0520OffersOnlyAsleepAndUpForTheDay() {
         let app = night("2026-12-09T05:20")
         XCTAssertTrue(exists(app, "night.asleep")); XCTAssertTrue(has(app, "night.upForDay"))
         XCTAssertFalse(has(app, "night.awake"), "a wake from 5:00 closes the night")
-        keepLayoutShot("0520 options")
+        shot("0520 options")
     }
 
     @MainActor func test2100OffersNotInBedYetAndNoUpForTheDay() {
@@ -43,7 +57,7 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertFalse(has(app, "downAt.readout"), "asks nothing more")
         XCTAssertFalse(has(app, "addLastFeed"), "no feed row")
         XCTAssertTrue(app.buttons["backfillContinue"].isEnabled)
-        keepLayoutShot("2100 not in bed")
+        shot("2100 not in bed")
     }
 
     @MainActor func test0700IsTodaysFlowUnchanged() {
@@ -60,7 +74,7 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertFalse(has(app, "wokeAt.readout"))
         XCTAssertTrue(exists(app, "feedingNow"), "open by default for a newborn")
         XCTAssertTrue(app.buttons["backfillContinue"].isEnabled)
-        keepLayoutShot("asleep newborn")
+        shot("asleep newborn")
     }
 
     @MainActor func testAnOlderBabysFeedRowIsBehindAChip() {
@@ -75,7 +89,7 @@ final class NightOnboardingUITests: LullUITestCase {
         let app = night("2026-12-09T03:15")
         tap(app, "night.awake")
         XCTAssertTrue(exists(app, "downAt.readout")); XCTAssertTrue(exists(app, "wokeAt.readout"))
-        keepLayoutShot("awake pickers")
+        shot("awake pickers")
     }
 
     @MainActor func testNapsAreCollapsedAndSayYesterdaysAfterMidnight() {
@@ -84,10 +98,10 @@ final class NightOnboardingUITests: LullUITestCase {
         let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "yesterday's naps")).firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 8), "Add yesterday's naps")
         XCTAssertFalse(has(app, "addNap"), "collapsed")
-        keepLayoutShot("naps collapsed")
+        shot("naps collapsed")
         tap(app, "addNapsDisclosure")
         XCTAssertTrue(exists(app, "addNap"))
-        keepLayoutShot("naps open")
+        shot("naps open")
     }
 
     @MainActor func testAsleepGoesOnToThePlanAndHomeShowsTheOpenNight() {
@@ -95,10 +109,10 @@ final class NightOnboardingUITests: LullUITestCase {
         tap(app, "night.asleep")
         tap(app, "backfillContinue")
         XCTAssertTrue(exists(app, "planReady", timeout: 20) || exists(app, "planContinue", timeout: 20))
-        keepLayoutShot("plan ready")
+        shot("plan ready")
         tap(app, "planContinue")
         tap(app, "notifLater")
         XCTAssertTrue(exists(app, "tab.home", timeout: 15))
-        keepLayoutShot("home asleep")
+        shot("home asleep")
     }
 }
