@@ -8,6 +8,7 @@
  */
 import {
   findInternalLeak,
+  findRunawayTag,
   holdsNamePlaceholder,
   markupCutIndex,
   stripParentMarkup,
@@ -313,6 +314,8 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
       // Cut after the last whitespace character so any incomplete trailing token stays
       // buffered. LUL-115: a tag ("<na", "<name>Milo</na", '<a href="x">') stays whole, with
       // the spaces inside it, until it can be cleaned or checked.
+      // A tag that never closes is not waited for without end: it is a leak as it is.
+      if (findRunawayTag(pending) !== undefined) return trip();
       const lastWs = markupCutIndex(pending) - 1;
       if (lastWs === -1) return [];
 

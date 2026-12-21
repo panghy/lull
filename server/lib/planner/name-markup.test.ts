@@ -278,3 +278,87 @@ describe("an event's note (review r2)", () => {
     });
   });
 });
+
+describe("a self-closing tag with a space (review r3)", () => {
+  it.each([
+    ["Line one<br>line two<br/>three<br />four", "Line one line two three four"],
+    ["Bed<hr />at 7", "Bed at 7"],
+    ["Nap <br / > at 3", "Nap at 3"],
+  ])("goes whole: %s", (text, shown) => {
+    expect(cleanParentMarkup(text)).toBe(shown);
+    expect(findInternalLeak(text)).toBeDefined();
+    expect(stripInternalLeaks(text)).toBe(shown);
+  });
+
+  it.each(["three<br />four", "three <hr /> four", "a <b >b</b > c"])(
+    "is never cut in two in a stream: %s",
+    (text) => {
+      for (let cut = 1; cut <= text.length; cut += 1) {
+        const released = stripParentMarkup(text.slice(0, markupCutIndex(text.slice(0, cut))));
+        expect(released).not.toMatch(/[<>/]/);
+      }
+    },
+  );
+});
+
+describe("a long text with no closing > is read in linear time (review r3)", () => {
+  const N = 120_000;
+  const fill = (unit: string) => unit.repeat(Math.ceil(N / unit.length));
+  it.each([
+    ["<a b= b= …", `<a${fill(" b=")}`],
+    ["<a b=<a b=…", fill("<a b= ")],
+    ["<!--<!--…", fill("<!-- x ")],
+    ["</a </a …", fill("</a ")],
+    ["<name><name>…", fill("<name> Milo ")],
+    ["<a href = …", `<a${fill(" href = ")}`],
+    ["<a       …", `<a${fill(" ")}b`],
+    ["<a b= … >", `<a${fill(" b=")}>`],
+    ["< < < <", fill("<a ")],
+  ])("%s", (label, text) => {
+    // The best of three: the other test files run at the same time. A read that grows with
+    // the square of the length takes seconds here.
+    const times = [0, 1, 2].map(() => {
+      const started = performance.now();
+      cleanParentMarkup(text);
+      findInternalLeak(text);
+      stripInternalLeaks(text);
+      markupCutIndex(text);
+      return performance.now() - started;
+    });
+    expect(Math.min(...times)).toBeLessThan(label === "<a b= b= …" ? 200 : 500);
+  });
+
+  it("calls a tag that never closes a leak, and takes its start out as the last resort", () => {
+    const text = `See <a${" b=".repeat(200)}`;
+    expect(findInternalLeak(text)).toBe("<a");
+    expect(stripInternalLeaks(text)).not.toContain("<");
+    expect(findInternalLeak(`Nap <!--${" note".repeat(100)}`)).toBe("<!--");
+    // A short one at the end of a text is not: it may be words ("sleeps <an hour = fine").
+    expect(findInternalLeak("sleeps <an hour = fine")).toBeUndefined();
+  });
+});
+
+describe("a status event's details (review r3)", () => {
+  const details = (fever: string) => ({
+    type: "status",
+    payload: { kind: "sick", details: { fever, answers: ["a bit less", { wet: "fewer" }] } },
+  });
+
+  it("reads the nested texts for tags", () => {
+    expect(internalLeakInTool("log_event", details('<a href="x">none</a>'))).toBe('<a href="x">');
+    expect(
+      internalLeakInTool("log_event", {
+        type: "status",
+        payload: { kind: "sick", details: { answers: ["a bit less", { wet: "<|im_end|>" }] } },
+      }),
+    ).toBe("<|im_end|>");
+    expect(internalLeakInTool("log_event", details("none, feed_bottle as usual"))).toBeUndefined();
+  });
+
+  it("takes the tags out of the nested texts as the last resort", () => {
+    expect(stripInternalLeaksInTool("log_event", details('<a href="x">none</a>'))).toEqual({
+      ok: true,
+      args: details("none"),
+    });
+  });
+});

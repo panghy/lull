@@ -907,32 +907,101 @@ const TAG_NAME = "[a-z][a-z0-9_-]{0,30}";
  * A run of tags with no attributes ("</p><p>"), and the spaces after it. The tags go and their
  * inner text stays. The bare "<name>" is not one of them.
  */
-const SIMPLE_TAG = `<\\/?(?!name\\s*\\/?>)${TAG_NAME}\\s*\\/?>`;
+const SIMPLE_TAG = `<\\/?(?!name\\s*\\/?>)${TAG_NAME}\\s*(?:\\/\\s*)?>`;
 const SIMPLE_TAGS_RE = new RegExp(`(?:${SIMPLE_TAG})+[ \\t]*`, "gi");
 /** After a tag's name: a word and "=" (href="…", class='x', id=a). That is what attributes look like. */
 const ATTRIBUTE = "\\s[^\\s<>=\"']+\\s*=";
 const ATTRIBUTE_TEST = new RegExp(ATTRIBUTE);
+/** The longest start of a tag with no ">" that is waited for. A longer one is a leak as it is. */
+const OPEN_TAG_MAX = 256;
+
 /**
- * Every shape of markup, of any length (review r2). Words between "<" and ">" with spaces and
- * no attribute are not one of them, and are never touched: "sleeps <an hour, then >2h",
- * "<p10 and >p3", "a<b and c>d", "<every 3 hours>".
+ * Whether a text from "<" to the next ">", with no other "<" in it, is markup. Every shape, of
+ * any length (review r2). Words between "<" and ">" with spaces and no attribute are not, and
+ * are never touched: "sleeps <an hour, then >2h", "<p10 and >p3", "a<b and c>d",
+ * "<every 3 hours>".
  */
-const TAG_SOURCE = [
-  // "<!-- note -->", whole, with what it holds.
-  "<!--[\\s\\S]*?-->",
-  // '<a href="…">', "<span\nclass='x'>": a word, then attributes.
-  `<[a-z][^\\s<>]*[^<>]*?${ATTRIBUTE}[^<>]*>`,
-  // "<b>", "<br/>", "<x:y>", "<function=reply>": one word. Not a link or an address written
-  // in angle brackets ("<https://lull.baby/help>", "<help@lull.baby>").
-  "<(?![^\\s<>]*(?::\\/\\/|@))[a-z][^\\s<>]*\\s*>",
-  // "</b>", "</x:y>".
-  "<\\/[^<>]*>",
-  // "<!DOCTYPE html>", "<?xml … ?>".
-  "<[!?][^<>]*>",
+function isTag(part: string): boolean {
+  const second = part[1]!;
+  // "</b>", "</x:y>", "<!DOCTYPE html>", "<?xml … ?>".
+  if (second === "/" || second === "!" || second === "?") return true;
   // "<|im_end|>": a token of the model's own.
-  "<[|｜][^\\s<>]*>",
-].join("|");
-const TAG_RE = new RegExp(TAG_SOURCE, "gi");
+  if (second === "|" || second === "｜") return !/\s/.test(part);
+  const word = /^<[a-z][^\s<>]*/i.exec(part)?.[0];
+  if (!word) return false;
+  // "<b>", "<br />", "<x:y>", "<function=reply>": one word. Not a link or an address written
+  // in angle brackets ("<https://lull.baby/help>", "<help@lull.baby>").
+  if (/^\s*(?:\/\s*)?>$/.test(part.slice(word.length))) {
+    return !word.includes("://") && !word.includes("@");
+  }
+  // '<a href="…">', "<span\nclass='x'>": a word, then attributes.
+  return ATTRIBUTE_TEST.test(part);
+}
+
+/**
+ * Where the tags of a text are, in one pass over it (review r3: a text of many "<" and no ">"
+ * costs no more than its length). A "<!-- note -->" is one tag, with what it holds.
+ */
+function tagSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  let open = text.indexOf("<");
+  let close = -1;
+  let commentsEnd = true;
+  let closes = true;
+  while (open !== -1) {
+    if (commentsEnd && text.startsWith("<!--", open)) {
+      const end = text.indexOf("-->", open + 4);
+      if (end === -1) commentsEnd = false;
+      else {
+        spans.push([open, end + 3]);
+        open = text.indexOf("<", end + 3);
+        continue;
+      }
+    }
+    const next = text.indexOf("<", open + 1);
+    if (closes && close < open) {
+      close = text.indexOf(">", open + 1);
+      if (close === -1) closes = false;
+    }
+    if (closes && (next === -1 || close < next) && isTag(text.slice(open, close + 1))) {
+      spans.push([open, close + 1]);
+    }
+    open = next;
+  }
+  return spans;
+}
+
+/**
+ * The start of a tag at the end of a text, its ">" not there: "<", "<na", "</name",
+ * '<a href="x', "<|im_".
+ */
+const OPEN_TAG_TAIL_RE = /<(?:[a-z][^<>]*|\/[^<>]*|[!?][^<>]*|[|｜][^\s<>]*)?$/i;
+
+/** That start, and whether more of it would be waited for in a stream. */
+function openTag(text: string): { index: number; kind: "tag" | "words" } | undefined {
+  const comment = text.lastIndexOf("<!--");
+  if (comment !== -1 && !text.includes("-->", comment + 4)) return { index: comment, kind: "tag" };
+  const last = text.lastIndexOf("<");
+  if (last === -1) return undefined;
+  const tail = text.slice(last);
+  if (!OPEN_TAG_TAIL_RE.test(tail)) return undefined;
+  // Words after "<word": a tag only when they read as attributes.
+  const words = /^<[a-z]/i.test(tail) && /\s/.test(tail) && !ATTRIBUTE_TEST.test(tail);
+  return { index: last, kind: words ? "words" : "tag" };
+}
+
+/**
+ * The start of a tag that never closes, at the end of a text: '<a href="…' , "<!-- …", "</b …"
+ * and more than `OPEN_TAG_MAX` characters with no ">" (review r3). It is a leak as it is, and
+ * a stream stops at it. Its first word is returned ("<a", "<!--").
+ */
+export function findRunawayTag(text: string): string | undefined {
+  if (text.length <= OPEN_TAG_MAX || !text.includes("<")) return undefined;
+  const open = openTag(text);
+  if (!open || open.kind !== "tag" || text.length - open.index <= OPEN_TAG_MAX) return undefined;
+  return /^\S+/.exec(text.slice(open.index))![0];
+}
+
 /** Tags that end a line or a block: a space takes their place, so the words stay apart. */
 const BLOCK_TAGS: ReadonlySet<string> = new Set([
   "br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "hr",
@@ -1025,23 +1094,30 @@ export function cleanParentMarkupIn<T>(value: T): T {
 /** The first tag left in a text (the bare "<name>" has its own handling), or undefined. */
 function findTag(text: string): string | undefined {
   if (!text.includes("<")) return undefined;
-  for (const match of text.matchAll(TAG_RE)) {
-    if (!NAME_OPEN_TEST.test(match[0])) return match[0];
+  for (const [start, end] of tagSpans(text)) {
+    const tag = text.slice(start, end);
+    if (!NAME_OPEN_TEST.test(tag)) return tag;
   }
-  return undefined;
+  return findRunawayTag(text);
 }
 
 /** Every tag out of a text, as the last resort (`stripInternalLeaks`). The inner text stays. */
 function stripTags(text: string): string {
   if (!text.includes("<")) return text;
-  return text.replace(TAG_RE, (match) => (NAME_OPEN_TEST.test(match) ? match : ""));
+  let kept = "";
+  let from = 0;
+  for (const [start, end] of tagSpans(text)) {
+    if (NAME_OPEN_TEST.test(text.slice(start, end))) continue;
+    kept += text.slice(from, start);
+    from = end;
+  }
+  kept += text.slice(from);
+  const runaway = findRunawayTag(kept);
+  if (!runaway) return kept;
+  const at = openTag(kept)!.index;
+  return kept.slice(0, at) + kept.slice(at + runaway.length);
 }
 
-/**
- * The start of a tag at the end of a streamed text, its ">" not there yet: "<", "<na",
- * "</name", '<a href="x', "<!-- no", "<|im_".
- */
-const OPEN_TAG_TAIL_RE = /<(?:[a-z][^<>]*|\/[^<>]*|[!?][^<>]*|[|｜][^\s<>]*)?$/i;
 /**
  * A "<word" with spaces after it and no attribute yet is held for this many characters: one
  * that is a tag shows an attribute by then ('<input disabled value="x">'), and one that is
@@ -1059,21 +1135,20 @@ const WRAPPED_NAME_TAIL_RE = new RegExp(
  * Where a streamed text must be held back (LUL-115): the start of a tag that is not finished
  * yet ("<na", "</na", '<a href="x'), or of a "<name>" whose "</name>" may still come. The text
  * before it can be cleaned and released. `text.length` when nothing is held. A "<" before a
- * digit or a space, and a lone "<" before more text, hold nothing.
+ * digit or a space, and a lone "<" before more text, hold nothing. A tag that never closes is
+ * not waited for without end: see `findRunawayTag`.
  */
 export function markupHoldIndex(text: string): number {
-  if (!text.includes("<")) return text.length;
-  const comment = text.lastIndexOf("<!--");
-  if (comment !== -1 && !text.includes("-->", comment)) return comment;
-  const wrapped = WRAPPED_NAME_TAIL_RE.exec(text);
-  if (wrapped) return wrapped.index;
-  const tail = OPEN_TAG_TAIL_RE.exec(text);
-  if (!tail) return text.length;
-  const open = tail[0];
-  // Words after "<word": a tag only when they read as attributes.
-  const words = /^<[a-z]/i.test(open) && /\s/.test(open);
-  if (words && open.length > OPEN_WORDS_MAX && !ATTRIBUTE_TEST.test(open)) return text.length;
-  return tail.index;
+  const last = text.lastIndexOf("<");
+  if (last === -1) return text.length;
+  // Only the end of the text is read: the name's tag is short, and so is what follows it.
+  const nameFrom = Math.max(0, text.length - (WRAPPED_NAME_MAX + 2 * WRAPPED_NAME_PAD + 32));
+  const wrapped = WRAPPED_NAME_TAIL_RE.exec(text.slice(nameFrom));
+  if (wrapped) return nameFrom + wrapped.index;
+  const open = openTag(text);
+  if (!open) return text.length;
+  if (open.kind === "words" && text.length - open.index > OPEN_WORDS_MAX) return text.length;
+  return open.index;
 }
 
 /**
@@ -1086,9 +1161,10 @@ export function markupCutIndex(text: string): number {
   const hold = markupHoldIndex(text);
   const spans: Array<[number, number]> = [];
   if (text.includes("<")) {
-    for (const re of [WRAPPED_NAME_RE, EMPTY_NAME_RE, TAG_RE]) {
+    for (const re of [WRAPPED_NAME_RE, EMPTY_NAME_RE]) {
       for (const match of text.matchAll(re)) spans.push([match.index, match.index + match[0].length]);
     }
+    spans.push(...tagSpans(text));
   }
   for (let i = hold - 1; i >= 0; i -= 1) {
     if (!/\s/.test(text[i]!)) continue;
@@ -1376,6 +1452,31 @@ export function stripInternalLeaks(text: string): string {
 /** The model-written texts of an event's payload: the timeline shows them. */
 const EVENT_TEXT_KEYS = ["note", "text", "details"] as const;
 
+/** The first tag in a text, or in the texts inside a list or an object. */
+function findTagIn(value: unknown): string | undefined {
+  if (typeof value === "string") return findTag(value);
+  if (!value || typeof value !== "object") return undefined;
+  for (const item of Object.values(value)) {
+    const found = findTagIn(item);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Those texts with their tags taken out. Only the tags go: the rest may be the parent's own words. */
+function stripTagsIn<T>(value: T): T {
+  if (typeof value === "string") {
+    return stripTags(cleanParentMarkup(value)).replace(/[ \t]{2,}/g, " ").trim() as T;
+  }
+  if (Array.isArray(value)) return value.map(stripTagsIn) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, stripTagsIn(item)]),
+    ) as T;
+  }
+  return value;
+}
+
 /**
  * Walks only the parent-facing text fields of a tool call (leaving real internal fields like
  * `sleepEventId`, `rowId`, `kind: "dream_feed"`, `choice: "let_sleep"`, `point: "should_wake_by"`
@@ -1468,8 +1569,7 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
       const payload = obj.payload as Record<string, unknown> | null | undefined;
       if (!payload || typeof payload !== "object") return undefined;
       for (const key of EVENT_TEXT_KEYS) {
-        const value = payload[key];
-        const found = typeof value === "string" ? findTag(value) : undefined;
+        const found = findTagIn(payload[key]);
         if (found) return found;
       }
       return undefined;
@@ -1604,9 +1704,12 @@ export function stripInternalLeaksInTool(
       const texts: Record<string, unknown> = { ...payload };
       for (const key of EVENT_TEXT_KEYS) {
         const value = texts[key];
-        if (typeof value !== "string") continue;
-        // Only the tags go: the rest may be the parent's own words.
-        const stripped = stripTags(cleanParentMarkup(value)).replace(/[ \t]{2,}/g, " ").trim();
+        if (typeof value !== "string") {
+          // A status's details: the answers of the check-in, texts inside an object.
+          if (value && typeof value === "object") texts[key] = stripTagsIn(value);
+          continue;
+        }
+        const stripped = stripTagsIn(value);
         if (stripped.length > 0) texts[key] = stripped;
         else if (key === "note") delete texts[key];
         else emptied = true;
