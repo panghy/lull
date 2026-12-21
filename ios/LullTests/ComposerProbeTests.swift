@@ -99,7 +99,28 @@ import XCTest
         XCTAssertEqual(count.result, "failed missed-commit 0/20")
         XCTAssertNil(ComposerProbe.Count.parse(count.result), "a test reading it fails, with the reason in the mark")
         // what the skipped tick saw, for the diagnosis: the sent text in the view (1/0) and whether the send's work had run (1/0)
-        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0)")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via -)", "the send's work had not resumed yet")
+        count.resumed(byFrame: true)
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame)")
+    }
+
+    /// How OneFrame resumed the send's work (by a frame, or its 250 ms fallback) goes with the skipped tick's diagnosis: "ran 1" is
+    /// the LUL-60 ordering unless the fallback resumed the work (ChatComposerUITests' ProbeVerdict).
+    func testTheSkipDiagnosisSaysHowTheSendsWorkResumed() {
+        var frame = ComposerProbe.Count(sent: "q5 is the bedtiem")
+        frame.resumed(byFrame: true)
+        frame.tick(text: "", ran: true)
+        frame.committed(text: "", ran: true)
+        XCTAssertEqual(frame.skipText, "skip 1 (sent 0 ran 1 via frame)")
+        var fallback = ComposerProbe.Count(sent: "q5 is the bedtiem")
+        fallback.tick(text: "q5 is the bedtiem", ran: false)
+        fallback.resumed(byFrame: false)
+        fallback.tick(text: "", ran: true)
+        XCTAssertEqual(fallback.skipText, "skip 2 (sent 1 ran 0 via fallback)", "the first skipped tick's, with how the work resumed")
+        var judged = ComposerProbe.Count(sent: "q5 is the bedtiem")
+        judged.committed(text: "", ran: false)
+        judged.resumed(byFrame: true)
+        XCTAssertEqual(judged.skipText, "skip 0", "nothing skipped: nothing to diagnose")
     }
 
     /// Judged at the commit's frame, when no tick came first: the send's work had run or not by then.

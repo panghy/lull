@@ -15,23 +15,38 @@ final class ComposerProbeVerdictTests: XCTestCase {
 
     /// TF43: the commit's frame missed: the probe could not judge, so that send is retried; what the skipped tick saw is kept.
     func testAMissedCommitIsInconclusive() {
-        XCTAssertEqual(ProbeVerdict.judge("failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 0)@5.02"),
-                       .retry("failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 0)"))
+        XCTAssertEqual(ProbeVerdict.judge("failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 0 via frame)@5.02"),
+                       .retry("failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 0 via frame)"))
         // TF42's tick: the sent text still in the view before SwiftUI pushed "", the send's work not run yet: not the LUL-60 ordering
         guard case .retry = ProbeVerdict.judge("failed missed-commit 0/43 early - first 20ms gap 17ms skip 1 (sent 1 ran 0)") else {
             return XCTFail("sent 1 ran 0 is inconclusive")
         }
-        guard case .retry = ProbeVerdict.judge("failed 0/0 early - first 0ms gap 0ms skip 3 (sent 0 ran 1)") else {
+        guard case .retry = ProbeVerdict.judge("failed 0/0 early - first 0ms gap 0ms skip 3 (sent 0 ran 0 via -)") else {
             return XCTFail("no frame at all is inconclusive")
         }
     }
 
-    /// A skipped tick that saw the sent text still in the view after the send's work had run is the real LUL-60 ordering, even
-    /// with the commit's frame missed: a failure, never a retry.
-    func testASkippedTickWithTheSentTextAfterTheWorkFails() {
-        guard case .fail(let why) = ProbeVerdict.judge("failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 1 ran 1)")
-        else { return XCTFail("sent 1 ran 1 fails") }
-        XCTAssertTrue(why.contains("sent 1 ran 1"), why)
+    /// "ran 1" at the first skipped tick: the send's work ran before any frame after the send, the LUL-60 ordering, whatever "sent"
+    /// says. A failure, never a retry, unless the work was resumed by OneFrame's 250 ms fallback (no frame came in that time).
+    func testASkippedTickAfterTheWorkFailsUnlessTheFallbackResumedIt() {
+        for mark in ["failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 1 ran 1 via frame)",
+                     "failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 1 via frame)",
+                     "failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 1 via -)",
+                     "failed missed-commit 0/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 1)"] {
+            guard case .fail(let why) = ProbeVerdict.judge(mark) else { XCTFail("fails: \(mark)"); continue }
+            XCTAssertTrue(why.contains("ran 1"), why)
+        }
+        guard case .retry = ProbeVerdict.judge("failed missed-commit 0/20 early - first 260ms gap 169ms skip 2 (sent 0 ran 1 via fallback)")
+        else { return XCTFail("ran 1 via the fallback is inconclusive") }
+        guard case .retry = ProbeVerdict.judge("failed missed-commit 0/43 early - first 20ms gap 17ms skip 1 (sent 1 ran 0 via frame)")
+        else { return XCTFail("the TF42 tick (sent 1 ran 0) is inconclusive") }
+    }
+
+    /// Frames counted after the commit that still showed the sent text prove it, whether or not frame 0 was seen: a failure.
+    func testAMissedCommitWithStaleFramesFails() {
+        guard case .fail(let why) = ProbeVerdict.judge("failed missed-commit 3/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 0)")
+        else { return XCTFail("stale frames after a missed commit fail") }
+        XCTAssertTrue(why.contains("3 of 20"), why)
     }
 
     func testAnUnreadableMarkFails() {
