@@ -97,6 +97,7 @@ struct BackfillDraft: Equatable {
     }
 
     static let maxNight: TimeInterval = 16 * 3600
+    static func isNight(now: Date, calendar: Calendar) -> Bool { false }
 
     /// The two time pickers show the hour and minute only, so they keep the day they had. Bedtime is the latest
     /// moment with that time of day before the wake-up: 00:30 is after midnight the same morning, 19:30 is yesterday.
@@ -187,6 +188,31 @@ struct BackfillDraft: Equatable {
 
     var backfill: BackfillDraft
     private var backfillWritten = false
+
+    // MARK: Night (LUL-121) — STUBS: behaviour comes in the next commit
+    enum NightChoice: String, CaseIterable {
+        case asleep, awake, notInBed, upForDay
+        static func visible(now: Date, calendar: Calendar) -> [NightChoice] { [] }
+    }
+    var nightMode: Bool { false }
+    var nightChoice: NightChoice?
+    var downAt = Date(), wokeAt = Date()
+    var lastFeed: Date?
+    var feedRowOpen = false
+    var feedRowOpenByDefault: Bool { false }
+    var showsFeedRow: Bool { false }
+    var existingOpenSleep: EventDTO? { nil }
+    var canContinueBackfill: Bool { true }
+    var downAtEarliest: Date { Date() }
+    var wokeAtEarliest: Date { Date() }
+    static func defaultDownAt(now: Date, calendar: Calendar) -> Date { now }
+    func chooseNight(_ c: NightChoice) {}
+    func setDownAt(_ d: Date) {}
+    func setWokeAt(_ d: Date) {}
+    func setLastFeed(_ d: Date) {}
+    func feedNotSure() {}
+    func feedingNow() {}
+    func addLastFeed() {}
 
     var planState: PlanState = .idle
     var planSummary: String?
