@@ -1367,10 +1367,22 @@ const IF_SUBJECT = new RegExp(`\\b(?:[Ii]f|[Ww]hether)\\s+${SUBJECT_WORDS}\\s*$`
 const HOW_TO = /\b(?:how|check(?:ing)?)\b/i;
 /** "What counts as a fever?", "what's a high temperature?": a question about fevers, not a report. */
 const FEVER_DEFINITION_QUESTION =
-  /\bwhat(?:['’]s|\s+is|\s+counts\s+as|\s+is\s+(?:classed|counted)\s+as|\s+is\s+considered)\s+(?:a\s+)?(?:fever|high temperature)\b/i;
-/** A number about the room, the bath or the milk: "the bath has a temperature of 38". */
+  /\bwhat(?:['’]s|\s+is|\s+counts\s+as|\s+is\s+(?:classed|counted)\s+as|\s+is\s+considered)\s+(?:a\s+)?(?:fever|high temperature)\b/gi;
+/** "Bring his temperature down", "lower my son's temperature", "reduce the baby's temp". */
+const TEMPERATURE_DOWN =
+  /\b(?:bring|bringing|get|getting|keep|keeping|lower|lowering|reduce|reducing)\s+(?:his|her|their|the baby['’]s|baby['’]s|my \w+['’]s)\s+(?:temperature|temp)\b/i;
+/** A bare reading for the baby: "he was 39.2", "she's 38.6" (not "39 weeks", "40 days old", "38 cm"). */
+const PERSON_READING =
+  /\b(?:he|she|they|baby|LO)(?:['’]s|\s+(?:is|was|were|are))\s+(?:at\s+)?(?:3[89]|4[0-2])(?:[.,]\d)?(?![\d.,])(?!\s*(?:days?|weeks?|wks?|months?|years?|lbs?|kg|g|oz|ml|cm|mm|inches|in|%|minutes?|mins?|hours?|hrs?|times)\b)/i;
+
+/**
+ * A number the room, the bath or the milk owns directly: "the bath has a temperature of 38",
+ * "bath water is 38 degrees", "the milk was 39". Only reading words may sit between the thing and
+ * the number, so "after the bath his temperature was 39" and "off the milk and temp 39" are the
+ * baby's.
+ */
 const THING_TEMPERATURE =
-  /\b(?:(?:the|this|that)\s+(?:room|nursery|bedroom|bath|bathwater|water|house|flat|milk|bottle|formula|feed)|(?:room|nursery|bath|bathwater|water|milk|bottle|formula|feed)\s+temp\w*)\b[^.;,!?]*$/i;
+  /\b(?:(?:the|this|that)\s+(?:room|nursery|bedroom|bath|bathwater|bath water|water|house|flat|milk|bottle|formula|feed)|bath ?water|(?:room|nursery|bath|bathwater|water|milk|bottle|formula|feed)\s+temp\w*)(?:['’]s)?(?:\s*(?:\b(?:is|was|of|at|reads?|reading|around|about|should|be|has|had|got|a|temperature|temp|with)\b|['’]s|:))*\s*$/i;
 /** The parent's own temperature: "I have a temperature too", "I've got a temp". */
 const PARENT_SUBJECT = /(?:^|\s)(?:i|i['’]ve|i['’]m|we|we['’]ve|me)\s*$/i;
 /**
@@ -1386,13 +1398,15 @@ const NORMAL_NUMBER_AFTER = /^[^.;?!]{0,20}?(?<![\d.,])(?:[0-2]?\d|3[0-7])(?:[.,
 
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
-  if (
-    /\b(?:fever|feverish|high temperature|burning up)\b/i.test(text) &&
-    !NO_FEVER.test(text) &&
-    !FEVER_DEFINITION_QUESTION.test(text)
-  ) {
+  // "What's a fever? She's had a fever all day": the question is left out, the rest still counts.
+  const withoutQuestion = text.replace(FEVER_DEFINITION_QUESTION, " ");
+  if (/\b(?:fever|feverish|high temperature|burning up)\b/i.test(withoutQuestion) && !NO_FEVER.test(text)) {
     return true;
   }
+  // "How do I bring his temperature down": a report of a temperature.
+  if (TEMPERATURE_DOWN.test(text)) return true;
+  // "In the room he was 39.2", "she's 38.6": a reading for the baby.
+  if (PERSON_READING.test(text)) return true;
   // UK wording: "she has a temperature" is a fever ("has a temperature of 36.8" is not).
   for (const match of text.matchAll(HAS_A_TEMPERATURE)) {
     const end = match.index + match[0].length;
