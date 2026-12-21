@@ -132,6 +132,28 @@ describe("extractChatSuggestion", () => {
     }
   });
 
+  it("unwraps <name>Milo</name> and strips simple tags in a suggestion (LUL-115)", () => {
+    expect(
+      extractChatSuggestion("All set.\nSuggest: When will <name>Milo</name> nap next?", {
+        babyName: "Milo",
+      }).suggestion,
+    ).toBe("When will Milo nap next?");
+    expect(
+      extractChatSuggestion("All set.\nSuggest: When will <name>Milo</name> nap next?", {
+        babyName: null,
+      }).suggestion,
+    ).toBe("When will Milo nap next?");
+    expect(
+      extractChatSuggestion("All set.\nSuggest: When is the <b>next</b> nap?", { babyName: "Milo" })
+        .suggestion,
+    ).toBe("When is the next nap?");
+    expect(
+      extractChatSuggestion('All set.\nSuggest: When is the <a href="x">next</a> nap?', {
+        babyName: "Milo",
+      }).suggestion,
+    ).toBeNull();
+  });
+
   it("replaces <name> placeholder in suggestions when babyName is known and rejects when unknown", () => {
     expect(
       extractChatSuggestion("All set.\nSuggest: When will <name> nap next?", { babyName: "Milo" }),

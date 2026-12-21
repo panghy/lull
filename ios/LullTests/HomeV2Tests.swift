@@ -295,10 +295,15 @@ import UserNotifications
         XCTAssertEqual(h.sleepRow?.id, "n1")
     }
 
-    func testRingLabelsThatWouldOverlapAreDropped() {
-        let times = [t(9, 0), t(9, 20), t(12, 0), t(12, 30), t(16, 0)]
-        XCTAssertEqual(RingLabels.visible(times), [t(9, 0), t(12, 0), t(16, 0)], "at least 40 minutes between labels")
-        XCTAssertEqual(RingLabels.visible([]), [])
+    func testRingLabelsThatWouldOverlapAreSettledLongestFirst() {
+        let l = DayRingLayout(boxWidth: 362)
+        func c(_ len: Double, _ at: Date, _ deg: Double) -> RingLabels.Candidate {
+            .init(length: len, time: at, box: l.labelBox(text: "10:30", style: .past, degrees: deg))
+        }
+        // two on top of each other: the longer stays; equal, the later; one far away is never touched
+        XCTAssertEqual(RingLabels.kept([c(10, t(9), 200), c(20, t(10), 201), c(5, t(16), 300)]), [1, 2])
+        XCTAssertEqual(RingLabels.kept([c(10, t(9), 200), c(10, t(10), 201)]), [1])
+        XCTAssertEqual(RingLabels.kept([]), [])
     }
 
     // MARK: The tab bar

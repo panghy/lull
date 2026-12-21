@@ -278,7 +278,7 @@ The server adds `babyId`, `memberId`, `rev` (the monotonic revision integer used
 |---|---|
 | `sleep` | `location`: `crib`, `contact`, `stroller`, `car`. `settled`: `pacifier`, `rocked`, `fed`, `own`. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). All optional. |
 | `feed_breast` | `sides`: list of `left`, `right`. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). Both optional. |
-| `feed_bottle` | `milk`: `breast_milk`, `formula`. `offeredMl`, `takenMl`: 0 to 1000. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). All optional. |
+| `feed_bottle` | `milk`: `breast_milk`, `formula`. `offeredMl`, `takenMl`: 0 to 1000. `followUp`: `all`, `less`, `none` (the app's bottle follow-up answer, LUL-81; a PATCH in the shape of an answer or its Undo is stored with no model call: one side has no `followUp` and is finished (`takenMl` = `offeredMl`, or no amounts), `all` keeps both amounts, `less` keeps `offeredMl`, and `takenMl` is ≥ half of `offeredMl` on both sides. Any other `followUp` change, such as an amount edit that drops it, re-plans. A repeat answer under half, with the same `offeredMl`, is not re-planned even when its `takenMl` differs: a bottle re-plans once). `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). All optional. |
 | `diaper` | `kind`: `wet`, `dirty`, `both`. Required. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). |
 | `cue` | `kind`: a lower-case name such as `yawning`, `rubbing_eyes`, `grumpy`, `hungry`, `happy_alert`. Required. `note` optional. |
 | `stir` | `level`: `stirring`, `fussing`, `crying`, `awake`. Required. `details`: optional list of up to 8 lower-case slugs (`[a-z][a-z0-9_]*`, max 32 chars each, owned by the app; for example `["crying", "rolling", "eyes_open", "talking", "hungry_cues", "fussing"]`), shown to the model in plain words. `sleepId`: the sleep it belongs to. A stir does not mean the baby is awake (the sleep stays in progress unless ended). |
@@ -306,6 +306,25 @@ has no UUID `id`.
 
 To delete from the offline queue, push the event with `deletedAt` set. To undo a delete,
 push it with `deletedAt: null` and a newer `updatedAt`.
+
+**A sleep while one is open (LUL-112).** A write whose result is an open sleep that was not
+open before it (a push that creates a `sleep` with no `endAt` or opens one again, a `PATCH`
+that removes the `endAt` or turns another event into a sleep with no end) while the baby has
+another sleep in progress: with the request header `X-Lull-Caps: open-sleep-ask` it is refused
+with `409 { "error": { "code": "open_sleep", … }, "openSleep": … }` and nothing is stored;
+without it the write is stored and the server ends the other sleep in the same transaction (at
+the new start, capped by the age's nap length or the night's planned morning wake), marks it
+`endedBy: "auto"` (in `payload`, and as a top-level key of the event JSON) and returns it in
+`autoClosed`. Editing the `endAt` removes the mark. While only the server has written the closed
+sleep, an older write that brings a real end, or a delete, still lands (only that end or that
+delete is taken). A push is applied as a whole and the rule is judged on what it leaves behind. The rule lives in `lib/events/open-sleep.ts`; the header, the 409
+body and the mark are written out in [`ios/API.md`](../ios/API.md) ("Starting a sleep while
+one is open"). "Never two open sleeps" relies on the family row lock: every event write takes
+it first in its transaction (`lockFamily`, `SELECT … FOR NO KEY UPDATE`), and under READ
+COMMITTED the check that follows sees what the other writer committed. The tests on the
+in-process Postgres (PGlite) run one transaction at a time and cannot show a missing lock;
+`open-sleep.test.ts` has a test with real connections that runs only with `TEST_DATABASE_URL`
+(the CI Postgres job).
 
 **Edit.** `PATCH /api/events/:id` with any of `type`, `startAt`, `endAt`, `payload` and an
 optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": …, "update": …, "replanPending": true | false }`, where `event.rev` is the new revision and `replanPending` indicates whether a debounced follow-up re-plan is pending.

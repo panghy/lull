@@ -513,6 +513,135 @@ describe("<name> is the prompt's word for the name, not a word for the parent", 
     },
   );
 
+  it("unwraps a name the model wrapped in the tag, with no repair turn (LUL-115)", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(
+        nap("<name>Mila</name> naps around <b>12:45</b>.", "<name>Mila</name> is stirring at 35 minutes"),
+        reply("<name>Mila</name>'s nap is around 12:45."),
+      ),
+    );
+
+    const res = await push(session.token, morning());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.update.plan.rows[0].why).toBe("Mila naps around 12:45.");
+    expect(res.body.update.statusLine).toBe("Mila is stirring at 35 minutes");
+    expect(JSON.stringify(res.body)).not.toMatch(/<\/?name>/i);
+  });
+
+  it("makes the status line from a plain reply with the tag unwrapped (LUL-115)", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("<name>Mila</name> is stirring at 35 minutes."));
+
+    const res = await push(session.token, morning());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.update.statusLine).toBe("Mila is stirring at 35 minutes.");
+    expect(JSON.stringify(res.body)).not.toMatch(/<\/?name>/i);
+  });
+
+  it.each([
+    ["Mila", "<name>Mila</name> is stirring at 35 minutes.", "Mila is stirring at 35 minutes."],
+    ["Mila", "<NAME>Mila</NAME> is up. Mila</name> ate.", "Mila is up. Mila ate."],
+    ["Mila", "<b>Nap</b> at 3, feeds <3h apart.", "Nap at 3, feeds <3h apart."],
+    ["Mila", 'Nap <span class="x">at 3</span>.', "Nap at 3."],
+    [null, "<name>Mila</name> is up. Wake <name> by 4:00.", "Mila is up. Wake your baby by 4:00."],
+  ] as const)(
+    "cleans markup out of a plain chat reply (name %s): %s",
+    async (name, text, shown) => {
+      const session = await ctx.signInReady({ name, pronoun: "she" });
+      ctx.setNow(utc("11:00"));
+      ctx.openrouter.script(say(text), say(shown));
+
+      const res = await chat(session.token, "how is it going?");
+
+      expect(res.body.messages.map((m: any) => m.text)).toEqual([shown]);
+    },
+  );
+
+  it.each([
+    [
+      'Long <a href="https://example.com/some/long/path?with=query&and=more-stuff-here-to-exceed-eighty-characters-total-yes">link</a> end',
+      "Long link end",
+    ],
+    ["Nap at 3. <function=reply>{...}</function>", "Nap at 3."],
+    ["<x:y>hello</x:y>", "hello"],
+    ["Nap at 3. <!-- note -->", "Nap at 3."],
+    ["Nap at 3. <|im_end|>", "Nap at 3."],
+  ] as const)("asks again for a reply with a tag of any shape (review r2): %s", async (text, shown) => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say(text), say(shown));
+
+    const res = await chat(session.token, "how is it going?");
+
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(res.body.messages.map((m: any) => m.text)).toEqual([shown]);
+  });
+
+  it.each([
+    [
+      'Long <a href="https://example.com/some/long/path?with=query&and=more-stuff-here-to-exceed-eighty-characters-total-yes">link</a> end',
+      "Long link end",
+    ],
+    ["Nap at 3. <!-- note -->", "Nap at 3."],
+    ["Nap at 3. <|im_end|>", "Nap at 3."],
+    ["<x:y>hello</x:y>", "hello"],
+  ] as const)("takes the tag out itself when the second reply holds it too (review r2): %s", async (text, shown) => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say(text), say(text));
+
+    const res = await chat(session.token, "how is it going?");
+
+    expect(res.body.messages.map((m: any) => m.text)).toEqual([shown]);
+  });
+
+  it.each([
+    "If she sleeps <an hour, the next window is >2h.",
+    "Weight is <p10 and >p3 here",
+    "if a<b and c>d then ok",
+    "Feeds <every 3 hours> are normal",
+  ])("leaves words between < and > as they are, with no retry (review r2): %s", async (text) => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say(text));
+
+    const res = await chat(session.token, "how is it going?");
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.messages.map((m: any) => m.text)).toEqual([text]);
+  });
+
+  it("cleans the note of a logged event, and asks again for a tag it cannot clean (review r2)", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    const diaper = (startAt: string, note: string) =>
+      tool("log_event", { type: "diaper", startAt, payload: { kind: "wet", note } });
+    ctx.openrouter.script(
+      calls(
+        diaper(at("10:30"), "<name>Mila</name> was <b>fussy</b> after"),
+        diaper(at("10:45"), 'A <a href="https://example.com">lot</a>'),
+      ),
+      calls(diaper(at("10:45"), "A lot")),
+      say("Logged both."),
+    );
+
+    const res = await chat(session.token, "two wet diapers at 10:30, fussy after one");
+
+    expect(res.status).toBe(200);
+    const sync = await request("GET", "/api/sync", { token: session.token });
+    const notes = sync.body.events
+      .filter((e: any) => e.type === "diaper" && e.deletedAt === null)
+      .map((e: any) => e.payload.note)
+      .sort();
+    expect(notes).toEqual(["A lot", "Mila was fussy after"]);
+    expect(JSON.stringify(sync.body.events)).not.toMatch(/<\/?[a-z]/i);
+  });
+
   it("lets a text about another kind of name through", async () => {
     const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
     ctx.setNow(utc("11:00"));

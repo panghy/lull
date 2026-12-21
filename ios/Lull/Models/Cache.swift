@@ -24,6 +24,9 @@ final class CachedEvent {
     var plannedRowData: Data? = nil
     /// Who logged it (the server's `memberId`). Nil for rows cached before this field, and until the server has answered.
     var memberId: String?
+    /// LUL-81: when a bottle was logged, or its amounts or time edited, on this phone (the follow-up card's window runs from it, within
+    /// an hour of the bottle). Local only: a sync, a server re-save or another phone's edit never sets it (`apply` leaves it).
+    var loggedHereAt: Date? = nil
 
     init(_ e: EventDTO, localOnly: Bool = false, babyId: String = "") {
         self.babyId = babyId

@@ -30,9 +30,10 @@ extension DayRingModel {
                                   label: "Planned nap about \(RingText.time(n.at, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.planned"))
         }
         if let bed = bedtimeRowID {
-            out.append(RingTarget(id: "bedtime", action: .planned(rowID: bed), center: l.point(.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep), radius: l.radius),
-                                  degrees: DayRingGeometry.startDegrees + DayRingGeometry.sweep,
-                                  label: "Bedtime about \(RingText.time(end, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.bedtime"))
+            // past the planned bedtime the ring's end is now: the target is the tick, and says the planned time
+            let bedAngle = bedtime.map { degrees(at: $0) } ?? DayRingGeometry.startDegrees + DayRingGeometry.sweep
+            out.append(RingTarget(id: "bedtime", action: .planned(rowID: bed), center: l.point(.degrees(bedAngle), radius: l.radius), degrees: bedAngle,
+                                  label: "Bedtime about \(RingText.time(bedtime ?? end, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.bedtime"))
         }
         return out
     }

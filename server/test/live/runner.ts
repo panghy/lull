@@ -205,6 +205,8 @@ interface CallRecord {
   };
   /** Set when the call brought no usable answer. */
   error?: { kind: string; message: string };
+  /** What had arrived of the answer when the call failed part of the way. */
+  partialAnswer?: string;
   /** What the call counts for against the cost cap. Null only while the call is under way. */
   costUsd: number | null;
   /**
@@ -305,6 +307,8 @@ function parseChatResponseBody(text: string, contentType: string | null): any {
     } catch {
       continue;
     }
+    // "data: null" and the like: JSON, but nothing to read.
+    if (!chunk || typeof chunk !== "object") continue;
     if (typeof chunk.id === "string") id = chunk.id;
     if (typeof chunk.model === "string") model = chunk.model;
     if (chunk.usage !== undefined) usage = chunk.usage;
@@ -507,50 +511,156 @@ export class LiveRun {
     this.calls.push(record);
 
     const requestChars = String(init.body).length;
+    let contentType: string | null = null;
+    /** The caps are looked at once per call, whatever went wrong on the way. */
+    let closed = false;
+    const close = (): void => {
+      if (closed) return;
+      closed = true;
+      this.afterCall();
+    };
+    /**
+     * The call brought no answer, or only a part of one (`partial`: what had arrived). `kind`:
+     * "harness" when the answer arrived and this wrapper could not read it.
+     */
+    const failed = (error: unknown, partial = "", kind?: string): void => {
+      record.latencyMs = Math.round(performance.now() - started);
+      const name = (error as Error)?.name;
+      record.error = {
+        kind: kind ?? (name === "TimeoutError" || name === "AbortError" ? "timeout" : "network"),
+        message: String((error as Error)?.message ?? error).slice(0, 300),
+      };
+      if (partial) record.partialAnswer = partial;
+      if (record.costUsd === null) {
+        // No end says nothing about the bill: the request was worked on, and what was written
+        // may be charged. The token counts, when they had arrived; else the text that had,
+        // and never less than the answer assumed for a call that did not come back.
+        let usage: any;
+        try {
+          usage = partial ? parseChatResponseBody(partial, contentType)?.usage : undefined;
+        } catch {
+          usage = undefined;
+        }
+        const reported = numberOrNull(usage?.cost);
+        if (reported !== null) this.count(record, reported, false);
+        else this.count(record, this.estimate(requestChars, partial.length, usage, true), true);
+      }
+      close();
+    };
+
     let response: Response;
-    let text: string;
     try {
       response = await this.doFetch(input, init);
-      text = await response.text();
     } catch (error) {
-      record.latencyMs = Math.round(performance.now() - started);
-      const name = (error as Error).name;
-      record.error = {
-        kind: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network",
-        message: String((error as Error).message).slice(0, 300),
-      };
-      // No answer says nothing about the bill: the request may have been worked on.
-      this.count(record, this.estimate(requestChars, null, undefined), true);
-      this.afterCall();
+      failed(error);
       throw error;
     }
-    record.latencyMs = Math.round(performance.now() - started);
+    contentType = response.headers.get("content-type");
 
-    const parsed = parseChatResponseBody(text, response.headers.get("content-type"));
-    const choice = parsed?.choices?.[0];
-    const usage = parsed?.usage;
-    record.response = {
-      status: response.status,
-      id: typeof parsed?.id === "string" ? parsed.id : null,
-      model: typeof parsed?.model === "string" ? parsed.model : null,
-      finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
-      message: choice?.message ?? null,
-      usage: usage ?? null,
-    };
-    if (!response.ok || parsed?.error || !choice?.message) {
-      record.error = {
-        kind: `http ${response.status}`,
-        message: String(parsed?.error?.message ?? "no message in the answer").slice(0, 300),
+    /** The whole answer has arrived: what it said, what it cost. */
+    const read = (text: string): void => {
+      record.latencyMs = Math.round(performance.now() - started);
+      const parsed = parseChatResponseBody(text, contentType);
+      const choice = parsed?.choices?.[0];
+      const usage = parsed?.usage;
+      record.response = {
+        status: response.status,
+        id: typeof parsed?.id === "string" ? parsed.id : null,
+        model: typeof parsed?.model === "string" ? parsed.model : null,
+        finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
+        message: choice?.message ?? null,
+        usage: usage ?? null,
       };
+      if (!response.ok || parsed?.error || !choice?.message) {
+        record.error = {
+          kind: `http ${response.status}`,
+          message: String(parsed?.error?.message ?? "no message in the answer").slice(0, 300),
+        };
+      }
+      const reported = numberOrNull(usage?.cost);
+      const answerChars = choice?.message ? JSON.stringify(choice.message).length : text.length;
+      if (reported !== null) this.count(record, reported, false);
+      // OpenRouter does not charge for a request it refuses with an error status.
+      else if (!response.ok) this.count(record, 0, false);
+      else this.count(record, this.estimate(requestChars, answerChars, usage), true);
+      close();
+    };
+    /** As `read`; and when it throws, the call still counts, as one that failed. */
+    const finished = (text: string): void => {
+      try {
+        read(text);
+      } catch (error) {
+        failed(error, text, "harness");
+      }
+    };
+
+    const answerInit = { status: response.status, headers: response.headers };
+    const upstream = response.body;
+    if (!upstream) {
+      finished("");
+      return new Response(null, answerInit);
     }
-    const reported = numberOrNull(usage?.cost);
-    const answerChars = choice?.message ? JSON.stringify(choice.message).length : text.length;
-    if (reported !== null) this.count(record, reported, false);
-    // OpenRouter does not charge for a request it refuses with an error status.
-    else if (!response.ok) this.count(record, 0, false);
-    else this.count(record, this.estimate(requestChars, answerChars, usage), true);
-    this.afterCall();
-    return new Response(text, { status: response.status, headers: response.headers });
+
+    /*
+     * The answer is handed on chunk by chunk, as it arrives: the client counts the time
+     * without a byte (STREAM_IDLE_TIMEOUT_MS) from the headers and from every chunk, as it
+     * does in production. Reading the whole answer first would turn that into a cap on the
+     * whole call. The bytes go on untouched; the text for the transcript is put together
+     * beside them and looked at once, when the stream ends.
+     */
+    const reader = upstream.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let settled = false;
+    const passedOn = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            if (!settled) {
+              settled = true;
+              finished(text + decoder.decode());
+            }
+            controller.close();
+            return;
+          }
+          text += decoder.decode(value, { stream: true });
+          controller.enqueue(value);
+        } catch (error) {
+          if (!settled) {
+            settled = true;
+            failed(error, text + decoder.decode());
+          }
+          controller.error(error);
+        }
+      },
+      // The client stopped reading. With its signal aborted it gave up on the call (a time-out,
+      // or it was cancelled). Otherwise it has all it needs: it stops at the stream's
+      // "[DONE]" line and does not wait for the connection to close.
+      cancel: async (reason) => {
+        try {
+          if (!settled) {
+            settled = true;
+            const all = text + decoder.decode();
+            if (init.signal?.aborted) {
+              const why = init.signal.reason ?? reason;
+              failed(
+                why instanceof Error
+                  ? why
+                  : new DOMException("The client stopped reading the answer.", "AbortError"),
+                all,
+              );
+            } else {
+              finished(all);
+            }
+          }
+        } finally {
+          // Whatever happened above, the connection to OpenRouter is let go.
+          await reader.cancel(reason).catch(() => {});
+        }
+      },
+    });
+    return new Response(passedOn, answerInit);
   }
 
   private count(record: CallRecord, costUsd: number, estimated: boolean): void {
@@ -562,9 +672,15 @@ export class LiveRun {
   /**
    * The cost of a call OpenRouter reported none for: its tokens times the list prices. Where
    * the answer has no token counts either, they are guessed from the size of the texts
-   * (`answerChars` null: the call never came back).
+   * (`answerChars` null: the call never came back). `atLeastAssumed`: a call that failed part
+   * of the way counts for the text that arrived, and for no less than one that never came back.
    */
-  private estimate(requestChars: number, answerChars: number | null, usage: any): number {
+  private estimate(
+    requestChars: number,
+    answerChars: number | null,
+    usage: any,
+    atLeastAssumed = false,
+  ): number {
     const listed = this.modelInfo?.promptPrice && this.modelInfo.completionPrice;
     const price = listed
       ? {
@@ -584,7 +700,11 @@ export class LiveRun {
     const promptTokens = numberOrNull(usage?.prompt_tokens) ?? tokens(requestChars);
     const completionTokens =
       numberOrNull(usage?.completion_tokens) ??
-      (answerChars === null ? ASSUMED_ANSWER_TOKENS : tokens(answerChars));
+      (answerChars === null
+        ? ASSUMED_ANSWER_TOKENS
+        : atLeastAssumed
+          ? Math.max(ASSUMED_ANSWER_TOKENS, tokens(answerChars))
+          : tokens(answerChars));
     return promptTokens * price.prompt + completionTokens * price.completion;
   }
 

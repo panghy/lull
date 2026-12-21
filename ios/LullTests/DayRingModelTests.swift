@@ -71,9 +71,13 @@ import SwiftUI
         XCTAssertEqual(m.labels.map(\.text), ["8:56"])
     }
 
-    func testLabelsKeepTheFortyMinuteRule() {
+    /// LUL-105: the model keeps every label; which of two close ones is drawn is settled by their drawn size, the longer sleep first
+    /// (these two are 30 minutes each: the later one).
+    func testCloseLabelsAreSettledWhenDrawn() {
         let ev = [sleep("a", t(9, 0), t(9, 30)), sleep("b", t(9, 20), t(9, 50))]
-        XCTAssertEqual(ring(now: t(10, 30), events: ev, plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7))).labels.count, 1)
+        let m = ring(now: t(10, 30), events: ev, plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7)))
+        XCTAssertEqual(m.labels.count, 2)
+        XCTAssertEqual(m.placedLabels(layout: DayRingLayout(boxWidth: 362)).map(\.label.text), ["9:20"])
     }
 
     func testNightRunsFromBedtimeToTheMorningWithNoExpectedRestPill() {
