@@ -1,0 +1,258 @@
+import XCTest
+@testable import LullWatch
+
+/// LUL-53 (TF43): the Watch Always-On ring. Wrist down, Now and the Breast card become one centred ring on pure black: the phase label,
+/// a minute-cadence timer and the subline. The ring's arc is the same track decision as the Live Activity / Watch Now bar (P&D reconcile):
+/// a bounded phase fills like the Lock Screen (`LullZoneBar.filled`); a phase with no end (`Track.solid`) is a still halo; overdue is a full
+/// amber arc with the pip. Nursing reads "Feeding · Left" / "Feeding · Right" (else "Feeding") and "Started 4:40p".
+/// CISO: the side only through `validatedSide`; the label and subline only from fixed strings and formatted times.
+final class Lul53AODRingTests: XCTestCase {
+    let now = Fixture.now
+    private static let root = #filePath.replacingOccurrences(of: "LullWatchTests/Lul53AODRingTests.swift", with: "")
+    private func source(_ path: String) throws -> String { try String(contentsOfFile: Self.root + path, encoding: .utf8) }
+    private func section(_ s: String, from: String, to: String?) throws -> String {
+        let lo = try XCTUnwrap(s.range(of: from), from)
+        let rest = s[lo.lowerBound...]
+        guard let to, let hi = rest.range(of: to) else { return String(rest) }
+        return String(rest[..<hi.lowerBound])
+    }
+    private func at(_ minutes: Double) -> Date { now.addingTimeInterval(minutes * 60) }
+
+    private func state(_ mode: WatchNowState.Mode, _ label: String, tint: LullActivityPresentation.Tint = .lavender, clock: LullActivityPresentation.Clock,
+                       track: LullActivityPresentation.Track = .solid, subline: String? = nil, overdue: Bool = false, bedtime: Bool = false) -> WatchNowState {
+        WatchNowState(mode: mode, phaseLabel: label, symbol: "moon", tint: tint, clock: clock, track: track, subline: subline, isOverdue: overdue,
+                      openSleepId: nil, openFeedId: nil, isBedtime: bedtime)
+    }
+    private func model(_ s: WatchNowState) -> WatchAODRing.Model { WatchAODRing.Model.from(state: s, now: now) }
+    private func feed(side: JSONValue?, start: Double = -8, extra: [String: JSONValue] = [:]) -> EventDTO {
+        var payload = extra
+        if let side { payload["sides"] = .array([side]) }
+        return EventDTO(id: UUID().uuidString, type: EventKind.breast, start: at(start), end: nil, payload: payload, source: "tap", updatedAt: now)
+    }
+
+    // MARK: Every phase
+
+    func testWakeInUnderAnHourCountsDownInMinutesAndFillsLikeTheLockScreen() {
+        let range = at(-60)...at(24)
+        let m = model(state(.asleep, "Wake in", clock: .countDown(to: at(24)), track: .progress(range), subline: "wake by 3:00p"))
+        XCTAssertEqual(m.label, "Wake in")
+        XCTAssertEqual(m.timer, "24:\u{2014}")
+        XCTAssertEqual(m.subline, "Wake by 3:00p", "sentence case, as Watch Now")
+        XCTAssertEqual(m.arc, .progress(LullZoneBar.filled(range, at: now)))
+        XCTAssertFalse(m.overdue)
+    }
+
+    func testTimeToWakeCountsDownToTheMustWakeOverIdealToMust() {
+        let track = WatchNowState.timeToWakeTrack(idealWake: at(-6), mustWake: at(24))
+        let m = model(state(.asleep, "Time to wake", tint: .sand, clock: .countDown(to: at(24)), track: track, subline: "wake by 3:30p"))
+        XCTAssertEqual(m.label, "Time to wake")
+        XCTAssertEqual(m.timer, "24:\u{2014}")
+        XCTAssertEqual(m.arc, .progress(LullZoneBar.filled(at(-6)...at(24), at: now)))
+        XCTAssertEqual(m.tint, .sand)
+    }
+
+    func testNapInBedtimeInAndFeedInAreBoundedCountdowns() {
+        for label in ["Nap in", "Bedtime in", "Feed in", "Dream feed in"] {
+            let range = at(-90)...at(35)
+            let m = model(state(.awake, label, tint: .sun, clock: .countDown(to: at(35)), track: .progress(range), subline: "ideal 3:35p"))
+            XCTAssertEqual(m.label, label)
+            XCTAssertEqual(m.timer, "35:\u{2014}")
+            XCTAssertEqual(m.arc, .progress(LullZoneBar.filled(range, at: now)), label)
+            XCTAssertFalse(m.label.hasSuffix("soon"), "the ring always shows a number: never \"… soon\" (LUL-79)")
+        }
+    }
+
+    func testOverdueIsAFullAmberArcWithThePip() {
+        let m = model(state(.awake, "Overdue", tint: .overdue, clock: .countUp(from: at(-12)), subline: "down by 2:48p", overdue: true))
+        XCTAssertEqual(m.arc, .progress(1))
+        XCTAssertTrue(m.overdue)
+        XCTAssertTrue(m.showsPip)
+        XCTAssertEqual(m.tint, .overdue)
+        XCTAssertEqual(m.timer, "12:\u{2014}")
+        let wakeNow = model(state(.asleep, "Wake now", tint: .overdue, clock: .countUp(from: at(-3)), overdue: true))
+        XCTAssertEqual(wakeNow.label, "Wake now", "the same string as Watch Now")
+        XCTAssertEqual(wakeNow.arc, .progress(1)); XCTAssertTrue(wakeNow.showsPip)
+    }
+
+    func testAsleepForAnHourOrMoreShowsHoursAndMinutes() {
+        // no wake target: no end, so a halo
+        let open = model(state(.asleep, "Asleep for", clock: .countUp(from: at(-86))))
+        XCTAssertEqual(open.label, "Asleep for")
+        XCTAssertEqual(open.timer, "1h26m")
+        XCTAssertEqual(open.arc, .halo)
+        XCTAssertFalse(open.showsPip)
+        // a wake target: bounded (put-down → wake-by, as the Lock Screen nap card), so the arc fills
+        let range = at(-86)...at(75)
+        let bounded = model(state(.asleep, "Asleep for", clock: .countUp(from: at(-86)), track: .progress(range), subline: "wake by 4:15p"))
+        XCTAssertEqual(bounded.timer, "1h26m")
+        XCTAssertEqual(bounded.arc, .progress(LullZoneBar.filled(range, at: now)))
+    }
+
+    func testOpenAwakeSaysAwakeForWithAHalo() {
+        let m = model(state(.awake, "Awake", tint: .sun, clock: .countUp(from: at(-80))))
+        XCTAssertEqual(m.label, "Awake for")
+        XCTAssertEqual(m.timer, "1h20m")
+        XCTAssertEqual(m.arc, .halo)
+    }
+
+    func testNursingLeftRightAndUnknownSide() {
+        let left = WatchNowState.compute(events: [feed(side: "left")], plan: nil, now: now)
+        XCTAssertEqual(left.phaseLabel, "Feeding · Left")
+        XCTAssertEqual(left.subline, "Started " + WatchFmt.short(at(-8)))
+        let m = model(left)
+        XCTAssertEqual(m.label, "Feeding · Left")
+        XCTAssertEqual(m.subline, "Started " + WatchFmt.short(at(-8)))
+        XCTAssertEqual(m.timer, "8:\u{2014}")
+        XCTAssertEqual(m.arc, .halo, "a feed has no end: the still halo, never a full arc that reads as done")
+        XCTAssertEqual(m.tint, .mint)
+        XCTAssertEqual(WatchNowState.compute(events: [feed(side: "right")], plan: nil, now: now).phaseLabel, "Feeding · Right")
+        XCTAssertEqual(WatchNowState.compute(events: [feed(side: nil)], plan: nil, now: now).phaseLabel, "Feeding")
+        XCTAssertEqual(WatchNowState.compute(events: [feed(side: "both")], plan: nil, now: now).phaseLabel, "Feeding")
+    }
+
+    func testPausedFeedingKeepsItsLabelAndShowsTheStillTime() {
+        let m = model(state(.nursing, "Feeding · Left", tint: .mint, clock: .paused(seconds: 754), subline: "Started 4:40p"))
+        XCTAssertEqual(m.label, "Feeding · Left")
+        XCTAssertEqual(m.timer, "12:\u{2014}")
+        XCTAssertEqual(m.arc, .halo)
+    }
+
+    func testEveryCaseWithNoEndIsTheHalo() {
+        let cases = [state(.nursing, "Feeding", tint: .mint, clock: .countUp(from: at(-1))),
+                     state(.awake, "Awake", tint: .sun, clock: .countUp(from: at(-30))),
+                     state(.asleep, "Asleep for", clock: .countUp(from: at(-30))),
+                     state(.awake, "Feed now", tint: .sand, clock: .countUp(from: at(-5)))]
+        for s in cases {
+            XCTAssertEqual(model(s).arc, .halo, s.phaseLabel)
+            XCTAssertFalse(model(s).showsPip, s.phaseLabel)
+        }
+    }
+
+    func testTheFractionIsTheLockScreensAndAZeroLengthRangeIsEmptyNotTheHalo() {
+        for minutes in [-30.0, 0, 10, 45] {
+            let range = at(-30)...at(30)
+            let m = WatchAODRing.Model.from(state: state(.asleep, "Wake in", clock: .countDown(to: at(30)), track: .progress(range)), now: at(minutes))
+            XCTAssertEqual(m.arc, .progress(LullZoneBar.filled(range, at: at(minutes))))
+        }
+        let empty = model(state(.asleep, "Time to wake", tint: .sand, clock: .countUp(from: at(-60)), track: WatchNowState.timeToWakeTrack(idealWake: at(10), mustWake: at(5))))
+        XCTAssertEqual(empty.arc, .progress(0), "a reversed range is an empty track, not the halo")
+    }
+
+    func testTheReducedTimerBoundaryAtTheHour() {
+        XCTAssertEqual(model(state(.asleep, "Asleep for", clock: .countUp(from: now.addingTimeInterval(-3599)))).timer, "59:\u{2014}")
+        XCTAssertEqual(model(state(.asleep, "Asleep for", clock: .countUp(from: now.addingTimeInterval(-3600)))).timer, "1h00m")
+        XCTAssertEqual(model(state(.asleep, "Wake in", clock: .countDown(to: now.addingTimeInterval(3599)))).timer, "59:\u{2014}")
+        XCTAssertEqual(model(state(.asleep, "Wake in", clock: .countDown(to: now.addingTimeInterval(3600)))).timer, "1h00m")
+    }
+
+    // MARK: The elapsed line wrist down (LUL-70): whole minutes, no seconds
+
+    func testTheElapsedLineUsesTheMinuteCadence() {
+        var s = state(.awake, "Nap in", tint: .sun, clock: .countDown(to: at(20)), track: .progress(at(-80)...at(20)), subline: "ideal 3:35p")
+        s.elapsedSince = at(-80.5); s.elapsedWord = "Awake"
+        let m = model(s)
+        XCTAssertEqual(m.subline, "Awake 1h 20m", "no seconds on AOD")
+        XCTAssertFalse(m.subline?.contains(":") ?? true)
+    }
+
+    // MARK: VoiceOver
+
+    func testVoiceOverReadsTheLabelTheTimerAndTheSubline() {
+        let m = model(state(.asleep, "Asleep for", clock: .countUp(from: at(-86)), track: .progress(at(-86)...at(75)), subline: "wake by 4:15p"))
+        XCTAssertEqual(m.spoken, "Asleep for, 1 hour 26 minutes, Wake by 4:15p")
+        let w = model(state(.asleep, "Wake in", clock: .countDown(to: at(12)), track: .progress(at(-60)...at(12)), subline: "wake by 3:00p"))
+        XCTAssertEqual(w.spoken, "Wake in, 12 minutes, Wake by 3:00p")
+        let f = model(state(.nursing, "Feeding · Left", tint: .mint, clock: .countUp(from: now.addingTimeInterval(-20)), subline: "Started 4:40p"))
+        XCTAssertEqual(f.spoken, "Feeding, Left, under a minute, Started 4:40p", "the dot is not read")
+    }
+
+    // MARK: Privacy (CISO conditions 2 and 3)
+
+    func testTheSideComesOnlyThroughTheAllowlist() {
+        XCTAssertEqual(WatchNowState.validatedSide("left"), "left")
+        XCTAssertEqual(WatchNowState.validatedSide("right"), "right")
+        XCTAssertEqual(WatchNowState.validatedSide(" Left "), "left")
+        XCTAssertNil(WatchNowState.validatedSide("both"))
+        XCTAssertNil(WatchNowState.validatedSide("SENTINEL_SIDE Arden's note"))
+        XCTAssertNil(WatchNowState.validatedSide(""))
+        XCTAssertNil(WatchNowState.validatedSide(nil))
+        let src = (try? source("LullWatch/Model/WatchNowState.swift")) ?? ""
+        let nursing = (try? section(src, from: "if let f = openFeed {", to: "let elapsed:")) ?? ""
+        XCTAssertTrue(nursing.contains("validatedSide(WatchQuickLog.currentSide(of: f))"), "never the raw payload string")
+    }
+
+    /// Sentinel names, notes and payload text never reach the ring: the label and subline are fixed strings and formatted times only.
+    func testTheRingCarriesNoNamesNotesOrPayloadText() {
+        let sentinels = ["SENTINEL_NAME", "SENTINEL_NOTE", "SENTINEL_SIDE", "SENTINEL_WHY"]
+        let sleepNote = EventDTO(id: UUID().uuidString, type: EventKind.sleep, start: at(-200), end: at(-150),
+                                 payload: ["note": "SENTINEL_NOTE", "location": "SENTINEL_NAME"], source: "tap", updatedAt: now)
+        let rawSide = feed(side: "SENTINEL_SIDE", extra: ["note": "SENTINEL_NOTE", "by": "SENTINEL_NAME"])
+        var row = PlanRow(id: "n", kind: PlanKind.nap, earliest: at(10), likely: at(25), latest: at(52), hardLimit: nil, why: "SENTINEL_WHY", gradient: nil,
+                          sleepEventId: nil, confidence: nil, volumeMl: nil)
+        row.gradient = Gradient(idealDown: at(25), mustDownBy: at(52))
+        let plan = PlanDTO(rows: [row])
+        let states = [WatchNowState.compute(events: [sleepNote, rawSide], plan: plan, now: now),
+                      WatchNowState.compute(events: [sleepNote], plan: plan, now: now),
+                      WatchNowState.compute(events: [sleepNote], plan: plan, now: at(60)),
+                      WatchNowState.compute(events: [sleepNote], plan: nil, now: now)]
+        for s in states {
+            let m = model(s)
+            for text in [m.label, m.timer, m.subline ?? "", m.spoken] {
+                for sentinel in sentinels { XCTAssertFalse(text.contains(sentinel), "\(sentinel) in \(text)") }
+            }
+            XCTAssertTrue(WatchAODRing.allowedLabels.contains(m.label), m.label)
+            if let sub = m.subline { XCTAssertTrue(WatchAODRing.isAllowedSubline(sub), sub) }
+        }
+        XCTAssertEqual(model(states[0]).label, "Feeding", "an unknown side is plain \"Feeding\"")
+    }
+
+    func testTheSublineAllowlistIsFixedPrefixesAndATime() {
+        for ok in ["Wake by 3:00p", "Ideal 15:35", "Down by 8:00p", "Due 2:40p", "Feed 3:35p", "Dream feed 10:30p", "Nap 3:35p", "Bed 7:00p",
+                   "Started 4:40p", "Awake 1h 20m", "Asleep 42m"] {
+            XCTAssertTrue(WatchAODRing.isAllowedSubline(ok), ok)
+        }
+        for bad in ["Started Arden", "SENTINEL_NOTE", "Wake by soon", "Ideal 3:35p because tired"] {
+            XCTAssertFalse(WatchAODRing.isAllowedSubline(bad), bad)
+        }
+    }
+
+    // MARK: The views (CISO conditions 1 and 4; cadence; motion)
+
+    func testTheRingViewTakesOnlyTheModel() throws {
+        let src = try source("LullWatch/Views/WatchAODRingView.swift")
+        let view = try section(src, from: "struct WatchAODRingView: View {", to: "var body: some View")
+        XCTAssertFalse(view.contains("BabyDTO")); XCTAssertFalse(view.lowercased().contains("name"))
+        XCTAssertFalse(view.contains("store"), "no store: nothing but the model's fixed strings")
+        XCTAssertFalse(src.contains("timerInterval"), "no live seconds wrist down: Text(timerInterval:) freezes them")
+        XCTAssertFalse(src.contains(".privacySensitive()"), "the label, timer and subline are not private (CISO)")
+    }
+
+    func testNowAndTheBreastCardSwapToTheRingWristDown() throws {
+        let now = try source("LullWatch/Views/NowView.swift")
+        XCTAssertTrue(now.contains("TimelineView(.everyMinute)"), "AOD: one redraw a minute")
+        XCTAssertTrue(now.contains("TimelineView(.periodic(from: .now, by: 20))"), "wrist up: the 20 s timeline, as before")
+        XCTAssertTrue(now.contains("WatchAODScreen(store: store"))
+        let aod = try section(try source("LullWatch/Views/WatchAODRingView.swift"), from: "struct WatchAODScreen: View {", to: nil)
+        XCTAssertFalse(aod.contains("tiles(") || aod.contains("HoldToConfirmButton") || aod.contains("UndoPillView"),
+                       "the tiles and the pill are out of the hierarchy, not just dimmed")
+        XCTAssertTrue(aod.contains("Color.black"), "pure #000")
+        XCTAssertTrue(aod.contains("BabyHeader(store: store, interactive: false)"), "the baby stays top-left, with no hit target")
+        let breast = try source("LullWatch/Views/BreastSheet.swift")
+        XCTAssertTrue(breast.contains("WatchAODScreen(store: store"))
+    }
+
+    func testOnlyTheSublineAndElapsedLinesLoseTheirPrivacyModifier() throws {
+        let src = try source("LullWatch/Views/NowView.swift")
+        let header = try section(src, from: "struct BabyHeader: View {", to: nil)
+        XCTAssertTrue(header.contains(".privacySensitive()"), "the baby's name stays private")
+        let hero = try section(src, from: "struct WatchHero: View {", to: "struct BabyHeader: View {")
+        XCTAssertFalse(hero.contains(".privacySensitive()"), "the subline and the elapsed line are fixed strings and times (CISO)")
+    }
+
+    func testTheWristRaiseCrossFadesAndIsInstantUnderReduceMotion() throws {
+        XCTAssertEqual(WatchAODRing.crossFade, 0.22)
+        XCTAssertEqual(WatchAODRing.haloOpacity, 0.3)
+        let src = try source("LullWatch/Views/NowView.swift")
+        XCTAssertTrue(src.contains("reduceMotion ? nil : .easeInOut(duration: WatchAODRing.crossFade)"))
+    }
+}

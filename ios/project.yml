@@ -249,6 +249,18 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp.tests
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+  LullWatchUITests:
+    # LUL-53: the Watch's own UI tests (the Always-On ring, its attached shots); Debug demo data only (LULL_WATCH_DEMO)
+    type: bundle.ui-testing
+    platform: watchOS
+    sources: [LullWatchUITests]
+    dependencies:
+      - target: LullWatch
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp.uitests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
   LullTests:
     type: bundle.unit-test
     platform: iOS
@@ -285,4 +297,4 @@ schemes:
       targets:
         LullWatch: all
     test:
-      targets: [LullWatchTests]
+      targets: [LullWatchTests, LullWatchUITests]
