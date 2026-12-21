@@ -245,7 +245,7 @@ export function cardTimes(
       // AM/PM, or the other one when that would put the start after the end ("11:30-12:15 PM").
       // h12 keeps it as written: the one AM/PM already reads for both.
       if (cycle === "h12") return match;
-      const [, endH, endM, endHalf] = SHARED_HALF.exec(after)!;
+      const [, endH, endM, endHalf] = SHARED_HALF.exec(after) as unknown as [string, string, string, string];
       const endHour = Number(endH);
       if (endHour < 1 || endHour > 12) return match;
       const pm = endHalf.toLowerCase() === "p";
