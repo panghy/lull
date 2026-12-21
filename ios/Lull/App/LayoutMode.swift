@@ -309,7 +309,11 @@ enum RingPopover {
     static func placement(ideal: CGSize, anchor: CGRect, container: CGRect, avoid: CGRect? = nil) -> Placement? {
         guard ideal.width <= container.width - 2 * margin else { return nil }
         let vertical = [Placement.below, .above].filter { fits($0, ideal: ideal, anchor: anchor, container: container) }
-        guard let avoid, !avoid.isEmpty else { return vertical.first }
+        guard let avoid, !avoid.isEmpty else {
+            // under, else over, else beside (the side with the more room first), else the card
+            let beside: [Placement] = anchor.midX < container.midX ? [.trailing, .leading] : [.leading, .trailing]
+            return vertical.first ?? beside.first { fits($0, ideal: ideal, anchor: anchor, container: container) }
+        }
         let away: [Placement] = anchor.midX >= avoid.midX ? [.trailing, .leading] : [.leading, .trailing]
         let fitting = (vertical + away).filter { fits($0, ideal: ideal, anchor: anchor, container: container) }
         if let clear = fitting.first(where: { !frame($0, ideal: ideal, anchor: anchor, container: container).intersects(avoid) }) { return clear }
@@ -345,8 +349,13 @@ enum RingPopover {
         return CGRect(origin: origin, size: ideal)
     }
 
-    /// The editor's (and the decision's) ideal size in a popover at a text size: 440 × 700.
-    static func editorIdealSize(_ textSize: DynamicTypeSize) -> CGSize { CGSize(width: PadPopover.width(.editor), height: 700) }
+    /// The editor's (and the decision's) ideal size in a popover at a text size: 440 × 700; from the accessibility sizes up, where its rows
+    /// stack (Theme.stacksRows) and its card is the larger page sheet, 600 × 900 (LUL-73: at accessibility5 a 440 point popover wrapped
+    /// "They didn't finish" and cut the amount's row; the card's page sheet is about 570 points wide on the iPad mini). Placement decides
+    /// from this size, so at those sizes the editor opens beside its badge only where 600 × 900 fits, else as the card.
+    static func editorIdealSize(_ textSize: DynamicTypeSize) -> CGSize {
+        Theme.stacksRows(textSize) ? CGSize(width: 600, height: 900) : CGSize(width: PadPopover.width(.editor), height: 700)
+    }
 
     /// The ring's centre, where its label and countdown are: the middle 56% across, 24% to 84% down the sky dome.
     static func centre(ofRing ring: CGRect) -> CGRect {

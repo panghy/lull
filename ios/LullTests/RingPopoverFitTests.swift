@@ -43,7 +43,9 @@ import SwiftUI
         let a = target(300, 100)
         let room = c.maxY - RingPopover.margin - (a.maxY + RingPopover.arrow)
         XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 400, height: room), anchor: a, container: c), .below)
-        XCTAssertNil(RingPopover.placement(ideal: CGSize(width: 400, height: room + 1), anchor: a, container: CGRect(x: 0, y: a.minY - 10, width: 800, height: 1000 - (a.minY - 10))))
+        XCTAssertFalse(RingPopover.fits(.below, ideal: CGSize(width: 400, height: room + 1), anchor: a, container: c))
+        // and where it fits neither beside it (the window too narrow for a second 400 pt column) nor over it: the card
+        XCTAssertNil(RingPopover.placement(ideal: CGSize(width: 400, height: room + 1), anchor: a, container: CGRect(x: 0, y: a.minY - 10, width: 700, height: 1000 - (a.minY - 10))))
     }
 
     func testThePlacementSetsTheArrowsEdge() {

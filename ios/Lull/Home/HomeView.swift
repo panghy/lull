@@ -244,10 +244,11 @@ struct HomeView: View {
         return RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame, avoid: RingPopover.centre(ofRing: ringBoxFrame))
     }
 
-    /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700; the rest measured.
+    /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700 (600 × 900 from the
+    /// accessibility sizes up: RingPopover.editorIdealSize); the rest measured.
     private func idealPopupSize(_ s: RingSheet) -> CGSize {
         switch s {
-        case .edit, .decision: return CGSize(width: PadPopover.width(.editor), height: Self.editorMinHeight)
+        case .edit, .decision: return RingPopover.editorIdealSize(dynamicTypeSize)
         case .pastNap, .entries, .predicted, .stir, .current, .planned:
             let host = UIHostingController(rootView: ringSheetContent(s, inPopover: true).environment(\.layoutMode, mode)
                 .environment(\.dynamicTypeSize, dynamicTypeSize))
@@ -255,15 +256,16 @@ struct HomeView: View {
         }
     }
 
-    static func popoverWidth(_ s: RingSheet) -> CGFloat? {
+    static func popoverWidth(_ s: RingSheet, textSize: DynamicTypeSize) -> CGFloat? {
         switch s {
-        case .edit, .decision: PadPopover.width(.editor)
+        case .edit, .decision: RingPopover.editorIdealSize(textSize).width
         case .pastNap, .entries, .predicted, .stir, .current, .planned: nil   // they size themselves
         }
     }
     /// A form (the editor) needs room for its fields; the cards and lists are as tall as their content.
-    static func popoverMinHeight(_ s: RingSheet) -> CGFloat? { if case .edit = s { return editorMinHeight }; return nil }
-    static let editorMinHeight: CGFloat = 700
+    static func popoverMinHeight(_ s: RingSheet, textSize: DynamicTypeSize) -> CGFloat? {
+        if case .edit = s { return RingPopover.editorIdealSize(textSize).height }; return nil
+    }
 
     /// The entries of the "…" marker whose popover is open (the ring rings it in sand).
     private var openGroupIDs: [String]? { if case .entries(let ids) = ringSheet { return ids }; return nil }
@@ -350,7 +352,8 @@ struct HomeView: View {
                     }
                 } else {
                     // the iPad's sizes: an editor 440 wide, a card 480, the nap and the group their own; as tall as the content
-                    ringSheetContent(s, inPopover: true).frame(width: Self.popoverWidth(s)).frame(minHeight: Self.popoverMinHeight(s)).presentationCompactAdaptation(.sheet)
+                    ringSheetContent(s, inPopover: true).frame(width: Self.popoverWidth(s, textSize: dynamicTypeSize))
+                        .frame(minHeight: Self.popoverMinHeight(s, textSize: dynamicTypeSize)).presentationCompactAdaptation(.sheet)
                         // a dark glass, as in the mock: the ring's big centre text must not show through the rows
                         .presentationBackground(PadPopover.background)
                 }
