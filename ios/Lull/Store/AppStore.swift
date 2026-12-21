@@ -778,11 +778,12 @@ final class AppStore {
     /// Why the plan is flagged, while it is.
     var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
 
-    /// LUL-110: the one line Home shows in the plan-note spot. The unlogged-sleep line wins; any other flagged plan gets the plain line,
-    /// never the server's note (that stays in `planNote`).
+    /// LUL-110: the one line Home shows in the plan-note spot. A plan flagged for another reason gets the plain flagged line, never the
+    /// server's note (that stays in `planNote`), and keeps the spot even if the hint is there too; else the unlogged-sleep line.
     var planNotice: PlanNotice? {
+        if plan?.status == "flagged" { return .flagged }
         if let u = plan?.likelyUnloggedSleep { return .unloggedSleep(since: u.lastWakeAt) }
-        return planNote != nil || plan?.status == "flagged" ? .flagged : nil
+        return nil
     }
 
     /// The decision banner to show: none once its deadline has passed.

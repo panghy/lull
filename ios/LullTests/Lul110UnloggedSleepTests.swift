@@ -62,13 +62,22 @@ import SwiftData
         XCTAssertFalse(n.text(calendar: cal).contains("twice the top of the usual range"))
         XCTAssertEqual(store.planNote, raw, "the server's note stays available to the debug page")
     }
-    func testTheFieldWinsOverAFlaggedNoteAndGoesWithThePlanRefresh() throws {
+    func testTheLineGoesWithThePlanRefresh() throws {
         let store = try makeStore()
-        var plan = PlanDTO(rows: [], status: "flagged", note: raw); plan.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: wake(8, 40))
+        var plan = PlanDTO(rows: []); plan.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: wake(8, 40))
         show(store, plan)
         XCTAssertEqual(store.planNotice, .unloggedSleep(since: wake(8, 40)))
         show(store, PlanDTO(rows: [], createdAt: Date().addingTimeInterval(5)))
         XCTAssertNil(store.planNotice, "the line goes once the plan no longer carries the field")
+    }
+    /// The server sends both when a plan is flagged for another reason and a sleep looks unlogged: the flagged line keeps the spot.
+    func testAFlaggedPlanThatAlsoCarriesTheHintShowsOnlyTheFlaggedLine() throws {
+        let store = try makeStore()
+        var plan = PlanDTO(rows: [], status: "flagged", note: raw); plan.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: wake(8, 40))
+        show(store, plan)
+        XCTAssertEqual(store.planNotice, .flagged)
+        XCTAssertTrue(store.planNotice?.showsFlag == true)
+        XCTAssertFalse(store.planNotice?.text(calendar: cal).contains("No sleep logged") ?? true)
     }
     func testAFreshPlanHasNoNotice() throws {
         let store = try makeStore(); show(store, PlanDTO(rows: []))
