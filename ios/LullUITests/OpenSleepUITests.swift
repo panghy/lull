@@ -62,7 +62,10 @@ final class OpenSleepUITests: LullUITestCase {
         if (still.value as? String) != "1" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
         XCTAssertEqual(still.value as? String, "1", "Still asleep is on")
         tap(app, "sleep.save")
-        XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 8), "the sheet asks")
+        if !app.staticTexts["open.title"].waitForExistence(timeout: 8) {
+            let a = XCTAttachment(screenshot: app.screenshot()); a.name = "R112DBG-after-save"; a.lifetime = .keepAlways; add(a)
+        }
+        XCTAssertTrue(app.staticTexts["open.title"].exists, "the sheet asks")
     }
 
     /// Another phone started a sleep (the server answers 409): Woke earlier ends it and starts this one.
