@@ -5,6 +5,7 @@
 import { questionJson } from "../questions";
 
 import { activeStatusKinds, openDecision, type PlanningContext } from "./context";
+import { cardTimes } from "./decision-card";
 import { canonicalizeDecisionActions } from "./guards";
 import { publicNight } from "./night";
 import { nextPlanAt } from "./state";
@@ -33,8 +34,14 @@ export function updateJson(context: PlanningContext) {
     // LUL-82: an explicit null once the planner state has no line (it was cleared), so an app
     // can tell "no line" from "not sent". Apps up to now read null as absent and keep theirs.
     // Absent only while there is no planner state yet.
+    // LUL-75: its times 12-hour like a card's ("16:55" → "4:55 PM"); a bare "4:00" has no
+    // time behind it and stays. The response writes them in the app's hour cycle.
     ...(context.state
-      ? { statusLine: context.state.statusLine ? context.state.statusLine : null }
+      ? {
+          statusLine: context.state.statusLine
+            ? cardTimes(context.state.statusLine, context.timeZone)
+            : null,
+        }
       : {}),
     // Omitted when none is open: the app clears its card.
     ...(decision

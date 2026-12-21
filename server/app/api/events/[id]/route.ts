@@ -1,9 +1,10 @@
 import { resolveBaby } from "@/lib/account";
-import { authedRoute, type WidgetAction } from "@/lib/auth/session";
+import { authedRoute, type Session, type WidgetAction } from "@/lib/auth/session";
 import type { Db } from "@/lib/db/client";
 import { emitEventsWritten } from "@/lib/events/hooks";
 import { deleteEventWithBefore, patchEventWithBefore, reloadEvents } from "@/lib/events/store";
 import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
+import { bodyInHourCycle } from "@/lib/hour-cycle";
 import { badRequest, json, readJson } from "@/lib/http";
 import { planAfterEventChange } from "@/lib/planner";
 import { eventJson, type EventRow } from "@/lib/serialize";
@@ -31,6 +32,7 @@ async function answer(
     memberId: string;
     deviceHeader?: string;
     widgetAction?: WidgetAction;
+    hourCycle: Session["hourCycle"];
   },
   babyId: string,
   before: EventRow,
@@ -66,11 +68,12 @@ async function answer(
       ? (await reloadEvents(db, babyId, [row.id])).get(row.id)
       : undefined;
   const finalRow = reloaded ? { ...row, plannedRow: reloaded.plannedRow } : row;
-  return json({
-    event: eventJson(finalRow),
-    ...(update ? { update } : {}),
-    replanPending,
-  });
+  return json(
+    bodyInHourCycle(
+      { event: eventJson(finalRow), ...(update ? { update } : {}), replanPending },
+      session.hourCycle,
+    ),
+  );
 }
 
 /** Edits an event: any of type, startAt, endAt, payload. */

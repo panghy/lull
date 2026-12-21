@@ -5,7 +5,7 @@
  * row's times. When a later plan moves those times (a chat "let him sleep longer", a re-plan,
  * an undo), the card is stale: it is withdrawn, and the planner may send a new one. A card
  * about a gradient point also never outlives its point by long, and its times are written the
- * way the app shows them (12-hour, with AM/PM).
+ * way the app shows them (12-hour, with AM/PM; LUL-75 writes them in the app's hour cycle).
  */
 import { localParts } from "../time";
 
@@ -106,10 +106,10 @@ export function decisionHolds(
  * a space or punctuation (not "1:30:00"). An AM/PM after it is a whole word ("4:55 PM", "4:55
  * a.m."), never the start of one ("4:55 AMANDA").
  */
-const BEFORE = String.raw`(?<=^|[\s(\[{"'“‘—–-])`;
+const BEFORE = String.raw`(?<=^|[\s(\[{"'“‘—–\-~≈*_«‹])`;
 const CLOCK = String.raw`(\d{1,2}):([0-5]\d)`;
 const HALF = String.raw`\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`;
-const AFTER = String.raw`(?=$|[\s,;!?)\]}"'”’…—–-]|[.:](?!\d))`;
+const AFTER = String.raw`(?=$|[\s,;!?)\]}"'”’…—–\-*_»›]|[.:](?!\d))`;
 
 /** Any clock time in a text, with its AM/PM when it has one. */
 const ANY_TIME = new RegExp(`${BEFORE}${CLOCK}(?:${HALF})?${AFTER}`, "g");
@@ -145,7 +145,8 @@ export function textStatesPoint(decision: DecisionRecord, row: PlanRow, timeZone
 /**
  * The card as the app may show it now, or undefined: past its deadline (or its point's
  * limit), or stale for the plan in force. The deadline sent is the capped one, so an app that
- * hides cards at their deadline (every build) hides it on time; the text has 12-hour times.
+ * hides cards at their deadline (every build) hides it on time; the text has 12-hour times
+ * (the response applies the app's hour cycle, LUL-75).
  */
 export function liveDecision(
   decision: DecisionRecord,
@@ -160,11 +161,14 @@ export function liveDecision(
   if (input.rows && !decisionHolds(decision, input.rows, { timeZone: input.timeZone })) {
     return undefined;
   }
+  // LUL-75: the structured time behind the card, if any. A card with none leaves a bare
+  // "4:00" as written (it was read against when it was shown before).
+  const pointTime = row && decision.point ? pointTimeOf(row, decision.point) : undefined;
   const reference = decision.pointAt
     ? new Date(decision.pointAt)
-    : row && decision.point
-      ? new Date(pointTimeOf(row, decision.point) ?? decision.shownAt)
-      : new Date(decision.shownAt);
+    : pointTime
+      ? new Date(pointTime)
+      : undefined;
   return {
     ...decision,
     text: input.timeZone ? cardTimes(decision.text, input.timeZone, reference) : decision.text,
@@ -172,40 +176,72 @@ export function liveDecision(
   };
 }
 
-/**
- * A clock time to rewrite: "16:55", "4:55", "04:55" standing alone, with nothing like AM/PM
- * after it (a time with AM/PM is already the app's way; "4:55 AMANDA" is left alone too).
- */
-const TIME_TOKEN = new RegExp(`${BEFORE}${CLOCK}(?!\\s?[AaPp]\\.?[Mm])${AFTER}`, "g");
+/** How the app writes a clock: "4:55 PM" (h12) or "16:55" (h23). LUL-75. */
+export type HourCycle = "h12" | "h23";
 
 /**
- * The family's hour cycle is not stored, and the app shows times like "5:45 PM". The model
- * reads 24-hour times in its context and sometimes copies them ("16:55"): write every time of
- * a card the app's way. "16:55" is 4:55 PM, "00:30" 12:30 AM. A time that could be either
- * ("4:00", from the prompt's examples; "12:10", noon or midnight) is the one nearer
- * `reference` (the card's point, else when it was shown). Numbers that are not times are left
- * alone.
+ * Any clock time to rewrite, with its AM/PM when it has one ("4:55 PM", "16:55pm"). A time
+ * followed by a word that only starts like AM/PM ("4:55 AMANDA") is left alone.
  */
-export function cardTimes(text: string, timeZone: string, reference: Date): string {
-  const local = localParts(reference, timeZone);
-  const refMinute = local.hour * 60 + local.minute;
+const CLOCK_TOKEN = new RegExp(
+  `${BEFORE}${CLOCK}(?:\\s?([AaPp])(\\.?)[Mm](\\.?)(?![A-Za-z])|(?!\\s?[AaPp]\\.?[Mm]))${AFTER}`,
+  "g",
+);
+
+/**
+ * Every clock time of a model-written text (a card, the Home status line) in `cycle`: "4:55 PM"
+ * (h12, the default: what older apps show) or "16:55" / "07:25" (h23, no AM/PM). The model reads
+ * 24-hour times in its context and sometimes copies them ("16:55"). Marks around a time stay
+ * ("~4:30", "**16:55**", "«16:55»"); a 24-hour time with a stray AM/PM ("16:55pm") is read as
+ * 24-hour. A time that already has a 12-hour AM/PM is kept as written in h12 ("5:45pm").
+ *
+ * A time that could be either side of noon ("4:00", from the prompt's examples; "12:10", noon
+ * or midnight) is the one nearer `reference`, the structured time behind the text (the card's
+ * point). With no `reference` it is left as written: nothing says which it is. Numbers that are
+ * not times are left alone.
+ */
+export function cardTimes(
+  text: string,
+  timeZone: string,
+  reference?: Date,
+  cycle: HourCycle = "h12",
+): string {
+  let refMinute: number | undefined;
+  if (reference) {
+    const local = localParts(reference, timeZone);
+    refMinute = local.hour * 60 + local.minute;
+  }
   const distance = (minute: number) => {
-    const d = Math.abs(minute - refMinute) % 1440;
+    const d = Math.abs(minute - refMinute!) % 1440;
     return Math.min(d, 1440 - d);
   };
-  return text.replace(TIME_TOKEN, (match, h: string, m: string) => {
+  return text.replace(CLOCK_TOKEN, (match: string, ...groups: unknown[]) => {
+    const [h, m, half, innerDot, trailingDot] = groups as [string, string, string?, string?, string?];
+    const offset = groups[5] as number;
+    // A dot after the AM/PM may also end the sentence ("by 7:00 PM."): it stays when the time
+    // loses its AM/PM. After "a.m." only at the end of the text or before a capital.
+    const after = text.slice(offset + match.length);
+    const keptDot =
+      trailingDot && (!innerDot || after === "" || /^\s+[A-Z]/.test(after)) ? "." : "";
     let hour = Number(h);
     if (hour > 23) return match;
     const minute = Number(m);
-    if (hour >= 1 && hour <= 12 && !h.startsWith("0")) {
+    if (half !== undefined && hour >= 1 && hour <= 12) {
+      // Already 12-hour with AM/PM: h12 keeps it as written.
+      if (cycle === "h12") return match;
+      hour = (hour % 12) + (half.toLowerCase() === "p" ? 12 : 0);
+    } else if (half === undefined && hour >= 1 && hour <= 12 && !h.startsWith("0")) {
       // Either side of noon ("4:00"), or noon or midnight ("12:10"): take the one nearer the
-      // card's own time. On a tie, 1-11 stay AM and 12 stays noon.
+      // card's own time. On a tie, 1-11 stay AM and 12 stays noon. No time to go by: as written.
+      if (refMinute === undefined) return match;
       const am = hour % 12;
       const pm = am + 12;
       const [dAm, dPm] = [distance(am * 60 + minute), distance(pm * 60 + minute)];
       hour = dPm < dAm || (dPm === dAm && hour === 12) ? pm : am;
     }
+    // "16:55", "07:25", "00:30", and "16:55pm" / "0:30 am": already a 24-hour hour.
+    if (cycle === "h23") return `${String(hour).padStart(2, "0")}:${m}${half ? keptDot : ""}`;
     const twelve = hour % 12 === 0 ? 12 : hour % 12;
-    return `${twelve}:${m} ${hour < 12 ? "AM" : "PM"}`;
+    return `${twelve}:${m} ${hour < 12 ? "AM" : "PM"}${half ? keptDot : ""}`;
   });
 }
