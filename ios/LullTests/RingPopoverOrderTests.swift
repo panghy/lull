@@ -70,6 +70,80 @@ import SwiftUI
         XCTAssertNil(RingPopover.placement(ideal: CGSize(width: 440, height: 700), anchor: badge(230, 480), container: split))
     }
 
+    func testWithTheCentreToAvoidOverBeatsBesideWhenUnderCoversIt() {
+        // under fits but covers the ring's centre; over fits and is clear; beside (leading) fits and is clear too: over wins (the order
+        // holds among the placements clear of the centre, LUL-2 only moves a popover that would cover it)
+        let ring = CGRect(x: 72, y: 400, width: 600, height: 600), centre = RingPopover.centre(ofRing: ring)
+        let b = badge(580, 420), ideal = CGSize(width: 300, height: 200)
+        for p in [RingPopover.Placement.below, .above, .leading] {
+            XCTAssertTrue(RingPopover.fits(p, ideal: ideal, anchor: b, container: miniPortrait), "\(p) fits")
+        }
+        XCTAssertTrue(RingPopover.frame(.below, ideal: ideal, anchor: b, container: miniPortrait).intersects(centre), "under covers the centre")
+        XCTAssertFalse(RingPopover.frame(.above, ideal: ideal, anchor: b, container: miniPortrait).intersects(centre), "over is clear")
+        XCTAssertFalse(RingPopover.frame(.leading, ideal: ideal, anchor: b, container: miniPortrait).intersects(centre), "beside is clear")
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: b, container: miniPortrait, avoid: centre), .above)
+    }
+
+    // MARK: Which side wins
+
+    func testBesideWithoutTheCentreTakesTheSideWithMoreRoomAndAnExactTieGoesLeading() {
+        // 300 × 700 fits neither under nor over a badge at y 480 in the mini's portrait page, and fits on both sides of one near the middle
+        let ideal = CGSize(width: 300, height: 700)
+        // the badge's middle on the page's middle (372): 325 pt each side, a tie: leading
+        XCTAssertEqual(badge(350, 480).midX, miniPortrait.midX)
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: badge(350, 480), container: miniPortrait), .leading)
+        // a point left of the middle: 326 pt to its right, 324 to its left: trailing
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: badge(349, 480), container: miniPortrait), .trailing)
+        // a point right of it: leading
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: badge(351, 480), container: miniPortrait), .leading)
+    }
+
+    func testBesideWithTheCentreTakesTheSideAwayFromIt() {
+        // 300 × 700 again; the centre's middle at x 372. A badge right of it opens to its right, one left of it to its left, even where the
+        // other side has more room; a badge exactly over the centre's middle opens to its right (LUL-2's rule, unchanged)
+        let ideal = CGSize(width: 300, height: 700)
+        let centre = CGRect(x: 272, y: 950, width: 200, height: 100)   // below the beside frames (y 152…852): both clear of it
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: badge(355, 480), container: miniPortrait, avoid: centre), .trailing)
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: badge(345, 480), container: miniPortrait, avoid: centre), .leading)
+        XCTAssertEqual(RingPopover.placement(ideal: ideal, anchor: badge(350, 480), container: miniPortrait, avoid: centre), .trailing)
+    }
+
+    // MARK: A hand-computed oracle per iPad (not from fits()): room = the page's edge − the badge − 13 (arrow) − 12 (margin)
+
+    struct Oracle { let page: String; let container: CGRect; let badge: CGRect
+        let below: CGFloat, above: CGFloat, leading: CGFloat, trailing: CGFloat
+        let editor: RingPopover.Placement?, editorAX5: RingPopover.Placement? }
+    static let oracles = [
+        // mini portrait, page y 24…1113: below 1113 − 524 − 25, above 480 − 24 − 25, leading 106 − 0 − 25, trailing 744 − 150 − 25
+        Oracle(page: "iPad mini portrait", container: CGRect(x: 0, y: 24, width: 744, height: 1089), badge: CGRect(x: 106, y: 480, width: 44, height: 44),
+               below: 564, above: 431, leading: 81, trailing: 569, editor: .trailing, editorAX5: nil),
+        // Air 11 portrait, page y 24…1160: below 1160 − 604 − 25, above 560 − 24 − 25, leading 300 − 25, trailing 820 − 344 − 25
+        Oracle(page: "iPad Air 11-inch portrait", container: CGRect(x: 0, y: 24, width: 820, height: 1136), badge: CGRect(x: 300, y: 560, width: 44, height: 44),
+               below: 531, above: 511, leading: 275, trailing: 451, editor: .trailing, editorAX5: nil),
+        // Pro 13 landscape beside the rail, page x 98…1376, y 24…1012: below 1012 − 344 − 25, above 300 − 24 − 25, leading 400 − 98 − 25,
+        // trailing 1376 − 444 − 25
+        Oracle(page: "iPad Pro 13-inch landscape beside the rail", container: CGRect(x: 98, y: 24, width: 1278, height: 988),
+               badge: CGRect(x: 400, y: 300, width: 44, height: 44), below: 643, above: 251, leading: 277, trailing: 907,
+               editor: .trailing, editorAX5: .trailing),
+    ]
+
+    func testAHandComputedOracleRowPerIPad() {
+        XCTAssertEqual(editor, CGSize(width: 440, height: 700)); XCTAssertEqual(editorAX5, CGSize(width: 600, height: 900))
+        for o in Self.oracles {
+            let thin: CGFloat = 100
+            // exactly the room fits, a point more does not
+            for (p, room, size) in [(RingPopover.Placement.below, o.below, { (r: CGFloat) in CGSize(width: thin, height: r) }),
+                                    (.above, o.above, { CGSize(width: thin, height: $0) }),
+                                    (.leading, o.leading, { CGSize(width: $0, height: thin) }),
+                                    (.trailing, o.trailing, { CGSize(width: $0, height: thin) })] {
+                XCTAssertTrue(RingPopover.fits(p, ideal: size(room), anchor: o.badge, container: o.container), "\(o.page): \(p) holds \(room)")
+                XCTAssertFalse(RingPopover.fits(p, ideal: size(room + 1), anchor: o.badge, container: o.container), "\(o.page): \(p) not \(room + 1)")
+            }
+            XCTAssertEqual(RingPopover.placement(ideal: editor, anchor: o.badge, container: o.container), o.editor, "\(o.page): 440 × 700")
+            XCTAssertEqual(RingPopover.placement(ideal: editorAX5, anchor: o.badge, container: o.container), o.editorAX5, "\(o.page): 600 × 900")
+        }
+    }
+
     // MARK: 3. The largest text size
 
     func testAtAccessibility5TheEditorIsSizedForItsText() {
@@ -122,7 +196,22 @@ import SwiftUI
                                 outcomes["\(p)", default: 0] += 1
                                 XCTAssertTrue(fitting.contains(p), "only a placement that fits: \(p), \(at)")
                                 // the order (the ring's centre may move a popover that would cover it beside the badge: LUL-2)
-                                if avoid == nil {
+                                if let avoid {
+                                    // the app's case (HomeView always passes the centre): under → over → beside among the placements clear of
+                                    // the centre; beside only where no fitting vertical is clear of it
+                                    let clearVertical = fitting.filter {
+                                        ($0 == .below || $0 == .above)
+                                            && !RingPopover.frame($0, ideal: ideal, anchor: b, container: page).intersects(avoid)
+                                    }
+                                    if p == .below || p == .above {
+                                        if !RingPopover.frame(p, ideal: ideal, anchor: b, container: page).intersects(avoid) {
+                                            XCTAssertEqual(p, clearVertical.first, "under before over, among those clear of the centre: \(at)")
+                                        }
+                                    } else {
+                                        XCTAssertTrue(clearVertical.isEmpty,
+                                                      "beside only where every fitting vertical covers the centre: \(clearVertical), \(at)")
+                                    }
+                                } else {
                                     if p == .leading || p == .trailing {
                                         XCTAssertFalse(fitting.contains(.below) || fitting.contains(.above), "beside only where under and over do not fit: \(at)")
                                     } else {

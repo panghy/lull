@@ -306,6 +306,10 @@ enum RingPopover {
     /// The one exception to that order (LUL-2): `avoid` (the ring's centre, where the countdown is): a popover that fits under or over the
     /// target but would cover it opens beside the target instead (on the side away from the centre first) when it fits there clear of it;
     /// when nothing is fully clear, the placement that covers the least of the centre.
+    ///
+    /// Which side wins beside: without `avoid`, the side with the more room (the target's middle left of the page's middle: trailing); an
+    /// exact tie goes `.leading`. With `avoid`, the side away from the centre (the target's middle left of the centre's: leading); a target
+    /// exactly over the centre's middle goes `.trailing` (LUL-2's rule).
     static func placement(ideal: CGSize, anchor: CGRect, container: CGRect, avoid: CGRect? = nil) -> Placement? {
         guard ideal.width <= container.width - 2 * margin else { return nil }
         let vertical = [Placement.below, .above].filter { fits($0, ideal: ideal, anchor: anchor, container: container) }
