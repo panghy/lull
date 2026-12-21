@@ -295,11 +295,17 @@ struct TookLessSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    BottleStepper(title: "Offered", text: unit.format(draft.offered), idPrefix: "tookLess.offered", unit: unit) { draft.stepOffered(by: $0, unit: unit) }
-                    BottleStepper(title: "Took", text: unit.format(draft.took), idPrefix: "tookLess.took", unit: unit) { draft.stepTook(by: $0, unit: unit) }
-                }.padding(.vertical, 20).padding(.horizontal, 16)
+            // centred in the medium sheet (no empty band under the steppers); it still scrolls at large text sizes
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 16) {
+                        BottleStepper(title: "Offered", text: unit.format(draft.offered), idPrefix: "tookLess.offered", unit: unit) { draft.stepOffered(by: $0, unit: unit) }
+                        BottleStepper(title: "Took", text: unit.format(draft.took), idPrefix: "tookLess.took", unit: unit) { draft.stepTook(by: $0, unit: unit) }
+                    }
+                    .padding(.vertical, 12).padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
             .navigationTitle("Took less").navigationBarTitleDisplayMode(.inline)
             .toolbar {
