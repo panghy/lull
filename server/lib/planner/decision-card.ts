@@ -333,3 +333,28 @@ function hourOnly(text: string, which: "bare" | "half"): string {
     return `${String(hour).padStart(2, "0")}:00${half ? keptDot(innerDot, trailingDot, after) : ""}`;
   });
 }
+
+/**
+ * LUL-99: how many clock times of `text` are bare: an "h:mm" that could be either side of noon
+ * ("4:00"; "12:10", noon or midnight) with no AM/PM of its own. These are the times `cardTimes`
+ * leaves as written when it has no reference, so they can be given no AM/PM and are not written
+ * in 24-hour time. Run it on a text after `cardTimes`: with a reference none is left.
+ *
+ * Not bare: a time with AM/PM ("4:00 PM", "4:00pm", "4:00 p.m."); a 24-hour time ("16:55",
+ * "07:30", "0:30": it says which side of noon it is); the start of a range with one AM/PM
+ * ("4:00-4:30 PM", "4:30 and 5 PM": `cardTimes` gives it the range's). A range with no AM/PM
+ * ("4:00-4:30") is two bare times. Not times at all, as for `cardTimes`: an hour with no
+ * minutes ("by 4", "4 PM"), a duration in words ("in 40 min"), "1:30:00", a time in a link.
+ * A duration written like a clock ("slept 1:30") does count: nothing tells it from a time.
+ */
+export function bareTimes(text: string): number {
+  let count = 0;
+  for (const match of text.matchAll(CLOCK_TOKEN)) {
+    const [whole, h, m, half] = match as unknown as [string, string, string, string | undefined];
+    const hour = Number(h);
+    if (half !== undefined || hour < 1 || hour > 12 || h.startsWith("0")) continue;
+    const after = text.slice(match.index + whole.length);
+    if (sharedHour(hour, Number(m), after) === undefined) count += 1;
+  }
+  return count;
+}
