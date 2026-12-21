@@ -12,8 +12,9 @@
 #   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. Both need --primary-os.
 #                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas only (the
 #                                         iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
-#                                 full:   everything on --primary-os first, then on each other --os version only the smoke set
-#                                         (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check per screen)
+#                                 full:   everything on --primary-os first, then on each other --os version the unit suite and
+#                                         the smoke set (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check
+#                                         per screen); the watch suite runs once, with --primary-os
 #   --areas "AREA ..."          with --tier change: the areas to test (gate/areas.tsv maps each to its UI classes)
 #   --primary-os V              with --tier: the iOS version that runs everything (one of --os; no default yet)
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
@@ -286,19 +287,21 @@ filters_for() { # suite os -> FILTERS: the -only-testing selection (empty: this 
   fi
   return 0   # the last in_area may be false: under set -e that must not end the job that asked
 }
-# whether a suite runs on this version: --tier full's other versions run the smoke set only (phone, pad), and a suite whose
+# whether a suite runs on this version: --tier full's other versions run the unit suite and the smoke set (phone, pad), the watch
+# suite rides with the primary only, and a suite whose
 # selection is empty (--tier change with no iPad test in its areas) does not run
 suite_runs() { # suite os
   has_suite "$1" || return 1
   case "$1" in
     phone|pad) filters_for "$1" "$2"; [ "${#FILTERS[@]}" -gt 0 ] ;;
-    *) [ "$TIER" != full ] || [ "$2" = "$PRIMARY_OS" ] ;;
+    watch) [ "$TIER" != full ] || [ "$2" = "$PRIMARY_OS" ] ;;
+    *) return 0 ;;
   esac
 }
 case "$TIER" in
   change) echo "tier change: areas $AREAS on iOS $PRIMARY_OS: $(echo "$AREA_CLASSES" | wc -w | tr -d ' ') UI classes"
           has_suite pad && ! suite_runs pad "$PRIMARY_OS" && echo "tier change: no iPad test in these areas, the iPad suite is not run" ;;
-  full)   echo "tier full: everything on iOS $PRIMARY_OS; the smoke set ($(echo "$SMOKE_PHONE" | wc -w | tr -d ' ') iPhone, $(echo "$SMOKE_PAD" | wc -w | tr -d ' ') iPad tests) on${OSES#"$PRIMARY_OS"}" ;;
+  full)   echo "tier full: everything on iOS $PRIMARY_OS; the unit suite and the smoke set ($(echo "$SMOKE_PHONE" | wc -w | tr -d ' ') iPhone, $(echo "$SMOKE_PAD" | wc -w | tr -d ' ') iPad tests) on${OSES#"$PRIMARY_OS"}" ;;
 esac
 
 run_job() { # suite os udid rundir
@@ -502,7 +505,7 @@ for k in $(seq 1 "$REPEAT"); do
     kill "$MEM_PID" 2>/dev/null || true
     MEM_PID=""
     {
-      echo "== run $k, iOS $os$(if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then echo " (tier full: the smoke set)"; elif [ -n "$TIER" ]; then echo " (tier $TIER)"; fi)"
+      echo "== run $k, iOS $os$(if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then echo " (tier full: unit and the smoke set)"; elif [ -n "$TIER" ]; then echo " (tier $TIER)"; fi)"
       [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
       python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$FIRST_SETTLE_LOAD"

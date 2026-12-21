@@ -460,8 +460,8 @@ smoke_phone="$(grep '^phone' "$here/gate/smoke.tsv" | cut -f2 | sort | tr '\n' '
 [ "$(only_of phone-26.5)" = "$smoke_phone" ] || fail "19: the other version's phone runs the smoke set: $(only_of phone-26.5)"
 echo "$smoke_phone" | grep -q "ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty" || fail "19: with the LUL-60 guard"
 [ "$(only_of pad-26.5)" = "$(grep '^pad' "$here/gate/smoke.tsv" | cut -f2 | sort | tr '\n' ' ')" ] || fail "19: and its iPad the iPad smoke: $(only_of pad-26.5)"
-[ -z "$(args_of unit-26.5)" ] || fail "19: no unit suite on the smoke version"
-echo "$out" | grep -q "^== run 1, iOS 26.5 (tier full: the smoke set)" || fail "19: the summary says so: $out"
+args_of unit-26.5 | grep -q -- "-only-testing:LullTests" || fail "19: the unit suite runs on every version (cheap, beside the smoke set): $(cat "$tmp/state/args")"
+echo "$out" | grep -q "^== run 1, iOS 26.5 (tier full: unit and the smoke set)" || fail "19: the summary says so: $out"
 # without --tier nothing changes: both versions run every suite on the whole selection
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t19d")" || rc=$?
