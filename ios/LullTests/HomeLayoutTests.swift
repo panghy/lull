@@ -114,14 +114,36 @@ import XCTest
 
     // MARK: HomeUITests (LUL-71)
 
-    /// Was HomeUITests.testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth. LUL-71: the "Earlier today" summary sits on its own
-    /// line under its heading, at the heading's left, on every width. On the 6.9" iPhone (440 pt) it ran on the heading's line, across
-    /// the ambient sun. The header at the page's width on the 17 Pro Max and the 17 Pro (TodayTimelineTests checks its height on more
-    /// widths).
-    /// The page is 20 pt in from each side, the header 6 pt more (HomeView, TodayTimelineView). A short summary too: it is under the
-    /// heading even where it would fit beside it (a long one fits beside it only on the widest phones).
-    /// And at the largest text size (P&D, when the UI test's design shot went): the summary whole (as tall as its text needs at that
-    /// width, so no line is cut) and clear of the heading.
+    /// Was HomeUITests.testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth, on the real page: Home's feed page (HomeFeedPage, the
+    /// same view HomeView shows) with the mock day the UI test launched with (LULL_MOCK=1, LULL_NOW 14:10). The day's summary is there,
+    /// under its heading, at its left, clear of it: on the 17 Pro Max (440, where LUL-71 showed) and the 17 Pro, at the default and the
+    /// largest text size.
+    func testOnTheRealFeedPageTheEarlierTodaySummarySitsUnderItsHeading() async throws {
+        for size in [DynamicTypeSize?.none, .accessibility5] {
+            for device in [LayoutHarness.Device.iPhone17ProMax, .iPhone17Pro] {
+                let store = try await mockStore()
+                let h = try LayoutHarness(HomeFeedPage(store: store), device: device, typeSize: size)
+                harness = h
+                let settled = await h.settle(["timeline.heading.earlier", "timeline.summary"])
+                let at = "\(device.name), \(size.map { "\($0)" } ?? "default size")"
+                XCTAssertTrue(settled, "\(at): the day's summary and its heading on the page: \(h.frames.keys.sorted())")
+                let heading = h.frame("timeline.heading.earlier"), line = h.frame("timeline.summary")
+                print("LUL-84 layout: testOnTheRealFeedPageTheEarlierTodaySummarySitsUnderItsHeading \(at) safe=\(h.safeArea) heading=\(heading) summary=\(line)")
+                XCTAssertGreaterThan(line.height, 0, "\(at): the day's summary")
+                XCTAssertGreaterThanOrEqual(line.minY, heading.maxY - 1, "\(at): under the heading: \(heading) \(line)")
+                XCTAssertEqual(line.minX, heading.minX, accuracy: 2, "\(at): at the heading's left: \(heading) \(line)")
+                XCTAssertLessThan(line.intersection(heading).height, 0.5, "\(at): clear of the heading: \(heading) \(line)")
+                XCTAssertLessThanOrEqual(line.maxX, device.size.width - 20 + 0.5, "\(at): inside the page's margin: \(line)")
+                await h.close()
+                harness = nil
+            }
+        }
+    }
+
+    /// LUL-71, the header alone, with set summaries (the real page's is the mock day's): the summary on its own line under the heading
+    /// on every width, even a short one that would fit beside it. The page is 20 pt in from each side, the header 6 pt more (HomeView,
+    /// TodayTimelineView). At the largest text size too (P&D, when the UI test's design shot went): the summary whole (as tall as its
+    /// text needs at that width, so no line is cut) and clear of the heading. TodayTimelineTests checks its height on more widths.
     func testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth() async throws {
         for size in [DynamicTypeSize?.none, .accessibility5] {
             for summary in ["230 ml taken · breast 16 min · 3 diapers", "3 diapers"] {

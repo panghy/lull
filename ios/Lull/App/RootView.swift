@@ -11,7 +11,10 @@ struct RootView: View {
     /// StoreKit's review prompt (LUL-8: asked directly, never after an "Are you enjoying Lull?" question).
     @Environment(\.requestReview) private var requestReview
     #if DEBUG
-    /// Set only by LullTests' layout harness (LUL-84): RootView then renders the pages, not the app's launch (`launchWork`).
+    /// Set only by LullTests' layout harness (LUL-84): RootView then renders the pages, not the app's launch. Left out: the launch
+    /// `.task`'s work after the pull (Live Activities, the manifest, the family, billing, the push prompt) and the scenePhase resume work.
+    /// Still run, and harmless in the test host: the rating prompt's scenePhase hook (`initial: true`) and `connectRatingPrompt()` (under
+    /// test it keeps its state in a throwaway defaults suite: AppEnvironment), and the tint and keyboard observers.
     @Environment(\.layoutProbe) private var layoutProbe
     /// What RootView reports to the harness when it leaves the launch work out (LullTests checks it).
     static let harnessLaunchProbe = "rootView.launchSkipped"

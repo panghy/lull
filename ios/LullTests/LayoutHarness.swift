@@ -54,6 +54,10 @@ import XCTest
         window.layoutIfNeeded()
     }
 
+    /// The safe area the rendered view got: the device's, if the host's screen allowed it (a window taller than the screen, the Pro Max's
+    /// on the 17 Pro, may get another bottom inset: the tests that need it print or check it).
+    var safeArea: UIEdgeInsets { host?.view.safeAreaInsets ?? .zero }
+
     private func record(_ id: String, _ frame: CGRect) {
         guard frames[id] != frame else { return }
         frames[id] = frame
