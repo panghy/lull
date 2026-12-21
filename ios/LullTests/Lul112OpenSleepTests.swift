@@ -519,4 +519,40 @@ import SwiftUI
         _ = other.startSleep(.asleep(now: clockNow, location: "crib"), willAsk: { calledWhenNothingIsOpen = true })
         XCTAssertFalse(calledWhenNothingIsOpen)
     }
+
+    // MARK: round 3
+
+    func testWokeEarlierIsOfferedOnlyWhenARangeExists() {
+        XCTAssertTrue(ask().canWakeEarlier)
+        // the other caregiver tapped together with us: the open sleep is 30 s old, so nothing can be picked
+        let race = ask(info(start: at(14, 49)), newStart: at(14, 49).addingTimeInterval(30), now: at(14, 49).addingTimeInterval(30))
+        XCTAssertTrue(race.rangeIsEmpty)
+        XCTAssertFalse(race.canWakeEarlier, "it could only say \"That is before the sleep began.\"")
+        var re = ask(); re.reopening = true
+        XCTAssertFalse(re.canWakeEarlier)
+    }
+
+    func testThePresentationIsRetriedOnlyWhenTheSheetNeverAppeared() {
+        typealias P = OpenSleepPresentation
+        XCTAssertTrue(P.needsRetry(askID: "a", requestedID: "a", shownID: nil), "asked, never shown: present again")
+        XCTAssertFalse(P.needsRetry(askID: "a", requestedID: "a", shownID: "a"), "shown")
+        XCTAssertFalse(P.needsRetry(askID: nil, requestedID: "a", shownID: nil), "the ask was answered meanwhile")
+        XCTAssertFalse(P.needsRetry(askID: "b", requestedID: "a", shownID: nil), "another ask replaced it")
+    }
+
+    /// The double-tap rule (P&D): a second Asleep within 2 minutes of this phone's own start is a double tap, not a question.
+    func testASecondAsleepWithinTwoMinutesIsADoubleTapAndDoesNotAsk() throws {
+        let (store, _) = try makeStore()
+        _ = store.logSleep(start: clockNow.addingTimeInterval(-90), end: nil, location: "crib")
+        let r = store.startSleep(.asleep(now: clockNow, location: "crib"))
+        XCTAssertEqual(r, .refused)
+        XCTAssertNil(store.openSleepAsk)
+        XCTAssertEqual(sleeps(store).count, 1)
+    }
+
+    func testASecondAsleepAfterTwoMinutesAsks() throws {
+        let (store, _) = try makeStore()
+        _ = store.logSleep(start: clockNow.addingTimeInterval(-150), end: nil, location: "crib")
+        guard case .ask = store.startSleep(.asleep(now: clockNow, location: "crib")) else { return XCTFail("expected an ask") }
+    }
 }

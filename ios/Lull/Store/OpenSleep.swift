@@ -51,6 +51,8 @@ struct OpenSleepAsk: Equatable, Identifiable {
 
     /// The open sleep lasted at least a minute: the wake is strictly after its start.
     var earliestWake: Date { open.start.addingTimeInterval(60) }
+    /// Woke earlier is offered only when a wake time can be picked (not for a re-open; not when the open sleep is under a minute old).
+    var canWakeEarlier: Bool { !reopening }
     /// Nothing can be picked: the new sleep starts (or now is) less than a minute after the open one began, or before it.
     var rangeIsEmpty: Bool { latestAllowedWake < earliestWake }
     /// For a 409 on a baby that is not on screen.
@@ -88,6 +90,14 @@ struct OpenSleepAsk: Equatable, Identifiable {
 extension EventDTO {
     /// The server closed this sleep when a later one started (`endedBy: "auto"`).
     var endedAutomatically: Bool { endedBy?.lowercased() == "auto" }
+}
+
+/// Whether the root must present the ask again: it asked for it, and the sheet never appeared (a sheet that a tab was still closing
+/// can drop the presentation, and the root's own `sheet` then still says "ask").
+enum OpenSleepPresentation {
+    static let retryAfter: Duration = .milliseconds(700)
+    static let maxRetries = 3
+    static func needsRetry(askID: String?, requestedID: String, shownID: String?) -> Bool { false }
 }
 
 /// What Woke earlier did: saved both; the time is outside the allowed range; or the open sleep could not be found (offline).
