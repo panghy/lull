@@ -215,6 +215,11 @@ final class IPadUITests: XCTestCase {
         // tall); the 13 inch has it (LUL-59: this test said "never in landscape", true only of the smaller iPads). Never a squashed
         // popover, never one over its badge, always whole on the screen.
         let window = land.windows.firstMatch.frame
+        // the 13 inch in landscape (its page over 1000 pt both ways): the editor fits beside or under the badge, so always the popover
+        if min(window.width, window.height) > 1000 {
+            XCTAssertTrue(land.popovers.firstMatch.waitForExistence(timeout: 3))
+            XCTAssertEqual(land.popovers.count, 1, "the 13 inch in landscape: a popover, not the card (\(window))")
+        }
         if land.popovers.count > 0 {
             let p = land.popovers.firstMatch.frame
             XCTAssertGreaterThanOrEqual(p.height, 690, "the whole 700 points, never squashed")
