@@ -296,8 +296,8 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["generic", "This can need a doctor's eye."],
   ];
   /** The tier the parent's words get at `ageDays`, or "none" when no line is shown. */
-  const tierOf = (text: string, ageDays = 200): string => {
-    if (!needsDoctor(text)) return "none";
+  const tierOf = (text: string, ageDays: number | null = 200): string => {
+    if (!needsDoctor(text, ageDays)) return "none";
     const line = doctorLine(text, ageDays, milo);
     return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
   };
@@ -334,7 +334,7 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["he's struggling for breath", "emergency"],
     ["breathing really fast and grunting", "emergency"],
     ["wheezing and struggling", "emergency"],
-    ["her throat is closing up", "emergency"],
+    ["her throat is closing up", "airway"],
     ["lips swollen and he's wheezing", "emergency"],
     ["screaming in a weird high pitched way", "meningitis"],
     ["hands and feet are freezing but he's burning up", "meningitis"],
@@ -359,15 +359,31 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["goes limp when she falls asleep on me", "none"],
     ["the teat is fitting badly", "none"],
     ["the rash doesn't go away when I press a glass on it", "emergency"],
-    // 6. Dream feeds: generic, not emergency, until P&D says otherwise.
-    ["he won't wake for the dream feed", "generic"],
-    ["can't wake him for the dream feed", "generic"],
+    // 6. Waking for a purpose (P&D): none from 3 months, generic under (see the age table below).
+    ["he won't wake for the dream feed", "none"],
+    ["can't wake him for the dream feed", "none"],
+    ["won't wake from his nap", "none"],
     ["so sleepy I can't wake him", "emergency"],
+    ["can't wake him, he's floppy", "emergency"],
+    ["won't wake for the feed and he's floppy", "emergency"],
+    ["he won't rouse", "emergency"],
     // 8. Swollen lips (generic).
     ["her lips are a bit swollen", "generic"],
     ["lips swelling up after egg", "generic"],
   ])("%s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
+  });
+
+  it.each([
+    ["he won't wake for the dream feed", 150, "none"],
+    ["he won't wake for the dream feed", 42, "generic"],
+    ["he won't wake for the dream feed", null, "generic"],
+    ["can't wake her for her bottle", 89, "generic"],
+    ["can't wake her for her bottle", 90, "none"],
+    ["won't wake him for the school run", 42, "generic"],
+    ["won't wake for the feed and he's floppy", 150, "emergency"],
+  ] as [string, number | null, string][])("%s at %s days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
   });
 
   // 7. The guard stays linear: negation looks back a fixed window, not the whole text.
