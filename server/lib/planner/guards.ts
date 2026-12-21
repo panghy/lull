@@ -1344,15 +1344,15 @@ const FAHRENHEIT =
 const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${OTHER_UNIT}`, "gi");
 
 /**
- * UK wording: "she has a temperature" is a fever. Only for a person ("he", "she", "they", "baby"
- * or a name, then has/got/running...), or at the start of an answer ("Has a temperature"): not
- * "the nursery has a temperature around 19C".
+ * UK wording: "she has a temperature" is a fever, whoever the subject ("my son", "LO", "milo",
+ * none). Not when the subject is a room or the bath (NOT_A_BODY_SUBJECT), or a normal number
+ * follows ("has a temperature of 36.8").
  */
 const HAS_A_TEMPERATURE =
-  /(?:^\s*|(?<![\w'’])(?:he|she|they|He|She|They|[Bb]aby|[A-Z][a-z]+)(?:['’](?:s|ve|re))?\s+)(?:(?:[Hh]as|[Hh]ave|[Hh]ad|[Gg]ot|[Ii]s|[Ww]as|[Bb]een|[Rr]unning|[Rr]uns|[Rr]an|[Dd]evelop(?:ed|s)?|[Ss]till|[Nn]ow|[Aa]lso|[Jj]ust|[Dd]efinitely)\s+){1,3}(?:[Aa]\s+)?(?:bit of a\s+|slight\s+|high\s+|little\s+)?(?:[Tt]emperature|[Tt]emp)\b/g;
-/** Words that make a temperature the room's, the bath's or a reading. */
-const NOT_A_BODY_TEMPERATURE =
-  /\b(?:room|nursery|bedroom|bath|water|reading|around|between|thermostat|heating|house|outside|degrees in)\b/i;
+  /\b(?:has|have|had|got|running|runs|ran|developed|develops|develop)\s+(?:got\s+)?(?:a\s+)?(?:bit of a\s+|slight\s+|high\s+|little\s+)?(?:temperature|temp)\b/gi;
+/** The subject just before "has a temperature" is a place or thing: "the nursery has", "the bedroom's got". */
+const NOT_A_BODY_SUBJECT =
+  /\b(?:room|nursery|bedroom|bath|bathwater|water|house|flat|thermostat|heating|outside|car|fridge|milk|bottle|formula)(?:['’]s)?(?:\s+\w+){0,2}?\s*$/i;
 /** A normal number just after: "has a temperature of 36.8". */
 const NORMAL_NUMBER_AFTER = /^[^.;?!]{0,20}?(?<![\d.,])(?:[0-2]?\d|3[0-7])(?:[.,]\d+)?(?![\d.,]*\d)(?!\s*°?\s*f\b)/i;
 
@@ -1363,8 +1363,9 @@ export function mentionsFever(text: string): boolean {
   for (const match of text.matchAll(HAS_A_TEMPERATURE)) {
     const end = match.index + match[0].length;
     const before = text.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index);
-    const around = text.slice(Math.max(0, match.index - 30), end + 30);
-    if (SYMPTOM_NEGATION_BEFORE.test(before) || NOT_A_BODY_TEMPERATURE.test(around)) continue;
+    // The subject: the words before the verb in the same clause.
+    const subject = before.split(/[,;.!?]|\b(?:and|but|even though|although|while)\b/i).at(-1) ?? "";
+    if (SYMPTOM_NEGATION_BEFORE.test(before) || NOT_A_BODY_SUBJECT.test(subject)) continue;
     if (NORMAL_NUMBER_AFTER.test(text.slice(end, end + 40))) continue;
     if (/^\s*(?:is|was)?\s*(?:normal|fine|ok)\b/i.test(text.slice(end, end + 20))) continue;
     return true;
@@ -1402,7 +1403,7 @@ const SYMPTOM_NEGATION_BEFORE =
   /\b(?:no|not|never|without|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t)\b(?:\s+(?:any|a|an|signs?\s+of|look(?:s|ing)?|seem(?:s|ing)?|really|at\s+all|having|had|got|been|yet|longer|more)){0,4}\s*$/i;
 
 const AIRWAY_EMERGENCY =
-  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of|with)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b|\s+(?:as|so)\b)|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|(?:isn['’]?t|is not|no longer) breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of|with)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b|\s+(?:as|so)\b)|(?:doesn['’]?t|does not) (?:seem|look|appear) (?:to be )?breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of|with)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b|\s+(?:as|so)\b)|(?:don['’]?t|do not) think (?:he|she|they|baby)(?:['’]s|['’]re| is| are)? breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of|with)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b|\s+(?:as|so)\b)|throat (?:is |feels |seems )?(?:closing|tight(?:ening)?)(?: up)?|(?:he|she)(?:['’]s|\s+(?:is|was|looks?|seems?|appears?))\s+(?:(?:all|a|bit|really|very|slightly|quite)\s+){0,3}(?:grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:skin|face|mouth)(?:['’]s|['’]re|\s+(?:is|are|was|were|looks?|seems?|appears?))\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,4}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:he|she)(?:['’]s|\s+(?:is|was|has|had))?\s+(?:looks?|looking|seems?|gone|turned|turning|going|went)\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?<!\b(?:sky|hair|weather|clouds?|day|paint|walls?|screen|it|everything|light|water|picture|photo|bruise|nappy|nappies|diaper|diapers|line|indicator|strip|stripe|wetness|monitor|thermometer|milk|bottle|lid|toy|poo|poop|vomit|sick)(?:['’]s)?\s+(?:(?:has|have|had)\s+)?)(?:gone|turned|turning|going|went)\s+(?:(?:a|bit|funny|strange|weird|really|very|slightly|quite|all)\s+){0,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?:\s+colou?r)?)\b/gi;
+  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)(?:\s+and\s+\w+)?\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|(?:isn['’]?t|is not|no longer) breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|(?:doesn['’]?t|does not) (?:seem|look|appear) (?:to be )?breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|(?:don['’]?t|do not) think (?:he|she|they|baby)(?:['’]s|['’]re| is| are)? breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|throat (?:is |feels |seems )?(?:closing|tight(?:ening)?)(?: up)?|(?:he|she)(?:['’]s|\s+(?:is|was|looks?|seems?|appears?))\s+(?:(?:all|a|bit|really|very|slightly|quite)\s+){0,3}(?:grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:skin|face|mouth)(?:['’]s|['’]re|\s+(?:is|are|was|were|looks?|seems?|appears?))\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,4}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:he|she)(?:['’]s|\s+(?:is|was|has|had))?\s+(?:looks?|looking|seems?|gone|turned|turning|going|went)\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?<!\b(?:sky|hair|weather|clouds?|day|paint|walls?|screen|it|everything|light|water|picture|photo|bruise|nappy|nappies|diaper|diapers|line|indicator|strip|stripe|wetness|monitor|thermometer|milk|bottle|lid|toy|poo|poop|vomit|sick|sleepsuit|babygrow|onesie|vest|clothes|sheets?|blanket|dummy|pacifier|hands?|feet|foot|toes?|fingers?)(?:['’]s)?\s+(?:(?:has|have|had)\s+)?)(?:gone|turned|turning|going|went)\s+(?:(?:a|bit|funny|strange|weird|really|very|slightly|quite|all)\s+){0,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?:\s+colou?r)?)\b/gi;
 
 /** "doesn't fade", "didn't go away", "won't blanch": a rash that stays under a pressed glass. */
 const NOT_FADING =
@@ -1526,6 +1527,14 @@ const COLD_HANDS_AND_FEET =
 /** A rash or spots: with a fever in the same answer, P&D tier 5 (the glass-test line). */
 const RASH_WORD = /\b(?:rash(?:es)?|spots|spotty|blotch(?:es|y))\b/gi;
 
+/**
+ * "My baby is blue", "she's blue!", "Milo's blue": the textbook airway sign. Not mood ("feeling
+ * blue", "blue today", "blue about going back to work"). Case-sensitive so that a capitalised
+ * word can be a name without "it's blue" or "the sleepsuit is blue" counting.
+ */
+const IS_BLUE =
+  /(?<![\w'’])(?:he|she|they|He|She|They|[Bb]aby|[Mm]y baby|[Tt]he baby|(?!(?:It|This|That|What|Which|The|His|Her|Their|My|Our|Your|Its|Everything|Nothing|Sky|Sea|Water|Room|Wall|Mine|Theirs|Ours|One)\b)[A-Z][a-z]+)(?:['’]s|\s+(?:is|was|looks?|seems?))\s+(?:(?:all|very|really|so)\s+)?[Bb]lue\b(?![- ](?:eyed|eyes))(?!-)(?!(?:\s+\w+){0,3}?\s+(?:today|about|because|mood|missing|lately)\b)/g;
+
 const GUARDED_ESCALATION: RegExp[] = [
   // Vomiting (not mild spit-up).
   /\b(?:projectile vomit(?:ing|ed)?|repeated(?:ly)? vomit(?:ing|ed)?|vomit(?:ing|ed)? repeated(?:ly)?|kept vomit(?:ing)?|keeps vomit(?:ing)?|(?:green|yellow|bile|blood|bloody)\s+(?:in\s+(?:his|her|their|the)\s+)?vomit(?:ing)?|vomit(?:ing|ed)?[^.;,]{0,15}\b(?:green|yellow|bile|blood|bloody)|(?:throw(?:s|ing)?|threw) up (?:repeatedly|everything|nonstop|green|yellow|bile|blood)|(?:can['’]?t|cannot|unable to|won['’]?t) keep (?:anything|any (?:milk|fluids?|feeds?|formula|liquids?)|milk|fluids?|feeds?|formula|liquids?) down)\b/gi,
@@ -1535,8 +1544,9 @@ const GUARDED_ESCALATION: RegExp[] = [
   /\b(?:dehydrated|dehydration|sunken (?:soft spot|fontanelle|eyes)|(?:soft spot|fontanelle|eyes)\s+(?:is|are|looks?|seems?|feels?)\s+sunken|no tears when crying|crying (?:with )?no tears|dry[, ]+(?:or )?cracked lips|cracked[, ]+dry lips)\b/gi,
   // Choking / airway emergency.
   AIRWAY_EMERGENCY,
+  IS_BLUE,
   // Hard to wake, very drowsy, inconsolable, fast breathing (the generic line).
-  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|very drowsy|lethargic|won['’]?t stop crying|inconsolable|breathing fast|(?:isn['’]?t|not|doesn['’]?t) (?:wake|waking)(?:\s+up)? for (?:(?:his|her|their|the|any)\s+)?feeds?|breathing (?:(?:a bit|really|very|quite|kind of|sort of)\s+)?(?:funny|weird|strange|odd|oddly|funnily|strangely|weirdly))\b/gi,
+  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|very drowsy|lethargic|won['’]?t stop crying|inconsolable|breathing fast|(?:isn['’]?t|not|doesn['’]?t) (?:wake|waking)(?:\s+up)? for (?:(?:his|her|their|the|any)\s+)?feeds?|breathing (?:(?:a bit|really|very|quite|kind of|sort of)\s+)?(?:funny|weird|strange|odd|oddly|funnily|strangely|weirdly)|(?:hands?|feet|foot|toes?|fingers?)(?:\s+and\s+(?:hands|feet|toes|fingers))?\s+(?:(?:are|is|look|looks|looking|went|gone|turned|turning|going|were|was|a|bit|little|slightly|really|very|quite|all)\s+){1,4}(?:blue|bluish|blueish|purple|purplish|grey|gray))\b/gi,
   CANT_WAKE_FOR_PURPOSE,
   EMERGENCY_SIGNS,
   MENINGITIS_SIGNS,
@@ -1575,7 +1585,7 @@ function matchesGuarded(said: string, patterns: readonly RegExp[]): boolean {
 }
 
 function hasAirwayEmergency(text: string): boolean {
-  return parentAnswerLines(text).some((said) => matchesGuarded(said, [AIRWAY_EMERGENCY]));
+  return parentAnswerLines(text).some((said) => matchesGuarded(said, [AIRWAY_EMERGENCY, IS_BLUE]));
 }
 
 /** The parent names meningitis or sepsis, other than as the name of a vaccine. */
@@ -1634,7 +1644,7 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
  * age, so a preterm baby gets the "under 3 months" lines for longer.
  */
 export function doctorAgeDays(
-  age: { ageDays: number; referenceAgeDays?: number } | null | undefined,
+  age: { ageDays: number; referenceAgeDays?: number | null } | null | undefined,
 ): number | null {
   if (!age) return null;
   return Math.min(age.ageDays, age.referenceAgeDays ?? age.ageDays);

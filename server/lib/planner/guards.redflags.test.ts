@@ -412,6 +412,8 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["she's blue about going back to work", 200, "none"],
     ["It's blue", 200, "none"],
     ["his sleepsuit is blue", 200, "none"],
+    ["Sky is blue today and so is his sleepsuit", 200, "none"],
+    ["Everything is blue in his room", 200, "none"],
     // 4. Clothes don't turn a baby blue; blue hands or feet are the generic line.
     ["his sleepsuit went grey in the wash", 200, "none"],
     ["the onesie turned blue", 200, "none"],
