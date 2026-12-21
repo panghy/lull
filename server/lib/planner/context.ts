@@ -183,11 +183,25 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
         : {}),
     };
   }
+  // LUL-112: the server closed this sleep when a new one started. Its end is a guess, and the
+  // model reads that in words of its own, not as the stored key.
+  const endAtApproximate = row.type === "sleep" && row.endAt !== null && payload.endedBy === "auto";
+  if (endAtApproximate) {
+    const { endedBy: _mark, endedByAt: _at, ...rest } = payload;
+    payload = rest;
+  }
   return {
     id: row.id,
     type: row.type,
     startAt: toLocalIso(row.startAt, timeZone),
     ...(row.endAt ? { endAt: toLocalIso(row.endAt, timeZone) } : {}),
+    ...(endAtApproximate
+      ? {
+          endAtApproximate: true,
+          endNote:
+            "The wake-up was not logged. The server closed this sleep when the next one started; its end is a guess.",
+        }
+      : {}),
     ...(Object.keys(payload).length > 0 ? { payload } : {}),
     ...(row.source === "tap" ? {} : { source: row.source }),
   };

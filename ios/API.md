@@ -74,6 +74,76 @@ on the phone everywhere; a cache written by an older build is migrated when the 
 A finished feed has an `endAt`; a bottle from the Log sheet has `endAt == startAt`. A feed without `endAt` is in progress.
 Payload fields the app does not know are kept when it edits an event.
 
+#### Starting a sleep while one is open (`X-Lull-Caps`, LUL-112)
+
+A baby has at most one sleep in progress (a `sleep` with no `endAt`). The rule below applies to every write whose
+result is an open sleep that was not open before it, while the same baby has another one: a push (`POST /events`)
+that creates a new sleep with no `endAt`, and also one that opens a sleep again (a stored sleep pushed with
+`endAt: null`, a deleted open sleep restored), and a `PATCH /events/:id` that removes the `endAt` ("Still asleep")
+or turns another event into a sleep with no end. What the server does depends on the build:
+
+- **`X-Lull-Caps`.** The iPhone app and the Watch app send `X-Lull-Caps: open-sleep-ask` on every request, from the
+  build that can show the "when did \<name\> wake?" question. The value is a comma-separated list of capability tokens,
+  so later capabilities join it (`open-sleep-ask, other-cap`); the server matches a token whatever its letter case and
+  ignores tokens it does not know. Widgets, App Intents and older builds do not send the header.
+- **With `open-sleep-ask`: `409` and nothing is stored.** The body has the usual error shape, with `openSleep`
+  next to it; map `error.code == "open_sleep"` to the question and read the top-level `openSleep`:
+
+  ```json
+  {
+    "error": { "code": "open_sleep", "message": "A sleep is already in progress. End it before starting a new one." },
+    "openSleep": {
+      "id": "<event id>",
+      "start": "2026-12-08T19:10:00.000Z",
+      "isNight": false,
+      "expectedWakeAt": "2026-12-08T20:40:00.000Z",
+      "startedBy": { "memberId": "<member id>", "name": "Sam" }
+    }
+  }
+  ```
+
+  `isNight`: the open sleep began as the night (its plan row is the bedtime row; without a row, the clock rule for
+  its start). A night with no plan row of its own borrows the wake zone of a bedtime row of the same night (within
+  18 hours of its start), for `expectedWakeAt` and for the end the server gives it. `expectedWakeAt`: when the plan expects it to end (the wake zone of its row: should-wake, else can-wake,
+  else must-wake; else its planned length), or `null` when the plan says nothing. `startedBy`: the member who logged
+  it (`name` is `null` without a display name; the whole object is `null` for an event with no member); compare
+  `memberId` with your own to say "Sam started a nap at 2:10 PM". The whole push is refused, whatever else it holds.
+  A push is applied as a whole and judged on what it leaves behind, so the order inside it does not matter:
+  `[the open sleep with an endAt, the new sleep]` and the reverse are both stored, and
+  `[a new sleep, the same sleep with an endAt]` opens nothing. A version that loses as `stale` does not count: if
+  the push still leaves a second sleep open, it is refused. A repeat of a sleep the server already has is `unchanged`, never a 409. A `PATCH`
+  that would open a second sleep gets the same 409. Two phones that start a sleep at the same moment:
+  one is stored, the other gets this 409. So "woke earlier" can also be one push: the open sleep with its `endAt`,
+  then the new sleep.
+- **"Woke earlier".** `PATCH /events/:id` with the `endAt` the parent gives, then `POST /events` with the new sleep.
+  An `endAt` equal to the new `startAt` is fine (back to back). The server answers `400` for an `endAt` before the
+  `startAt`. Both may also go in one push, the ended sleep first.
+- **Without the cap (older builds, widgets and App Intents, a Watch build without it): the new sleep is stored and
+  the server ends the earlier one**, in the same transaction, at the new sleep's `startAt`, but no later than the
+  start of the earlier sleep plus the top of the nap length for the baby's age (a night: its planned morning wake,
+  or without one in the plan the top of the night length for the age), and never before its own start. So a nap
+  from 2:10 PM that nobody ended, and a new sleep at 6:00 PM: the nap is stored as 2:10 to 4:10 PM for a
+  three-month-old, not to 6:00 PM. The answer to that push, or to that `PATCH`, carries the closed sleep in
+  `autoClosed: [Event]` (absent when nothing was closed); other devices get it with the next sync. When the other
+  sleep starts before the one in progress (a back-dated sleep), the one in progress ends at its own start.
+- **`endedBy: "auto"`.** A sleep the server closed this way carries `"endedBy": "auto"` in its event JSON, for every
+  reader (`POST /events`, `PATCH /events/:id`, `GET /sync`, chat `events`): as a top-level key of the event, which is the one the app reads (it is
+  also in `payload.endedBy`, where the server stores it). The key is absent on every other event. Its end is a guess: show it as
+  approximate. The key belongs to the server: an edit that changes `endAt` (the parent fixes the wake-up) removes
+  it, an edit of anything else keeps it also when the app does not send it back, and a client cannot set it. `payload` also holds
+  `endedByAt`, the server's own note of when it closed the sleep; the app ignores it.
+- **A real wake-up, or a delete, that waited offline.** While nothing but the server's close has written the sleep,
+  a write with an older `updatedAt` (normally `stale`) still lands in two cases: one that brings an `endAt`
+  different from the guess (a queued "woke at 3:00 PM"), and a delete (`deletedAt` in a push, or
+  `DELETE /events/:id?updatedAt=`). Of the older write the server takes only that: the new `endAt` (and the mark
+  goes), or the delete; never its `startAt`, `type` or `payload`. Once anyone has edited or deleted the sleep
+  after the guess, an older write is `stale` again.
+- **Ask Lull.** With the cap on the `POST /chat` request, "he's asleep" while a sleep is open logs nothing: the model
+  is told about the open sleep and asks when the baby woke. Without the cap the sleep is logged, the earlier one is
+  closed as above, and the turn has a receipt for each: "Ended nap 2:10–4:10 PM (the end is a guess)", which has no
+  `undo` (the parent fixes the end in History), and "Logged sleep from 6:00 PM". The same holds for an edit by the
+  model that opens a sleep again.
+
 ### How the app uses the answers
 
 **Pull.** The app saves `cursor` and sends it as `since` next time. While `hasMore` is true it pulls again at once.
