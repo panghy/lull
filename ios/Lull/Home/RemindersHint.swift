@@ -69,23 +69,21 @@ nonisolated enum RemindersHint {
         }
     }
 
-    /// The full card, or the one-line form when the full card does not fit under the ring.
+    /// The full card, or the one-line form.
     enum Form: Equatable { case full, compact }
-    /// Full only when the card's whole height fits in the room under the ring (measured, never by device or size class).
-    static func form(available: Double, fullHeight: Double) -> Form { fullHeight <= available ? .full : .compact }
-    /// (stub, LUL-108 r4)
-    static func form(sizeClass: UserInterfaceSizeClass?) -> Form { .compact }
-    /// (stub, LUL-108 r4)
+    /// P&D (LUL-108 r4): chosen by the horizontal size class, never by the room, the device or the text size. Compact width (every iPhone, and
+    /// an iPad in narrow Split View or Slide Over) gets the one line; regular width gets the full card.
+    static func form(sizeClass: UserInterfaceSizeClass?) -> Form { sizeClass == .regular ? .full : .compact }
+    /// The gap between the ring and the hint under it.
+    static let gapBelowRing: Double = 12
+
+    /// Whether the hint is really on screen (inside the scrolled page), as the page last reported; forgotten when the hint leaves, so a
+    /// later decision never counts as shown off an old report.
     struct OnScreen: Equatable {
         private(set) var on = false
         var canRecord: Bool { on }
         mutating func visibility(_ v: Bool) { on = v }
-        mutating func contentGone() {}
-    }
-    static let gapBelowRing: Double = 12
-    /// The room under a ring that is centred in a scroll page: half the leftover, less the gap under the ring (0 when it does not fit).
-    static func availableBelowRing(pageHeight: Double, ringHeight: Double) -> Double {
-        max(0, (pageHeight - ringHeight) / 2 - gapBelowRing)
+        mutating func contentGone() { on = false }
     }
 
     static func decide(now: Date, auth: UNAuthorizationStatus, plan: PlanDTO?, state: State, onboardingSession: Bool,
@@ -224,25 +222,21 @@ extension RemindersHint {
     static func notNowHint(count: Int) -> String { count == 0 ? "Hides this reminder for a week" : "Hides this reminder" }
 }
 
-/// LUL-108: the hint under Home's ring, when nothing else is in the notice stack. Full where the whole card fits in the room under the
-/// ring (measured: `available`), else one line (bell, "Reminders are off · Turn on ›") that opens a sheet with the full text and the
-/// two buttons. Never moves the ring (the page keeps the ring where it was centred: HomeView).
+/// LUL-108: the hint under Home's ring, when nothing else is in the notice stack. The full card at regular width (the iPad), else one line
+/// (bell, "Reminders are off · Turn on ›") that opens a sheet with the full text and the two buttons: by the horizontal size class, not the
+/// room. Never moves the ring (the page keeps the ring where it was centred: HomeView).
 struct RemindersHintCard: View {
     @Bindable var store: AppStore
     @Bindable var hint: RemindersHintModel
-    /// The room under the ring, in points (infinity: no ring above it, as on the iPad's side column).
-    var available: Double = .infinity
     /// What else is in the stack that Home alone knows (the billing banners and the free pill).
     var billingBanner = false
     var freePill = false
-    /// The page has been measured (the room under the ring is real).
-    var measured = true
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var fullHeight: Double = 0
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showSheet = false
-    @State private var onScreen = false
+    @State private var onScreen = RemindersHint.OnScreen()
 
-    private func record(_ d: RemindersHint.Decision) { if onScreen && measured && fullHeight > 0 { hint.shown(d) } }
+    private func record(_ d: RemindersHint.Decision) { if onScreen.canRecord { hint.shown(d) } }
 
     /// The "Turn on" text: the dark on-accent colour (as on the + button), not the system's light text on the yellow pill.
     static func turnOnForeground(_ p: TintPalette) -> Color { p.onAccent }
@@ -252,7 +246,8 @@ struct RemindersHintCard: View {
         let others = RemindersHint.Others(
             decision: store.homeDecision(now: store.now) != nil, question: store.question.map { $0.expiresAt > store.now } == true,
             pronoun: store.shouldAskPronoun, doctor: store.doctorNotice(on: .home) != nil, planNote: store.planNote != nil,
-            babyNotice: store.babyNotice != nil, lastError: store.lastError != nil, billingBanner: billingBanner, freePill: freePill)
+            babyNotice: store.babyNotice != nil, lastError: store.lastError != nil, billingBanner: billingBanner, freePill: freePill,
+            bottleCard: store.bottleFollowUp(now: store.now) != nil)   // LUL-81's card is in the same stack
         // Home's own ask is pending (the launch asks once, unless this is the mock, which never asks) or ran in this launch
         let pending = !AppEnvironment.shared.isMock && hint.auth.map { store.shouldAskForNotifications(status: $0) } == true
         let prompt = pending || store.promptedThisLaunch
@@ -269,31 +264,25 @@ struct RemindersHintCard: View {
 
     var body: some View {
         let d = decision
-        if d != .hidden {
-            let form = RemindersHint.form(available: available, fullHeight: fullHeight)
-            Group {
-                if form == .full {
-                    RemindersHintFull(hint: hint, text: bodyText(d), stacked: typeSize.isAccessibilitySize).layoutProbe("remindersHint.full")
-                } else {
-                    compact.layoutProbe("remindersHint.compact")
+        Group {
+            if d != .hidden {
+                Group {
+                    if RemindersHint.form(sizeClass: sizeClass) == .full {
+                        RemindersHintFull(hint: hint, text: bodyText(d), stacked: typeSize.isAccessibilitySize).layoutProbe("remindersHint.full")
+                    } else {
+                        compact.layoutProbe("remindersHint.compact")
+                    }
+                }
+                // the missed wording counts as shown only once it is really on screen: inside the scrolled page, as the page reports it
+                .onScrollVisibilityChange(threshold: 0.5) { onScreen.visibility($0); record(d) }
+                .onAppear { record(d) }
+                .sheet(isPresented: $showSheet) {
+                    RemindersHintSheet(hint: hint, text: bodyText(d)) { showSheet = false }
                 }
             }
-            // the full card's height, measured on a hidden copy, decides which form shows; nothing shows before it is known
-            .background(alignment: .top) {
-                RemindersHintFull(hint: hint, text: bodyText(d), stacked: typeSize.isAccessibilitySize)
-                    .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
-                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { fullHeight = $0 }
-            }
-            .opacity(measured && fullHeight > 0 ? 1 : 0)
-            // the missed wording counts as shown only once it is really on screen: drawn, and inside the scrolled page
-            .onScrollVisibilityChange(threshold: 0.5) { onScreen = $0; record(d) }
-            .onAppear { record(d) }
-            .onChange(of: d) { _, new in record(new) }
-            .onChange(of: fullHeight) { _, _ in record(d) }
-            .sheet(isPresented: $showSheet) {
-                RemindersHintSheet(hint: hint, text: bodyText(d)) { showSheet = false }
-            }
         }
+        // the card's own state outlives its content: what it knew of the screen goes with the content
+        .onChange(of: d) { _, new in if new == .hidden { onScreen.contentGone() } else { record(new) } }
     }
 
     /// One line, sand, tappable: opens the sheet.
@@ -325,7 +314,7 @@ private struct RemindersHintButtons: View {
             Text("Turn on").font(Theme.ui(15, weight: .semibold)).foregroundStyle(RemindersHintCard.turnOnForeground(TintState.shared.palette))
                 .padding(.horizontal, 18).frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44).background(Capsule().fill(Theme.accent))
         }
-        .buttonStyle(.plain).accessibilityLabel("Turn on reminders").accessibilityIdentifier("\(idPrefix).turnOn")
+        .buttonStyle(.plain).accessibilityLabel(RemindersHint.actionNames(actions.hint.auth)[0]).accessibilityIdentifier("\(idPrefix).turnOn")
         let notNow = Button("Not now") { actions.notNow() }
             .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sand)
             .padding(.horizontal, 18).frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44).background(Capsule().stroke(Theme.sand.opacity(0.6)))
@@ -361,7 +350,7 @@ private struct RemindersHintFull: View {
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(RemindersHint.fullCardLabel(title: RemindersHint.title(), body: text))
+        .accessibilityLabel(RemindersHint.fullCardLabel(title: RemindersHint.title(), body: text)).accessibilityAddTraits(.isButton)
         .accessibilityAction { Task { await actions.turnOn() } }   // the default activation is Turn on
         .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[0]) { Task { await actions.turnOn() } }
         .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[1]) { actions.notNow() }

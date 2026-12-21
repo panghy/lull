@@ -424,8 +424,6 @@ struct HomeView: View {
         let hintShown = pinned && RemindersHintCard.decision(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) != .hidden
         let hintPageHeight = HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + Self.fade)
         let hintTopGap = HomeScroll.topGap(visible: hintPageHeight, content: metrics.layout.boxSize.height)
-        let hintAvailable = statusScrolls || !barPinned ? 0
-            : RemindersHint.availableBelowRing(pageHeight: hintPageHeight, ringHeight: metrics.layout.boxSize.height)
         let ringPage = VStack(spacing: 0) {
             // The ring, centred in the space above the pinned section; the page scrolls only when even a 230 pt ring does not fit.
             ScrollView {
@@ -438,8 +436,7 @@ struct HomeView: View {
                         .animation(nil, value: metrics.side)
                     // the reminders hint, directly under the ring: only when nothing else is in the notice stack (it yields to every card)
                     if hintShown {
-                        RemindersHintCard(store: store, hint: hintModel, available: hintAvailable, billingBanner: billingBannerShows,
-                                          freePill: billing.isFree, measured: homeScroll.visible > 0)
+                        RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree)
                     }
                     // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
                     if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.belowFoldGap) }

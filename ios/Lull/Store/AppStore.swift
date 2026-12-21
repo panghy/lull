@@ -404,6 +404,7 @@ final class AppStore {
         recentBabies = ([id] + [currentBabyID].compactMap { $0 } + recentBabies.filter { $0 != id && $0 != currentBabyID })
         saveBlob("recentBabies", recentBabies)
         epoch += 1
+        pulledThisForeground = false   // the other baby's cached plan is not this foreground's fresh one
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
         updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false; chatStream = nil
@@ -1374,7 +1375,8 @@ final class AppStore {
     private func stopRetries() { retryTask?.cancel(); retryTask = nil; retryAttempt = 0 }
     private var inBackground = false
     /// The app leaves the foreground: nothing waits to retry.
-    func pauseRetries() { inBackground = true; retryTask?.cancel(); retryTask = nil }
+    /// A pull that ended before this is not this foreground's: on return the hint waits for the new one.
+    func pauseRetries() { inBackground = true; pulledThisForeground = false; retryTask?.cancel(); retryTask = nil }
     /// The app is back: if a pull is owed (the plan is old), it runs at once, and the back-off starts again.
     func resumeRetries() async {
         inBackground = false
@@ -1554,9 +1556,16 @@ final class AppStore {
     /// Pull the server state. Events with a queued change keep their local version; otherwise the server wins.
     /// Concurrent callers share one pull.
     func refresh(showPlanning: Bool = false) async {
+        let startEpoch = epoch
         if showPlanning { foregroundPull = true; pulledThisForeground = false }
-        // a pull that ended well: the plan and the log on screen are this foreground's, not the cache's
-        defer { if showPlanning { foregroundPull = false; if !planNotRefreshed && signedIn { pulledThisForeground = true } } }
+        // a pull that ended well, for the baby and the session it began under, with the app still in the foreground: the plan and the log
+        // on screen are this foreground's, not the cache's
+        defer {
+            if showPlanning {
+                foregroundPull = false
+                if !planNotRefreshed && signedIn && epoch == startEpoch && !inBackground { pulledThisForeground = true }
+            }
+        }
         if let t = refreshTask { await t.value; return }
         let token = UUID()
         refreshToken = token
