@@ -13,6 +13,7 @@ import { applyCacheBreakpoints } from "../llm/cache";
 import { logCall } from "../llm/calls";
 import {
   COMPACT_TIMEOUT_MS,
+  failureOutcome,
   formatFailureDetail,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
@@ -169,7 +170,7 @@ export async function compactIfNeeded(
       ...record,
       usage: null,
       latencyMs: failedLatencyMs,
-      outcome: error.kind,
+      outcome: failureOutcome(error),
       generationId: null,
       validation: detail,
     });

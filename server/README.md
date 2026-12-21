@@ -697,7 +697,36 @@ Every model call (plan, chat, onboarding, and compaction) streams from OpenRoute
 and distinguish `idle_timeout` vs `total_timeout` in `llm_call.validation` (and server logs),
 while recording the HTTP status and short sanitized error reason (`http 503: …`, `http 429: …`,
 `http 400: …`, redacted from `GET /api/debug/calls` for non-founder managed tiers) on other failures,
-while upstream 5xx/network errors log `outcome: "unavailable"`. The call at the end of a debounce window runs
+while upstream 5xx/network errors log `outcome: "unavailable"`.
+
+**What a failed call is taken for (LUL-119).** The HTTP status alone does not say: OpenRouter
+sends passing routing and provider failures as a 4xx too. `classifyFailure` (lib/llm/openrouter.ts)
+reads the status and OpenRouter's error object (`error.code`, `error.message`, which keys
+`error.metadata` has; never the prompt or the answer):
+
+| The answer | Kind | Then |
+|---|---|---|
+| 429, 5xx, a network failure, a stream that broke | `unavailable` | one retry in the turn |
+| "No endpoints found", no provider available (any status) | `unavailable` (`no_endpoints`) | one retry in the turn |
+| An upstream provider error, `metadata.provider_name` / `raw` (400, 404, 422, 5xx) | `unavailable` (`provider_error`) | one retry in the turn |
+| A 4xx that names nothing (unsure) | `unavailable` | one retry in the turn, then the calm line |
+| 408 | `timeout` | one retry in the turn |
+| No bytes for 20 s, or the turn's cap | `timeout` | no retry in the turn |
+| Invalid model id, unknown model, a model closed to this key or region, over the model's context | `rejected` (`invalid_model`, `model_not_found`, `model_no_access`, `context_length`) | no retry; BYOK reads "Pick another model in Settings" |
+| 403 moderation (`metadata.reasons` / `flagged_input`) | `rejected` (`moderation`) | no retry; the calm line (it is about this message, not the key or the model) |
+| 401, any other 403 | `invalid_key` | no retry; the key line |
+| 402 | `no_credit` | no retry; the credit line |
+
+The one retry waits 300–900 ms (jittered), or `Retry-After` when OpenRouter sends one of at
+most 10 s; a longer `Retry-After`, or less than 10 s of turn budget after the wait, means no
+retry. It is once per turn (one failure is at most two calls), never after the caller
+cancelled, and never once answer text of that call went to the client. Background compaction
+is not retried. A failed call's `llm_call.outcome` is the kind, then the HTTP status and the
+code when there are any: `unavailable:429`, `unavailable:404:no_endpoints`,
+`rejected:400:invalid_model`; `ok`, `timeout`, `unavailable` and `cancelled` stay plain for a
+call without an HTTP status. Read the kind with `outcomeKind` (the text before the first `:`).
+`GET /api/debug/calls` shows the whole outcome to BYOK families and founders, and the kind
+only to managed tiers. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`) under the enclosing route's 120 s deadline: it
 caps its turn budget to the remaining route time minus a 10 s safety margin, and if less
 than 30 s of model budget remains it skips claiming and leaves `pending_since` intact so a
@@ -712,7 +741,9 @@ due within **75 s** (covering the first 1 min retry, so the app's planning light
 on foreground `GET /api/sync` / `GET /api/plan` pulls, pull-to-refresh, or the nudge job (after
 the nudge push is sent, under the same 120 s route deadline rules), rather than holding a
 serverless function open across the backoff. Non-transient
-failures (missing/invalid key, 401/402/400 from OpenRouter, or validation drops) do not retry.
+failures (missing/invalid key, 401/402 from OpenRouter, a `rejected` answer such as an invalid
+model id, or validation drops) do not retry. Each attempt of the backoff is a turn of its own, so
+it may hold the one quick retry described above.
 Success, a chat turn that saves a fresh/flagged plan, or a new event resets the retry count and
 backoff. Every attempt is logged in `llm_call` (`purpose: "plan"`) so Settings → Debug shows it.
 

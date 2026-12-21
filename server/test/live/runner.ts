@@ -38,6 +38,7 @@ import {
   createOpenRouterClient,
   OPENROUTER_BASE_URL,
   OpenRouterError,
+  outcomeKind,
   type ChatMessageContent,
   type ModelInfo,
 } from "@/lib/llm/openrouter";
@@ -248,6 +249,8 @@ interface StepRecord {
 
 /** After this many failed model calls in a row the run stops. */
 const FAILURES_IN_A_ROW = 3;
+/** How the error of a call the cap refused starts. The server keeps it in the row's validation. */
+const CAP_REFUSAL = "the live run reached its cap";
 
 /*
  * The cost cap must hold also when OpenRouter reports no cost. Every guess below errs on the
@@ -471,7 +474,7 @@ export class LiveRun {
     if (this.stop) {
       this.refusedByCap += 1;
       this.stepRefused += 1;
-      throw new Error("the live run reached its cap; this call was not sent");
+      throw new Error(`${CAP_REFUSAL}; this call was not sent`);
     }
 
     const body = JSON.parse(String(init.body)) as {
@@ -1040,7 +1043,11 @@ export class LiveRun {
   private async readWhatTheServerStored(mine: CallRecord[]) {
     const { db } = this.ctx;
     const rows = (
-      await db.select().from(llmCall).where(eq(llmCall.familyId, this.familyId))
+      await db
+        .select()
+        .from(llmCall)
+        .where(eq(llmCall.familyId, this.familyId))
+        .orderBy(asc(llmCall.createdAt), asc(llmCall.id))
     ).filter((row) => !this.seenCalls.has(row.id));
     for (const row of rows) this.seenCalls.add(row.id);
     const verdict = (row: (typeof rows)[number]) => ({
@@ -1048,17 +1055,20 @@ export class LiveRun {
       validation: row.validation,
       toolCalls: row.toolCalls,
     });
-    const failed = rows.filter((row) => row.generationId === null);
+    // The failed rows of the calls that were sent, in order. A turn may hold two (LUL-119: a
+    // passing failure is tried once more), and a row of a call the cap refused is not one.
+    const failed = rows.filter(
+      (row) => row.generationId === null && !(row.validation ?? "").includes(CAP_REFUSAL),
+    );
     for (const call of mine) {
       const byId = call.response?.id
         ? rows.find((row) => row.generationId === call.response!.id)
         : undefined;
-      // A turn ends at its first failed call. If the cap refused a call in this step, the
-      // failed row is that refusal, not one of the calls that were sent.
-      const row = byId ?? (call.error && this.stepRefused === 0 ? failed.shift() : undefined);
+      const row = byId ?? (call.error ? failed.shift() : undefined);
       if (!row) continue;
       call.server = verdict(row);
-      if (call.error && row.outcome) call.error.kind = row.outcome;
+      // The kind only: the row's outcome may add the HTTP status and a code ("unavailable:503").
+      if (call.error && row.outcome) call.error.kind = outcomeKind(row.outcome);
     }
 
     const chat = await db

@@ -167,7 +167,8 @@ describe("planner and nudges together", () => {
   it("pushes with the stored time when OpenRouter is down at the hard-limit time", async () => {
     await napInProgress();
 
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const [answer] = await nudges.advanceTo(utc("15:00"));
 
     expect(answer!.status).toBe(200);

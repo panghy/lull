@@ -96,6 +96,15 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
       false,
     ],
     [
+      "404 no allowed providers",
+      404,
+      error(404, "No allowed providers are available for the selected model."),
+      "unavailable",
+      true,
+      "unavailable:404:no_endpoints",
+      false,
+    ],
+    [
       "400 with provider metadata",
       400,
       error(400, "Provider returned error", PROVIDER),
@@ -198,6 +207,18 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
       "rejected",
       false,
       "rejected:403:model_no_access",
+      true,
+    ],
+    [
+      "400 over the model's context length",
+      400,
+      error(
+        400,
+        "This endpoint's maximum context length is 200000 tokens. However, you requested about 250000 tokens.",
+      ),
+      "rejected",
+      false,
+      "rejected:400:context_length",
       true,
     ],
     // Lasting, but about this message, not the key and not the model: no retry, the calm line.
