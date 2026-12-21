@@ -195,7 +195,7 @@ import UIKit
     @ObservationIgnored private(set) var lastRequestError: String?
     /// The UI tests' readout (LULL_LA_READOUT): the running cards' phases, the two switches, and `lastRequestError`.
     var testReadout: String {
-        UITestSwitches.liveActivityReadout(phases: host.running.map { $0.state.phaseKind.rawValue }, enabled: enabled,
+        UITestSwitches.liveActivityReadout(phases: host.running.map { $0.state.phase }, enabled: enabled,
                                           systemEnabled: host.areActivitiesEnabled, error: lastRequestError)
     }
     #endif
