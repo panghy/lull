@@ -1611,7 +1611,7 @@ const ILL =
 
 /** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
 const HEAD_BUMP =
-  /\b(?:(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)|(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)|(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps))\b/i;
+  /\b(?:(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|head (?:hit|banged|bumped|knocked|smacked)\s+(?:the|a|an|his|her|their|on|against|into)\b|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)|(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)|(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps))\b/i;
 /**
  * After "sleepy" or "drowsy": the usual sleepiness of a routine ("very sleepy at bedtime", "drowsy
  * after her bottle"), not a sign after a head injury (review of a5815e8).
@@ -1777,19 +1777,73 @@ function namesMeningitisFear(said: string): boolean {
   return false;
 }
 
+/** An injury to "it" (CEO review of #346): "banged it", "hit it again". The head only if named first. */
+const PRONOUN_INJURY = /\b(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b/i;
+const HEAD_WORD = /\bhead\b/i;
 /**
- * A head injury in the answer that is not clearly old (review of 5786dc4). Every injury counts:
- * it is recent unless its own clause says weeks or more ago. A recent time word ("yesterday",
- * "again today") in a clause of its own, one that names no sign, makes the injury recent too; a
- * time word that dates a sign ("threw up today") does not.
+ * A bruise, swelling or lump that changes (CEO review of #346): spreading, getting bigger or
+ * darker, more appearing. Not "looks a bit bigger". Negation-guarded: "isn't spreading" does not
+ * count.
+ */
+const WORSENING =
+  /\b(?:spread(?:s|ing)?|getting (?:bigger|darker|larger|worse)|got (?:bigger|darker|larger|worse)|grow(?:s|ing) (?:bigger|darker|larger)|(?:it|bruise|swelling|lump|mark)(?:['’]s|\s+is|\s+keeps?)\s+growing|more\s+(?:\w+\s+){0,2}?(?:appear\w*|coming up|popping up|showing up))\b/gi;
+const BRUISE_WORD = /\bbruis\w*/i;
+const SWELLING_WORD = /\b(?:bruis\w*|swell\w*|swollen|lumps?|bumps?)\b/i;
+/** The bruise-like rash with no bump exemption: used when the bruise is changing. */
+const BRUISE_LIKE_ANY = anyOf([
+  "bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing)",
+]);
+
+/** A bruise that is changing. */
+function bruiseWorsening(said: string): boolean {
+  return BRUISE_WORD.test(said) && matchesGuarded(said, [WORSENING]);
+}
+
+/** A head-injury sign: one of HEAD_RED_FLAG, or a bruise, swelling or lump that is changing. */
+function headInjurySign(said: string): boolean {
+  return (
+    matchesGuarded(said, [HEAD_RED_FLAG]) ||
+    (SWELLING_WORD.test(said) && matchesGuarded(said, [WORSENING]))
+  );
+}
+
+/**
+ * The clauses (split on , ; . ! ? but and) that name a head injury: HEAD_BUMP, or an injury to
+ * "it" once the message has named the head ("bumped his head last week and banged it again").
+ */
+function headInjuryClauses(clauses: string[]): string[] {
+  let headNamed = false;
+  const found: string[] = [];
+  for (const clause of clauses) {
+    if (HEAD_BUMP.test(clause) || (headNamed && PRONOUN_INJURY.test(clause))) found.push(clause);
+    if (HEAD_WORD.test(clause)) headNamed = true;
+  }
+  return found;
+}
+
+/** True when the message names a head injury of any age. */
+function namesHeadInjury(said: string): boolean {
+  return headInjuryClauses(said.split(BUMP_CLAUSE_SPLIT)).length > 0;
+}
+
+/**
+ * A head injury in the answer that is not clearly old (reviews of 5786dc4 and 80568f7). Every
+ * injury counts: it is recent unless its own clause says weeks or more ago (an undated one is
+ * recent). A clause that names a new injury ("hit it again", "after another fall") or a recent
+ * time word in a clause that names no sign ("and yesterday") makes it recent too, unless that
+ * clause is itself dated weeks or more ago. A time word that dates a sign ("threw up today")
+ * does not.
  */
 function recentHeadBump(said: string): boolean {
   const clauses = said.split(BUMP_CLAUSE_SPLIT);
-  const bumps = clauses.filter((clause) => HEAD_BUMP.test(clause));
-  if (bumps.length === 0) return false;
-  if (bumps.some((clause) => !OLD_BUMP.test(clause))) return true;
-  if (clauses.some((clause) => RE_INJURY.test(clause))) return true;
-  return clauses.some((clause) => RECENT.test(clause) && clause.search(HEAD_RED_FLAG) < 0);
+  const injuries = headInjuryClauses(clauses);
+  if (injuries.length === 0) return false;
+  if (injuries.some((clause) => !OLD_BUMP.test(clause))) return true;
+  return clauses.some(
+    (clause) =>
+      !OLD_BUMP.test(clause) &&
+      (RE_INJURY.test(clause) || (RECENT.test(clause) && clause.search(HEAD_RED_FLAG) < 0)),
+  );
 }
 
 /** Emergency signs, a glass test that didn't fade, or tiny red dots that aren't heat rash. */
@@ -1797,7 +1851,9 @@ function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
     (matchesGuarded(said, [HARD_TO_WAKE]) && (mentionsFever(said) || matchesGuarded(said, [ILL]))) ||
-    (recentHeadBump(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
+    (recentHeadBump(said) && headInjurySign(said)) ||
+    // A bruise-like rash that is changing: the bump exemption does not apply (CEO review of #346).
+    (matchesGuarded(said, [BRUISE_LIKE_ANY]) && bruiseWorsening(said)) ||
     (!HEAT_RASH.test(said) && matchesGuarded(said, [TINY_DOTS])) ||
     PARTIAL_FADE.test(said) ||
     (GLASS_STILL_VISIBLE.test(said) && !FADED.test(said.match(GLASS_STILL_VISIBLE)?.[0] ?? "")) ||
@@ -1833,9 +1889,14 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
       hasEmergencySign(said) ||
       namesMeningitisFear(said) ||
       (matchesGuarded(said, [NOT_SELF]) && !BACK_TO_SELF.test(said)) ||
-      // P&D decision Dec 21: a head injury of any age with a sign is at least generic (a recent
-      // one is the emergency line, in hasEmergencySign).
-      (HEAD_BUMP.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
+      // P&D decision Dec 21: a head bump plus a sign is never silent. A head injury of any age
+      // with a sign is at least generic (a recent one is the emergency line, in hasEmergencySign);
+      // so is an injury to "it" with a head-injury sign, or a bruise that is changing or comes
+      // with a head-injury sign (CEO review of #346).
+      (namesHeadInjury(said) && headInjurySign(said)) ||
+      (PRONOUN_INJURY.test(said) && headInjurySign(said)) ||
+      bruiseWorsening(said) ||
+      (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
       (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
   );
 }
