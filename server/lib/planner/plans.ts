@@ -229,7 +229,7 @@ export async function snapshotLinkedSleepRows(
 /** A sleep that started further than this from a row's time is not that row's sleep. */
 const START_SLACK_MS = 90 * MINUTE;
 /** A finished sleep shorter than this is a failed attempt, not the row's nap. */
-const MIN_NAP_MS = 20 * MINUTE;
+export const MIN_NAP_MS = 20 * MINUTE;
 /** The fallback never moves the plan by more than this. */
 const MAX_SHIFT_MS = 60 * MINUTE;
 

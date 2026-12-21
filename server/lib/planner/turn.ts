@@ -1363,14 +1363,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // is taken out here, whatever the model: it is not asked again and the plan is not
       // flagged. A newborn's plan is left as it is (the fill below governs its feeds).
       // A bedtime that has not started is not held against the feed he is awake for, and one
-      // that has is measured from when he fell asleep.
+      // that has is measured from when he fell asleep. The guard reads the starts and the ends:
+      // a short sleep that has ended is a failed attempt, not the bedtime having started.
+      const loggedSleeps = liveEvents.filter((row) => row.type === "sleep" && !row.deletedAt);
       const afterBedtime = dropPostBedtimeFeeds(keptRows, context.age?.referenceAgeDays ?? null, {
         now,
         timeZone,
-        sleepStarts: new Map(
-          liveEvents
-            .filter((row) => row.type === "sleep" && !row.deletedAt)
-            .map((row) => [row.id, row.startAt]),
+        sleepStarts: new Map(loggedSleeps.map((row) => [row.id, row.startAt])),
+        sleepEnds: new Map(
+          loggedSleeps.flatMap((row) => (row.endAt ? [[row.id, row.endAt] as const] : [])),
         ),
       });
       if (afterBedtime.dropped.length > 0) {

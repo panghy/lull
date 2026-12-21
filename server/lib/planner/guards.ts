@@ -26,6 +26,7 @@ import {
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
 import { newbornFeedBand, newbornFeedGaps, type NewbornFeedPlan } from "./newborn-feeds";
+import { MIN_NAP_MS } from "./plans";
 import type { PlanRow } from "./types";
 
 export interface BoundsInput {
@@ -588,8 +589,13 @@ export interface PostBedtimeFeedOptions {
   now: Date;
   /** The parent's time zone, for the local times in the log. UTC if unset. */
   timeZone?: string;
-  /** When each logged sleep started, by event id: a started bedtime is measured from it. */
+  /**
+   * When each logged sleep (not deleted) started, by event id: a started bedtime is measured
+   * from it. A row tied to a sleep that is not here has not started.
+   */
   sleepStarts?: ReadonlyMap<string, Date>;
+  /** When each of those sleeps ended, by event id. A sleep that is not here is still open. */
+  sleepEnds?: ReadonlyMap<string, Date>;
 }
 
 /**
@@ -602,8 +608,11 @@ export interface PostBedtimeFeedOptions {
  *   feed, to bedtime + 2 h: a regular feed from there on is the first feed of the night and is
  *   kept.
  *
- * Bedtime is the row's likely time, or, for a row that has started (it has a `sleepEventId`)
- * and whose sleep is in `sleepStarts`, when he really fell asleep.
+ * Bedtime is the row's likely time, or, for a row that has started, when he really fell
+ * asleep. A row has started when the sleep it is tied to (`sleepEventId`, in `sleepStarts`) is
+ * still open, or ended after 20 min or more. A shorter sleep that has ended is a failed attempt
+ * (the line of plans.ts, `MIN_NAP_MS`): he is up again and bedtime is still to come, so the
+ * row counts as not started. So does a row tied to a sleep that is deleted or not known.
  *
  * A bedtime that has not started has not put him to sleep yet, so, as with an overdue nap in
  * `outOfBounds`, its span does not start in the past: the 15 min run from now when now is
@@ -637,9 +646,12 @@ export function dropPostBedtimeFeeds(
   const bedtimes = rows
     .filter((row) => row.kind === "bedtime")
     .map((row) => {
-      const started = typeof row.sleepEventId === "string";
-      const realStart = started ? options.sleepStarts?.get(row.sleepEventId!)?.getTime() : undefined;
-      return { id: row.id, started, at: realStart ?? Date.parse(row.likely) };
+      const sleepId = row.sleepEventId;
+      const startMs = sleepId === undefined ? undefined : options.sleepStarts?.get(sleepId)?.getTime();
+      const endMs = sleepId === undefined ? undefined : options.sleepEnds?.get(sleepId)?.getTime();
+      // Open, or ended after long enough to be the night and not a failed attempt.
+      const started = startMs !== undefined && (endMs === undefined || endMs - startMs >= MIN_NAP_MS);
+      return { id: row.id, started, at: started ? startMs : Date.parse(row.likely) };
     })
     .filter((bedtime) => Number.isFinite(bedtime.at))
     .sort((a, b) => a.at - b.at);
