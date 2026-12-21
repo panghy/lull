@@ -176,9 +176,29 @@ import UIKit
             let merged = LiveActivityProjection.keepingShownWindow(state, shown: h.state)
             if h.state != merged { await h.update(merged, staleDate: merged.staleDate) }
         } else if let state, host.areActivitiesEnabled, canStart() {
-            _ = try? host.request(babyId: baby.lowercased(), state: state, staleDate: state.staleDate)
+            // a card ActivityKit refuses is no error the parent can act on; a debug build keeps why, for the UI tests (LUL-84)
+            do {
+                _ = try host.request(babyId: baby.lowercased(), state: state, staleDate: state.staleDate)
+                #if DEBUG
+                lastRequestError = nil
+                #endif
+            } catch {
+                #if DEBUG
+                lastRequestError = String(describing: error)
+                #endif
+            }
         }
     }
+
+    #if DEBUG
+    /// What ActivityKit said to the last request it refused (nil once a card starts). Debug builds only (LUL-84).
+    @ObservationIgnored private(set) var lastRequestError: String?
+    /// The UI tests' readout (LULL_LA_READOUT): the running cards' phases, the two switches, and `lastRequestError`.
+    var testReadout: String {
+        UITestSwitches.liveActivityReadout(phases: host.running.map { $0.state.phaseKind.rawValue }, enabled: enabled,
+                                          systemEnabled: host.areActivitiesEnabled, error: lastRequestError)
+    }
+    #endif
 
     func endAll() async { for h in host.running { await h.end(immediately: true) } }
 

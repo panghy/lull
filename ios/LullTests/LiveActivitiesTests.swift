@@ -1353,6 +1353,36 @@ import SwiftUI
         XCTAssertEqual(card.state.windowStartAt, sec(t(14, 30))); XCTAssertEqual(card.state.windowEndAt, sec(t(15)))
     }
 
+    #if DEBUG
+    /// LUL-84: a card ActivityKit refuses is still no error for the parent, but a debug build keeps why, for the UI tests' readout;
+    /// the next card that starts clears it.
+    func testARefusedCardIsRecordedForTheUITestsAndTheNextOneClearsIt() async throws {
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.calendar = cal
+        mock.baby = theo
+        clockNow = t(14, 10)   // a nap since 1:02: a card to show
+        mock.usePlan(PlanDTO(rows: [napRow(ideal: t(13), must: t(13, 15), should: t(14, 30), mustWake: t(15))], dayStart: t(7), createdAt: t(7)))
+        let nap = EventDTO(type: EventKind.sleep, start: t(13, 2), payload: ["location": "crib"], updatedAt: t(13, 2))
+        _ = try await BabyScope.$current.withValue(theo.id) { try await mock.pushEvents([nap]) }
+        let store = try makeStore(mock)
+        await store.refresh()
+        let host = FakeHost()
+        let manager = makeManager(store, mock, host: host)
+        XCTAssertNotNil(manager.projectedState(forBaby: theo.id), "a nap: a card to show")
+        struct Refused: Error, CustomStringConvertible { var description: String { "unsupportedTarget" } }
+        host.requestError = Refused()
+        await manager.settle(theo.id)
+        XCTAssertTrue(host.handles.isEmpty, "no card")
+        XCTAssertEqual(manager.lastRequestError, "unsupportedTarget")
+        XCTAssertTrue(manager.testReadout.hasSuffix("error=unsupportedTarget"), manager.testReadout)
+        host.requestError = nil
+        await manager.settle(theo.id)
+        XCTAssertEqual(host.handles.count, 1, "the card starts")
+        XCTAssertNil(manager.lastRequestError)
+        XCTAssertTrue(manager.testReadout.hasPrefix("running=1 phases=nap"), manager.testReadout)
+    }
+    #endif
+
     // MARK: The Lock Screen header (TF31)
 
     /// The card's height, laid out at the Lock Screen's width.
@@ -2030,7 +2060,10 @@ import SwiftUI
     var handles: [FakeHandle] = []
     var running: [LiveActivityHandle] { handles }
     var pushToStartToken: String?
+    /// The next requests fail with this (ActivityKit refusing a card), until it is cleared.
+    var requestError: Error?
     func request(babyId: String, state: LullActivityAttributes.ContentState, staleDate: Date?) throws -> LiveActivityHandle {
+        if let requestError { throw requestError }
         let h = FakeHandle(babyId: babyId, state: state, host: self)
         handles.append(h)
         return h
