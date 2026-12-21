@@ -37,6 +37,11 @@ struct OpenSleepSheet: View {
     }
 
     var body: some View {
+        // At the accessibility sizes the stale question (title, subline, picker, Save, Cancel) is taller than the screen: it scrolls
+        if Theme.stacksRows(typeSize) { ScrollView { content } } else { content }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(ask.title).font(Theme.display(24)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader).accessibilitySortPriority(10).accessibilityIdentifier("open.title")
