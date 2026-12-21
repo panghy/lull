@@ -105,5 +105,12 @@ final class ChatUITests: LullUITestCase {
         input.typeText("he has a fever")
         tap(app, "chatSend")
         XCTAssertTrue(exists(app, "doctorLine", timeout: 8))
+        // LUL-86: a line a chat message triggered stays in the chat, with no Home banner. The iPad keeps the chat beside Home, so
+        // the check is the banner's dismiss button, which the chat's line never has.
+        XCTAssertFalse(app.buttons["doctorDismiss"].exists, "the chat's doctor line has no dismiss button")
+        app.descendants(matching: .any)["doctorLine"].firstMatch.tap()   // a tap on the messages: the keyboard goes, the bar comes back
+        tap(app, "tab.home")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["doctorDismiss"].exists, "no doctor banner on Home")
     }
 }

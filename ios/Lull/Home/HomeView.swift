@@ -739,8 +739,8 @@ struct HomeView: View {
                 showPlanPicker = true
             }
         }
-        if let d = store.doctorNotice {
-            DoctorLine(text: d.text) { store.dismissDoctorNotice() }
+        if let d = store.doctorNotice(on: .home) {
+            DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
         }
         if let note = store.planNote {
             Label(note, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
@@ -808,7 +808,7 @@ struct HomeView: View {
             }
         } else if let q = store.question, q.expiresAt > now {
             // A new question (or a retry after a failed send) starts with no answers picked.
-            QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
+            QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
                 .id("\(q.id)-\(store.answerAttempt)")
         } else if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
                     ?? store.visibleStatusLine.map(HomeModel.HeadlineLine.init) {

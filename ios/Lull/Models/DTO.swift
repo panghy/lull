@@ -368,10 +368,30 @@ struct QuestionAnswer: Codable, Hashable {
     var skipped: Bool
 }
 
+/// LUL-83: what an update says about the Home status line. The server sends `"statusLine": null` when it clears the line
+/// (LUL-82), so a key that is there and null is not the same as a key that is missing.
+nonisolated enum StatusLineChange: Hashable, Sendable {
+    /// The key is missing (or has an unexpected shape): the line on screen stays.
+    case unchanged
+    /// `"statusLine": null`: no line.
+    case clear
+    case set(String)
+
+    /// The line after this change, from the one shown now.
+    func applied(to current: String?) -> String? {
+        switch self {
+        case .unchanged: current
+        case .clear: nil
+        case .set(let s): s
+        }
+    }
+}
+
 /// What the server returns after an event, a chat turn or a question answer.
 struct PlanUpdate: Codable, Hashable {
     var plan: PlanDTO?
-    var statusLine: String?
+    /// What this update does to the status line (missing key, null, or a line).
+    var statusLineChange: StatusLineChange
     var decision: DecisionDTO?
     var question: QuestionDTO?
     var activeStatuses: [String]?
@@ -379,21 +399,48 @@ struct PlanUpdate: Codable, Hashable {
     /// `GET /api/plan` a few seconds after this time gets that plan.
     var replanAt: Date?
 
+    /// The line this update carries, if any: nil both when the key is missing and when it clears the line (see `statusLineChange`).
+    /// Setting nil means "unchanged".
+    var statusLine: String? {
+        get { if case .set(let s) = statusLineChange { s } else { nil } }
+        set { statusLineChange = newValue.map(StatusLineChange.set) ?? .unchanged }
+    }
+
     init(plan: PlanDTO? = nil, statusLine: String? = nil, decision: DecisionDTO? = nil, question: QuestionDTO? = nil,
          activeStatuses: [String]? = nil, replanAt: Date? = nil) {
-        self.plan = plan; self.statusLine = statusLine; self.decision = decision; self.question = question
+        self.plan = plan; self.statusLineChange = statusLine.map(StatusLineChange.set) ?? .unchanged
+        self.decision = decision; self.question = question
         self.activeStatuses = activeStatuses; self.replanAt = replanAt
     }
+
+    enum CodingKeys: String, CodingKey { case plan, statusLine, decision, question, activeStatuses, replanAt }
 
     /// Every field is optional and read leniently: one field with an unexpected shape is dropped, the rest is kept.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         plan = try? c.decodeIfPresent(PlanDTO.self, forKey: .plan)
-        statusLine = try? c.decodeIfPresent(String.self, forKey: .statusLine)
+        if !c.contains(.statusLine) { statusLineChange = .unchanged }
+        else if (try? c.decodeNil(forKey: .statusLine)) == true { statusLineChange = .clear }
+        else { statusLineChange = (try? c.decode(String.self, forKey: .statusLine)).map(StatusLineChange.set) ?? .unchanged }
         decision = try? c.decodeIfPresent(DecisionDTO.self, forKey: .decision)
         question = try? c.decodeIfPresent(QuestionDTO.self, forKey: .question)
         activeStatuses = try? c.decodeIfPresent([String].self, forKey: .activeStatuses)
         replanAt = try? c.decodeIfPresent(Date.self, forKey: .replanAt)
+    }
+
+    /// A cleared line is written as an explicit null, so it stays a clear when read back (the watch's snapshot, the phone's cache).
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(plan, forKey: .plan)
+        switch statusLineChange {
+        case .unchanged: break
+        case .clear: try c.encodeNil(forKey: .statusLine)
+        case .set(let s): try c.encode(s, forKey: .statusLine)
+        }
+        try c.encodeIfPresent(decision, forKey: .decision)
+        try c.encodeIfPresent(question, forKey: .question)
+        try c.encodeIfPresent(activeStatuses, forKey: .activeStatuses)
+        try c.encodeIfPresent(replanAt, forKey: .replanAt)
     }
 }
 
@@ -500,6 +547,13 @@ struct UndoOp: Codable, Hashable {
     var event: EventDTO?
 }
 
+/// Where the words that triggered a doctor line were given (LUL-86, `safetyOrigin`), and where the app shows a question it answers
+/// (`X-Lull-Surface`, `home` or `chat`). Home shows a doctor banner only for `home`, onboarding only for `onboarding`; the chat shows
+/// every doctor line.
+enum DoctorLineOrigin: String, Codable, Hashable {
+    case home, chat, onboarding
+}
+
 struct ChatMessageDTO: Codable, Identifiable, Hashable {
     var id: String
     /// parent, model, work, receipt, question
@@ -512,16 +566,21 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     /// "doctor" marks the "call your doctor" line the planner adds when what the parent wrote or answered matches an
     /// escalation rule (fever, not feeding, fewer wet diapers, hard to wake).
     var safety: String?
+    /// On a doctor line: where its trigger was given, as the server sent it (`home`, `chat`, `onboarding`); nil on a line stored
+    /// before LUL-86. Kept as a string so the cache keeps a value this build does not know.
+    var safetyOrigin: String? = nil
     /// On a reply: the follow-up the server suggested with it (see `ChatTurn.suggestion`).
     var suggestion: String?
     /// On a parent message: who sent it (lower-cased, as `EventDTO.memberId`); nil on an older server.
     var memberId: String? = nil
 
     var isDoctorLine: Bool { safety == "doctor" }
+    /// Where this doctor line's trigger was given; nil for any other message, an untagged line or an unknown value (chat only).
+    var doctorOrigin: DoctorLineOrigin? { isDoctorLine ? safetyOrigin.flatMap(DoctorLineOrigin.init(rawValue:)) : nil }
 
     init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
-         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil, memberId: String? = nil) {
-        self.memberId = memberId
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil, safetyOrigin: String? = nil, memberId: String? = nil) {
+        self.memberId = memberId; self.safetyOrigin = safetyOrigin
         self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
         self.undo = undo; self.question = question; self.undone = undone; self.safety = safety
     }
@@ -535,6 +594,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         question = try c.decodeIfPresent(QuestionDTO.self, forKey: .question)
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
         safety = try c.decodeIfPresent(String.self, forKey: .safety)
+        safetyOrigin = try c.decodeIfPresent(String.self, forKey: .safetyOrigin)
         suggestion = try c.decodeIfPresent(String.self, forKey: .suggestion)
         memberId = try c.decodeIfPresent(String.self, forKey: .memberId)?.lowercased()
     }

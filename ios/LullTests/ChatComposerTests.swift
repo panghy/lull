@@ -100,6 +100,60 @@ import XCTest
         XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.1)))
     }
 
+    /// LUL-85: the hold covers the send's own frame, not the two seconds after it. Once that frame has passed (`settle`), a loss of
+    /// the focus is the person's (the keyboard's hide key, a swipe down, the iPad's hardware-keyboard dismiss): it is never taken back.
+    func testTheFocusHoldEndsWithTheSendsFrame() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        var hold = ChatComposer.FocusHold()
+        hold.start(at: t0)
+        XCTAssertTrue(hold.holds(at: t0), "the send's frame: held")
+        hold.settle()
+        XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.05)), "the frame after the send: over, well inside the old two seconds")
+        XCTAssertFalse(hold.lost(at: t0.addingTimeInterval(0.3)), "the hide key just after a send: not a loss to undo")
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.3)), "and the keyboard stays down")
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(1.5)))
+    }
+
+    /// LUL-85: a loss seen inside the send's frame (the send's own, transient) still comes back once, even when the take-back runs
+    /// (on the next main-queue turn) after the frame has settled; and still only once (LUL-62).
+    func testALossInTheSendsFrameComesBackOnceEvenAfterItSettles() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        var hold = ChatComposer.FocusHold()
+        hold.start(at: t0)
+        XCTAssertTrue(hold.lost(at: t0.addingTimeInterval(0.01)), "the send's own loss: to take back")
+        hold.settle()
+        XCTAssertTrue(hold.takeBack(at: t0.addingTimeInterval(0.02)), "taken back though the frame has passed")
+        XCTAssertFalse(hold.lost(at: t0.addingTimeInterval(0.03)), "a second loss is never taken back")
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.03)))
+    }
+
+    /// LUL-85: the keyboard went down and the field has no focus (the person put it away): a take-back still pending is dropped. A
+    /// hardware keyboard attached on the iPad also hides the on-screen keyboard, but the field keeps the focus: that is no dismiss.
+    func testTheKeyboardHidingWithTheFieldUnfocusedEndsTheHold() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        var hold = ChatComposer.FocusHold()
+        hold.start(at: t0)
+        hold.keyboardHid(fieldFocused: true)
+        XCTAssertTrue(hold.holds(at: t0.addingTimeInterval(0.01)), "a hardware keyboard attached: the field is still focused, the hold goes on")
+        XCTAssertTrue(hold.lost(at: t0.addingTimeInterval(0.01)))
+        hold.keyboardHid(fieldFocused: false)
+        XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.02)))
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.02)), "the pending take-back is dropped: the keyboard stays down")
+    }
+
+    /// LUL-85: end() (a tap or scroll on the messages, the page going) drops a pending take-back too.
+    func testEndDropsAPendingTakeBack() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        var hold = ChatComposer.FocusHold()
+        hold.start(at: t0)
+        XCTAssertTrue(hold.lost(at: t0.addingTimeInterval(0.01)))
+        hold.end()
+        XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.02)))
+        hold.start(at: t0.addingTimeInterval(1))
+        XCTAssertTrue(hold.lost(at: t0.addingTimeInterval(1.01)), "the next send starts a new hold")
+        XCTAssertTrue(hold.takeBack(at: t0.addingTimeInterval(1.02)))
+    }
+
     /// LUL-60: a send waits one frame (the emptied field drawn) before its work: the wait comes back, and not in the same turn (work
     /// queued on the main actor before the wait runs first).
     func testNextFrameComesBackAfterTheCurrentTurn() async {

@@ -308,11 +308,134 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertTrue(breast.contains("WatchAODScreen(store: store"))
     }
 
-    /// P&D should-fix: wrist down the breast card hides the sheet's close ✕ (its navigation bar) and its scroll indicator.
-    func testTheBreastCardHidesItsCloseButtonAndScrollIndicatorWristDown() throws {
+    /// P&D should-fix: wrist down the breast card hides the sheet's close ✕ (its navigation bar). The scroll bar is the system sheet's own,
+    /// which P&D accepted (TF45), so there is no indicator modifier to keep: it never reached that bar.
+    func testTheBreastCardHidesItsCloseButtonWristDown() throws {
         let breast = try source("LullWatch/Views/BreastSheet.swift")
         XCTAssertTrue(breast.contains(".toolbar(dimmed ? .hidden : .automatic, for: .navigationBar)"), "no close ✕ wrist down")
-        XCTAssertTrue(breast.contains(".scrollIndicators(dimmed ? .hidden : .automatic)"), "no scroll indicator wrist down")
+        XCTAssertFalse(breast.contains(".scrollIndicators("), "no no-op indicator modifier: the bar is the system sheet's")
+    }
+
+    /// TF45: wrist down the breast sheet draws the AOD screen full size and in no ScrollView of ours (TF44 put it in one and the ring came
+    /// out small and low); only the wrist-up card scrolls. The screen is a "breastAOD" container for the UI tests.
+    func testTheBreastSheetsAODScreenIsInNoScrollViewAndTheWristUpCardIsTF43s() throws {
+        let breast = try source("LullWatch/Views/BreastSheet.swift")
+        let body = try section(breast, from: "var body: some View {", to: "private var idle: some View")
+        let dimmedBranch = try section(body, from: "if dimmed {", to: "} else {")
+        XCTAssertTrue(dimmedBranch.contains("WatchAODScreen(store: store"))
+        XCTAssertFalse(dimmedBranch.contains("ScrollView"), "the AOD screen is in no ScrollView")
+        XCTAssertFalse(dimmedBranch.contains("containerRelativeFrame"), "it needs no size fix-up: it is not in a ScrollView")
+        XCTAssertTrue(dimmedBranch.contains(".accessibilityIdentifier(\"breastAOD\")"))
+        let before = try XCTUnwrap(body.range(of: "if dimmed {"))
+        XCTAssertFalse(body[..<before.lowerBound].contains("ScrollView"), "no ScrollView around the dimmed branch")
+        // review W1: wrist up is TF43's tree: no ScrollView of ours (the sheet container scrolls, and TF43's card reached Done)
+        let wristUp = try section(body, from: "} else {", to: ".animation(")
+        XCTAssertFalse(wristUp.contains("ScrollView"), "the wrist-up card is in no ScrollView of ours")
+        XCTAssertTrue(wristUp.contains("if let feed = openFeed { nursing(feed) } else { idle }"))
+        XCTAssertTrue(wristUp.contains("\"breastCard\""))
+        XCTAssertFalse(body.contains("ScrollView"), "no ScrollView anywhere in the sheet's body")
+    }
+
+    /// P&D (B): the one-line label may shrink up to 10% before it wraps (so "Feeding · Right" stays on one line at default text on 42 and
+    /// 49 mm); the wrapped "Feeding" / "<side>" never shrinks. ViewThatFits judges a child by its ideal (full) width, so a bare
+    /// minimumScaleFactor on the one-line Text would never be used: the line sits in a ShrinkableLine that offers 90% of its width.
+    func testTheOneLineLabelMayShrinkTenPercentAndTheWrappedLabelNever() throws {
+        XCTAssertEqual(WatchAODRing.oneLineMinimumScale, 0.9)
+        let src = try source("LullWatch/Views/WatchAODRingView.swift")
+        let label = try section(src, from: "struct WatchAODRingLabel: View {", to: "struct ShrinkableLine: Layout {")
+        let oneLine = try section(label, from: "ViewThatFits(in: .horizontal)", to: "if let lines = WatchAODRing.wrappedLabel(label)")
+        XCTAssertTrue(oneLine.contains("ShrinkableLine(minimumScale: WatchAODRing.oneLineMinimumScale)"))
+        XCTAssertTrue(oneLine.contains("Text(WatchAODRing.fitReference(label)).lineLimit(1).hidden()"), "the fit is judged on the reference")
+        XCTAssertTrue(oneLine.contains("Text(label).lineLimit(1).minimumScaleFactor(WatchAODRing.oneLineMinimumScale)"))
+        let wrapped = try section(label, from: "if let lines = WatchAODRing.wrappedLabel(label)", to: "} else {")
+        XCTAssertFalse(wrapped.contains("minimumScaleFactor"), "the wrapped Feeding / side never shrinks")
+        let layout = try section(src, from: "struct ShrinkableLine: Layout {", to: nil)
+        XCTAssertTrue(layout.contains("ideal.width * minimumScale"), "offers its reference's width scaled by the minimum")
+        XCTAssertTrue(layout.contains("WatchAODRing.sharedLineScale("), "one scale, from the reference, for the shown label")
+    }
+
+    /// P&D (B, NoMac run 3): Switch never changes the ring's text. "Feeding · Left" and "Feeding · Right" choose one line or two, and their
+    /// shrink, from the wider "Feeding · Right", so both render the same at every watch and text size. "Feeding" alone keeps its own fit.
+    func testLeftAndRightShareOneFitAndOneScaleSoSwitchNeverChangesTheText() {
+        XCTAssertEqual(WatchAODRing.fitReference("Feeding · Left"), "Feeding · Right")
+        XCTAssertEqual(WatchAODRing.fitReference("Feeding · Right"), "Feeding · Right")
+        XCTAssertEqual(WatchAODRing.fitReference("Feeding"), "Feeding", "no side: its own fit")
+        XCTAssertEqual(WatchAODRing.fitReference("Nap in"), "Nap in")
+        for label in WatchAODRing.allowedLabels { XCTAssertTrue(WatchAODRing.allowedLabels.contains(WatchAODRing.fitReference(label)), label) }
+        // the shared scale: full size when the reference fits, down to the minimum, nil (two lines) past it
+        XCTAssertEqual(WatchAODRing.sharedLineScale(available: 120, referenceWidth: 100, minimum: 0.9), 1)
+        XCTAssertEqual(WatchAODRing.sharedLineScale(available: 94, referenceWidth: 100, minimum: 0.9)!, 0.94, accuracy: 1e-9)
+        XCTAssertEqual(WatchAODRing.sharedLineScale(available: 90, referenceWidth: 100, minimum: 0.9)!, 0.9, accuracy: 1e-9)
+        XCTAssertNil(WatchAODRing.sharedLineScale(available: 89.9, referenceWidth: 100, minimum: 0.9), "past 10%: two lines")
+        XCTAssertNil(WatchAODRing.sharedLineScale(available: 50, referenceWidth: 0, minimum: 0.9).flatMap { $0 > 1 ? $0 : nil })
+    }
+
+    /// A right-side breast sheet to photograph next to the left one (made-up data, CISO).
+    func testThereIsARightSideBreastSheetDemo() throws {
+        let demo = try source("LullWatch/App/WatchDemo.swift")
+        XCTAssertTrue(demo.contains("case \"breastrunright\""), "breastrunright: a right-side feed")
+        let now = try source("LullWatch/Views/NowView.swift")
+        XCTAssertTrue(now.contains("\"breastrunright\""), "and it opens the breast sheet")
+        XCTAssertTrue(try source("LullWatchUITests/Lul53AODRingUITests.swift").contains("(\"breastrunright\", \"feeding-right-breast-card\")"))
+    }
+
+    /// Review M1: the drift check is keyed on exact screens (the Studio gate runs on Series 12 46 mm, which no nearest-width guess may map
+    /// to 49 mm); an unknown screen skips only the drift check and prints its ring, and the Now == breast-sheet check runs on every screen.
+    func testTheDriftCheckIsKeyedOnExactScreensAndTheRingCheckIsUnconditional() throws {
+        let ui = try source("LullWatchUITests/Lul53AODRingUITests.swift")
+        XCTAssertTrue(ui.contains("screen: CGSize(width: 187, height: 223), diameter: 153"))
+        XCTAssertTrue(ui.contains("screen: CGSize(width: 211, height: 257), diameter: 172.5"))
+        XCTAssertFalse(ui.contains("< 195") || ui.contains(">= 195") || ui.contains("screenWidth <"), "no nearest-width guess")
+        XCTAssertTrue(ui.contains("print(\"LUL53 now.width="), "an unknown screen prints its ring for the table")
+        let test = try section(ui, from: "func testTheBreastSheetsAODRingIsNowsRingSameSizeSamePlace", to: "static let fitTestRings")
+        let skipped = try section(test, from: "} else {", to: "// unconditional")
+        XCTAssertFalse(skipped.contains("XCTAssert"), "an unknown screen skips only the drift check")
+        let always = try section(test, from: "// unconditional", to: nil)
+        for check in ["breast.width, now.width", "breast.height, now.height", "breast.midX, now.midX", "breast.midY, now.midY"] {
+            XCTAssertTrue(always.contains(check), check)
+        }
+    }
+
+    /// Review nit 1: the UI size test and the fit test use the same measured ring sizes, so a drift fails the gate instead of the fit test
+    /// quietly passing on old numbers.
+    func testTheUISizeTestAndTheFitTestShareTheMeasuredRingSizes() throws {
+        let ui = try source("LullWatchUITests/Lul53AODRingUITests.swift")
+        let fit = try source("LullWatchTests/Lul53AODRingFitTests.swift")
+        for d in ["153", "172.5"] {
+            XCTAssertTrue(ui.contains("diameter: \(d)"), "UI test: \(d)"); XCTAssertTrue(fit.contains(", \(d), "), "fit test: \(d)")
+        }
+    }
+
+    /// TF45: at the largest text size the label keeps its lines before the subline does (TF44's shot: "Feeding · L…"). The fit itself is
+    /// measured in Lul53AODRingFitTests (it renders, so it runs on the Mac only).
+    func testTheRingsLabelGoesFirstWhenTheTextIsLarge() throws {
+        let src = try source("LullWatch/Views/WatchAODRingView.swift")
+        let label = try section(src, from: "WatchAODRingLabel(label: model.label, compact: compact)", to: "Text(model.timer)")
+        XCTAssertTrue(label.contains(".layoutPriority(1)"), "the label is never the line that truncates")
+        XCTAssertTrue(try section(src, from: "struct WatchAODRingLabel: View {", to: "struct ShrinkableLine: Layout {").contains(".lineLimit(2)"),
+                      "labels with no side still wrap at a space")
+        XCTAssertTrue(src.contains("Self.textBlockSide(diameter: d, compact: compact)"), "the fit test measures the view's own text block")
+    }
+
+    /// TF45 (NoMac, largest text, Now and the sheet, 42 and 49 mm): the label wrapped "Feeding" / "· Left". P&D: when it has to wrap, the
+    /// dot goes and the side takes its own line ("Feeding" / "Left"); on one line it stays "Feeding · Left". ViewThatFits picks the one-line
+    /// form first. "Feeding" with no side never wraps. On screen only: the model, the allowlist and VoiceOver keep the plain label.
+    func testWhenTheLabelWrapsTheDotGoesAndTheSideTakesTheSecondLine() throws {
+        XCTAssertEqual(WatchAODRing.wrappedLabel("Feeding · Left"), ["Feeding", "Left"])
+        XCTAssertEqual(WatchAODRing.wrappedLabel("Feeding · Right"), ["Feeding", "Right"])
+        XCTAssertNil(WatchAODRing.wrappedLabel("Feeding"), "no side: one word, never wraps")
+        XCTAssertNil(WatchAODRing.wrappedLabel("Nap in"), "labels with no dot wrap as before")
+        for label in WatchAODRing.allowedLabels {
+            for line in WatchAODRing.wrappedLabel(label) ?? [] { XCTAssertFalse(line.contains("·"), "\(label): the wrapped form has no dot") }
+        }
+        let src = try source("LullWatch/Views/WatchAODRingView.swift")
+        let label = try section(src, from: "struct WatchAODRingLabel: View {", to: "struct ShrinkableLine: Layout {")
+        XCTAssertTrue(label.contains("ViewThatFits(in: .horizontal)"))
+        let oneLine = try XCTUnwrap(label.range(of: "Text(label).lineLimit(1)"))
+        let wrapped = try XCTUnwrap(label.range(of: "WatchAODRing.wrappedLabel(label)"))
+        XCTAssertLessThan(oneLine.lowerBound, wrapped.lowerBound, "the one-line \"Feeding · Left\" first, then the two-line stack")
+        XCTAssertTrue(src.contains(".accessibilityLabel(model.spoken)"), "VoiceOver keeps the model's words")
+        XCTAssertFalse(try source("LullWatch/Views/BreastSheet.swift").contains("ViewThatFits"), "one ring view for Now and the sheet: no copy")
     }
 
     func testOnlyTheSublineAndElapsedLinesLoseTheirPrivacyModifier() throws {

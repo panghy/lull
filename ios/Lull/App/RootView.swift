@@ -202,6 +202,7 @@ struct RootView: View {
                 case .stir(let id): StirDetailsSheet(store: store, sleepID: id).formSheet()
                 }
             }
+            .liveActivityReadout()   // LUL-84: the UI tests' readout, under the sheet too (debug builds only)
             // a Live Activity link for another baby switches the baby under an open sheet: it starts again, for that baby
             .id(store.currentBabyID)
         }

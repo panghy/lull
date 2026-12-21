@@ -8,6 +8,7 @@ import Foundation
 /// - LULL_CHAT_STREAM_SPEED=N (2-10): the mock chat stream's waits divided by N. The slow server's 12 s of dots and a first wait the
 ///   test chose (LULL_CHAT_FIRST_TOKEN_MS) are left as they are.
 /// - LULL_ONBOARDING_STEP=today: onboarding opens on the today step, for a test of that step's own controls.
+/// - LULL_LA_READOUT=1: a hidden element ("liveActivityReadout") whose value is the Live Activities running and the last request's error.
 ///
 /// Pure functions of the environment, so nonisolated (the app target is MainActor by default): LullTests calls them synchronously.
 nonisolated enum UITestSwitches {
@@ -37,6 +38,17 @@ nonisolated enum UITestSwitches {
     /// Whether onboarding opens on the today step (the caller sets OnboardingModel's step, on the main actor).
     static func startsOnTodayStep(_ env: [String: String], isMock: Bool) -> Bool {
         isMock && env["LULL_ONBOARDING_STEP"] == "today"
+    }
+
+    static func liveActivityReadoutOn(_ env: [String: String], isMock: Bool) -> Bool {
+        isMock && env["LULL_LA_READOUT"] == "1"
+    }
+
+    /// The readout's value: "running=N phases=a,b enabled=1 system=1 error=none". `enabled` is Lull's own switch, `system` iOS
+    /// Settings' (either one off means no card); `error` is what ActivityKit said to the last request, if it refused it.
+    static func liveActivityReadout(phases: [String], enabled: Bool, systemEnabled: Bool, error: String?) -> String {
+        "running=\(phases.count) phases=\(phases.isEmpty ? "none" : phases.joined(separator: ",")) enabled=\(enabled ? 1 : 0) "
+            + "system=\(systemEnabled ? 1 : 0) error=\(error ?? "none")"
     }
 }
 #endif

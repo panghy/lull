@@ -18,7 +18,8 @@ struct ChatView: View {
     @FocusState private var focused: Bool
     /// The keyboard's return sends; a hardware Shift+Return lets one new line through (see ChatComposer.ReturnGate).
     @State private var returnGate = ChatComposer.ReturnGate()
-    /// Until then, just after a send, the field takes the focus back if anything takes it, so the keyboard stays up. It is a guard:
+    /// During a send's own frame (until the frame after it, LUL-85; two seconds at most), the field takes the focus back if anything
+    /// takes it, so the keyboard stays up; after that a lost focus is the person's (the hide key) and stays lost. It is a guard:
     /// measured on the iOS 26.5 simulator (Dec 2026), neither the button's tap, nor the keyboard's Send, nor the reply arriving took the
     /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap or scroll on the messages, when the
     /// tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the keyboard.
@@ -108,7 +109,7 @@ struct ChatView: View {
                 // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
                 .onChange(of: focused) { _, f in
                     ChatTrace.shared.mark("focus=\(f)")
-                    if f { if pin.pinned { toBottom() } } else if hold.holds(at: Date()) {
+                    if f { if pin.pinned { toBottom() } } else if hold.lost(at: Date()) {
                         DispatchQueue.main.async {
                             // another field (a question card's "Or type") took the keyboard: leave it there
                             if FirstResponder.current is UITextInput { hold.end(); return }
@@ -140,6 +141,17 @@ struct ChatView: View {
                     .accessibilityValue(ChatTrace.shared.focusText).accessibilityIdentifier("chatFocusTrace")
             }
         }
+        // UI tests only (LULL_CHAT_TRACE=1, debug builds): what the keyboard's own hide key does, which the iPhone's keyboard lacks:
+        // resigns the first responder, with no tap on the thread (LUL-85, ChatComposerUITests)
+        .overlay(alignment: .topLeading) {
+            if ChatTrace.enabled {
+                Button {
+                    ChatTrace.shared.mark("test-dismiss")
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                } label: { Color.clear.frame(width: 30, height: 30).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Test: put the keyboard away").accessibilityIdentifier("chatTestDismissKeyboard")
+            }
+        }
         .background(Backdrop())
         .task { await store.refreshChat() }
         // a message started elsewhere ("Ask about this nap" on Home): in the field to edit and send, never sent by itself
@@ -156,6 +168,13 @@ struct ChatView: View {
         // the focus trace's keyboard steps (LULL_CHAT_TRACE=1 and LULL_FOLD_DIAG=1 only; ChatTrace.mark does nothing otherwise)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in ChatTrace.shared.mark("kb-show") }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in ChatTrace.shared.mark("kb-hide") }
+        // a backup to the hold's settle (the LUL-85 fix, in send()): the keyboard is down with the field unfocused, so the person put it
+        // away and any hold left ends; it arrives after the animation, too late to cancel a take-back already run. A hardware keyboard
+        // attached on the iPad hides the on-screen one with the field still focused, and changes nothing
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            ChatTrace.shared.mark("kb-didhide focus=\(focused)")
+            hold.keyboardHid(fieldFocused: focused)
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
             let h = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? -1
             ChatTrace.shared.mark("kb-frame=\(Int(h))")
@@ -286,7 +305,7 @@ struct ChatView: View {
             let answered = ChatQuestionLayout.isAnswered(m, chat: store.chat, answeredHere: answeredHere, attempt: store.answerAttempt)
             VStack(alignment: .leading, spacing: 8) {
                 if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15.5)).lineSpacing(3).accessibilityIdentifier("chatQuestionText") }
-                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in answeredHere.insert("\(q.id)-\(store.answerAttempt)"); Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
+                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in answeredHere.insert("\(q.id)-\(store.answerAttempt)"); Task { await store.answer(q, answers: a, on: .chat) } }.id("\(q.id)-\(store.answerAttempt)") }
             }
             .padding(.horizontal, 14).padding(.vertical, 12).background(Self.bubble(mine: false).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")
@@ -384,7 +403,7 @@ struct ChatView: View {
         let before = store.chat.count
         ComposerProbe.watch(sent: t) { store.chat.count > before }
         #endif
-        // if anything takes the focus in the next two seconds, it comes back once (see hold), so the keyboard stays up
+        // if the send itself takes the focus (until the frame after it), it comes back once (see hold), so the keyboard stays up
         hold.start(at: Date())
         focused = true
         // LUL-60: the empty box reaches the screen first. The new bubble and the thread's layout take a few frames' work; started in
@@ -396,6 +415,8 @@ struct ChatView: View {
             #else
             await ChatComposer.nextFrame()
             #endif
+            // LUL-85: the send's frame has passed; a loss from here on is the person's (the hide key) and stays
+            hold.settle(); ChatTrace.shared.mark("settle")
             guard sendGate.finish(epoch: store.currentEpoch) else { return }
             await store.send(t)
         }
@@ -428,17 +449,41 @@ enum ChatComposer {
     /// loss is something that wants the keyboard, and fighting it froze the app. A long-pressed message's Copy menu took the focus, the
     /// field took it back, the menu took it again..., and UIKit queued a keyboard reload each round (695 deep on the main thread, the
     /// iOS 26.5 simulator under load; LUL-62).
+    ///
+    /// LUL-85: the hold covers only the send's own frame. The view calls `settle()` once the frame after the send has come (the send's
+    /// `nextFrame`); after that a loss of the focus is the person's (the keyboard's hide key, a swipe down, the iPad's hardware-keyboard
+    /// dismiss) and is never taken back. Held for the whole two seconds, it brought the keyboard straight back after the hide key.
+    /// A loss seen inside the frame (`lost`) is still taken back once when the take-back runs, a main-queue turn later, after the
+    /// settle; `end()` or `keyboardHid(fieldFocused: false)` drops it. `length` stays as the cap should the frame never come.
     struct FocusHold {
         static let length: TimeInterval = 2
         private var until = Date.distantPast
         private var tookBack = false
-        mutating func start(at now: Date) { until = now.addingTimeInterval(Self.length); tookBack = false }
-        mutating func end() { until = .distantPast }
+        /// A loss seen inside the hold, its take-back not yet run.
+        private var pending = false
+        mutating func start(at now: Date) { until = now.addingTimeInterval(Self.length); tookBack = false; pending = false }
+        /// Ends the hold and drops a pending take-back (a tap or scroll on the messages, the page going, a dismiss).
+        mutating func end() { until = .distantPast; pending = false }
+        /// The send's frame has passed: no later loss is taken back; one already seen still is.
+        mutating func settle() { until = .distantPast }
         func holds(at now: Date) -> Bool { now < until }
-        /// The field lost the focus: take it back (true) the first time within the hold; after that the hold ends.
-        mutating func takeBack(at now: Date) -> Bool {
+        /// The field lost the focus: true when it is to be taken back (inside the hold, the first time); the view then calls takeBack
+        /// on the next main-queue turn. A second loss ends the hold.
+        mutating func lost(at now: Date) -> Bool {
             guard holds(at: now), !tookBack else { end(); return false }
+            pending = true
+            return true
+        }
+        /// A backup only: `settle()` is the fix. keyboardDidHide arrives after the keyboard's animation, well after a take-back's one
+        /// main-queue turn, so it never cancels a take-back already run; it ends a hold still open (the frame never came) and drops a
+        /// take-back still pending. With the field unfocused the person put the keyboard away: the hold ends. With the field still
+        /// focused (a hardware keyboard attached on the iPad hides the on-screen one) nothing changes.
+        mutating func keyboardHid(fieldFocused: Bool) { if !fieldFocused { end() } }
+        /// Take the focus back (true) the first time, inside the hold or for a loss seen inside it; after that the hold ends.
+        mutating func takeBack(at now: Date) -> Bool {
+            guard holds(at: now) || pending, !tookBack else { end(); return false }
             tookBack = true
+            pending = false
             return true
         }
     }

@@ -274,6 +274,29 @@ describe("LUL-86: where a doctor line came from", () => {
     expect(doctorLines(thread.body).map((m: any) => m.safetyOrigin)).toEqual(["chat"]);
   });
 
+  // LUL-88, LUL-89, LUL-90: negation, a bruise from a bump, and vague wording, end to end.
+  it.each([
+    ["he doesn't have a stiff neck", null],
+    ["it looks like a bruise from where he bumped his head", null],
+    ["she's not herself, just lying there", "This can need a doctor's eye."],
+    ["he's hard to wake and has a fever", "This needs urgent help."],
+  ] as [string, string | null][])("judges a chat message: %s", async (text, start) => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Noted."));
+
+    const res = await chat(session.token, text);
+
+    const lines = doctorLines(res.body.messages);
+    if (start === null) {
+      expect(lines).toEqual([]);
+    } else {
+      expect(lines).toHaveLength(1);
+      expect(lines[0].safetyOrigin).toBe("chat");
+      expect(lines[0].text.startsWith(start)).toBe(true);
+    }
+  });
+
   // LUL-87 (P&D): "won't wake for the dream feed" is normal deep sleep from 3 months, a warning sign under.
   it.each([
     ["2026-06-01", 0],

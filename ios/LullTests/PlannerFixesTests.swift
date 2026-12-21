@@ -226,26 +226,32 @@ import SwiftData
 
     // MARK: 5. The Home doctor banner survives a relaunch and comes from the chat history
 
-    func doctorLine(_ id: String, at t: Date) -> ChatMessageDTO {
-        ChatMessageDTO(id: id, kind: "model", text: "Please call your doctor.", createdAt: t, safety: "doctor")
+    /// A doctor line; LUL-86: only one an answer on Home triggered (`safetyOrigin: "home"`) is a Home banner.
+    func doctorLine(_ id: String, at t: Date, origin: String? = "home") -> ChatMessageDTO {
+        ChatMessageDTO(id: id, kind: "model", text: "Please call your doctor.", createdAt: t, safety: "doctor", safetyOrigin: origin)
     }
 
     func testDoctorBannerSurvivesARelaunch() async throws {
-        let (store, mock, ctx) = try makeStore()
-        await store.send("he has a fever")
-        XCTAssertNotNil(store.doctorNotice)
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.seedChat([doctorLine("d1", at: clockNow.addingTimeInterval(-600))])
+        let (store, _, ctx) = try makeStore(mock: mock)
+        await store.refresh()
+        XCTAssertNotNil(store.doctorNotice(on: .home))
         let (again, _, _) = try makeStore(context: ctx, mock: mock)
-        XCTAssertNotNil(again.doctorNotice, "still there after the app starts again")
+        XCTAssertNotNil(again.doctorNotice(on: .home), "still there after the app starts again")
     }
 
     func testADismissedBannerStaysDismissedAcrossRelaunchesUntilANewLine() async throws {
-        let (store, mock, ctx) = try makeStore()
-        await store.send("he has a fever")
-        store.dismissDoctorNotice()
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.seedChat([doctorLine("d1", at: clockNow.addingTimeInterval(-600))])
+        let (store, _, ctx) = try makeStore(mock: mock)
+        await store.refresh()
+        store.dismissDoctorNotice(on: .home)
         let (again, _, _) = try makeStore(context: ctx, mock: mock)
-        XCTAssertNil(again.doctorNotice)
-        await again.send("fever again")
-        XCTAssertNotNil(again.doctorNotice, "a new doctor line is a new banner")
+        XCTAssertNil(again.doctorNotice(on: .home))
+        mock.seedChat([doctorLine("d2", at: clockNow.addingTimeInterval(-60))])
+        await again.refresh()
+        XCTAssertNotNil(again.doctorNotice(on: .home), "a new doctor line is a new banner")
     }
 
     func testTheBannerIsBuiltFromTheChatHistoryToo() async throws {
@@ -253,10 +259,10 @@ import SwiftData
         mock.seedChat([doctorLine("d1", at: clockNow.addingTimeInterval(-600))])
         let (store, _, _) = try makeStore(mock: mock)
         await store.refresh()
-        XCTAssertEqual(store.doctorNotice?.id, "d1", "a line another phone's chat turn made")
-        store.dismissDoctorNotice()
+        XCTAssertEqual(store.doctorNotice(on: .home)?.id, "d1", "a line another phone's Home answer made")
+        store.dismissDoctorNotice(on: .home)
         await store.refresh()
-        XCTAssertNil(store.doctorNotice, "dismissed for this id")
+        XCTAssertNil(store.doctorNotice(on: .home), "dismissed for this id")
     }
 
     func testAnOldDoctorLineIsNotABannerAnyMore() async throws {
@@ -264,18 +270,20 @@ import SwiftData
         mock.seedChat([doctorLine("d0", at: clockNow.addingTimeInterval(-3 * 86_400))])
         let (store, _, _) = try makeStore(mock: mock)
         await store.refresh()
-        XCTAssertNil(store.doctorNotice)
+        XCTAssertNil(store.doctorNotice(on: .home))
         XCTAssertTrue(store.chat.contains { $0.id == "d0" }, "it stays in the chat")
     }
 
     func testSignOutClearsTheBannerAndWhatWasDismissed() async throws {
-        let (store, _, _) = try makeStore()
-        await store.send("he has a fever")
-        store.dismissDoctorNotice()
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.seedChat([doctorLine("d1", at: clockNow.addingTimeInterval(-600))])
+        let (store, _, _) = try makeStore(mock: mock)
+        await store.refresh()
+        store.dismissDoctorNotice(on: .home)
         store.wipeLocal()
-        XCTAssertNil(store.doctorNotice)
-        await store.send("fever again")
-        XCTAssertNotNil(store.doctorNotice)
+        XCTAssertNil(store.doctorNotice(on: .home))
+        await store.refresh()
+        XCTAssertNotNil(store.doctorNotice(on: .home), "what was dismissed went with the account")
     }
 
     // MARK: 6. The server's clock
@@ -349,7 +357,7 @@ import SwiftData
         let ok = await m.submitAnswers()
         XCTAssertFalse(ok)
         XCTAssertNotEqual(m.step, .backfill)
-        XCTAssertNil(store.doctorNotice, "the old account's doctor line does not reach the next one")
+        XCTAssertNil(store.doctorNotice(on: .onboarding), "the old account's doctor line does not reach the next one")
         XCTAssertTrue(store.chat.isEmpty)
     }
 }

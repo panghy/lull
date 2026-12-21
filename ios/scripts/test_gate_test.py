@@ -165,7 +165,20 @@ class RunDirTests(unittest.TestCase):
         os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
         self.write("memory-guard", "swap 10500 MB over the 10240 MB limit\n")
         text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
-        self.assertIn("memory guard: swap 10500 MB", text)
+        self.assertIn("memory guard: swap 10500 MB over the 10240 MB limit (the run was stopped)", text)
+        self.assertTrue(text.endswith("RESULT: FAIL"), text)
+
+    def test_a_memory_guard_trip_after_the_suites_ended_says_so(self):
+        # the guard's last word (LUL-84): nothing was stopped, every suite had ended; the run still fails
+        self.healthy_mem()
+        self.write("expected", "unit 26.5\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
+        self.write("memory-guard", "swap 11366 MB over the 10240 MB limit\n")
+        self.write("memory-guard-at-end", "")
+        text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
+        self.assertIn("memory guard: swap 11366 MB over the 10240 MB limit (after the suites ended)", text)
+        self.assertNotIn("the run was stopped", text)
         self.assertTrue(text.endswith("RESULT: FAIL"), text)
 
     def test_the_summary_reports_peak_swap_and_lowest_free_memory(self):
@@ -361,19 +374,36 @@ class AreaTests(unittest.TestCase):
 
 
 class SmokeTests(unittest.TestCase):
-    """LUL-84 --tier full: what the second iOS version runs."""
+    """LUL-84 --tier full: what the second iOS version runs (the UI rows), and what covers each required area there."""
+    REQUIRED = {"home", "logging", "chat", "watch", "live-activity"}
+
     def rows(self):
         return test_gate.read_smoke(SMOKE.read_text())
 
-    def test_every_entry_is_an_existing_ui_test(self):
+    def test_every_ui_entry_is_an_existing_ui_test(self):
         found = test_gate.ui_test_methods(IOS / "LullUITests")
-        self.assertTrue(self.rows())
-        for suite, test in self.rows():
+        ui = [(s, t) for s, t, _ in self.rows() if s != "unit"]
+        self.assertTrue(ui)
+        for suite, test in ui:
             cls, method = test.split("/")
             self.assertIn(method, found.get(cls, set()), test)
 
+    def test_every_unit_entry_is_an_existing_unit_test_class(self):
+        sources = "\n".join(p.read_text() for p in (IOS / "LullTests").glob("*.swift"))
+        for suite, test, _ in self.rows():
+            if suite == "unit":
+                self.assertRegex(sources, rf"class {test}\s*:\s*XCTestCase", f"{test} is not a LullTests class")
+
+    def test_it_covers_every_required_area(self):
+        """Clement (LUL-84): the second version's pass covers Home, logging, chat, the Watch and the Live Activity at least."""
+        covered = {c for _, _, covers in self.rows() for c in covers}
+        self.assertEqual(sorted(self.REQUIRED - covered), [], "required areas with no smoke row")
+        ui_covered = {c for s, _, covers in self.rows() if s != "unit" for c in covers}
+        for area in ("home", "logging", "chat", "live-activity"):
+            self.assertIn(area, ui_covered, f"{area}: a UI test on the iPhone or iPad, not only unit tests")
+
     def test_it_holds_the_ios_version_bound_guards(self):
-        phone = {t for s, t in self.rows() if s == "phone"}
+        phone = {t for s, t, _ in self.rows() if s == "phone"}
         for guard in ("ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty",      # LUL-60
                       "ChatUITests/testTheChatStaysResponsiveWhenEachSendChangesTheStatePill",            # LUL-63
                       "ChatStreamUITests/testAFullThreadOpensOnTheNewestAndStillFollowsALongReply"):      # LUL-63
@@ -382,23 +412,38 @@ class SmokeTests(unittest.TestCase):
     def test_a_pad_entry_is_on_the_ipad_list_and_no_entry_is_in_the_device_tier(self):
         pad = pad_tests()
         tier = {t for t, _, _ in test_gate.read_device_tier(DEVICE_TIER.read_text())}
-        for suite, test in self.rows():
+        for suite, test, _ in self.rows():
             self.assertNotIn(test, tier)
             if suite == "pad":
                 self.assertTrue(test in pad or test.split("/")[0] in pad, f"{test} would not run on the iPad")
 
     def test_a_malformed_row_is_refused(self):
-        self.assertEqual(test_gate.read_smoke("# c\nphone\tAUITests/testOne\n"), [("phone", "AUITests/testOne")])
-        for bad in ("watch\tAUITests/testOne\n", "phone\tAUITests\n", "phone AUITests/testOne\n",
-                    "phone\tAUITests/testOne\nphone\tAUITests/testOne\n"):
+        self.assertEqual(test_gate.read_smoke("# c\nphone\tAUITests/testOne\thome,chat\nunit\tBTests\twatch\n"),
+                         [("phone", "AUITests/testOne", ("home", "chat")), ("unit", "BTests", ("watch",))])
+        for bad in ("watch\tAUITests/testOne\thome\n",          # no such suite
+                    "phone\tAUITests\thome\n",                  # a UI row names one test
+                    "unit\tBTests/testOne\twatch\n",            # a unit row names a class
+                    "phone\tAUITests/testOne\n",                 # what it covers is missing
+                    "phone\tAUITests/testOne\t\n",
+                    "phone\tAUITests/testOne\tHome Screen\n",   # an area is one lower-case word
+                    "phone AUITests/testOne home\n",
+                    "phone\tAUITests/testOne\thome\nphone\tAUITests/testOne\tchat\n"):
             with self.assertRaises(ValueError, msg=bad):
                 test_gate.read_smoke(bad)
 
-    def test_the_cli(self):
+    def test_the_cli_prints_one_suites_tests(self):
         out = gate_cli("smoke", SMOKE, "pad")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(out.stdout.split(), [t for s, t in self.rows() if s == "pad"])
+        self.assertEqual(out.stdout.split(), [t for s, t, _ in self.rows() if s == "pad"])
+        out = gate_cli("smoke", SMOKE, "phone")
+        self.assertNotIn("Tests\n", out.stdout.replace("UITests/", ""), "no unit class among the iPhone's tests")
 
+    def test_the_primary_os_review_note_is_there(self):
+        self.assertIn("review the primary", SMOKE.read_text().lower())
+
+    def test_it_says_the_covers_labels_are_reviewed_by_hand(self):
+        """The test above checks the labels are there, not that a test really covers its area: a person does."""
+        self.assertIn("reviewed by hand", SMOKE.read_text())
 
 if __name__ == "__main__":
     unittest.main()

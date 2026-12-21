@@ -542,7 +542,7 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         let (store, mock, session) = try makeStore()
         mock.missingRoutes = ["questions"]
         let q = QuestionDTO(id: "q", items: [QuestionItem(id: "i", text: "?", options: ["a"])], askedAt: now, expiresAt: now.addingTimeInterval(60))
-        await store.answer(q, answers: [QuestionAnswer(itemId: "i", option: "a", text: nil, skipped: false)])
+        await store.answer(q, answers: [QuestionAnswer(itemId: "i", option: "a", text: nil, skipped: false)], on: .home)
         XCTAssertNotNil(session.token)
         XCTAssertNotNil(store.lastError)
     }
