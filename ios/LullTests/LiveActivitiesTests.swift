@@ -1603,8 +1603,14 @@ import SwiftUI
         for (_, raw) in states {
             guard let st = try? decode(raw) else { continue }
             var dream = st; dream.isDreamFeed = true
+            // fixed moments (never Date()): 12:58 PM is the widest "12:5x" time in the full style, 10:58 the widest two-digit-hour AM
             for s in [st, dream] {
-                if let sub = LullWatchCard.subline(LullActivityPresentation(babyId: babyId, style: .full, state: Self.shifted(s, to: Date()), calendar: .current)) { sublines.insert(sub) }
+                for (h, m) in [(12, 58), (10, 58), (1, 20)] {
+                    for style in [LullActivityPresentation.TimeStyle.full, .compact] {
+                        let at = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: h, minute: m))!
+                        if let sub = LullWatchCard.subline(LullActivityPresentation(babyId: babyId, style: style, state: Self.shifted(s, to: at), now: at, calendar: cal)) { sublines.insert(sub) }
+                    }
+                }
             }
         }
         XCTAssertGreaterThan(sublines.count, 4)

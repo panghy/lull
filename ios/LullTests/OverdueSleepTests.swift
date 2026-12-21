@@ -132,9 +132,9 @@ import XCTest
     func testTheHeadline() {
         let now = t(15, 0)
         let h = HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal)
-        XCTAssertEqual(h.headline(now: now, calendar: cal, baby: baby, plan: plan()), "Nap now · was due 2:55 PM · down by 3:10 PM")
+        XCTAssertEqual(h.headline(now: now, calendar: cal, baby: baby, plan: plan()), "Nap now · was due 2:55\u{00A0}PM · down by 3:10\u{00A0}PM")
         let late = HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal)
-        XCTAssertEqual(late.headline(now: t(15, 20), calendar: cal, baby: baby, plan: plan()), "Nap overdue · was due 2:55 PM")
+        XCTAssertEqual(late.headline(now: t(15, 20), calendar: cal, baby: baby, plan: plan()), "Nap overdue · was due 2:55\u{00A0}PM")
     }
 
     func testComingUpShowsItFirst() throws {

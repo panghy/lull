@@ -121,7 +121,7 @@ import XCTest
             let times = [Fmt.clock(t(16, 55), calendar: cal), Fmt.clockAmPm(t(16, 55), calendar: cal),
                          Fmt.headlineClock(t(16, 55), calendar: cal), Fmt.zoneClock(t(16, 55), calendar: cal).text]
             if use24h { XCTAssertEqual(Set(times), ["16:55"]); times.forEach { noAmPm($0) } }
-            else { XCTAssertEqual(times, ["4:55", "4:55 PM", "4:55 PM", "4:55 PM"]) }
+            else { XCTAssertEqual(times, ["4:55", "4:55 PM", "4:55\u{00A0}PM", "4:55 PM"]) }
         }
     }
 

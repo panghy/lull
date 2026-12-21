@@ -151,7 +151,8 @@ import XCTest
     /// the headline is the countdown, one line; at 14:30 (65 minutes) it is the line beyond the hour, "Next nap around 3:35 PM for ~45
     /// minutes.", which LUL-100's "PM" may wrap onto a second line (the card allows two). The status box is `.fixedSize(vertical:)`, so
     /// the ring must not change size for that second line (LUL-84: "the status box never grows and the ring never shrinks for it"):
-    /// on the 17 Pro (402) and on the SE (375) the ring's width and top at 65 minutes are the ring's at 55, unconditionally.
+    /// on the 17 Pro (402) and on the SE (375) the ring at 65 minutes is at its widest (the screen less the side margins) with the two-line headline;
+    /// at 55 minutes the zone bar may narrow it (never below 230 pt, never wider than at 65), and on the 17 Pro it costs no width at all.
     /// VoiceOver's sentence, which the UI test read from the label, is the model's: the same call HomeView makes, on the same mock day.
     /// That the label reaches VoiceOver stays a UI test: HomeUITests.testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt.
     func testTheRingKeepsItsSizeWhenTheFarHeadlineWrapsAndTheCountdownIsOneLine() async throws {

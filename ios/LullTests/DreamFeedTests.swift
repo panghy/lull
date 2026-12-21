@@ -220,7 +220,7 @@ import SwiftData
         XCTAssertEqual(due.label, "Dream feed now"); XCTAssertTrue(due.isDue)
         let h = HomeModel.make(events: night(), plan: plan(), now: t(22, 40), calendar: cal)
         let line = h.headlineLine(now: t(22, 40), calendar: cal, plan: plan(), feeds: list(night(), now: t(22, 40)))
-        XCTAssertEqual(line?.text, "Dream feed now · was due 10:30 PM")
+        XCTAssertEqual(line?.text, "Dream feed now · was due 10:30\u{00A0}PM")
     }
 
     func testAwakeInTheNightTheDreamFeedCountsDownAsADreamFeed() {
@@ -266,7 +266,7 @@ import SwiftData
         XCTAssertEqual(card.kicker, "Dream feed overdue")
         XCTAssertEqual(card.summary, "Was due 10:30 PM · ~120 ml")
         let h = HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal)
-        XCTAssertEqual(h.headlineLine(now: now, calendar: cal, plan: plan(), feeds: over)?.text, "Dream feed overdue · was due 10:30 PM")
+        XCTAssertEqual(h.headlineLine(now: now, calendar: cal, plan: plan(), feeds: over)?.text, "Dream feed overdue · was due 10:30\u{00A0}PM")
         let row = try XCTUnwrap(TodayTimeline.sections(events: ev, plan: plan(), now: now, calendar: cal, baby: .they, feeds: over).flatMap(\.entries)
             .first { $0.kind == .predicted })
         XCTAssertEqual(row.title, "Dream feed overdue")

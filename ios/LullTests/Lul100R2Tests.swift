@@ -138,20 +138,28 @@ extension LiveActivitiesTests {
         XCTAssertEqual(p.targetLabel?.lowercased(), "wake by 3:00 pm")
     }
 
-    /// The longer line stays on one line on the SE's Lock Screen (343 pt: the screen less 16 pt each side) at the default text size.
+    /// The longer line fits the SE's Lock Screen (375 pt less 16 pt each side = a 343 pt card, less its own 16 pt padding = 311 pt of text) at
+    /// the default text size. The card's line is `lineLimit(1)` + `minimumScaleFactor(0.8)`, so a height check can never see an overflow:
+    /// this measures the text's width at full size against the room, with the widest case, a dream feed at 12:58 PM.
     func testTheLongerLockScreenLineFitsOneLineOnTheSE() {
         Fmt.use24hOverride = false
-        func height(_ s: LullActivityAttributes.ContentState) -> CGFloat {
-            let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(15, 20), calendar: cal)
-            let host = UIHostingController(rootView: LullLockScreenCard(p: p).frame(width: 343).environment(\.dynamicTypeSize, .large))
-            return host.sizeThatFits(in: CGSize(width: 343, height: 2000)).height
+        let room: CGFloat = 375 - 2 * 16 - 2 * 16
+        func width(_ s: LullActivityAttributes.ContentState) -> (CGFloat, String, Bool) {
+            let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 20), calendar: cal)
+            let label = p.targetLabel ?? ""
+            let text = p.elapsed.map { LullElapsedText.text($0) + Text(" · " + label) } ?? Text(label)
+            let host = UIHostingController(rootView: text.font(LullActivityFont.ui(13, .medium)).monospacedDigit().fixedSize().environment(\.dynamicTypeSize, .large))
+            return (host.sizeThatFits(in: CGSize(width: 2000, height: 200)).width, label, p.elapsed != nil)
         }
-        var bottle = base(.feedOverdue); bottle.feedMethod = "bottle"; bottle.feedAmountMl = 120
-        bottle.targetKind = "feed_now"; bottle.targetTimeAt = sec(t(15))
-        var short = bottle; short.feedAmountMl = nil
-        let long = height(bottle), one = height(short)
-        print("LUL-100 r2 lock screen SE heights: longest=\(long) short=\(one)")
-        XCTAssertEqual(long, one, accuracy: 0.5, "\"Bottle ~120 ml · was due 3:00 PM\" is one line at 343 pt")
+        var dream = base(.feedOverdue); dream.feedMethod = "bottle"; dream.feedAmountMl = 120; dream.isDreamFeed = true
+        dream.targetKind = "feed_now"; dream.targetTimeAt = sec(t(12, 58))
+        var bottle = dream; bottle.isDreamFeed = nil
+        for s in [dream, bottle] {
+            let (w, label, hasElapsed) = width(s)
+            print("LUL-100 r3 lock screen SE: \"\(label)\" elapsed=\(hasElapsed) width=\(w) room=\(room) scale needed=\(room / w)")
+            XCTAssertEqual(label, s.isDreamFeed == true ? "Dream feed ~120 ml · was due 12:58 PM" : "Bottle ~120 ml · was due 12:58 PM")
+            XCTAssertLessThanOrEqual(w, room, "\"\(label)\" needs \(w) pt at full size, \(room) pt of room: it would scale to \(room / w)")
+        }
     }
 
 }
