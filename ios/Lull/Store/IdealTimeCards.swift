@@ -5,9 +5,9 @@ import Foundation
 /// - Put down: from a nap or bedtime row's ideal put-down time, while awake and with no sleep since its cue. Putting down / 10 more / Skip.
 /// - Wake: from the ideal wake time while a nap runs: the sleep's start plus the planned length (should wake by − ideal down), never later
 ///   than should wake by. Wake now / 10 more / Let him sleep.
-/// - Dream feed: while the ring says "Dream feed now" or "Dream feed overdue" (from its likely time until `LiveActivityProjection.feedEnd`),
-///   at night and not over Must wake. Feeding / Skip, both answered on the server's prompt `<row>:dream_feed` (category DREAM_FEED), as
-///   the push and Coming up's Skip do (`FeedPrediction.skipDecision`).
+/// - Dream feed: while the ring says "Dream feed now" or "Dream feed overdue" (from its likely time until `LiveActivityProjection.feedEnd`,
+///   an hour after it was due), at night and not over Must wake. Feeding / Skip, both answered on the server's prompt `<row>:dream_feed`
+///   (category DREAM_FEED), as the push and Coming up's Skip do (`FeedPrediction.skipDecision`).
 ///
 /// Everything comes from the plan and the log, so another phone's answer closes the card here too. An answer is a decision event with the
 /// prompt `<row id>:ideal_down` or `:ideal_wake`. Any answer about the row since its cue (or the nap's start) counts, the server's prompts

@@ -213,8 +213,12 @@ nonisolated struct PlanRow: Codable, Identifiable, Hashable {
     var method: String? = nil
     /// A predicted feed whose time passed with nothing logged: the server pins `likely` to now ("Feed now").
     var dueNow: Bool? = nil
+    /// LUL-64: when a predicted feed was first due, set once when the server promoted it to "Feed now" (its `likely` then moves on).
+    var dueAt: Date? = nil
 
     var isSleep: Bool { kind == PlanKind.nap || kind == PlanKind.bedtime }
+    /// When a predicted feed was due: its first due time (`dueAt`), else its likely time (the server's `feedDueOf`).
+    var feedDue: Date { dueAt ?? likely }
 
     func shifted(by delta: TimeInterval) -> PlanRow {
         var r = self
@@ -262,6 +266,7 @@ nonisolated extension PlanRow {
         volumeMl = try? c.decodeIfPresent(VolumeRange.self, forKey: .volumeMl)
         method = try? c.decodeIfPresent(String.self, forKey: .method)
         dueNow = try? c.decodeIfPresent(Bool.self, forKey: .dueNow)
+        dueAt = try? c.decodeIfPresent(Date.self, forKey: .dueAt)
     }
 }
 

@@ -74,11 +74,12 @@ import SwiftData
     /// not nag about it.
     func testPastItsWindowTheDreamFeedStaysInTheListButTheRingDoesNotNag() throws {
         XCTAssertTrue(list(night(), now: t(23)).contains { $0.id == "df" && $0.isDueNow && !$0.isPastWindow }, "at the end of its window: due")
-        // as the Live Activity (`LiveActivityProjection.feedEnd`): on the ring for 2 hours past its latest time (11 pm + 2 h = 1 am)
-        let over = try XCTUnwrap(list(night(), now: t(23, 30)).first { $0.id == "df" })
-        XCTAssertTrue(over.isOverdue); XCTAssertFalse(over.isPastWindow, "11:30 pm: still on the ring, overdue")
-        XCTAssertEqual(centre(night(), now: t(23, 30)).label, "Dream feed overdue")
-        XCTAssertTrue(ring(night(), now: t(23, 30)).predictedFeeds.contains { $0.id == "df" }, "its coral ghost")
+        // as the Live Activity (`LiveActivityProjection.feedEnd`): on the ring until an hour after it was due (10:30 pm + 1 h, LUL-64)
+        let over = try XCTUnwrap(list(night(), now: t(23, 20)).first { $0.id == "df" })
+        XCTAssertTrue(over.isOverdue); XCTAssertFalse(over.isPastWindow, "11:20 pm: still on the ring, overdue")
+        XCTAssertEqual(centre(night(), now: t(23, 20)).label, "Dream feed overdue")
+        XCTAssertTrue(ring(night(), now: t(23, 20)).predictedFeeds.contains { $0.id == "df" }, "its coral ghost")
+        XCTAssertTrue(try XCTUnwrap(list(night(), now: t(23, 30)).first { $0.id == "df" }).isPastWindow, "11:30 pm: past its window")
         let late = try XCTUnwrap(list(night(), now: t(25)).first { $0.id == "df" }, "1 am, nothing logged: still listed")
         XCTAssertTrue(late.isDueNow); XCTAssertTrue(late.isPastWindow)
         XCTAssertTrue(list(night(), now: t(26)).contains { $0.id == "df" }, "2 am: still there until a feed is logged")
@@ -344,11 +345,11 @@ import SwiftData
         XCTAssertEqual(s.homeDecision(now: t(22, 30))?.id, "df:ideal_dream_feed", "Dream feed now")
         clock = t(23, 5)
         XCTAssertEqual(s.homeDecision(now: t(23, 5))?.id, "df:ideal_dream_feed", "Dream feed overdue: still there")
-        clock = t(24, 59)
-        XCTAssertEqual(s.homeDecision(now: t(24, 59))?.id, "df:ideal_dream_feed", "a minute before the end of the window")
-        clock = t(25)
-        XCTAssertNil(s.homeDecision(now: t(25)), "past the window")
-        XCTAssertEqual(centre(s.events, now: t(25)).label, "Asleep for", "with the ring's Dream feed overdue")
+        clock = t(23, 29)
+        XCTAssertEqual(s.homeDecision(now: t(23, 29))?.id, "df:ideal_dream_feed", "a minute before the end of the window")
+        clock = t(23, 30)
+        XCTAssertNil(s.homeDecision(now: t(23, 30)), "past the window: an hour after it was due (LUL-64)")
+        XCTAssertEqual(centre(s.events, now: t(23, 30)).label, "Asleep for", "with the ring's Dream feed overdue")
     }
 
     func testFeedingOnTheCardOpensTheFeedSheetAndLogsTheDreamFeedsPromptOnSave() async throws {
@@ -408,13 +409,13 @@ import SwiftData
     }
 
     func testTheCardNeverLingersIntoTheMorningOrWithTheSwitchOff() async throws {
-        let s = try await dreamStore(at: t(23, 20))
-        XCTAssertNotNil(s.homeDecision(now: t(23, 20)))
+        let s = try await dreamStore(at: t(23, 10))
+        XCTAssertNotNil(s.homeDecision(now: t(23, 10)))
         s.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
-        s.upForTheDay(at: t(23, 30))
-        clock = t(23, 40)
+        s.upForTheDay(at: t(23, 15))
+        clock = t(23, 20)
         XCTAssertFalse(s.home.isNight)
-        XCTAssertNil(s.homeDecision(now: t(23, 40)), "up for the day: neither card, though the window runs to 1 am")
+        XCTAssertNil(s.homeDecision(now: t(23, 20)), "up for the day: neither card, though the window runs to 11:30 pm")
 
         let off = try await dreamStore(at: t(22, 40), switchOn: false)
         XCTAssertNil(off.homeDecision(now: t(22, 40)), "the switch off: no local card")
@@ -437,10 +438,22 @@ import SwiftData
         XCTAssertEqual(s.homeDecision(now: t(22, 40))?.id, "df:dream_feed")
         clock = t(23, 5)
         XCTAssertEqual(s.homeDecision(now: t(23, 5))?.id, "df:ideal_dream_feed", "seamless past the server's deadline")
-        clock = t(24, 59)
-        XCTAssertEqual(s.homeDecision(now: t(24, 59))?.id, "df:ideal_dream_feed")
-        clock = t(25)
-        XCTAssertNil(s.homeDecision(now: t(25)))
+        clock = t(23, 29)
+        XCTAssertEqual(s.homeDecision(now: t(23, 29))?.id, "df:ideal_dream_feed")
+        clock = t(23, 30)
+        XCTAssertNil(s.homeDecision(now: t(23, 30)))
+    }
+
+    /// LUL-64: an older server still gives its dream-feed card a deadline 2 hours on; the app lets go of it an hour after the dream feed's
+    /// time, with the ring.
+    func testAnOldServersTwoHourDreamFeedDeadlineIsHiddenAtTheHour() async throws {
+        let s = try await dreamStore(at: t(23, 20))
+        let old = serverDreamFeed(deadline: t(24, 30))   // likely 10:30 pm + 2 h
+        XCTAssertEqual(s.visibleDecision(old, now: t(23, 20))?.id, "df:dream_feed", "inside the hour: shown")
+        clock = t(23, 31)
+        XCTAssertNil(s.visibleDecision(old, now: t(23, 31)), "likely + 61 min: hidden though its deadline is 12:30 am")
+        s.setDecisionForTesting(old)
+        XCTAssertNil(s.homeDecision(now: t(23, 31)))
     }
 
     func testAStaleServerDreamFeedCardIsHidden() async throws {

@@ -16,18 +16,18 @@ import SwiftUI
 
     // MARK: fixtures
 
-    /// Asleep at night from 19:30, a dream feed predicted for 22:30 (window to 22:50), wake by 06:45 next day.
+    /// Asleep at night from 19:30, a dream feed predicted for 22:30 (its reminder ends an hour after, at 23:30), wake by 06:45 next day.
     func asleepDream(feedAt: Date? = nil) -> WidgetBabySnapshot {
         let f = feedAt ?? t(22, 30)
         return WidgetBabySnapshot(id: theo, name: "Theo", colorIndex: 2, phase: "asleep", isNight: true, startedAt: sec(t(19, 30)), idealAt: sec(t(6, 30, day: 12)),
                                   wakeByAt: sec(t(6, 45, day: 12)), nextFeedLabel: "Dream feed ~10:30p", nextFeedAt: sec(f),
-                                  nextFeedWindowEndAt: sec(t(22, 50).addingTimeInterval(7200)), nextFeedIsDream: true)
+                                  nextFeedWindowEndAt: sec(t(23, 30)), nextFeedIsDream: true)
     }
     /// Awake with a nap ideal at 15:35 and a regular feed at `feedAt`.
     func awakeFeed(feedAt: Date, ideal: Date? = nil, night: Bool = false) -> WidgetBabySnapshot {
         WidgetBabySnapshot(id: theo, name: "Theo", colorIndex: 2, phase: "awake", isNight: night, startedAt: sec(t(13, 30)),
                            cueFromAt: ideal.map { sec($0.addingTimeInterval(-900)) }, idealAt: ideal.map(sec), downByAt: ideal.map { sec($0.addingTimeInterval(1500)) },
-                           nextFeedLabel: "Next ~4:30p", nextFeedAt: sec(feedAt), nextFeedWindowEndAt: sec(feedAt.addingTimeInterval(2 * 3600 + 1200)))
+                           nextFeedLabel: "Next ~4:30p", nextFeedAt: sec(feedAt), nextFeedWindowEndAt: sec(feedAt.addingTimeInterval(3600)))
     }
     func disp(_ b: WidgetBabySnapshot, _ now: Date, updated: Date? = nil) -> WidgetDisplay {
         WidgetDisplay(baby: b, updatedAt: updated ?? t(14, 0), now: now, calendar: cal)
@@ -36,7 +36,7 @@ import SwiftUI
     // MARK: 1. schema
 
     func testNewKeysAreAllowedAndRoundTrip() throws {
-        for k in ["nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream"] { XCTAssertTrue(WidgetBabySnapshot.allowedKeys.contains(k)) }
+        for k in ["nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream", "nextFeedDueAt"] { XCTAssertTrue(WidgetBabySnapshot.allowedKeys.contains(k)) }
         let snap = WidgetSnapshot(updatedAt: sec(t(20)), activeBabyId: theo, babies: [asleepDream()], volumeUnit: "oz")
         let data = try XCTUnwrap(WidgetSnapshotStore.encode(snap))
         XCTAssertEqual(WidgetSnapshotStore.decode(data), snap)
@@ -52,18 +52,20 @@ import SwiftUI
     }
 
     func testOlderFileWithoutTheKeysDecodesWithNil() throws {
-        var base = asleepDream(); base.nextFeedAt = nil; base.nextFeedWindowEndAt = nil; base.nextFeedIsDream = nil
+        var base = asleepDream(); base.nextFeedAt = nil; base.nextFeedWindowEndAt = nil; base.nextFeedIsDream = nil; base.nextFeedDueAt = nil
         let data = try XCTUnwrap(WidgetSnapshotStore.encode(WidgetSnapshot(updatedAt: 1, activeBabyId: theo, babies: [base])))
         let top = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let baby = try XCTUnwrap((top["babies"] as? [[String: Any]])?.first)
-        for k in ["nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream"] { XCTAssertNil(baby[k], "an older file has no \(k)") }
+        for k in ["nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream", "nextFeedDueAt"] { XCTAssertNil(baby[k], "an older file has no \(k)") }
         let s = try XCTUnwrap(WidgetSnapshotStore.decode(data))
         XCTAssertNil(s.babies[0].nextFeedAt); XCTAssertNil(s.babies[0].nextFeedWindowEndAt); XCTAssertNil(s.babies[0].nextFeedIsDream)
     }
 
     func testClearingPlanDerivedStripsEveryFeedField() {
-        let b = asleepDream().clearingPlanDerived()
+        var full = asleepDream(); full.nextFeedDueAt = sec(t(22, 10))
+        let b = full.clearingPlanDerived()
         XCTAssertNil(b.nextFeedAt); XCTAssertNil(b.nextFeedWindowEndAt); XCTAssertNil(b.nextFeedIsDream); XCTAssertNil(b.nextFeedLabel)
+        XCTAssertNil(b.nextFeedDueAt)
     }
 
     // MARK: 2. builder
@@ -85,7 +87,8 @@ import SwiftUI
         XCTAssertEqual(b.nextFeedLabel, "Dream feed ~10:30p")
         XCTAssertEqual(b.nextFeedAt, sec(t(22, 30)))
         XCTAssertEqual(b.nextFeedIsDream, true)
-        XCTAssertEqual(b.nextFeedWindowEndAt, sec(t(22, 50).addingTimeInterval(7200)))
+        XCTAssertEqual(b.nextFeedWindowEndAt, sec(t(23, 30)), "an hour after its time (LUL-64)")
+        XCTAssertNil(b.nextFeedDueAt, "no dueAt: nothing more written")
     }
 
     /// Asleep for the night since 7:30 PM: the omission paths below are tested by night (LUL-49 drops every dream feed by day).
@@ -102,7 +105,7 @@ import SwiftUI
 
     func testBuilderOmitsSkippedLoggedPastWindowAndFree() {
         let skip = EventDTO(id: "s", type: EventKind.decision, start: t(21, 40), payload: ["choice": .string("skip"), "promptId": .string("d1:dream_feed"), "category": .string("DREAM_FEED")], updatedAt: t(21, 40))
-        for now in [t(22, 0), t(22, 45), t(22, 50).addingTimeInterval(7200 + 60), t(21)] {
+        for now in [t(22, 0), t(22, 45), t(23, 30), t(21)] {
             XCTAssertTrue(build(events: [nightSleep], plan: dreamPlan(), now: now).isNight, "by night at \(now)")
         }
         XCTAssertNotNil(build(events: [nightSleep], plan: dreamPlan(), now: t(22, 0)).nextFeedAt, "control: not skipped")
@@ -110,7 +113,8 @@ import SwiftUI
         let fed = EventDTO(id: "f", type: EventKind.bottle, start: t(22, 20), updatedAt: t(22, 20))
         XCTAssertNotNil(build(events: [nightSleep], plan: dreamPlan(), now: t(22, 45)).nextFeedAt, "control: not logged")
         XCTAssertNil(build(events: [nightSleep, fed], plan: dreamPlan(), now: t(22, 45)).nextFeedAt, "already logged")
-        XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(22, 50).addingTimeInterval(7200 + 60)).nextFeedAt, "past its window")
+        XCTAssertNotNil(build(events: [nightSleep], plan: dreamPlan(), now: t(23, 29)).nextFeedAt, "control: inside the hour")
+        XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(23, 30)).nextFeedAt, "past its window: an hour after its time")
         XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(21), free: true).nextFeedAt, "free")
         XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(21), free: true).nextFeedLabel)
     }
@@ -122,6 +126,33 @@ import SwiftUI
         XCTAssertEqual(build(plan: plan, now: t(14)).nextFeedLabel, "Next ~4:00p")
         let due = build(plan: plan, now: t(16, 10))
         XCTAssertEqual(due.nextFeedAt, sec(t(16))); XCTAssertNil(due.nextFeedIsDream)
+    }
+
+    /// LUL-64: the widget's feed ends an hour after it was due (`LiveActivityProjection.feedEnd`), at `dueAt` when the server promoted it.
+    func testTheFeedEndsAnHourAfterItWasDueAndTheTimelineFlipsThere() throws {
+        let row = PlanRow(id: "a", kind: PlanKind.feed, earliest: t(15, 30), likely: t(16), latest: t(16, 30))
+        let b = build(plan: PlanDTO(rows: [row], dayStart: t(7), createdAt: t(13)), now: t(16, 10))
+        XCTAssertEqual(b.nextFeedAt, sec(t(16)))
+        XCTAssertEqual(b.nextFeedWindowEndAt, sec(t(17)), "likely + 3600 (it was latest + 2 h)")
+        XCTAssertNil(b.nextFeedDueAt)
+        XCTAssertTrue(WidgetDisplay.boundaries(b, updatedAt: t(16, 10), now: t(16, 10)).contains(t(17)))
+        XCTAssertNotNil(WidgetDisplay.activeFeed(b, now: t(16, 59)))
+        XCTAssertNil(WidgetDisplay.activeFeed(b, now: t(17)), "the end of its window")
+        // a file without the end (an older build's) falls back to an hour after its time too
+        var old = b; old.nextFeedWindowEndAt = nil
+        XCTAssertNil(WidgetDisplay.activeFeed(old, now: t(17)))
+        XCTAssertTrue(WidgetDisplay.boundaries(old, updatedAt: t(16, 10), now: t(16, 10)).contains(t(17)))
+
+        // promoted to "Feed now": the end and the overdue state are anchored at its first due time
+        var promoted = row; promoted.likely = t(16); promoted.dueNow = true; promoted.dueAt = t(15, 40)
+        let p = build(plan: PlanDTO(rows: [promoted], dayStart: t(7), createdAt: t(16)), now: t(16))
+        XCTAssertEqual(p.nextFeedAt, sec(t(16)))
+        XCTAssertEqual(p.nextFeedDueAt, sec(t(15, 40)))
+        XCTAssertEqual(p.nextFeedWindowEndAt, sec(t(16, 40)), "dueAt + 3600")
+        XCTAssertEqual(WidgetDisplay.activeFeed(p, now: t(16, 5))?.isOverdue, true, "dueAt + 15 has passed and it is due")
+        XCTAssertEqual(WidgetDisplay.activeFeed(b, now: t(16, 5))?.isOverdue, false, "without dueAt: likely + 15")
+        XCTAssertNil(WidgetDisplay.activeFeed(p, now: t(16, 40)))
+        XCTAssertTrue(WidgetDisplay.boundaries(p, updatedAt: t(16), now: t(15, 50)).contains(t(16, 40)))
     }
 
     // MARK: 3. display parity (awake)
@@ -206,7 +237,7 @@ import SwiftUI
         let b = asleepDream()
         let updated = t(20)
         let marks = WidgetDisplay.boundaries(b, updatedAt: updated, now: t(20, 5))
-        for m in [t(21, 30), t(22, 30), t(22, 45), t(22, 50).addingTimeInterval(7200)] { XCTAssertTrue(marks.contains(m), "\(m)") }
+        for m in [t(21, 30), t(22, 30), t(22, 45), t(23, 30)] { XCTAssertTrue(marks.contains(m), "\(m)") }
         let tl = WidgetDisplay.timeline(baby: b, updatedAt: updated, now: t(20, 5), calendar: cal)
         XCTAssertEqual(tl.policy, .never)
         func word(_ d: Date) -> String { tl.entries.last(where: { $0.date <= d })!.display.phaseLabel }
@@ -214,7 +245,7 @@ import SwiftUI
         XCTAssertEqual(word(t(21, 31)), "Dream feed in")
         XCTAssertEqual(word(t(22, 31)), "Dream feed now")
         XCTAssertEqual(word(t(22, 46)), "Dream feed overdue")
-        let after = t(22, 50).addingTimeInterval(7200 + 60)
+        let after = t(23, 31)
         XCTAssertEqual(word(after), "Asleep")
         XCTAssertNil(tl.entries.last(where: { $0.date <= after })!.display.nextFeedLine, "an expired line never lingers")
         XCTAssertNotNil(tl.entries.last(where: { $0.date <= t(22, 46) })!.display.nextFeedLine)
@@ -250,7 +281,7 @@ import SwiftUI
 
     func testAFeedingBabysExpiredNextFeedLineClearsOffline() {
         var b = asleepDream(); b.phase = "feeding"; b.startedAt = sec(t(22, 10)); b.nextFeedLabel = "Next ~10:30p"
-        let end = t(22, 50).addingTimeInterval(7200)
+        let end = t(23, 30)
         XCTAssertTrue(WidgetDisplay.boundaries(b, updatedAt: t(22, 10), now: t(22, 20)).contains(end))
         XCTAssertEqual(disp(b, end.addingTimeInterval(-60), updated: t(22, 10)).nextFeedLine, "Next ~10:30p")
         XCTAssertNil(disp(b, end.addingTimeInterval(60), updated: t(22, 10)).nextFeedLine)

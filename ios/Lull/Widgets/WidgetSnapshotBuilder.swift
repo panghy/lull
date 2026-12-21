@@ -51,7 +51,8 @@ enum WidgetSnapshotBuilder {
             .filter { !$0.isPastWindow && (home.isNight || !$0.isDreamFeed) }
         if let next = feeds.last(where: \.isDueNow) ?? feeds.min(by: { $0.likely < $1.likely }) {
             b.nextFeedAt = sec(next.likely)
-            b.nextFeedWindowEndAt = sec(max(next.latest, next.likely).addingTimeInterval(WidgetDisplay.overdueWindow))
+            b.nextFeedWindowEndAt = sec(next.feedEnd)
+            b.nextFeedDueAt = next.dueAt.map(sec)
             b.nextFeedIsDream = next.isDreamFeed ? true : nil
             b.nextFeedLabel = (next.isDreamFeed ? "Dream feed ~" : "Next ~") + WidgetClock.short(next.likely, calendar: calendar)
         }

@@ -90,6 +90,29 @@ import SwiftData
         XCTAssertNil(u.decision); XCTAssertNil(u.question); XCTAssertNil(u.activeStatuses); XCTAssertNil(u.replanAt)
     }
 
+    /// LUL-64: a promoted feed's first due time (`dueAt`, ISO) decodes; an odd shape is dropped without losing the row.
+    func testAFeedRowsDueAtDecodesAndABadShapeIsDropped() throws {
+        let t = #""earliest":"2026-12-08T13:00:00Z","likely":"2026-12-08T13:30:00Z","latest":"2026-12-08T14:00:00Z""#
+        let json = """
+        {"plan":{"status":"fresh","createdAt":"2026-12-08T12:00:00Z","rows":[
+          {"id":"a","kind":"feed",\(t),"dueNow":true,"dueAt":"2026-12-08T13:10:00Z"},
+          {"id":"b","kind":"feed",\(t),"dueNow":true,"dueAt":"2026-12-08T13:10:00.500Z"},
+          {"id":"c","kind":"feed",\(t),"dueAt":7},
+          {"id":"d","kind":"feed",\(t),"dueAt":"soon"},
+          {"id":"e","kind":"feed",\(t)}]},
+         "statusLine":"kept"}
+        """
+        let u = try LullJSON.decoder.decode(PlanUpdate.self, from: Data(json.utf8))
+        let rows = try XCTUnwrap(u.plan?.rows)
+        XCTAssertEqual(rows.map(\.id), ["a", "b", "c", "d", "e"], "no row is lost to its dueAt")
+        let due = try XCTUnwrap(rows[0].dueAt)
+        XCTAssertEqual(due.timeIntervalSince1970, try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-08T13:10:00Z")).timeIntervalSince1970)
+        XCTAssertEqual(rows[0].feedDue, due, "the reminder is anchored at dueAt")
+        XCTAssertNotNil(rows[1].dueAt, "fractional seconds")
+        XCTAssertNil(rows[2].dueAt); XCTAssertNil(rows[3].dueAt); XCTAssertNil(rows[4].dueAt)
+        XCTAssertEqual(rows[4].feedDue, rows[4].likely, "no dueAt: likely")
+    }
+
     func testAPlanThatCannotBeReadStillLeavesTheStatusLine() throws {
         let u = try LullJSON.decoder.decode(PlanUpdate.self, from: Data(#"{"plan":{"rows":"x"},"statusLine":"hi"}"#.utf8))
         XCTAssertNil(u.plan); XCTAssertEqual(u.statusLine, "hi")

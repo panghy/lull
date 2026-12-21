@@ -76,6 +76,9 @@ nonisolated struct WidgetDisplay: Equatable {
     static let staleAfterFeeding: TimeInterval = 3 * 3600
     /// A put-down shows for this long past its down-by or ideal time, then goes stale.
     static let overdueWindow: TimeInterval = 2 * 3600
+    /// LUL-64: a feed's reminder ends this long after it was due (`LiveActivityProjection.feedReminderWindow`), for a file with no
+    /// `nextFeedWindowEndAt`.
+    static let feedReminderWindow: TimeInterval = 3600
 
     var kind: Kind
     var babyId: String?
@@ -158,9 +161,9 @@ nonisolated struct WidgetDisplay: Equatable {
             times += [b.cueFrom, b.ideal, overdueDate(b)].compactMap { $0 }
         }
         if let f = b.nextFeed, !isDreamByDay(b) {
-            let end = b.nextFeedWindowEnd ?? f.addingTimeInterval(overdueWindow)
+            let end = b.nextFeedWindowEnd ?? feedDue(b, at: f).addingTimeInterval(feedReminderWindow)
             // feeding: only the expiry matters (it clears an expired "Next ~" line)
-            times += b.phaseKind == .feeding ? [end] : [f.addingTimeInterval(-3600), f, f.addingTimeInterval(overdueAfter), end]
+            times += b.phaseKind == .feeding ? [end] : [f.addingTimeInterval(-3600), f, feedOverdueAt(b, at: f), end]
         }
         // every asleep baby: "Asleep" > "Wake in" > "Wake now" > "Asleep" (the overrun lasts `overdueWindow`)
         if b.phaseKind == .asleep, let wake = b.wakeBy ?? b.ideal {
@@ -291,12 +294,17 @@ nonisolated struct WidgetDisplay: Equatable {
     /// LUL-49: a dream feed in a by-day file (an older build's): never shown, never a timeline boundary.
     static func isDreamByDay(_ b: WidgetBabySnapshot) -> Bool { b.nextFeedIsDream == true && !b.isNight }
 
+    /// When the feed at `at` was due: its first due time when the server promoted it (`nextFeedDueAt`), else `at` (LUL-64).
+    static func feedDue(_ b: WidgetBabySnapshot, at: Date) -> Date { b.nextFeedDue ?? at }
+    /// When the feed at `at` turns overdue: 15 minutes after it was due, never before `at` (`LiveActivityProjection.feedOverdueAt`).
+    static func feedOverdueAt(_ b: WidgetBabySnapshot, at: Date) -> Date { max(at, feedDue(b, at: at).addingTimeInterval(overdueAfter)) }
+
     static func activeFeed(_ b: WidgetBabySnapshot, now: Date) -> ActiveFeed? {
         guard let at = b.nextFeed, !isDreamByDay(b) else { return nil }
-        let end = b.nextFeedWindowEnd ?? at.addingTimeInterval(overdueWindow)
+        let end = b.nextFeedWindowEnd ?? feedDue(b, at: at).addingTimeInterval(feedReminderWindow)
         guard now < end else { return nil }
         return ActiveFeed(at: at, windowEnd: end, isDream: b.nextFeedIsDream == true, isDueNow: now >= at,
-                          isOverdue: now >= at.addingTimeInterval(overdueAfter), isWithinHour: at > now && at.timeIntervalSince(now) <= 3600)
+                          isOverdue: now >= feedOverdueAt(b, at: at), isWithinHour: at > now && at.timeIntervalSince(now) <= 3600)
     }
 
     typealias Hero = (label: String, tint: LullActivityPresentation.Tint, clock: LullActivityPresentation.Clock, target: String, track: LullActivityPresentation.Track)

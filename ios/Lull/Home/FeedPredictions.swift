@@ -36,13 +36,21 @@ struct FeedPrediction: Equatable, Identifiable {
     var at: Date
     /// The plan's dream feed (a "dream_feed" row): a feed like the others, with a moon on its ghost and its own name.
     var isDreamFeed = false
-    /// Due, still not logged 2 hours past its latest time (`LiveActivityProjection.feedEnd`): kept in Coming up ("was due 10:30 pm"),
+    /// Due, still not logged 1 hour after it was due (`LiveActivityProjection.feedEnd`): kept in Coming up ("was due 10:30 pm"),
     /// but the ring, its centre, the headline and the nudge let go of it.
     var isPastWindow = false
-    /// Due and 15 minutes past its likely time (`LiveActivityProjection.overdueAfter`): the warm amber overdue accent, "Feed overdue".
+    /// Due and 15 minutes after it was due, never before its likely time (`LiveActivityProjection.feedOverdueAt`): the warm amber overdue
+    /// accent, "Feed overdue".
     var isOverdue = false
     /// LUL-34: the family's unit: the amount to offer is rounded to its grid and the card words it in it.
     var unit: VolumeUnit = .ml
+    /// LUL-64: the row's first due time when the server promoted it to "Feed now" (`PlanRow.dueAt`).
+    var dueAt: Date? = nil
+
+    /// When it was due: `dueAt`, else its likely time (`PlanRow.feedDue`).
+    var feedDue: Date { dueAt ?? likely }
+    /// When its reminder ends: an hour after it was due (`LiveActivityProjection.feedEnd`).
+    var feedEnd: Date { feedDue.addingTimeInterval(LiveActivityProjection.feedReminderWindow) }
 
     /// The due state's one wording, on the ring's centre, the card, the headline and Coming up: "Dream feed now" or "Feed now"; 15
     /// minutes late, "Dream feed overdue" or "Feed overdue".
@@ -69,8 +77,8 @@ struct FeedPrediction: Equatable, Identifiable {
     ///   has its feed.
     /// - A row whose likely time has passed (or the server marked `dueNow`) is due now ("Feed now", at now), awake or asleep (a night feed),
     ///   unless a feed the plan did not see started from an hour before its window: it was fed, early, late or as the next one.
-    /// - A due feed is overdue 15 minutes past its likely time; 2 hours past its latest time it is past its window (`isPastWindow`,
-    ///   listed only), as on the Live Activity.
+    /// - A due feed is overdue 15 minutes after it was due (the server's `dueAt`, else its likely time; never before its likely time); 1
+    ///   hour after it was due it is past its window (`isPastWindow`, listed only), as on the Live Activity.
     /// - A dream feed is due from its likely time. A Skip on its nudge clears it at once; past its latest time it stays until a feed is
     ///   logged, unless the switch is off or the night is over (awake again after it).
     /// - `dreamFeedOn`: the baby's Dream feed switch is on. Off, the plan's dream feed rows show nowhere (the plan made before the switch
@@ -112,7 +120,7 @@ struct FeedPrediction: Equatable, Identifiable {
             out.append(FeedPrediction(id: r.id, method: method, earliest: r.earliest, likely: r.likely, latest: r.latest, volume: r.volumeMl,
                                       why: r.why?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty, isDueNow: overdue, at: overdue ? now : r.likely,
                                       isDreamFeed: r.kind == PlanKind.dreamFeed, isPastWindow: pastWindow,
-                                      isOverdue: overdue && now >= r.likely.addingTimeInterval(LiveActivityProjection.overdueAfter), unit: unit))
+                                      isOverdue: overdue && now >= LiveActivityProjection.feedOverdueAt(r), unit: unit, dueAt: r.dueAt))
         }
         // several overdue rows: only the latest is "now"
         let due = out.filter(\.isDueNow)

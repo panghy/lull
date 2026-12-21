@@ -119,7 +119,8 @@ import SwiftData
 
     // MARK: dream feed
 
-    /// The dream feed: 22:00 – 23:00, likely 22:30; due from 22:30, overdue from 22:45, on the ring until 01:00 (`feedEnd`: latest + 2 h).
+    /// The dream feed: 22:00 – 23:00, likely 22:30; due from 22:30, overdue from 22:45, on the ring until 23:30 (`feedEnd`: an hour after it
+    /// was due, LUL-64).
     func dreamRow() -> PlanRow {
         var r = PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: at(22, 0), likely: at(22, 30), latest: at(23, 0))
         r.method = "bottle"
@@ -150,9 +151,15 @@ import SwiftData
         XCTAssertNil(c.deadline, "it goes with the window, not a deadline")
         XCTAssertEqual(DecisionBanner.topic(c), .feed, "the bottle glyph")
         XCTAssertEqual(dreamCard(now: at(23, 5))?.id, "df:ideal_dream_feed", "Dream feed overdue: the card stays")
-        XCTAssertEqual(dreamCard(now: at(24, 59))?.id, "df:ideal_dream_feed", "a minute before the end of its window")
-        XCTAssertNil(dreamCard(now: at(25, 0)), "past its window: gone with the ring's Dream feed overdue")
+        XCTAssertEqual(dreamCard(now: at(23, 29))?.id, "df:ideal_dream_feed", "a minute before the end of its window")
+        XCTAssertNil(dreamCard(now: at(23, 30)), "past its window: gone with the ring's Dream feed overdue")
         XCTAssertEqual(dreamCard(now: at(22, 30), baby: BabyRef(name: nil, pronoun: .she))?.text, "Time for her dream feed")
+    }
+
+    /// LUL-64: the card goes an hour after the dream feed's time, as the server's `show_decision` deadline, even with `latest` later.
+    func testTheDreamFeedCardEndsAnHourAfterItsTime() {
+        XCTAssertEqual(dreamCard(now: at(23, 0))?.id, "df:ideal_dream_feed", "likely + 30 min")
+        XCTAssertNil(dreamCard(now: at(23, 30)), "likely + 60 min: gone (it was 01:00)")
     }
 
     func testTheDreamFeedCardNeedsTheNightAndNoMustWake() {

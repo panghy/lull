@@ -74,8 +74,11 @@ nonisolated struct WidgetBabySnapshot: Codable, Equatable, Sendable, Identifiabl
     var nextFeedLabel: String?
     /// LUL-40: Unix seconds of the next active predicted feed or dream feed's likely time (nil: none, or the plan lapsed).
     var nextFeedAt: Double?
-    /// LUL-40: when a due feed expires (`latest + WidgetDisplay.overdueWindow`).
+    /// LUL-40: when a due feed expires: an hour after it was due (`LiveActivityProjection.feedEnd`, LUL-64).
     var nextFeedWindowEndAt: Double?
+    /// LUL-64: Unix seconds of the next feed's first due time, only when the server promoted it to "Feed now" (`PlanRow.dueAt`): its
+    /// overdue time is anchored there. Nil: its likely time (`nextFeedAt`).
+    var nextFeedDueAt: Double?
     /// LUL-40: true when `nextFeedAt` is the plan's dream feed (nil for a regular feed).
     var nextFeedIsDream: Bool?
     /// "2 naps today · 2h 15m".
@@ -83,7 +86,8 @@ nonisolated struct WidgetBabySnapshot: Codable, Equatable, Sendable, Identifiabl
 
     static let allowedKeys: Set<String> = [
         "id", "name", "colorIndex", "phase", "inCueZone", "isBedtime", "isNight", "startedAt", "cueFromAt", "idealAt", "downByAt", "wakeByAt",
-        "windowStartAt", "windowEndAt", "lastFeedLabel", "lastFeedTime", "nextFeedLabel", "nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream", "daySummary",
+        "windowStartAt", "windowEndAt", "lastFeedLabel", "lastFeedTime", "nextFeedLabel", "nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream", "nextFeedDueAt",
+        "daySummary",
     ]
 
     var phaseKind: Phase { Phase(rawValue: phase) ?? .awake }
@@ -98,13 +102,14 @@ nonisolated struct WidgetBabySnapshot: Codable, Equatable, Sendable, Identifiabl
     var windowEnd: Date? { Self.date(windowEndAt) }
     var nextFeed: Date? { Self.date(nextFeedAt) }
     var nextFeedWindowEnd: Date? { Self.date(nextFeedWindowEndAt) }
+    var nextFeedDue: Date? { Self.date(nextFeedDueAt) }
 
     /// The same baby without what the plan said (the family's plan lapsed): the phase and the logged facts stay.
     func clearingPlanDerived() -> WidgetBabySnapshot {
         var b = self
         b.cueFromAt = nil; b.idealAt = nil; b.downByAt = nil; b.wakeByAt = nil
         b.windowStartAt = nil; b.windowEndAt = nil; b.nextFeedLabel = nil
-        b.nextFeedAt = nil; b.nextFeedWindowEndAt = nil; b.nextFeedIsDream = nil
+        b.nextFeedAt = nil; b.nextFeedWindowEndAt = nil; b.nextFeedIsDream = nil; b.nextFeedDueAt = nil
         b.inCueZone = false
         return b
     }
