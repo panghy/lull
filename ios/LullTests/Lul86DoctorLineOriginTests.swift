@@ -165,6 +165,59 @@ import SwiftData
         XCTAssertNil(store.doctorNotice(on: .onboarding))
     }
 
+    // MARK: An older or rolled-back server (no safetyOrigin)
+
+    /// With no tag the line would be in the chat only, and during onboarding the parent cannot see the chat: a doctor line in the
+    /// answer to a question takes the surface the answer was given on.
+    func testAnUntaggedLineInTheAnswerToAHomeQuestionShowsOnHome() async throws {
+        let (store, mock, q) = try await questionStore()
+        mock.untaggedDoctorLines = true
+        await store.answer(q, answers: fever, on: .home)
+        let notice = try XCTUnwrap(store.doctorNotice(on: .home))
+        XCTAssertEqual(notice.doctorOrigin, .home)
+        await store.refresh()
+        XCTAssertEqual(store.doctorNotice(on: .home)?.id, notice.id, "the server's history, still untagged, keeps the phone's tag")
+    }
+
+    func testAnUntaggedLineInTheAnswerToAChatQuestionStaysInTheChat() async throws {
+        let (store, mock, q) = try await questionStore()
+        mock.untaggedDoctorLines = true
+        await store.answer(q, answers: fever, on: .chat)
+        XCTAssertNil(store.doctorNotice(on: .home))
+        XCTAssertTrue(store.chat.contains { $0.isDoctorLine })
+    }
+
+    func testAnUntaggedLineInTheAnswerToOnboardingShowsInOnboarding() async throws {
+        let (store, mock, _) = try makeStore()
+        mock.untaggedDoctorLines = true
+        let registrar = DeviceRegistrar(api: mock)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
+                                registerDevice: { await registrar.registerManifest() })
+        m.step = .questions
+        await m.loadQuestions()
+        for _ in m.questionSet!.items { m.answerQuestion(text: "he has a fever") }
+        _ = await m.submitAnswers()
+        XCTAssertEqual(store.doctorNotice(on: .onboarding)?.doctorOrigin, .onboarding)
+        XCTAssertNil(store.doctorNotice(on: .home))
+    }
+
+    func testAnUntaggedLineFromAChatSendStaysInTheChat() async throws {
+        let (store, mock, _) = try makeStore()
+        mock.untaggedDoctorLines = true
+        await store.send("he has a fever")
+        XCTAssertNil(store.doctorNotice(on: .home))
+        XCTAssertNil(store.doctorNotice(on: .onboarding))
+        XCTAssertTrue(store.chat.contains { $0.isDoctorLine && $0.safetyOrigin == nil })
+    }
+
+    func testATaggedLineInAnAnswerKeepsTheServersTag() {
+        let turn = ChatTurn(messages: [line("a", origin: "chat"), line("b", origin: nil),
+                                       ChatMessageDTO(id: "c", kind: "model", text: "Hi", createdAt: clockNow)],
+                            update: nil, events: nil)
+        let tagged = AppStore.tagUntaggedDoctorLines(in: turn, as: .home)
+        XCTAssertEqual(tagged.messages.map(\.safetyOrigin), ["chat", "home", nil], "only an untagged doctor line takes the surface")
+    }
+
     // MARK: The views
 
     func testHomeAndOnboardingAskForTheirOwnOrigin() throws {
