@@ -1499,7 +1499,7 @@ import SwiftUI
         func p(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
             var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
             edit(&s)
-            return LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)
+            return LullActivityPresentation(babyId: babyId, style: .compact, state: s, calendar: .current)
         }
         var noName = try p("put_down_soon"); noName.babyName = nil
         return [("normal", try p("put_down_soon")), ("overdue", try p("put_down_overdue")),
@@ -1633,16 +1633,16 @@ import SwiftUI
         // the longest phase: "Dream feed overdue"
         let (babyId, states) = try fixture()
         var dream = Self.shifted(try decode(try XCTUnwrap(states["feed_overdue"])), to: Date()); dream.isDreamFeed = true
-        ps.insert(("dream-overdue", LullActivityPresentation(babyId: babyId, style: .full, state: dream, calendar: .current)), at: 2)
+        ps.insert(("dream-overdue", LullActivityPresentation(babyId: babyId, style: .compact, state: dream, calendar: .current)), at: 2)
         // LUL-54 (P&D): "Wake in" counting down an hour ahead, and "Time to wake" counting down to the must-wake
         for name in ["nap_wake_soon", "nap_should_wake"] {
             let s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
-            ps.append((name, LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)))
+            ps.append((name, LullActivityPresentation(babyId: babyId, style: .compact, state: s, calendar: .current)))
         }
         // LUL-54 (P&D option B): "Time to wake" at the start of its should → must bar and near its end (the bar fills as the Lock Screen's)
         let shouldWake = try decode(try XCTUnwrap(states["nap_should_wake"]))
         for (name, at) in [("time-to-wake-start", 0.03), ("time-to-wake-end", 0.95)] {
-            ps.append((name, LullActivityPresentation(babyId: babyId, style: .full, state: Self.shifted(shouldWake, to: Date(), at: at), calendar: .current)))
+            ps.append((name, LullActivityPresentation(babyId: babyId, style: .compact, state: Self.shifted(shouldWake, to: Date(), at: at), calendar: .current)))
         }
         let sheet = HStack(alignment: .top, spacing: 14) {
             ForEach(LullWatchCard.smartStackWidths, id: \.self) { w in
@@ -1978,11 +1978,12 @@ import SwiftUI
             // as if it were now: the timers and bars are live, so they are drawn at a moment inside the fixture's window
             let s = Self.shifted(raw, to: Date())
             let p = LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)
+            let watch = LullActivityPresentation(babyId: babyId, style: .compact, state: s, calendar: .current)
             for (suffix, size) in [("", DynamicTypeSize.large), ("-ax3", DynamicTypeSize.accessibility3)] {
                 let card = LullLockScreenCard(p: p).frame(width: 370).background(LullPalette.bg).environment(\.dynamicTypeSize, size)
                 try await snapshot(card, in: window, width: 370, to: "\(dir)/lock-\(name)\(suffix).png")
             }
-            try await snapshot(LullWatchCard(p: p).frame(width: 170).background(Color.black), in: window, width: 170, to: "\(dir)/watch-\(name).png")
+            try await snapshot(LullWatchCard(p: watch).frame(width: 170).background(Color.black), in: window, width: 170, to: "\(dir)/watch-\(name).png")
         }
         // LUL-57: the Island's compact pill (leading ring, trailing timer either side of the camera) and its minimal face
         for (name, p) in try islandFaces() {

@@ -83,7 +83,7 @@ struct LullActivityContent: View {
 
     var body: some View {
         // the Smart Stack keeps the Watch's compact clock ("3:00p"); the Lock Screen card and every other family are the phone's full style
-        let p = LullActivityPresentation(babyId: context.attributes.babyId, style: family == .small ? .compact : .full, state: context.state)
+        let p = LullActivityPresentation(babyId: context.attributes.babyId, style: .forFamily(family), state: context.state)
         switch family {
         case .small: LullWatchCard(p: p)
         default: LullLockScreenCard(p: p, isStale: context.isStale)

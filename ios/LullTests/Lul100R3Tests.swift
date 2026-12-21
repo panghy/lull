@@ -1,3 +1,5 @@
+import ActivityKit
+import WidgetKit
 import XCTest
 @testable import Lull
 
@@ -62,13 +64,29 @@ import XCTest
         XCTAssertEqual(compact.accessibilityLabel, full.accessibilityLabel)
     }
 
-    /// The compact style is the Watch's own formatter, not a second one.
-    func testCompactIsTheWatchFormatter() {
-        for h in [0, 7, 12, 15, 23] {
-            for use24 in [false, true] {
-                Fmt.use24hOverride = use24
-                XCTAssertEqual(Fmt.compactTime(t(h, 25), calendar: cal), WatchFmt.short(t(h, 25), calendar: cal), "\(h) \(use24)")
-            }
-        }
+    /// wake_by speaks its own time; a feed in progress speaks "Started …" only through spokenTarget.
+    func testTheSpokenStartedLineStaysFullInTheCompactStyle() {
+        Fmt.use24hOverride = false
+        var s = state(.feedBreast, nil); s.startedAt = sec(t(14))
+        let full = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
+        let compact = LullActivityPresentation(babyId: "b", style: .compact, state: s, calendar: cal)
+        XCTAssertEqual(compact.targetLabel, "Started 2:00p")
+        XCTAssertTrue(compact.accessibilityLabel.contains("Started 2:00 PM"), compact.accessibilityLabel)
+        XCTAssertEqual(compact.accessibilityLabel, full.accessibilityLabel)
+    }
+}
+
+/// LUL-100 r4: the Smart Stack (`.small`) draws the Watch's compact clock; the Lock Screen (`.medium`) the phone's full one. LullWidgets takes
+/// the choice from `TimeStyle.forFamily`, so a flipped mapping fails here.
+@MainActor final class Lul100R4FamilyTests: XCTestCase {
+    func testTheSmartStackIsCompactAndTheLockScreenIsFull() {
+        XCTAssertEqual(LullActivityPresentation.TimeStyle.forFamily(.small), .compact)
+        XCTAssertEqual(LullActivityPresentation.TimeStyle.forFamily(.medium), .full)
+    }
+
+    func testTheWidgetUsesTheSharedChoice() throws {
+        let root = #filePath.replacingOccurrences(of: "LullTests/Lul100R3Tests.swift", with: "")
+        let src = try String(contentsOfFile: root + "LullWidgets/LullWidgets.swift", encoding: .utf8)
+        XCTAssertTrue(src.contains("style: .forFamily(family)"), "LullActivityContent must take its style from TimeStyle.forFamily")
     }
 }

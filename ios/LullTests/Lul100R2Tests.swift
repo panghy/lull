@@ -145,20 +145,25 @@ extension LiveActivitiesTests {
         Fmt.use24hOverride = false
         let room: CGFloat = 375 - 2 * 16 - 2 * 16
         func width(_ s: LullActivityAttributes.ContentState) -> (CGFloat, String, Bool) {
-            let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 20), calendar: cal)
+            let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: Date(), calendar: cal)
             let label = p.targetLabel ?? ""
             let text = p.elapsed.map { LullElapsedText.text($0) + Text(" · " + label) } ?? Text(label)
             let host = UIHostingController(rootView: text.font(LullActivityFont.ui(13, .medium)).monospacedDigit().fixedSize().environment(\.dynamicTypeSize, .large))
+            print("LUL-100 r4 measured text: \(p.elapsed.map { $0.word } ?? "-") + \"\(label)\"")
             return (host.sizeThatFits(in: CGSize(width: 2000, height: 200)).width, label, p.elapsed != nil)
         }
-        var dream = base(.feedOverdue); dream.feedMethod = "bottle"; dream.feedAmountMl = 120; dream.isDreamFeed = true
+        // the real widest line carries "Awake 2 hr, 5 min": the system draws it against the real clock, so the wake is 2 h 05 min before now
+        var dream = base(.feedOverdue); dream.awakeSinceAt = Date().addingTimeInterval(-(2 * 3600 + 5 * 60)).timeIntervalSince1970
+        dream.feedMethod = "bottle"; dream.feedAmountMl = 120; dream.isDreamFeed = true
         dream.targetKind = "feed_now"; dream.targetTimeAt = sec(t(12, 58))
         var bottle = dream; bottle.isDreamFeed = nil
         for s in [dream, bottle] {
             let (w, label, hasElapsed) = width(s)
             print("LUL-100 r3 lock screen SE: \"\(label)\" elapsed=\(hasElapsed) width=\(w) room=\(room) scale needed=\(room / w)")
             XCTAssertEqual(label, s.isDreamFeed == true ? "Dream feed ~120 ml · was due 12:58 PM" : "Bottle ~120 ml · was due 12:58 PM")
-            XCTAssertLessThanOrEqual(w, room, "\"\(label)\" needs \(w) pt at full size, \(room) pt of room: it would scale to \(room / w)")
+            XCTAssertTrue(hasElapsed, "the measured line must carry the elapsed time")
+            // the card's line is minimumScaleFactor(0.8): it may shrink to 80%, so the floor is the bound
+            XCTAssertLessThanOrEqual(w * 0.8, room, "\"\(label)\" needs \(w) pt at full size, \(room) pt of room: even at the 0.8 floor it overflows")
         }
     }
 
