@@ -224,10 +224,13 @@ extension AppStore {
     /// Woke earlier: the open sleep ends at `end` (capped at now), then the new one starts; both go to the server in one batch.
     /// `.beforeStart` (nothing changes) when no time between the open sleep's start + 1 minute and the new start / now can be picked, or
     /// `end` is before that; `.unreachable` when the open sleep is not in the cache and the refresh fails.
-    func answerWokeEarlier(_ shown: OpenSleepAsk, at end: Date) async -> WokeEarlierResult { await answerWokeEarlier(at: end) }
-
     func answerWokeEarlier(at end: Date) async -> WokeEarlierResult {
         guard let a = openSleepAsk else { return .beforeStart }
+        return await answerWokeEarlier(a, at: end)
+    }
+
+    /// The sheet answers from the ask it shows: the store's copy can be cleared by a stray onDisappear while the sheet is still up.
+    func answerWokeEarlier(_ a: OpenSleepAsk, at end: Date) async -> WokeEarlierResult {
         guard !a.rangeIsEmpty, end >= a.earliestWake else { return .beforeStart }
         let at = a.clamped(end)
         if event(id: a.open.id) == nil { await refresh() }   // another phone's sleep: bring it in first

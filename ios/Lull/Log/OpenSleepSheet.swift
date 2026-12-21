@@ -43,7 +43,7 @@ struct OpenSleepSheet: View {
                 if let failure { Text(failure).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("open.failure") }
                 Button {
                     Task {
-                        switch await store.answerWokeEarlier(at: wake) {
+                        switch await store.answerWokeEarlier(ask, at: wake) {
                         case .saved: dismiss()
                         case .beforeStart: failure = "That is before the sleep began."
                         case .unreachable: failure = "Couldn't reach Lull. Try again."
