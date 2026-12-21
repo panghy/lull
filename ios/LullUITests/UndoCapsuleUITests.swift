@@ -87,23 +87,8 @@ final class UndoCapsuleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["babyChip"].firstMatch.label.hasPrefix("Theo"), "Undo switches back")
     }
 
-    @MainActor func testAtALargeTextSizeItDropsBelowTheChipRowCentred() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "phone only")
-        let app = launch(size: "UICTContentSizeCategoryAccessibilityL")
-        let ring = el(app, "dayRing")
-        XCTAssertTrue(ring.waitForExistence(timeout: 10))
-        sleep(1)
-        let before = ring.frame
-        logDiaper(app)
-        let capsule = el(app, "undoCapsule"), chip = app.buttons["babyChip"].firstMatch
-        XCTAssertEqual(ring.frame.minY, before.minY, accuracy: 0.5, "the capsule floats below the chip: Home does not move for it")
-        XCTAssertEqual(ring.frame.height, before.height, accuracy: 0.5)
-        XCTAssertGreaterThanOrEqual(capsule.frame.minY, chip.frame.maxY, "below the chip row")
-        XCTAssertEqual(capsule.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2, "centred")
-        XCTAssertLessThanOrEqual(capsule.frame.width, 360.5)
-        XCTAssertTrue(app.buttons["undo"].isHittable, "Undo is reachable")
-        shot(app, "iphone-ax")
-    }
+    // At a large text size the capsule drops below the chip row, centred: HomeLayoutTests.
+    // testAtALargeTextSizeTheCapsuleDropsBelowTheChipRowCentred (LUL-84 step 6b): rendered, no launch.
 
     override func tearDown() {
         MainActor.assumeIsolated { XCUIDevice.shared.orientation = .portrait }

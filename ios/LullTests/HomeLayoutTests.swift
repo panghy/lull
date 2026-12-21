@@ -45,10 +45,11 @@ import XCTest
 
     /// The app's root on `store`, rendered and settled with `ids` measured: on `device`, starting on `tab` (nil: Home) with `toast`
     /// showing on Home (nil: none).
-    func render(_ store: AppStore, settled ids: [String], device: LayoutHarness.Device = .iPhone17Pro, tab: RootView.Tab? = nil,
-                toast: BabySwitcher.Toast? = nil, file: StaticString = #filePath, line: UInt = #line) async throws -> LayoutHarness {
+    func render(_ store: AppStore, settled ids: [String], device: LayoutHarness.Device = .iPhone17Pro, typeSize: DynamicTypeSize? = nil,
+                tab: RootView.Tab? = nil, toast: BabySwitcher.Toast? = nil, file: StaticString = #filePath, line: UInt = #line)
+        async throws -> LayoutHarness {
         let root = RootView(store: store) { _, _ in .done }.environment(\.layoutInitialTab, tab).environment(\.layoutInitialBabyToast, toast)
-        let h = try LayoutHarness(root, device: device)
+        let h = try LayoutHarness(root, device: device, typeSize: typeSize)
         harness = h
         let settled = await h.settle(ids)
         XCTAssertTrue(settled, "the layout settled with \(ids) measured: \(h.frames)", file: file, line: line)
@@ -113,6 +114,28 @@ import XCTest
         XCTAssertGreaterThanOrEqual(capsule.minX, chip.maxX + 7, "right of the chip, with a gap")
         XCTAssertEqual(capsule.maxX, width - 20, accuracy: 2, "at the row's trailing edge")
         XCTAssertGreaterThan(ring.minY, capsule.maxY - 1, "it covers nothing under the row")
+    }
+
+    /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
+    /// UICTContentSizeCategoryAccessibilityL, .accessibility2) "Diaper saved · Undo" does not fit beside the chip: it floats just below the chip row,
+    /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is reachable: in
+    /// the window, inside its capsule. The same Home before and after the save, as the UI test measured one running app.
+    func testAtALargeTextSizeTheCapsuleDropsBelowTheChipRowCentred() async throws {
+        let store = try await mockStore(babies: 2)
+        let h = try await render(store, settled: ["dayRing", "babyChip"], typeSize: .accessibility2)
+        let before = h.frame("dayRing")
+        store.lastSaved = SavedLine(text: "Diaper saved", eventIDs: ["lul84-layout"], at: store.now)
+        let shown = await h.settle(["undoCapsule", "undo"])
+        XCTAssertTrue(shown, "the capsule showed: \(h.frames.keys.sorted())")
+        let ring = h.frame("dayRing"), capsule = h.frame("undoCapsule"), chip = h.frame("babyChip"), undo = h.frame("undo")
+        let window = CGRect(origin: .zero, size: h.device.size)
+        print("LUL-84 layout: testAtALargeTextSizeTheCapsuleDropsBelowTheChipRowCentred before=\(before) dayRing=\(ring) undoCapsule=\(capsule) babyChip=\(chip) undo=\(undo)")
+        XCTAssertEqual(ring.minY, before.minY, accuracy: 0.5, "the capsule floats below the chip: Home does not move for it")
+        XCTAssertEqual(ring.height, before.height, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(capsule.minY, chip.maxY, "below the chip row: \(capsule) \(chip)")
+        XCTAssertEqual(capsule.midX, window.midX, accuracy: 2, "centred")
+        XCTAssertLessThanOrEqual(capsule.width, 360.5)
+        XCTAssertTrue(window.contains(undo) && capsule.insetBy(dx: -0.5, dy: -0.5).contains(undo), "Undo is reachable: \(undo) in \(capsule)")
     }
 
     // MARK: HomeUITests (LUL-71)
