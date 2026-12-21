@@ -207,3 +207,183 @@ describe("LUL-74 review: only real clock times are rewritten", () => {
     expect(cardTimes(input, TZ, afternoon)).toBe(expected);
   });
 });
+
+describe("LUL-75 cardTimes in the device's hour cycle", () => {
+  const afternoon = new Date("2026-12-08T21:55:00Z"); // 4:55 PM in New York
+  it.each([
+    // input, 12-hour, 24-hour
+    ["Wake Arden by 16:55", "Wake Arden by 4:55 PM", "Wake Arden by 16:55"],
+    ["Up by 07:25", "Up by 7:25 AM", "Up by 07:25"],
+    ["Already 4:55 PM", "Already 4:55 PM", "Already 16:55"],
+    ["Already 5:45pm", "Already 5:45pm", "Already 17:45"],
+    ["Wake by 4:55 a.m.", "Wake by 4:55 a.m.", "Wake by 04:55."],
+    // A dot after AM/PM can end the sentence: it stays.
+    ["Bedtime 7:00 PM.", "Bedtime 7:00 PM.", "Bedtime 19:00."],
+    ["Bedtime 16:55pm.", "Bedtime 4:55 PM.", "Bedtime 16:55."],
+    ["Up at 4:55 a.m. Then a feed.", "Up at 4:55 a.m. Then a feed.", "Up at 04:55. Then a feed."],
+    ["Up at 4:55 a.m. then a feed", "Up at 4:55 a.m. then a feed", "Up at 04:55 then a feed"],
+    ["Feed at 12:10 AM, nap at 12:05 PM", "Feed at 12:10 AM, nap at 12:05 PM", "Feed at 00:10, nap at 12:05"],
+    ["Wake by ~4:30", "Wake by ~4:30 PM", "Wake by ~16:30"],
+    ["Wake by ≈16:55", "Wake by ≈4:55 PM", "Wake by ≈16:55"],
+    ["Wake by **16:55**", "Wake by **4:55 PM**", "Wake by **16:55**"],
+    ["Wake by _16:55_", "Wake by _4:55 PM_", "Wake by _16:55_"],
+    ["Wake by «16:55»", "Wake by «4:55 PM»", "Wake by «16:55»"],
+    ["Wake by 16:55pm", "Wake by 4:55 PM", "Wake by 16:55"],
+    ["Wake by **4:55 PM**", "Wake by **4:55 PM**", "Wake by **16:55**"],
+    ["9:00-10:00", "9:00 PM-10:00 PM", "21:00-22:00"],
+    ["Ask 4:55 AMANDA", "Ask 4:55 AMANDA", "Ask 4:55 AMANDA"],
+    ["Not times: 120:30, 1:30:00, 24:00", "Not times: 120:30, 1:30:00, 24:00", "Not times: 120:30, 1:30:00, 24:00"],
+  ])("%s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ, afternoon)).toBe(h12);
+    expect(cardTimes(input, TZ, afternoon, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, afternoon, "h23")).toBe(h23);
+  });
+
+  it.each([
+    // No structured time behind the text: a bare 1-12 time with no AM/PM is left as written.
+    ["Nap at 4:30", "Nap at 4:30", "Nap at 4:30"],
+    ["Nap at ~4:30", "Nap at ~4:30", "Nap at ~4:30"],
+    ["Nap at 12:10", "Nap at 12:10", "Nap at 12:10"],
+    // Unambiguous times are still rewritten.
+    ["Nap at ≈16:55", "Nap at ≈4:55 PM", "Nap at ≈16:55"],
+    ["Nap at 4:30 PM", "Nap at 4:30 PM", "Nap at 16:30"],
+    ["Nap at 07:25", "Nap at 7:25 AM", "Nap at 07:25"],
+  ])("no reference: %s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+
+  it("liveDecision leaves a bare time as written when the card has no pointAt and no point", () => {
+    const noPoint = card({ rowId: undefined, point: undefined, basis: undefined, text: "Feed around 4:00" });
+    expect(liveDecision(noPoint, { now: new Date("2026-12-08T14:10:00Z"), timeZone: TZ })?.text).toBe(
+      "Feed around 4:00",
+    );
+  });
+
+  it("liveDecision reads a bare time against the card's pointAt", () => {
+    const pointed = card({
+      rowId: undefined,
+      point: undefined,
+      basis: undefined,
+      pointAt: "2026-12-08T21:00:00.000Z",
+      text: "Feed around 4:00",
+    });
+    expect(liveDecision(pointed, { now: new Date("2026-12-08T14:10:00Z"), timeZone: TZ })?.text).toBe(
+      "Feed around 4:00 PM",
+    );
+  });
+});
+
+describe("LUL-75 review: a range with one shared AM/PM", () => {
+  const afternoon = new Date("2026-12-08T21:55:00Z"); // 4:55 PM in New York
+  const morning = new Date("2026-12-08T13:00:00Z"); // 8:00 AM in New York
+  it.each([
+    // input, 12-hour (as written), 24-hour
+    ["Nap 10:30-11:00 PM", "Nap 10:30-11:00 PM", "Nap 22:30-23:00"],
+    ["Nap 1:30–2:00 PM", "Nap 1:30–2:00 PM", "Nap 13:30–14:00"],
+    ["Wake between 4:30 and 5:00 PM", "Wake between 4:30 and 5:00 PM", "Wake between 16:30 and 17:00"],
+    // The shared PM would put the start after the end: it stays morning.
+    ["Nap 11:30-12:15 PM", "Nap 11:30-12:15 PM", "Nap 11:30-12:15"],
+    ["Nap 9:30-1:00 PM", "Nap 9:30-1:00 PM", "Nap 09:30-13:00"],
+    // A shared AM; across midnight the start is the evening before.
+    ["Nap 9:30-10:15 AM", "Nap 9:30-10:15 AM", "Nap 09:30-10:15"],
+    ["Feed 11:30-12:15 AM", "Feed 11:30-12:15 AM", "Feed 23:30-00:15"],
+    // Every range word, with or without spaces and marks.
+    ["Nap 10:30 - 11:00 PM", "Nap 10:30 - 11:00 PM", "Nap 22:30 - 23:00"],
+    ["Nap 10:30—11:00 p.m. today", "Nap 10:30—11:00 p.m. today", "Nap 22:30—23:00 today"],
+    ["Nap 4:30 to 5:00 PM", "Nap 4:30 to 5:00 PM", "Nap 16:30 to 17:00"],
+    ["Sleep 4:30 until 5:00 PM", "Sleep 4:30 until 5:00 PM", "Sleep 16:30 until 17:00"],
+    ["Sleep 4:30 till ~5:00 PM", "Sleep 4:30 till ~5:00 PM", "Sleep 16:30 till ~17:00"],
+    ["Nap **4:30-5:00 PM**", "Nap **4:30-5:00 PM**", "Nap **16:30-17:00**"],
+    // Not a range: the bare time is not given the other time's AM/PM.
+    ["Nap 4:30, bedtime 7:00 PM", "Nap 4:30, bedtime 7:00 PM", "Nap 4:30, bedtime 19:00"],
+    ["Nap 4:30 then 7:00 PM", "Nap 4:30 then 7:00 PM", "Nap 4:30 then 19:00"],
+    // Hour-only times with an AM/PM are times too; a bare hour starting such a range shares it.
+    ["Nap from 9 to 10 PM", "Nap from 9 to 10 PM", "Nap from 21:00 to 22:00"],
+  ])("%s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+
+  it.each([
+    // With a card time the bare start follows the shared AM/PM, not the nearer side of noon.
+    ["Nap 10:30-11:00 PM", "Nap 10:30-11:00 PM", "Nap 22:30-23:00"],
+    ["Nap 1:30–2:00 PM", "Nap 1:30–2:00 PM", "Nap 13:30–14:00"],
+    ["Nap 11:30-12:15 PM", "Nap 11:30-12:15 PM", "Nap 11:30-12:15"],
+    ["Wake between 4:30 and 5:00 PM", "Wake between 4:30 and 5:00 PM", "Wake between 16:30 and 17:00"],
+  ])("with a reference: %s", (input, h12, h23) => {
+    for (const reference of [afternoon, morning]) {
+      expect(cardTimes(input, TZ, reference)).toBe(h12);
+      expect(cardTimes(input, TZ, reference, "h23")).toBe(h23);
+    }
+  });
+});
+
+describe("LUL-75 re-review: hour-only times with an AM/PM", () => {
+  const afternoon = new Date("2026-12-08T21:55:00Z"); // 4:55 PM in New York
+  const morning = new Date("2026-12-08T13:00:00Z"); // 8:00 AM in New York
+  it.each([
+    // input, 12-hour (as written), 24-hour
+    ["Wake 4:30 to 5 PM", "Wake 4:30 to 5 PM", "Wake 16:30 to 17:00"],
+    ["Bedtime around 7 PM", "Bedtime around 7 PM", "Bedtime around 19:00"],
+    ["Bedtime by 7pm.", "Bedtime by 7pm.", "Bedtime by 19:00."],
+    ["Bedtime ~7 PM", "Bedtime ~7 PM", "Bedtime ~19:00"],
+    ["Bedtime 7 p.m. Then sleep", "Bedtime 7 p.m. Then sleep", "Bedtime 19:00. Then sleep"],
+    ["2 AM feed", "2 AM feed", "02:00 feed"],
+    ["Feed at 12 AM", "Feed at 12 AM", "Feed at 00:00"],
+    ["Nap at 12 PM", "Nap at 12 PM", "Nap at 12:00"],
+    ["Nap from 11 to 12:30 PM", "Nap from 11 to 12:30 PM", "Nap from 11:00 to 12:30"],
+    // "-ish" is still a time.
+    ["Around 5 Pm-ish", "Around 5 Pm-ish", "Around 17:00-ish"],
+    ["Bedtime 7 PM-ish", "Bedtime 7 PM-ish", "Bedtime 19:00-ish"],
+    ["Nap 4:30 PM-ish", "Nap 4:30 PM-ish", "Nap 16:30-ish"],
+    ["Nap 4:30 to 5 PM-ish", "Nap 4:30 to 5 PM-ish", "Nap 16:30 to 17:00-ish"],
+    // A bare hour starts a range only after "from" / "between", or before a dash with no spaces.
+    ["Nap from 9 to 10 PM", "Nap from 9 to 10 PM", "Nap from 21:00 to 22:00"],
+    ["Wake between 6 and 7 PM", "Wake between 6 and 7 PM", "Wake between 18:00 and 19:00"],
+    ["Keep the 3-5 PM window", "Keep the 3-5 PM window", "Keep the 15:00-17:00 window"],
+    ["Naps: 2 - 7 PM bedtime", "Naps: 2 - 7 PM bedtime", "Naps: 2 - 19:00 bedtime"],
+    ["Day 2 – 3 PM nap", "Day 2 – 3 PM nap", "Day 2 – 15:00 nap"],
+    // Only a spaced dash needs "from" / "between"; "to", "until", "till", "and" and a tight dash do not.
+    ["Nap 11 to 12:30 PM", "Nap 11 to 12:30 PM", "Nap 11:00 to 12:30"],
+    ["nap 9 to 10 PM", "nap 9 to 10 PM", "nap 21:00 to 22:00"],
+    ["Sleep 9 until 10 PM", "Sleep 9 until 10 PM", "Sleep 21:00 until 22:00"],
+    ["Nap from 2 - 3 PM", "Nap from 2 - 3 PM", "Nap from 14:00 - 15:00"],
+    ["Nap between **2** – **3 PM**", "Nap between **2** – **3 PM**", "Nap between **14:00** – **15:00**"],
+    ["Naps: **2** - **7 PM**", "Naps: **2** - **7 PM**", "Naps: **2** - **19:00**"],
+    ["Nap **7 PM**", "Nap **7 PM**", "Nap **19:00**"],
+    // Not times: left alone.
+    ["Five 5 PMs", "Five 5 PMs", "Five 5 PMs"],
+    ["At 13 PM", "At 13 PM", "At 13 PM"],
+    ["At 0 AM", "At 0 AM", "At 0 AM"],
+    ["10 more min, 2 to 3 naps", "10 more min, 2 to 3 naps", "10 more min, 2 to 3 naps"],
+    ["v1.5 PM", "v1.5 PM", "v1.5 PM"],
+    // Marks around each end of a range.
+    ["Nap **10:30**-**11:00 PM**", "Nap **10:30**-**11:00 PM**", "Nap **22:30**-**23:00**"],
+    ["Nap **10:30**–**11 PM**", "Nap **10:30**–**11 PM**", "Nap **22:30**–**23:00**"],
+    ["Nap «10:30» to «11:00 PM»", "Nap «10:30» to «11:00 PM»", "Nap «22:30» to «23:00»"],
+  ])("%s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+    for (const reference of [afternoon, morning]) {
+      expect(cardTimes(input, TZ, reference)).toBe(h12);
+      expect(cardTimes(input, TZ, reference, "h23")).toBe(h23);
+    }
+  });
+});
+
+describe("LUL-75 regression pin: no reference (no pointAt, no gradient point)", () => {
+  it.each([
+    // input, 12-hour, 24-hour
+    ["Wake by 16:55", "Wake by 4:55 PM", "Wake by 16:55"],
+    ["Up by 07:30", "Up by 7:30 AM", "Up by 07:30"],
+    ["Feed at 00:15", "Feed at 12:15 AM", "Feed at 00:15"],
+    // Could be either side of noon, with nothing to go by: as written.
+    ["Wake Milo by 4:00?", "Wake Milo by 4:00?", "Wake Milo by 4:00?"],
+  ])("%s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+});

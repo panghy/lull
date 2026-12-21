@@ -13,6 +13,7 @@ import {
   SSE_OPEN_FRAME,
   type ChatStreamEvent,
 } from "@/lib/chat/stream";
+import { bodyInHourCycle } from "@/lib/hour-cycle";
 import { json, parse, readJson, sseErrorPayload } from "@/lib/http";
 import { assertChatReady, chatTurn } from "@/lib/planner";
 import { isStorableText, UNSTORABLE_TEXT } from "@/lib/text";
@@ -44,13 +45,16 @@ export const POST = authedRoute(async (request, { db, session }) => {
   });
   if (!acceptsEventStream(request)) {
     return json(
-      await chatTurn(
-        session.familyId,
-        baby.id,
-        session.deviceId,
-        session.memberId,
-        text,
-        session.deviceHeader,
+      bodyInHourCycle(
+        await chatTurn(
+          session.familyId,
+          baby.id,
+          session.deviceId,
+          session.memberId,
+          text,
+          session.deviceHeader,
+        ),
+        session.hourCycle,
       ),
     );
   }
@@ -115,7 +119,8 @@ export const POST = authedRoute(async (request, { db, session }) => {
             session.deviceHeader,
             { onStreamEvent: send },
           );
-          send({ type: "done", turn });
+          // LUL-75: the deltas are the reply only; the card and the status line come in `done`.
+          send({ type: "done", turn: bodyInHourCycle(turn, session.hourCycle) });
         } catch (error) {
           send({ type: "error", ...sseErrorPayload(error, request) });
         } finally {

@@ -1114,10 +1114,10 @@ struct StatsBarTaps: View {
     static func plannedNaps(_ store: AppStore) -> [DayRingGeometry.Capsule] {
         DayRingGeometry.plannedNaps(plan: store.plan, now: store.now).filter { $0.at > store.now }
     }
-    static func clock(_ d: Date, _ store: AppStore, short: Bool = false) -> String {
-        let f = DateFormatter(); f.calendar = store.calendar; f.timeZone = store.calendar.timeZone; f.locale = Locale(identifier: "en_US")
-        f.dateFormat = short ? "h:mm" : "h:mm a"; f.amSymbol = "am"; f.pmSymbol = "pm"
-        return f.string(from: d)
+    static func clock(_ d: Date, _ store: AppStore, short: Bool = false) -> String { clock(d, calendar: store.calendar, short: short) }
+    /// "4:55 pm" ("4:55" short), or "16:55" on a 24-hour device (LUL-75).
+    static func clock(_ d: Date, calendar: Calendar, short: Bool = false) -> String {
+        short ? Fmt.clock(d, calendar: calendar) : Fmt.clockAmPm(d, calendar: calendar)
     }
     static func percent(_ x: Double) -> String { "\(Int((x * 100).rounded()))%" }
     static func dayName(_ d: Date, _ store: AppStore) -> String {

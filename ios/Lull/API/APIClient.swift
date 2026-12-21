@@ -278,13 +278,15 @@ final class HTTPAPIClient: APIClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
-        // A caller's headers first: the ones below (Authorization, X-Lull-Device, X-Lull-Baby, X-Lull-Widget-Action) are set after,
+        // A caller's headers first: the ones below (Authorization, X-Lull-Device, X-Lull-Baby, X-Lull-Widget-Action, and LUL-75's
+        // X-Lull-Hour-Cycle, so the times the server writes follow the device's 12/24-hour setting) are set after,
         // so a caller can never override them.
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
         if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
         if let w = WidgetActionScope.current { req.setValue(w, forHTTPHeaderField: WidgetActionScope.header) }
+        req.setValue(Fmt.hourCycle, forHTTPHeaderField: Fmt.hourCycleHeader)
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
@@ -421,6 +423,7 @@ final class HTTPAPIClient: APIClient {
                     if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
                     if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
                     if let baby { req.setValue(baby, forHTTPHeaderField: BabyScope.header) }
+                    req.setValue(Fmt.hourCycle, forHTTPHeaderField: Fmt.hourCycleHeader)
                     req.httpBody = try LullJSON.encoder.encode(["text": text])
                     let bytes: URLSession.AsyncBytes, resp: URLResponse
                     do { (bytes, resp) = try await session.bytes(for: req) }

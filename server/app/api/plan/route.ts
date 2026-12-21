@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
+import { updateInHourCycle } from "@/lib/hour-cycle";
 import { json, parse, readJson } from "@/lib/http";
 import { currentUpdate, replanNow } from "@/lib/planner";
 
@@ -13,7 +14,12 @@ const bodySchema = z.strictObject({ reason: z.enum(["onboarding", "manual"]).opt
 /** The current plan, status line, decision and question. */
 export const GET = authedRoute(async (_request, { db, session }) => {
   const babyRow = await resolveBaby(db, session.familyId, { babyHeader: session.babyHeader });
-  return json(await currentUpdate(session.familyId, babyRow.id, session.deviceId, session.deviceHeader));
+  return json(
+    updateInHourCycle(
+      await currentUpdate(session.familyId, babyRow.id, session.deviceId, session.deviceHeader),
+      session.hourCycle,
+    ),
+  );
 });
 
 /** Makes a plan now, without the debounce: the first plan of onboarding, or on request. */
@@ -25,13 +31,16 @@ export const POST = authedRoute(async (request, { db, session }) => {
     write: true,
   });
   return json(
-    await replanNow(
-      session.familyId,
-      babyRow.id,
-      session.deviceId,
-      session.memberId,
-      body.reason ?? "manual",
-      session.deviceHeader,
+    updateInHourCycle(
+      await replanNow(
+        session.familyId,
+        babyRow.id,
+        session.deviceId,
+        session.memberId,
+        body.reason ?? "manual",
+        session.deviceHeader,
+      ),
+      session.hourCycle,
     ),
   );
 });
