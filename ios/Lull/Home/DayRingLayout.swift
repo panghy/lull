@@ -86,16 +86,53 @@ struct DayRingLayout: Equatable {
         return (.degrees(lo), .degrees(hi))
     }
 
+    /// The spine of a round-capped stroke that ends on `a` and `b` (`cappedAngles`). A dot is a 0.01 degree arc, never a zero-length one:
+    /// a zero-length arc strokes to an empty path, so nothing at all is drawn (LUL-103: a 23 minute nap had a label but no tube).
     func cappedArc(from a: Angle, to b: Angle, width: CGFloat) -> Path {
         let (s, e) = cappedAngles(from: a, to: b, width: width)
-        return arc(from: s, to: e, radius: radius)
+        return arc(from: s, to: .degrees(max(e.degrees, s.degrees + Self.dotDegrees)), radius: radius)
     }
+    /// The spine of a dot: long enough for its round caps to be stroked.
+    static let dotDegrees = 0.01
 
     /// A pill between two angles: the outline of the capped arc stroked at the pill's width with round caps.
     func pill(from a: Angle, to b: Angle) -> Path {
-        var (s, e) = cappedAngles(from: a, to: b, width: pillWidth)
-        if e.degrees - s.degrees < 0.01 { e = .degrees(s.degrees + 0.01) }   // a dot still has an outline
-        return arc(from: s, to: e, radius: radius).strokedPath(StrokeStyle(lineWidth: pillWidth, lineCap: .round))
+        cappedArc(from: a, to: b, width: pillWidth).strokedPath(StrokeStyle(lineWidth: pillWidth, lineCap: .round))
+    }
+
+    // MARK: Sleep tubes (LUL-103)
+
+    /// The shortest a logged sleep's tube is drawn, end to end: 1.5 pill widths (30 u, about 11.8 degrees, about 37 minutes on a 12 hour
+    /// ring). P&D's rule: every logged sleep shows at least this, in the normal nap style; its label and the lists keep its real length.
+    var minSleepTubeLength: CGFloat { 1.5 * pillWidth }
+    var minSleepTubeDegrees: Double { degrees(minSleepTubeLength) }
+    /// Where a sleep's tube is drawn: its outer ends (round caps included) in degrees, and its stroke's width.
+    struct TubeSpan: Equatable { var from: Double; var to: Double; var width: CGFloat }
+    /// The tubes of a ring's sleeps (in time order, each `from`...`to` in degrees, the open one running to now):
+    /// - a finished sleep shorter than `minSleepTubeDegrees` grows to it, centred on its middle;
+    /// - an open sleep keeps its tip at now (the shading's edge) and is at least a dot as wide as the pill, ending there;
+    /// - two tubes that would then overlap touch instead: both stop at the middle of the real gap between the sleeps, so each still covers
+    ///   its own times. A tube cut shorter than the pill's width is drawn thinner (as wide as it is long), so it never pokes past the cut.
+    /// Sleeps that really overlap are left as they are.
+    func sleepTubeSpans(_ spans: [(from: Double, to: Double, isOpen: Bool)]) -> [TubeSpan] {
+        let minD = minSleepTubeDegrees, dot = 2 * capDegrees(pillWidth)
+        var out: [(Double, Double)] = spans.map { s in
+            if s.isOpen { return (min(s.from, s.to - dot), s.to) }
+            guard s.to - s.from < minD else { return (s.from, s.to) }
+            let mid = (s.from + s.to) / 2
+            return (mid - minD / 2, mid + minD / 2)
+        }
+        for i in out.indices.dropFirst() where out[i].0 < out[i - 1].1 && spans[i].from >= spans[i - 1].to {
+            let cut = (spans[i - 1].to + spans[i].from) / 2
+            out[i - 1].1 = min(out[i - 1].1, cut)
+            out[i].0 = max(out[i].0, cut)
+        }
+        return out.map { TubeSpan(from: $0.0, to: $0.1, width: min(pillWidth, max(0, CGFloat(($0.1 - $0.0) * .pi / 180) * radius))) }
+    }
+    /// A tube's outline: its spine stroked with round caps, the caps' tips on its ends.
+    func tubePath(_ t: TubeSpan) -> Path {
+        let w = max(t.width, 0.5 * u)
+        return cappedArc(from: .degrees(t.from), to: .degrees(t.to), width: w).strokedPath(StrokeStyle(lineWidth: w, lineCap: .round))
     }
 
     /// Where a time label goes and how it turns: on the label circle, turned to the tangent, and a further 180 degrees on the lower half
