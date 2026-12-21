@@ -329,6 +329,20 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "back on the ring")
     }
 
+    /// LUL-71: the "Earlier today" summary sits on its own line under its heading on every width. On the 6.9" iPhone (440 pt) it ran on
+    /// the heading's line, across the ambient sun. Run it on the iPhone 17 Pro Max (440 pt: fails before the fix) and the 17 Pro (402 pt).
+    @MainActor func testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth() {
+        let app = launch()
+        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
+        app.swipeLeft()
+        let heading = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
+        let summary = app.staticTexts["timeline.summary"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), "Earlier today")
+        XCTAssertTrue(summary.exists, "the day's summary")
+        XCTAssertGreaterThanOrEqual(summary.frame.minY, heading.frame.maxY - 1, "under the heading: \(heading.frame) \(summary.frame)")
+        XCTAssertEqual(summary.frame.minX, heading.frame.minX, accuracy: 2, "at the heading's left: \(heading.frame) \(summary.frame)")
+    }
+
     /// The question card's swipe-to-skip keeps working inside the Home pager: the card skips and the page stays on the ring.
     @MainActor func testSwipingTheQuestionCardSkipsItAndTheRingStaysOnScreen() {
         let app = launch(extra: ["LULL_QUESTION": "1"])

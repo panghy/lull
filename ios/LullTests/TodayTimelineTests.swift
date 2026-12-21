@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Lull
 
 /// The Today feed (the iPhone's second page, the iPad's right column): "Coming up" (predicted feeds, the next nap, bedtime), soonest
@@ -343,5 +344,63 @@ import XCTest
             let got = Set(build(ev, now: sc.now, usePlan: false).flatMap(\.entries).filter { $0.kind == .decision }.flatMap(\.eventIDs))
             XCTAssertEqual(got, Set(shown.map { "\($0)-\(n)" }), "scenario \(n)")
         }
+    }
+
+    // MARK: The header (LUL-71)
+
+    /// A section header's height, laid out at `width`.
+    func headerHeight<T: View>(_ section: TodayTimeline.Section, width: CGFloat, size: DynamicTypeSize = .large,
+                               @ViewBuilder toggle: () -> T) -> CGFloat {
+        let host = UIHostingController(rootView: TimelineSectionHeader(section: section, toggle: toggle).frame(width: width)
+            .environment(\.dynamicTypeSize, size))
+        return host.sizeThatFits(in: CGSize(width: width, height: 2000)).height
+    }
+    func earlierSection(summary: String?) -> TodayTimeline.Section {
+        TodayTimeline.Section(id: .earlier, title: "Earlier today", summary: summary, entries: [])
+    }
+
+    /// The summary is always on its own line under the heading: on the 6.9" iPhone (440 pt) it used to fit on the heading's line, where it
+    /// ran across the ambient sun. Same height on every width (the 17 Pro Max, the 17 Pro, the SE, the Duo in portrait, a narrow column):
+    /// the heading's line, then the summary's.
+    func testTheSummaryIsUnderTheHeadingAt440And402() {
+        let summary = "230 ml taken · breast 16 min · 3 diapers"
+        let headingOnly = headerHeight(earlierSection(summary: nil), width: 440) { EmptyView() }
+        let at375 = headerHeight(earlierSection(summary: summary), width: 375) { EmptyView() }
+        XCTAssertGreaterThan(headingOnly, 0)
+        XCTAssertGreaterThanOrEqual(at375, headingOnly + 13, "two lines: the heading, then the summary")
+        for width: CGFloat in [440, 402, 375, 669, 320] {
+            let h = headerHeight(earlierSection(summary: summary), width: width) { EmptyView() }
+            XCTAssertEqual(h, at375, accuracy: 0.5, "the summary under the heading at \(width) pt, not beside it")
+        }
+    }
+
+    /// Coming up has no summary: its "Show all 10" toggle stays on the heading's line, even on the SE.
+    func testTheComingUpToggleStaysOnTheHeadingsLine() {
+        let up = TodayTimeline.Section(id: .comingUp, title: "Coming up", summary: nil, entries: [])
+        let headingOnly = headerHeight(up, width: 375) { EmptyView() }
+        let withToggle = headerHeight(up, width: 375) { Text("Show all 10").font(Theme.ui(15, weight: .semibold)).fixedSize() }
+        XCTAssertLessThan(withToggle, headingOnly + 10, "one line: the toggle beside the heading")
+        // at xxxLarge on a 320 pt column the heading shrinks a little rather than wrap
+        let toggle = { Text("Show all 10").font(Theme.ui(15, weight: .semibold)).fixedSize() }
+        let bigHeading = headerHeight(up, width: 320, size: .xxxLarge) { EmptyView() }
+        let bigWithToggle = headerHeight(up, width: 320, size: .xxxLarge, toggle: toggle)
+        XCTAssertLessThan(bigWithToggle, bigHeading + 12, "one line at xxxLarge on 320 pt")
+    }
+
+    /// The summary wraps only between its parts, except at accessibility sizes, where a part ("breast 16 min") can be wider than the line:
+    /// there it breaks between words, not inside one.
+    func testAtAccessibilitySizesTheSummaryCanBreakInsideAPart() {
+        let s = "230 ml taken · breast 16 min · 3 diapers"
+        let kept = TimelineSectionHeader<EmptyView>.summaryLine(s, accessibilitySize: false)
+        XCTAssertEqual(kept, "230\u{00A0}ml\u{00A0}taken · breast\u{00A0}16\u{00A0}min · 3\u{00A0}diapers")
+        XCTAssertEqual(TimelineSectionHeader<EmptyView>.summaryLine(s, accessibilitySize: true), s, "plain spaces at accessibility sizes")
+    }
+
+    /// At accessibility sizes the heading is alone on its line (the toggle in the footer) and wraps rather than being cut off.
+    func testAtAccessibilitySizesALongHeadingWraps() {
+        let night = TodayTimeline.Section(id: .earlier, title: "Earlier tonight", summary: nil, entries: [])
+        let narrow = headerHeight(night, width: 268, size: .accessibility5) { EmptyView() }
+        let wide = headerHeight(night, width: 2000, size: .accessibility5) { EmptyView() }
+        XCTAssertGreaterThan(narrow, wide + 10, "two lines on 320 pt at AX5, not one cut off")
     }
 }

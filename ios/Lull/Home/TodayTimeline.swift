@@ -285,6 +285,49 @@ enum ComingUp {
     static let storageKey = "comingUpExpandedDay"
 }
 
+/// A section's header: the heading, with the Coming up toggle on its right; the summary always on its own line under them, wrapping
+/// between its parts, on every width. LUL-71: on the heading's line (where it fitted on the 6.9" iPhone) it ran across the ambient sun.
+struct TimelineSectionHeader<Trailing: View>: View {
+    let section: TodayTimeline.Section
+    let toggle: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
+    init(section: TodayTimeline.Section, @ViewBuilder toggle: () -> Trailing) {
+        self.section = section
+        self.toggle = toggle()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                heading
+                Spacer(minLength: 8)
+                toggle
+            }
+            if let summary = section.summary { summaryText(summary).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private var heading: some View {
+        // one line: at xxxLarge on 320 pt, "COMING UP" shrinks a little beside "Show all 10" rather than wrap; at accessibility sizes
+        // (the toggle in the footer) it may wrap, so it is never cut off
+        Text(section.title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
+            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("timeline.heading.\(section.id.rawValue)")
+    }
+
+    /// Wraps only between its parts ("breast 15 min" stays on one line): the spaces inside a part do not break. At accessibility sizes,
+    /// where a part can be wider than the line, plain spaces, so it breaks between words rather than inside one.
+    static func summaryLine(_ s: String, accessibilitySize: Bool) -> String {
+        if accessibilitySize { return s }
+        return s.components(separatedBy: " · ").map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
+    }
+
+    private func summaryText(_ s: String) -> some View {
+        Text(Self.summaryLine(s, accessibilitySize: typeSize.isAccessibilitySize)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            .accessibilityLabel(s).accessibilityIdentifier("timeline.summary")
+    }
+}
+
 struct TodayTimelineView: View {
     @Bindable var store: AppStore
     var open: (TodayTimeline.Entry) -> Void = { _ in }
@@ -305,19 +348,8 @@ struct TodayTimelineView: View {
                 // the toggle in the header, on the right; at accessibility sizes, where the header cannot hold both, a footer row
                 let footerToggle = typeSize.isAccessibilitySize
                 VStack(alignment: .leading, spacing: 8) {
-                    // the summary on the heading's right when it fits on the line (the 17 Pro's usual day), else under it, wrapping (the SE)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline) {
-                            heading(section)
-                            Spacer(minLength: 8)
-                            if let summary = section.summary { summaryText(summary).lineLimit(1).fixedSize() }
-                            if let toggle, !footerToggle { toggleButton(toggle.header, toggle.spoken, expanded: expanded).fixedSize() }
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            heading(section)
-                            if let summary = section.summary { summaryText(summary).fixedSize(horizontal: false, vertical: true) }
-                            if let toggle, !footerToggle { toggleButton(toggle.header, toggle.spoken, expanded: expanded) }
-                        }
+                    TimelineSectionHeader(section: section) {
+                        if let toggle, !footerToggle { toggleButton(toggle.header, toggle.spoken, expanded: expanded).fixedSize() }
                     }
                     .padding(.horizontal, 6)
                     VStack(spacing: 0) {
@@ -359,17 +391,6 @@ struct TodayTimelineView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken).accessibilityIdentifier("comingUp.toggle")
-    }
-
-    private func heading(_ section: TodayTimeline.Section) -> some View {
-        Text(section.title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("timeline.heading.\(section.id.rawValue)")
-    }
-
-    /// Wraps only between its parts ("breast 15 min" stays on one line): the spaces inside a part do not break.
-    private func summaryText(_ s: String) -> some View {
-        let kept = s.components(separatedBy: " · ").map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
-        return Text(kept).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityLabel(s).accessibilityIdentifier("timeline.summary")
     }
 
     /// A logged row opens its editor; one coming up is plain (not a dimmed, disabled button).
