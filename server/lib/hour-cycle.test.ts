@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { bodyInHourCycle, hourCycleOf, LULL_HOUR_CYCLE_HEADER, updateInHourCycle } from "./hour-cycle";
+import {
+  bodyInHourCycle,
+  hourCycleOf,
+  LULL_HOUR_CYCLE_HEADER,
+  receiptInHourCycle,
+  updateInHourCycle,
+} from "./hour-cycle";
+import { clock12, clock24 } from "./time";
 import { cardTimes } from "./planner/decision-card";
 
 describe("LUL-75 hourCycleOf (X-Lull-Hour-Cycle)", () => {
@@ -104,5 +111,52 @@ describe("LUL-75 review: the status line with a shared AM/PM", () => {
     expect(stored).toBe(line);
     expect(updateInHourCycle({ statusLine: stored }, "h12").statusLine).toBe(line);
     expect(updateInHourCycle({ statusLine: stored }, "h23").statusLine).toBe(h23);
+  });
+});
+
+describe("LUL-93 receiptInHourCycle: a stored 24-hour receipt in the app's hour cycle", () => {
+  it.each([
+    // stored, 12-hour (as before LUL-93: no AM/PM), 24-hour
+    ["Logged nap 14:10–15:05", "Logged nap 2:10–3:05", "Logged nap 14:10–15:05"],
+    ["Logged sleep from 09:05", "Logged sleep from 9:05", "Logged sleep from 09:05"],
+    ["Logged bottle 130 ml at 15:48", "Logged bottle 130 ml at 3:48", "Logged bottle 130 ml at 15:48"],
+    ["Logged bottle 4 oz at 07:00", "Logged bottle 4 oz at 7:00", "Logged bottle 4 oz at 07:00"],
+    ["Logged night sleep 19:30–07:00", "Logged night sleep 7:30–7:00", "Logged night sleep 19:30–07:00"],
+    ["Deleted wet diaper at 00:30", "Deleted wet diaper at 12:30", "Deleted wet diaper at 00:30"],
+    ["Logged breast feed at 12:00", "Logged breast feed at 12:00", "Logged breast feed at 12:00"],
+    [
+      "Changed nap 14:10–15:05 (was nap 14:10–14:50)",
+      "Changed nap 2:10–3:05 (was nap 2:10–2:50)",
+      "Changed nap 14:10–15:05 (was nap 14:10–14:50)",
+    ],
+    // No time, and numbers that are not times.
+    ["Logged teething status", "Logged teething status", "Logged teething status"],
+    ["Logged bottle 120 ml at 23:59", "Logged bottle 120 ml at 11:59", "Logged bottle 120 ml at 23:59"],
+  ])("%s", (stored, h12, h23) => {
+    expect(receiptInHourCycle(stored, undefined)).toBe(h12);
+    expect(receiptInHourCycle(stored, "h12")).toBe(h12);
+    expect(receiptInHourCycle(stored, "h23")).toBe(h23);
+  });
+
+  it.each([
+    // A receipt stored before LUL-93 is 12-hour with no AM/PM: it stays as written in both.
+    "Logged nap 2:10–3:05",
+    "Logged sleep from 9:05",
+    "Logged dirty diaper at 10:50",
+    "Changed nap 12:10–1:05 (was nap 12:10–12:50)",
+  ])("leaves an old receipt as written: %s", (old) => {
+    expect(receiptInHourCycle(old, "h12")).toBe(old);
+    expect(receiptInHourCycle(old, "h23")).toBe(old);
+  });
+
+  it("writes every minute of the day in 12-hour time exactly as the receipts did before", () => {
+    const zone = "America/New_York";
+    for (let minute = 0; minute < 1440; minute += 1) {
+      const at = new Date(Date.parse("2026-12-08T05:00:00Z") + minute * 60_000);
+      const stored = clock24(at, zone);
+      expect(stored).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/);
+      expect(receiptInHourCycle(`at ${stored}`, "h12")).toBe(`at ${clock12(at, zone)}`);
+      expect(receiptInHourCycle(`at ${stored}`, "h23")).toBe(`at ${stored}`);
+    }
   });
 });

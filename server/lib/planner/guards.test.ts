@@ -538,7 +538,7 @@ describe("internal identifiers in parent-facing text", () => {
       payload: { level: "crying", details: ["crying", "rolling", "eyes_open", "hungry_cues"] },
     };
     expect(describeEvent(withDupLevel, "UTC")).toBe(
-      "crying (rolling, eyes open, hungry cues) at 3:10",
+      "crying (rolling, eyes open, hungry cues) at 03:10",
     );
     expect(findInternalLeak(describeEvent(withDupLevel, "UTC"))).toBeUndefined();
 
@@ -547,14 +547,14 @@ describe("internal identifiers in parent-facing text", () => {
       payload: { level: "stirring", details: ["rolling", "eyes_open", "talking"] },
     };
     expect(describeEvent(distinctDetails, "UTC")).toBe(
-      "stirring (rolling, eyes open, talking) at 3:10",
+      "stirring (rolling, eyes open, talking) at 03:10",
     );
 
     const onlySameLevel = { ...base, payload: { level: "crying", details: ["crying"] } };
-    expect(describeEvent(onlySameLevel, "UTC")).toBe("crying at 3:10");
+    expect(describeEvent(onlySameLevel, "UTC")).toBe("crying at 03:10");
 
     const noDetails = { ...base, payload: { level: "fussing" } };
-    expect(describeEvent(noDetails, "UTC")).toBe("fussing at 3:10");
+    expect(describeEvent(noDetails, "UTC")).toBe("fussing at 03:10");
 
     const modelEvent = eventForModel(withDupLevel, "UTC");
     expect(modelEvent.payload).toEqual({
@@ -585,7 +585,7 @@ describe("internal identifiers in parent-facing text", () => {
       },
     };
     expect(describeEvent(dirtyStir, "UTC")).toBe(
-      "fussing (eyes open, rolling, d1, d2, d3, d4, d5, d6) at 3:10",
+      "fussing (eyes open, rolling, d1, d2, d3, d4, d5, d6) at 03:10",
     );
     expect(eventForModel(dirtyStir, "UTC").payload).toEqual({
       level: "fussing",

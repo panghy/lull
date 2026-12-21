@@ -102,7 +102,7 @@ describe("chat", () => {
     });
     expect(undone.body.event.deletedAt).not.toBeNull();
     expect(ctx.openrouter.chats.at(-1)!.last.content).toContain(
-      "Removed from the log: nap 2:10–3:05.",
+      "Removed from the log: nap 14:10–15:05.",
     );
     rec.finish();
   });
