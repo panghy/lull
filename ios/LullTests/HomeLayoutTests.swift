@@ -503,4 +503,64 @@ import XCTest
             await harness?.close(); harness = nil
         }
     }
+
+    // MARK: LUL-108 r4, S5: what the card knew of the screen goes when its content goes
+
+    @MainActor @Observable final class GoneHost {
+        var hint: RemindersHintModel
+        var spacer: Double = 0
+        init(_ hint: RemindersHintModel) { self.hint = hint }
+    }
+    struct GoneHostView: View {
+        @Bindable var host: GoneHost
+        let store: AppStore
+        var body: some View {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: host.spacer)
+                    RemindersHintCard(store: store, hint: host.hint).environment(\.horizontalSizeClass, .regular)
+                }
+            }
+        }
+    }
+    /// A hint model that has had one Not now a day ago, reading the clock `at`: the missed wording is due for any limit that went unanswered since.
+    func missedHint(at: Date, notNow: Date) async -> RemindersHintModel {
+        let d = UserDefaults(suiteName: "lull.layout.gone.\(UUID().uuidString)")!
+        d.set(try? JSONEncoder().encode(RemindersHint.State(notNowCount: 1, lastNotNow: notNow)), forKey: RemindersHintModel.defaultsKey)
+        let m = RemindersHintModel(defaults: d, clock: { at }, authStatus: { .denied }, requestPermission: { false }, registerForPush: {}, openSettings: {})
+        await m.refresh()
+        return m
+    }
+    /// The card is on the iPad, shows the missed wording (recorded: it is on screen), then another card takes its place (it goes: the
+    /// card's own state outlives it). When the missed wording comes back below the fold, it is NOT on screen and must not be recorded as shown.
+    /// (Before r4 a Group that is empty while the card is hidden never ran its modifiers, so `onScreen` stayed true.)
+    func testAHiddenCardForgetsItWasOnScreen() async throws {
+        let store = try await mockStore()
+        await store.refresh(showPlanning: true)
+        let plan = try XCTUnwrap(store.plan)
+        // a limit of the mock's plan that really went unanswered, as seen a minute after it
+        var found: (Date, Date)?
+        for d in RemindersHint.limits(plan).sorted() where found == nil {
+            let at = d.addingTimeInterval(60), last = at.addingTimeInterval(-25 * 3600)
+            if RemindersHint.missedLimits(plan, events: store.events, since: last.addingTimeInterval(24 * 3600), now: at).contains(where: { $0.date == d }) { found = (at, last) }
+        }
+        let (at, last) = try XCTUnwrap(found, "the mock's plan has a limit that can be missed: \(RemindersHint.limits(plan))")
+        let a = await missedHint(at: at, notNow: last)
+        let host = GoneHost(a)
+        let h = try LayoutHarness(GoneHostView(host: host, store: store), device: .iPadPro13)
+        harness = h
+        for _ in 0..<60 where a.state.missedShownFor == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNotNil(a.state.missedShownFor, "the missed card, on screen, was recorded as shown")
+        store.lastError = "another card"
+        for _ in 0..<60 where h.frames["remindersHint.full"] != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(h.frames["remindersHint.full"], "the hint yielded")
+        host.spacer = 3000                                 // when it comes back it is far below the fold
+        let b = await missedHint(at: at, notNow: last)    // a fresh memory of what was shown
+        host.hint = b
+        store.lastError = nil
+        for _ in 0..<40 where h.frames["remindersHint.full"] == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNotNil(h.frames["remindersHint.full"], "the missed card is back")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(b.state.missedShownFor, "below the fold, off screen: not recorded as shown until it really is")
+    }
 }

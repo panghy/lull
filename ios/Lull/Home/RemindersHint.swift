@@ -276,6 +276,8 @@ struct RemindersHintCard: View {
                 // the missed wording counts as shown only once it is really on screen: inside the scrolled page, as the page reports it
                 .onScrollVisibilityChange(threshold: 0.5) { onScreen.visibility($0); record(d) }
                 .onAppear { record(d) }
+                // also when the content leaves with no decision change seen (a Group with nothing in it runs no modifiers of its own)
+                .onDisappear { onScreen.contentGone() }
                 .sheet(isPresented: $showSheet) {
                     RemindersHintSheet(hint: hint, text: bodyText(d)) { showSheet = false }
                 }
