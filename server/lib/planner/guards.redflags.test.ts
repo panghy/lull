@@ -1228,11 +1228,31 @@ describe("doctor line for a bump to the face (LUL-96)", () => {
     ["he's rubbing his face and drowsy", "none"],
     ["ear infection, drowsy", "none"],
     ["ear infection and very drowsy", "generic"],
-    ["pulling at his ear and drowsy", "none"],
     ["a red mark on her cheek and she's drowsy", "none"],
     ["his nose is blocked and he's drowsy", "none"],
     // Lip smacking is a hunger cue, not an injury.
     ["smacking his lips and drowsy", "none"],
+    // P&D: a baby touching its own ears is tiredness or an ear infection, not a bump. With drowsy
+    // or a temperature it is generic (an ear infection is worth a doctor); on its own, none.
+    ["he keeps hitting his ears and is drowsy", "generic"],
+    ["pulling at his ear and drowsy", "generic"],
+    ["keeps pulling his ear and has a fever", "generic"],
+    ["batting at his ear, temp 38.2", "generic"],
+    ["grabbing her ears and has a temperature", "generic"],
+    ["rubbing his ears, drowsy", "generic"],
+    ["hitting at his ear and drowsy", "generic"],
+    ["she plays with her ears and is drowsy", "generic"],
+    ["tugging at her ears", "none"],
+    ["playing with her ears", "none"],
+    ["keeps hitting his ears", "none"],
+    ["he's not pulling his ears, just drowsy", "none"],
+    ["rubbing his ears, drowsy at bedtime", "none"],
+    ["keeps hitting his ears and is floppy", "emergency"],
+    // A real knock to the ear stays in the head-injury tier.
+    ["hit his ear on the table and is drowsy", "emergency"],
+    ["bumped his ear and is vomiting", "emergency"],
+    ["he hit his ear yesterday and keeps vomiting", "emergency"],
+    ["banged her ear on the cot last week and now she's drowsy", "generic"],
   ] as [string, string][])("LUL-96: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
   });
