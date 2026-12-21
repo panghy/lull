@@ -12,6 +12,8 @@ struct OpenSleepSheet: View {
     /// This instance of the sheet (a late onDisappear of an older one must not clear a newer one).
     @State private var token = UUID()
     @State private var failure: String?
+    /// Save is in flight: a second tap must not write again.
+    @State private var saving = false
     @State private var fitted: CGFloat = 340
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -42,15 +44,17 @@ struct OpenSleepSheet: View {
                 TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.earliestWake, id: "wake")
                 if let failure { Text(failure).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("open.failure") }
                 Button {
+                    guard !saving else { return }
+                    saving = true
                     Task {
                         switch await store.answerWokeEarlier(ask, at: wake) {
                         case .saved: dismiss()
-                        case .beforeStart: failure = "That is before the sleep began."
-                        case .unreachable: failure = "Couldn't reach Lull. Try again."
+                        case .beforeStart: failure = "That is before the sleep began."; saving = false
+                        case .unreachable: failure = "Couldn't reach Lull. Try again."; saving = false
                         }
                     }
                 } label: { Text("Save and start sleep").frame(maxWidth: .infinity) }
-                    .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("open.save")
+                    .buttonStyle(BigButtonStyle(tint: Theme.sun)).disabled(saving).accessibilityIdentifier("open.save")
             } else if !ask.canWakeEarlier {
                 stillAsleep()   // a re-open, or nothing can be picked (the open sleep is under a minute old)
             } else if ask.isForgotten {

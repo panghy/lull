@@ -96,7 +96,6 @@ final class AppStore {
     var openSleepShownToken: UUID?
     /// True while the root's retry closes and re-presents the ask's sheet: that dismissal is the app's own, so it keeps the ask and the
     /// pending decision.
-    var openSleepRepresenting = false
     /// How many retries are closing and re-presenting an ask's sheet right now (a counter: a second ask's retry is not cleared by the first's end).
     var openSleepRepresentingCount = 0
     @ObservationIgnored var openSleepAnnounceDelay: Duration = .milliseconds(600)

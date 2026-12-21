@@ -441,8 +441,9 @@ import SwiftUI
 
     func testASecondAsksRetryIsNotClearedByTheFirstOnesEnd() async throws {
         let (store, a) = try askedStore()
+        var otherStarted = false
         await store.presentOpenSleepAsk(a, present: { show in
-            if !show { store.openSleepRepresentingCount += 1 }   // another ask's retry starts while this one runs
+            if !show, !otherStarted { otherStarted = true; store.openSleepRepresentingCount += 1 }   // another ask's retry starts while this one runs
         }, wait: { _ in })
         XCTAssertEqual(store.openSleepRepresentingCount, 1, "only the other retry is still counted")
         XCTAssertTrue(store.openSleepRepresenting)

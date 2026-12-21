@@ -180,13 +180,21 @@ extension AppStore {
         let t = Fmt.time(openStart, calendar: calendar)
         let text = who.map { "\($0) started this sleep at \(t)." } ?? "This sleep was started at \(t)."
         openSleepNotice = text
-        announce(text)   // VoiceOver hears it (the line has no other way to be noticed)
+        // VoiceOver hears it, a moment later: it drops an announcement made while the sheet is still closing
+        Task { [weak self] in
+            try? await Task.sleep(for: self?.openSleepAnnounceDelay ?? .milliseconds(600))
+            guard let self, self.openSleepNotice == text else { return }
+            self.announce(text)
+        }
         Task { [weak self] in
             try? await Task.sleep(for: self?.openSleepNoticeLifetime ?? .seconds(8))
             // sighted users: it goes by itself; with VoiceOver running it stays until tapped
             if let self, self.openSleepNotice == text, !self.voiceOverRunning() { self.openSleepNotice = nil }
         }
     }
+
+    /// True while any retry is closing and re-presenting an ask's sheet.
+    var openSleepRepresenting: Bool { openSleepRepresentingCount > 0 }
 
     /// The sheet shows (`token` is that instance's), or goes away. A going-away sheet clears the ask unless it is an older instance, or the
     /// root's retry closed it.
@@ -204,11 +212,12 @@ extension AppStore {
     /// Everything is re-checked before each step, and the retry's own dismissal leaves the ask and the pending decision alone.
     func presentOpenSleepAsk(_ a: OpenSleepAsk, present: (Bool) -> Void, wait: (Duration) async -> Void) async {
         func wanted() -> Bool { OpenSleepPresentation.needsRetry(askID: openSleepAsk?.id, requestedID: a.id, shownID: openSleepShownID) }
-        defer { openSleepRepresenting = false }
+        var counted = false
+        defer { if counted { openSleepRepresentingCount -= 1 } }   // a counter: another ask's retry is not cleared by this one's end
         await wait(OpenSleepPresentation.firstWait)
         for _ in 0..<OpenSleepPresentation.maxRetries {
             guard wanted() else { return }
-            openSleepRepresenting = true
+            if !counted { counted = true; openSleepRepresentingCount += 1 }
             present(false)
             await wait(.milliseconds(350))
             guard wanted() else { return }
@@ -236,8 +245,13 @@ extension AppStore {
         if event(id: a.open.id) == nil { await refresh() }   // another phone's sleep: bring it in first
         // never invent the open sleep: without it (offline) nothing is written
         guard var open = event(id: a.open.id) else { return .unreachable }
-        open.end = at
-        update(open, forcePut: true)
+        // Another sleep is already open for this baby (a second tap on Save, or another caregiver's start): nothing more to write
+        if let other = home.openSleep, other.id != a.open.id { return .saved }
+        // Their real wake time is never overwritten: only an open sleep gets our end
+        if open.end == nil {
+            open.end = at
+            update(open, forcePut: true)
+        }
         logSleep(start: a.newStart, end: nil, location: a.location)
         completeDecision("putting_down", at: a.newStart)
         openSleepAsk = nil
