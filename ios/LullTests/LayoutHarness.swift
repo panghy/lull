@@ -14,6 +14,10 @@ import XCTest
         static var iPhone17Pro: Device {
             Device(name: "iPhone 17 Pro", size: CGSize(width: 402, height: 874), safeArea: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
         }
+        /// The 6.9" iPhone, the widest (LUL-71's bug showed only here).
+        static var iPhone17ProMax: Device {
+            Device(name: "iPhone 17 Pro Max", size: CGSize(width: 440, height: 956), safeArea: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
+        }
     }
 
     /// The probes' frames, by name, as last reported.
