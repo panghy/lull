@@ -245,7 +245,7 @@ struct RemindersHintCard: View {
     static func decision(store: AppStore, hint: RemindersHintModel, billingBanner: Bool, freePill: Bool) -> RemindersHint.Decision {
         let others = RemindersHint.Others(
             decision: store.homeDecision(now: store.now) != nil, question: store.question.map { $0.expiresAt > store.now } == true,
-            pronoun: store.shouldAskPronoun, doctor: store.doctorNotice(on: .home) != nil, planNote: store.planNote != nil,
+            pronoun: store.shouldAskPronoun, doctor: store.doctorNotice(on: .home) != nil, planNote: store.planNotice != nil,   // LUL-110: the flagged line or the unlogged-sleep line
             babyNotice: store.babyNotice != nil, lastError: store.lastError != nil, billingBanner: billingBanner, freePill: freePill,
             bottleCard: store.bottleFollowUp(now: store.now) != nil)   // LUL-81's card is in the same stack
         // Home's own ask is pending (the launch asks once, unless this is the mock, which never asks) or ran in this launch
