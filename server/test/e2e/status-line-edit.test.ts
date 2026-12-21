@@ -62,7 +62,7 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     const first = await push(session.token, s.events);
     expect(first.body.update.statusLine).toBe(OLD_LINE);
     ctx.setNow(utc("09:05"));
-    return session;
+    return Object.assign(session, { s });
   }
 
   const chat = (token: string, text: string) =>
@@ -160,6 +160,60 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     expect(read.body.statusLine).toBe(OLD_LINE);
   });
 
+  it("9. a silent re-plan that sends the same plan keeps the line", async () => {
+    const session = await planned();
+    const s = session.s;
+    ctx.openrouter.script(calls(plan(s.rows), s.zones));
+
+    const res = await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+
+    expect(res.status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    expect(res.body.statusLine).toBe(OLD_LINE);
+    expect(await storedLine(session.baby.id)).toBe(OLD_LINE);
+  });
+
+  it("10. a silent re-plan that changes the plan clears the line", async () => {
+    const session = await planned();
+    const s = session.s;
+    const moved = s.rows.map((r: any) =>
+      r.id === "feed-3" ? { ...r, earliest: at("11:45"), likely: at("12:00"), latest: at("12:10") } : r,
+    );
+    ctx.openrouter.script(calls(plan(moved), s.zones));
+
+    const res = await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+
+    expect(res.status).toBe(200);
+    expect(res.body.plan.rows.find((r: { id: string }) => r.id === "feed-3").likely).toBe(utc("12:00"));
+    expect(res.body).toHaveProperty("statusLine", null);
+    expect(await storedLine(session.baby.id)).toBeNull();
+  });
+
+  it("10b. a re-plan that changes the plan with a reply takes the reply as the line", async () => {
+    const session = await planned();
+    const s = session.s;
+    const moved = s.rows.map((r: any) =>
+      r.id === "feed-3" ? { ...r, earliest: at("11:45"), likely: at("12:00"), latest: at("12:10") } : r,
+    );
+    ctx.openrouter.script(calls(plan(moved), s.zones, reply("Next bottle around 12:00.")));
+
+    const res = await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+
+    expect(res.body.statusLine).toBe("Next bottle around 12:00.");
+  });
+
+  it("11. a reply with a row id never becomes the line", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say("Moved feed-3 to around 12:00."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update).toHaveProperty("statusLine", null);
+  });
+
   it("8. an update with no planner state yet has no statusLine at all", async () => {
     const session = await ctx.signInReady({ toolManifest: [] });
     ctx.setNow(utc("09:00"));
@@ -235,5 +289,10 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
 
     expect(res.body.update.statusLine).not.toContain("feed-3");
     expect(res.body.update.statusLine).toBe("Next bottle around 12:00.");
+    // The first call was sent back for its row id (review).
+    const messages = ctx.openrouter.chats[1]!.body.messages as { role: string; content: unknown }[];
+    const answer = messages.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content)).join(" ");
+    expect(answer).toContain("feed-3");
+    expect(answer).toContain("internal identifier");
   });
 });

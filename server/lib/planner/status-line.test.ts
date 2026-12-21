@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 
 import { TOOL_ARGS } from "../tools/schemas";
 
-import { internalLeakInTool, statusLineFromReply, stripInternalLeaksInTool } from "./guards";
+import {
+  internalLeakInTool,
+  PLAN_ROW_ID_RE,
+  statusLineFromReply,
+  stripInternalLeaksInTool,
+} from "./guards";
 import { SYSTEM_PROMPT } from "./prompt";
 
 const edits = [{ rowId: "feed-3", likely: "2026-12-08T12:00:00-05:00" }];
@@ -85,6 +90,60 @@ describe("statusLineFromReply", () => {
     expect(statusLineFromReply(undefined)).toBeUndefined();
     expect(statusLineFromReply("   ")).toBeUndefined();
     expect(statusLineFromReply("word ".repeat(40))).toBeUndefined();
+  });
+});
+
+describe("statusLineFromReply skips filler (review)", () => {
+  it.each([
+    ["Sure!\nThe next bottle is now around 12:00.", "The next bottle is now around 12:00."],
+    ["Done.\nThe next bottle is now around 12:00.\nAnything else?", "The next bottle is now around 12:00."],
+    ["Here's what I changed:\n- The next bottle is now around 12:00.", "The next bottle is now around 12:00."],
+    ["Okay, done!\nNap two moves to 12:30. Bedtime stays at 7:00.", "Nap two moves to 12:30. Bedtime stays at 7:00."],
+    ["Sure! I moved the next bottle to around 12:00. " + "It keeps the rest of the day as it was planned. ".repeat(4), "I moved the next bottle to around 12:00."],
+  ])("%j -> %j", (reply, line) => {
+    expect(statusLineFromReply(reply)).toBe(line);
+  });
+
+  it.each(["Sure!", "Done.", "Here's what I changed:", "Okay, done!\nAll set:"])(
+    "gives nothing for filler only: %j",
+    (reply) => {
+      expect(statusLineFromReply(reply)).toBeUndefined();
+    },
+  );
+});
+
+describe("plan row ids never reach the status line (review)", () => {
+  it("is the regex of the chat suggestions", () => {
+    expect(PLAN_ROW_ID_RE.test("Moved feed-3 to 12:00.")).toBe(true);
+    expect(PLAN_ROW_ID_RE.test("Nap-2 is later.")).toBe(true);
+    expect(PLAN_ROW_ID_RE.test("Night feed feed-n1 dropped.")).toBe(true);
+    expect(PLAN_ROW_ID_RE.test("The next bottle is around 12:00.")).toBe(false);
+  });
+
+  it("a derived line with a row id is not used; the next good line is", () => {
+    expect(statusLineFromReply("Moved feed-3 to around 12:00.")).toBeUndefined();
+    expect(statusLineFromReply("I moved feed-3.\nThe next bottle is now around 12:00.")).toBe(
+      "The next bottle is now around 12:00.",
+    );
+  });
+
+  it.each(["update_plan", "edit_plan_rows"] as const)(
+    "a %s statusLine with a row id is a leak, and is stripped on a repeat",
+    (tool) => {
+      const args = { ...(tool === "update_plan" ? { rows: [] } : { edits }), statusLine: "Moved feed-3 to 12:00." };
+      expect(internalLeakInTool(tool, args)).toBe("feed-3");
+      const cleaned = stripInternalLeaksInTool(tool, args);
+      expect(cleaned.ok).toBe(true);
+      const line = (cleaned as { args: { statusLine?: string } }).args.statusLine ?? "";
+      expect(line).not.toMatch(PLAN_ROW_ID_RE);
+      expect(line).toContain("12:00");
+    },
+  );
+
+  it("a statusLine that is only a row id is dropped when stripped", () => {
+    const cleaned = stripInternalLeaksInTool("edit_plan_rows", { edits, statusLine: "nap-2" });
+    expect(cleaned.ok).toBe(true);
+    expect((cleaned as { args: Record<string, unknown> }).args).not.toHaveProperty("statusLine");
   });
 });
 
