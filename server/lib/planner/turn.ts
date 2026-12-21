@@ -98,6 +98,8 @@ import {
 } from "../tools/schemas";
 
 import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { RECEIPT_CLOCK } from "../hour-cycle";
+import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
 import {
   boundsErrorText,
@@ -1374,7 +1376,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const receiptRows: NewChatRow[] = draft.receipts.map((receipt) => ({
     kind: "receipt",
     visible: true,
-    content: { text: receipt.text, undo: receipt.undo },
+    // LUL-93: the times of the text are 24-hour (`describeEvent`); the mark says so.
+    content: { text: receipt.text, undo: receipt.undo, clock: RECEIPT_CLOCK },
   }));
 
   const turnLogRev = Math.max(
@@ -1567,7 +1570,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             timeZone: context.timeZone,
           })));
     // The status line and the decision card of a superseded turn describe a plan nobody sees.
+    // LUL-99: the texts this turn saves, for the count of bare times once it is committed.
+    const savedTexts: { card?: string; statusLine?: string } = {};
     if (!superseded) {
+      if (statusLine !== undefined) savedTexts.statusLine = statusLine.slice(0, 300);
+      if (!staleDecision && draft.decision) savedTexts.card = draft.decision.text;
       await saveStatus(tx, babyId, {
         ...(statusLine !== undefined
           ? { statusLine: statusLine.slice(0, 300) }
@@ -1706,7 +1713,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         },
       });
 
-    return { planRow, set, rows, superseded, cancelled: false };
+    return { planRow, set, rows, superseded, cancelled: false, savedTexts };
   };
 
   let saved: Awaited<ReturnType<typeof save>>;
@@ -1727,6 +1734,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (gate) emitGate(gate.reset());
     return cancelledResult(failure === undefined);
   }
+  if ("savedTexts" in saved && saved.savedTexts) logBareTimes(saved.savedTexts, context.timeZone);
 
   const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
   if (plan) {

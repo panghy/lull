@@ -5,9 +5,15 @@ struct BabyAvatar: View {
     let baby: BabyDTO
     let babies: [BabyDTO]
     var size: CGFloat = 36
+    /// LUL-98: names the initial's own frame (it can draw outside the circle) for LullTests' layout harness (debug only).
+    var probe: String? = nil
     var body: some View {
+        // LUL-98: one line that shrinks to stay inside its circle, at any size the avatar is given (it ran out of the circle, into the
+        // name beside it, at the accessibility sizes)
         Text(BabyLook.initial(baby.name))
             .font(Theme.display(size * 0.5, weight: .semibold)).foregroundStyle(Theme.bg)
+            .lineLimit(1).minimumScaleFactor(0.4)
+            .layoutProbe(probe ?? "")
             .frame(width: size, height: size)
             .background(Circle().fill(BabyLook.colour(of: baby.id, in: babies)))
             .accessibilityHidden(true)

@@ -217,7 +217,7 @@ describe("LUL-34 volume units (server)", () => {
       const triggerCall = ctx.openrouter.chats.at(-1)!;
       expect(messageText(triggerCall.body.messages[1]!.content)).toContain(volumeUnitPrompt("oz"));
       const triggerText = messageText(triggerCall.last.content);
-      expect(triggerText).toContain("bottle 4 oz at 7:00");
+      expect(triggerText).toContain("bottle 4 oz at 07:00");
       const jsonStart = triggerText.indexOf("{");
       const jsonEnd = triggerText.indexOf("\n\nTrigger:");
       const parsedCtx = JSON.parse(triggerText.slice(jsonStart, jsonEnd));

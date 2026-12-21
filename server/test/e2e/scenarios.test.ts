@@ -165,7 +165,7 @@ describe("scenario replay", () => {
     });
     expect(chat.status).toBe(200);
     expect(chat.body.messages.map((m: any) => [m.kind, m.text])).toEqual([
-      ["receipt", "Changed bottle 130 ml at 1:05 (was bottle 120 ml at 1:05)"],
+      ["receipt", "Changed bottle 130 ml at 1:05 PM (was bottle 120 ml at 1:05 PM)"],
       ["model", "Fixed: 130 ml at 1:05. The plan stays as it is."],
     ]);
     expect(chat.body.messages[0].undo).toMatchObject({
