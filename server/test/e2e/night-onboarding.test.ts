@@ -1,0 +1,843 @@
+/**
+ * LUL-121: onboarding in the night (18:00 to 05:59 on the phone). The app's back-fill step
+ * writes ordinary events through the event push and then asks for the first plan
+ * (`POST /api/plan`, reason "onboarding"). There is no new API:
+ *
+ * - "Asleep for the night": one open sleep from the bedtime the parent gave.
+ * - "Awake in the night": one ended sleep from bedtime to the wake-up. Nothing is open.
+ * - "Not in bed yet": nothing for the night; today's naps as today.
+ * - "Up for the day": last night as an ended sleep, as in the day flow.
+ * - "Last feed" (optional): a feed event with no details, possibly at now.
+ *
+ * The first plan made from those events must be a plan of the night: the night is open, the
+ * night in progress has its own row with the morning wake, and nothing is planned before that
+ * morning (no bedtime, no nap). The model is the scripted stub; where it plans the night as a
+ * day, the server asks it once and then repairs the plan itself.
+ */
+import { and, eq, isNull } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { event as eventTable, llmCall } from "@/lib/db/schema";
+import { loadContext } from "@/lib/planner/context";
+import { opensNightByClock } from "@/lib/planner/night";
+import { dailySummary, dayState, isNightSleep } from "@/lib/planner/summaries";
+
+import { request, setupApi, type ApiTestContext } from "../harness";
+import { calls, type Step } from "../openrouter-mock";
+import {
+  at,
+  DAY,
+  event,
+  gradient,
+  plan,
+  push,
+  reply,
+  row,
+  TIME_ZONE,
+  utc,
+  type TestEvent,
+} from "../planner-helpers";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const CAP = { "X-Lull-Caps": "open-sleep-ask" };
+
+interface Row {
+  id: string;
+  kind: string;
+  earliest: string;
+  likely: string;
+  latest: string;
+  why?: string;
+  dueNow?: boolean;
+  sleepEventId?: string;
+  gradient?: Record<string, string | undefined>;
+}
+
+const ms = (iso: string) => Date.parse(iso);
+const bornDaysAgo = (days: number): string =>
+  new Date(Date.parse(`${DAY}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+const sleepRows = (rows: Row[]): Row[] =>
+  rows.filter((r) => r.kind === "nap" || r.kind === "bedtime").sort((a, b) => ms(a.likely) - ms(b.likely));
+const feedRows = (rows: Row[]): Row[] =>
+  rows.filter((r) => r.kind === "feed").sort((a, b) => ms(a.likely) - ms(b.likely));
+/** A sleep row that has not started: no sleep event is tied to it. */
+const unstarted = (rows: Row[]): Row[] => sleepRows(rows).filter((r) => !r.sleepEventId);
+/** Words the first plan's line must not hold in the night: a bedtime or a nap to come. */
+const DAY_WORDS = /\b(?:bedtime|nap)\b/i;
+
+/** The morning of the scenario day, as a compliant model plans it for the night in progress. */
+const MORNING = { canWakeFrom: at("06:00"), shouldWakeBy: at("06:45"), mustWakeBy: at("07:30") };
+/** The day after that morning: three naps and the next evening's bedtime. */
+const NEXT_DAY = [
+  row("nap-1", "nap", at("08:20"), at("08:30"), at("08:50"), "About 1 h 45 min after the morning wake.", { durationMin: 80 }),
+  row("nap-2", "nap", at("11:30"), at("11:45"), at("12:05"), "Midday nap.", { durationMin: 90 }),
+  row("nap-3", "nap", at("15:00"), at("15:15"), at("15:35"), "Afternoon nap.", { durationMin: 60 }),
+];
+/** The night in progress as its own row: it started when the sleep did. */
+const nightRow = (sleep: TestEvent, id = "bedtime") =>
+  row(id, "bedtime", sleep.startAt, sleep.startAt, sleep.startAt, "Asleep for the night.", {
+    sleepEventId: sleep.id,
+  });
+
+/** The model plans the night as a night: the night's row with its morning wake, then the day. */
+const nightPlan = (sleep: TestEvent, line = "Asleep since 8:00 PM. Morning wake around 6:45 AM."): Step[] => [
+  calls(plan([nightRow(sleep), ...NEXT_DAY], line), gradient("bedtime", MORNING), reply(line)),
+];
+
+async function validations(ctx: ApiTestContext, familyId: string): Promise<string[]> {
+  const logged = await ctx.db
+    .select({ validation: llmCall.validation })
+    .from(llmCall)
+    .where(eq(llmCall.familyId, familyId));
+  return logged.map((entry) => entry.validation ?? "").filter((text) => text !== "");
+}
+
+async function storedEvents(ctx: ApiTestContext, babyId: string) {
+  return ctx.db
+    .select()
+    .from(eventTable)
+    .where(and(eq(eventTable.babyId, babyId), isNull(eventTable.deletedAt)));
+}
+
+/**
+ * The back-fill step: the events are pushed, then the first plan is asked for. The push has
+ * just made the plan, so the second request answers with it, without another model call.
+ */
+async function backfill(
+  ctx: ApiTestContext,
+  token: string,
+  now: string,
+  events: TestEvent[],
+  steps: Step[],
+) {
+  ctx.setNow(now);
+  ctx.openrouter.script(...steps);
+  const pushed = events.length > 0 ? await push(token, events) : null;
+  if (pushed) expect(pushed.status).toBe(200);
+  const first = await request("POST", "/api/plan", { token, body: { reason: "onboarding" } });
+  expect(first.status).toBe(200);
+  expect(ctx.openrouter.pending()).toBe(0);
+  return {
+    pushed,
+    first,
+    plan: first.body.plan as { status: string; note?: string | null; night: unknown; dayStart?: string | null; rows: Row[] },
+    statusLine: (first.body.statusLine ?? null) as string | null,
+  };
+}
+
+/** The rules of the first plan in the night, for an open night whose sleep is `sleepId`. */
+function expectNightPlan(rows: Row[], sleepId: string) {
+  const sleeps = sleepRows(rows);
+  // The first sleep item is the night in progress, with the expected morning wake.
+  const first = sleeps[0]!;
+  expect(first).toMatchObject({ kind: "bedtime", sleepEventId: sleepId });
+  const morning = first.gradient?.shouldWakeBy ?? first.gradient?.canWakeFrom;
+  expect(morning, "the night's row has a morning wake").toBeDefined();
+  expect(ms(morning!)).toBeGreaterThanOrEqual(ms(utc("05:00")));
+  expect(ms(morning!)).toBeLessThanOrEqual(ms(utc("09:00")));
+  // No bedtime for tonight and no nap before that morning wake.
+  expect(unstarted(rows).filter((r) => ms(r.likely) < ms(morning!)).map((r) => r.id)).toEqual([]);
+  expect(sleeps.filter((r) => r.kind === "bedtime" && r.sleepEventId)).toHaveLength(1);
+  return morning!;
+}
+
+describe("LUL-121 case 1: 03:15, asleep for the night since 8:00 PM", () => {
+  const ctx = setupApi();
+  const NOW = utc("03:15");
+  const open = () => event("sleep", at("20:00", -1), {}, null);
+
+  it("the night is open, and the first sleep item is the expected morning wake", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    const { pushed, plan: made, statusLine } = await backfill(ctx, session.token, NOW, [sleep], nightPlan(sleep));
+
+    // One model call: the push made the plan, and the plan request answered with it.
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    expect(made.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("20:00", -1) });
+    expect(pushed!.body.update.plan.night).toEqual(made.night);
+    const morning = expectNightPlan(made.rows, sleep.id);
+    expect(morning).toBe(utc("06:45"));
+    // The line of the first plan names no bedtime and no nap.
+    expect(statusLine).toBe("Asleep since 8:00 PM. Morning wake around 6:45 AM.");
+    expect(statusLine).not.toMatch(DAY_WORDS);
+    // The day after the morning wake is the model's, untouched.
+    expect(unstarted(made.rows).map((r) => r.id)).toEqual(["nap-1", "nap-2", "nap-3"]);
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/bounds|night_/);
+  });
+
+  it("takes a plan of the night alone, with no nap yet: the day is planned at the morning wake", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    const line = "Asleep since 8:00 PM. Morning wake around 6:45 AM.";
+    const { plan: made } = await backfill(ctx, session.token, NOW, [sleep], [
+      calls(plan([nightRow(sleep)], line), gradient("bedtime", MORNING), reply(line)),
+    ]);
+
+    // Not sent back and not flagged for "no day sleep": it is the night.
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    expect(made.note ?? null).toBeNull();
+    expect(made.rows.map((r) => r.id)).toEqual(["bedtime"]);
+    expectNightPlan(made.rows, sleep.id);
+  });
+
+  it("tells the model that the night is open, though no plan is in force yet", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    await backfill(ctx, session.token, NOW, [sleep], nightPlan(sleep));
+
+    const context = ctx.openrouter.chats[0]!.context;
+    expect(context.currentPlan).toBeNull();
+    expect(context.state).toMatchObject({ asleep: true, sleepEventId: sleep.id });
+    expect(context.night).toMatchObject({ open: true, sleepEventId: sleep.id });
+    expect(context.night.startedAt).toContain("T20:00");
+    // It is not the day yet: no morning wake, no nap.
+    expect(context.today.morningWake).toBeUndefined();
+    expect(context.today.napsSoFar).toBe(0);
+  });
+
+  it("sends back a plan with a bedtime tonight and a nap before the morning, once", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    const asDay = plan(
+      [
+        row("nap-0", "nap", at("03:40"), at("03:50"), at("04:10"), "A short nap now."),
+        row("bedtime", "bedtime", at("04:30"), at("04:45"), at("05:00"), "Bedtime tonight."),
+        ...NEXT_DAY,
+      ],
+      "Next nap around 3:50 AM. Bedtime around 4:45 AM tonight.",
+    );
+    const { plan: made, statusLine } = await backfill(ctx, session.token, NOW, [sleep], [
+      calls(asDay, reply("Planned.")),
+      // The model fixes what the check named: the night's row with its morning, and no nap.
+      ...nightPlan(sleep),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const check = String(ctx.openrouter.chats[1]!.last.content);
+    expect(check).toContain("The night is in progress");
+    expect(check).toContain("nap-0");
+    expect(check).toContain("bedtime");
+    expect((await validations(ctx, session.family.id)).some((v) => /bounds: .*night/.test(v))).toBe(true);
+    expect(made.status).toBe("fresh");
+    expect(made.note ?? null).toBeNull();
+    expectNightPlan(made.rows, sleep.id);
+    expect(made.rows.map((r) => r.id)).not.toContain("nap-0");
+    // The line written for the plan that was sent back is gone; the new one stands.
+    expect(statusLine).toBe("Asleep since 8:00 PM. Morning wake around 6:45 AM.");
+  });
+
+  it("repairs the plan itself when the model sends the same plan again", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    const asDay = plan(
+      [
+        row("nap-0", "nap", at("03:40"), at("03:50"), at("04:10"), "A short nap now."),
+        row("bedtime", "bedtime", at("04:30"), at("04:45"), at("05:00"), "Bedtime tonight."),
+        ...NEXT_DAY,
+      ],
+      "Next nap around 3:50 AM. Bedtime around 4:45 AM tonight.",
+    );
+    const { plan: made, statusLine } = await backfill(ctx, session.token, NOW, [sleep], [
+      calls(asDay, reply("Next nap around 3:50 AM.")),
+      calls(asDay, reply("Next nap around 3:50 AM.")),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    // Not flagged: the parent reads no warning for something the server put right.
+    expect(made.status).toBe("fresh");
+    expect(made.note ?? null).toBeNull();
+    expect(made.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("20:00", -1) });
+    expectNightPlan(made.rows, sleep.id);
+    // The nap before the morning is gone; the bedtime "tonight" is the night in progress.
+    expect(made.rows.map((r) => r.id)).not.toContain("nap-0");
+    expect(unstarted(made.rows).map((r) => r.id)).toEqual(["nap-1", "nap-2", "nap-3"]);
+    // The line that named the nap and the bedtime is not shown.
+    expect(statusLine === null || !DAY_WORDS.test(statusLine)).toBe(true);
+    expect((await validations(ctx, session.family.id)).some((v) => /night_rows_repaired/.test(v))).toBe(true);
+    // A pull reads the same plan.
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    expect(pulled.body.plan.rows).toEqual(made.rows);
+    expect(pulled.body.statusLine ?? null).toBe(statusLine);
+  });
+
+  it("gives the night its own row when the model plans only the day after it", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    const dayOnly = plan(
+      [...NEXT_DAY, row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:40"), "Bedtime.")],
+      "First nap around 8:30 AM.",
+    );
+    const { plan: made } = await backfill(ctx, session.token, NOW, [sleep], [
+      calls(dayOnly, reply("First nap around 8:30 AM.")),
+      calls(dayOnly, reply("First nap around 8:30 AM.")),
+    ]);
+
+    expect(made.status).toBe("fresh");
+    const morning = expectNightPlan(made.rows, sleep.id);
+    // The server's own estimate: the usual night length of the age, never before 5:00.
+    expect(ms(morning)).toBeGreaterThan(ms(NOW));
+    // The model's day stays, with the bedtime of the evening after it.
+    expect(unstarted(made.rows).map((r) => [r.id, r.likely])).toEqual([
+      ["nap-1", utc("08:30")],
+      ["nap-2", utc("11:45")],
+      ["nap-3", utc("15:15")],
+      ["bedtime", utc("19:15")],
+    ]);
+    expect(new Set(made.rows.map((r) => r.id)).size).toBe(made.rows.length);
+  });
+
+  it("makes the plan of the night also when the push's call failed and the plan request plans", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    ctx.setNow(NOW);
+    ctx.openrouter.script({ fail: 500 });
+    await push(session.token, [sleep]);
+    ctx.setNow(utc("03:16"));
+    ctx.openrouter.script(...nightPlan(sleep));
+    const first = await request("POST", "/api/plan", { token: session.token, body: { reason: "onboarding" } });
+
+    expect(first.status).toBe(200);
+    expect(first.body.plan.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("20:00", -1) });
+    expectNightPlan(first.body.plan.rows, sleep.id);
+    expect(ctx.openrouter.chats.at(-1)!.context.night).toMatchObject({ open: true });
+  });
+
+  it("the morning Home (07:30) reads the open night from the server, so the app shows Woke up", async () => {
+    const session = await ctx.signInReady();
+    const sleep = open();
+    await backfill(ctx, session.token, NOW, [sleep], nightPlan(sleep));
+
+    ctx.setNow(utc("07:30"));
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    expect(pulled.body.plan.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("20:00", -1) });
+    const sync = await request("GET", "/api/sync", { token: session.token });
+    expect(sync.body.update.plan.night).toEqual(pulled.body.plan.night);
+    const context = await loadContext(ctx.db, session.family.id, ctx.now(), session.baby.id);
+    expect(context.day.openSleep?.id).toBe(sleep.id);
+    expect(context.day.dayStart).toBeNull();
+    expect(ctx.openrouter.chats).toHaveLength(1);
+
+    // Woke up at 07:30 ends the sleep and the night, and the day starts from it.
+    ctx.openrouter.script(calls(plan(NEXT_DAY, "Good morning. First nap around 9:15 AM."), reply("Good morning.")));
+    const woke = await push(session.token, [{ ...sleep, endAt: at("07:30") }]);
+    expect(woke.body.update.plan.night).toEqual({
+      sleepEventId: sleep.id,
+      startedAt: utc("20:00", -1),
+      endedAt: utc("07:30"),
+    });
+    expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("This is the morning wake-up");
+  });
+});
+
+describe("LUL-121 case 2: a second sleep start at 04:27 while the night's sleep is open", () => {
+  const ctx = setupApi();
+
+  it("is refused with 409 open_sleep for a new build: no second open sleep, and the plan stays", async () => {
+    const session = await ctx.signInReady();
+    const sleep = event("sleep", at("20:00", -1), {}, null);
+    const { plan: made } = await backfill(ctx, session.token, utc("03:15"), [sleep], nightPlan(sleep));
+
+    ctx.setNow(utc("04:27"));
+    const second = await request("POST", "/api/events", {
+      token: session.token,
+      body: { events: [event("sleep", at("04:27"), {}, null)] },
+      headers: CAP,
+    });
+
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe("open_sleep");
+    expect(second.body.openSleep).toMatchObject({
+      id: sleep.id,
+      start: utc("20:00", -1),
+      isNight: true,
+      expectedWakeAt: utc("06:45"),
+    });
+    const sleeps = (await storedEvents(ctx, session.baby.id)).filter((e) => e.type === "sleep");
+    expect(sleeps).toHaveLength(1);
+    expect(sleeps[0]!.endAt).toBeNull();
+    // No model call, no new plan, no auto-close.
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    expect(pulled.body.plan.rows).toEqual(made.rows);
+    expect(pulled.body.plan.night).toEqual(made.night);
+  });
+});
+
+describe("LUL-121 case 3: 03:15, awake in the night after a sleep from 8:00 PM to 3:05 AM", () => {
+  const ctx = setupApi();
+  const NOW = utc("03:15");
+  const ended = () => event("sleep", at("20:00", -1), {}, at("03:05"));
+  /** The night's row tied to the sleep that began it, though that sleep has ended. */
+  const wakingPlan = (sleep: TestEvent, line = "A night waking. Back to sleep soon; morning around 6:45 AM."): Step[] => [
+    calls(plan([nightRow(sleep), ...NEXT_DAY], line), gradient("bedtime", MORNING), reply(line)),
+  ];
+
+  it("the 3:05 wake does not close the night, and the model is told it is a night waking", async () => {
+    const session = await ctx.signInReady();
+    const sleep = ended();
+    const { plan: made, statusLine } = await backfill(ctx, session.token, NOW, [sleep], wakingPlan(sleep));
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    // Open: no endedAt. It closes with a wake from canWakeFrom (06:00 here), or from 5:00.
+    expect(made.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("20:00", -1) });
+    expect(made.dayStart ?? null).toBeNull();
+    expectNightPlan(made.rows, sleep.id);
+    expect(statusLine).not.toMatch(DAY_WORDS);
+    // A night waking is not the start of a wake window: the plan is not sent back or flagged
+    // because the first nap is hours after 3:05.
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/bounds|night_/);
+
+    const call = ctx.openrouter.chats[0]!;
+    expect(call.context.night).toMatchObject({ open: true, sleepEventId: sleep.id });
+    expect(call.context.state).toMatchObject({ asleep: false });
+    expect(call.context.today.morningWake).toBeUndefined();
+    // The trigger does not call the 3:05 wake the morning's.
+    expect(String(call.last.content)).toContain("Sleep ended at 3:05");
+    expect(String(call.last.content)).not.toContain("morning wake-up");
+  });
+
+  it("refuses a nap or day items before the morning wake, and repairs a plan that keeps them", async () => {
+    const session = await ctx.signInReady();
+    const sleep = ended();
+    const asDay = plan(
+      [
+        row("nap-0", "nap", at("04:30"), at("04:40"), at("04:55"), "First nap of the day."),
+        ...NEXT_DAY,
+        row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:40"), "Bedtime."),
+      ],
+      "Next nap around 4:40 AM.",
+    );
+    const { plan: made, statusLine } = await backfill(ctx, session.token, NOW, [sleep], [
+      calls(asDay, reply("Next nap around 4:40 AM.")),
+      calls(asDay, reply("Next nap around 4:40 AM.")),
+    ]);
+
+    expect(String(ctx.openrouter.chats[1]!.last.content)).toContain("The night is in progress");
+    expect(made.status).toBe("fresh");
+    expect(made.note ?? null).toBeNull();
+    expect(made.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("20:00", -1) });
+    expectNightPlan(made.rows, sleep.id);
+    expect(made.rows.map((r) => r.id)).not.toContain("nap-0");
+    expect(statusLine === null || !DAY_WORDS.test(statusLine)).toBe(true);
+  });
+
+  it("a sleep started at 04:27 is part of the night, not a nap", async () => {
+    const session = await ctx.signInReady();
+    const sleep = ended();
+    const { plan: made } = await backfill(ctx, session.token, NOW, [sleep], wakingPlan(sleep));
+
+    ctx.setNow(utc("04:27"));
+    const back = event("sleep", at("04:27"), {}, null);
+    ctx.openrouter.script(calls(reply("Back asleep.")));
+    const pushed = await request("POST", "/api/events", {
+      token: session.token,
+      body: { events: [back] },
+      headers: CAP,
+    });
+
+    // Nothing is open, so the new build's cap does not refuse it.
+    expect(pushed.status).toBe(200);
+    // The same night, with the sleep that began it: the 04:27 sleep opens no night of its own.
+    expect(pushed.body.update.plan.night).toEqual(made.night);
+    const call = ctx.openrouter.chats.at(-1)!;
+    expect(String(call.last.content)).toContain("Sleep started at 4:27");
+    expect(String(call.last.content)).not.toContain("Is this the night");
+    expect(call.context.night).toMatchObject({ open: true, sleepEventId: sleep.id });
+    expect(call.context.today.napsSoFar).toBe(0);
+    // Both clock rules call a 04:27 start night sleep.
+    expect(isNightSleep(new Date(utc("04:27")), TIME_ZONE)).toBe(true);
+    expect(opensNightByClock(new Date(utc("04:27")), null, TIME_ZONE)).toBe(true);
+    // No nap row took the sleep.
+    expect(sleepRows(pushed.body.update.plan.rows).filter((r) => r.kind === "nap" && r.sleepEventId)).toEqual([]);
+
+    // The morning: woke at 06:50. The night ends there, and History's summary has it as one
+    // night with one waking and no nap.
+    ctx.setNow(utc("06:50"));
+    ctx.openrouter.script(calls(plan(NEXT_DAY, "Good morning."), reply("Good morning.")));
+    const woke = await push(session.token, [{ ...back, endAt: at("06:50") }]);
+    expect(woke.body.update.plan.night).toEqual({
+      sleepEventId: sleep.id,
+      startedAt: utc("20:00", -1),
+      endedAt: utc("06:50"),
+    });
+    const context = await loadContext(ctx.db, session.family.id, ctx.now(), session.baby.id);
+    expect(context.yesterday).toMatchObject({
+      nightSleepMin: 7 * 60 + 5 + 2 * 60 + 23,
+      nightWakings: 1,
+      longestStretchMin: 7 * 60 + 5,
+    });
+    expect(context.today).toMatchObject({ napCount: 0, daySleepMin: 0 });
+    expect(context.day.dayStart?.toISOString()).toBe(utc("06:50"));
+    expect(context.day.napsToday).toEqual([]);
+  });
+
+  it("the summaries count the 04:27 sleep as night sleep while it is still going", async () => {
+    const session = await ctx.signInReady();
+    const sleep = ended();
+    await backfill(ctx, session.token, NOW, [sleep], wakingPlan(sleep));
+    ctx.setNow(utc("04:27"));
+    ctx.openrouter.script(calls(reply("Back asleep.")));
+    await push(session.token, [event("sleep", at("04:27"), {}, null)]);
+
+    ctx.setNow(utc("04:40"));
+    const context = await loadContext(ctx.db, session.family.id, ctx.now(), session.baby.id);
+    expect(dayState(context.events, ctx.now(), TIME_ZONE, null).napsToday).toEqual([]);
+    expect(context.day.napsToday).toEqual([]);
+    expect(context.day.dayStart).toBeNull();
+    expect(dailySummary(context.events, DAY, TIME_ZONE).napCount).toBe(0);
+  });
+});
+
+describe("LUL-121 case 4: 21:00, not in bed yet", () => {
+  const ctx = setupApi();
+  const NAPS = () => [
+    event("sleep", at("09:30"), {}, at("11:00")),
+    event("sleep", at("13:10"), {}, at("14:30")),
+    event("sleep", at("16:45"), {}, at("17:50")),
+  ];
+  const TONIGHT = row("bedtime", "bedtime", at("21:10"), at("21:20"), at("21:40"), "A late bedtime tonight.");
+
+  it("the plan includes tonight's bedtime, as today", async () => {
+    const session = await ctx.signInReady();
+    const { plan: made, statusLine } = await backfill(ctx, session.token, utc("21:00"), NAPS(), [
+      calls(
+        plan([TONIGHT], "Bedtime around 9:20 PM."),
+        gradient("bedtime", { idealDown: at("21:20"), mustDownBy: at("21:40") }),
+        reply("Bedtime around 9:20 PM."),
+      ),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.night).toBeNull();
+    expect(unstarted(made.rows).map((r) => [r.id, r.likely])).toEqual([["bedtime", utc("21:20")]]);
+    expect(statusLine).toBe("Bedtime around 9:20 PM.");
+    expect(ctx.openrouter.chats[0]!.context.night).toBeNull();
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/night_/);
+  });
+
+  it("with nothing logged at all, the plan request makes the plan with tonight's bedtime", async () => {
+    const session = await ctx.signInReady();
+    const tomorrow = [
+      row("nap-1", "nap", at("08:20", 1), at("08:30", 1), at("08:50", 1), "First nap tomorrow."),
+      row("nap-2", "nap", at("11:30", 1), at("11:45", 1), at("12:05", 1), "Midday nap tomorrow."),
+    ];
+    const { plan: made } = await backfill(ctx, session.token, utc("21:00"), [], [
+      calls(plan([TONIGHT, ...tomorrow], "Bedtime around 9:20 PM."), reply("Bedtime around 9:20 PM.")),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.night).toBeNull();
+    expect(unstarted(made.rows).map((r) => r.id)).toEqual(["bedtime", "nap-1", "nap-2"]);
+    expect(String(ctx.openrouter.chats[0]!.last.content)).toContain("This is the first plan for this baby.");
+  });
+});
+
+describe("LUL-121 case 5: 05:30, up for the day after a night from 7:30 PM to 5:20 AM", () => {
+  const ctx = setupApi();
+  const DAY_PLAN = [
+    row("nap-1", "nap", at("06:50"), at("07:00"), at("07:20"), "About 1 h 40 min after the wake."),
+    row("nap-2", "nap", at("10:15"), at("10:30"), at("10:50"), "Mid-morning nap."),
+    row("nap-3", "nap", at("13:45"), at("14:00"), at("14:20"), "Afternoon nap."),
+    row("bedtime", "bedtime", at("18:45"), at("19:00"), at("19:20"), "An early bedtime after an early start."),
+  ];
+
+  it("the plan starts the day from 5:20", async () => {
+    const session = await ctx.signInReady();
+    const night = event("sleep", at("19:30", -1), {}, at("05:20"));
+    const { plan: made } = await backfill(ctx, session.token, utc("05:30"), [night], [
+      calls(
+        plan(DAY_PLAN, "Up at 5:20 AM. First nap around 7:00 AM."),
+        gradient("nap-1", { cueFrom: at("06:50"), idealDown: at("07:00"), mustDownBy: at("07:20") }),
+        reply("First nap around 7:00 AM."),
+      ),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    // Last night is closed by the 5:20 wake, and the day counts from it.
+    expect(made.night).toEqual({ sleepEventId: night.id, startedAt: utc("19:30", -1), endedAt: utc("05:20") });
+    expect(made.dayStart).toBe(utc("05:20"));
+    // The day is the model's, untouched: the night's guard does not run for a night that is over.
+    expect(made.rows.map((r) => [r.id, r.likely])).toEqual(
+      DAY_PLAN.map((r) => [r.id, new Date(r.likely).toISOString()]),
+    );
+    const call = ctx.openrouter.chats[0]!;
+    expect(call.context.today.morningWake).toContain("T05:20");
+    expect(call.context.state).toMatchObject({ asleep: false });
+    expect(String(call.last.content)).toContain("This is the morning wake-up");
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/bounds|night_/);
+  });
+
+  it("a wake before 5:00 with Up for the day (day_start) starts the day too", async () => {
+    const session = await ctx.signInReady();
+    const night = event("sleep", at("19:30", -1), {}, at("04:40"));
+    const early = DAY_PLAN.map((r) => (r.id === "nap-1" ? { ...r, earliest: at("06:10"), likely: at("06:20"), latest: at("06:40") } : r));
+    const { plan: made } = await backfill(
+      ctx,
+      session.token,
+      utc("04:50"),
+      [night, event("day_start", at("04:40"), {})],
+      [calls(plan(early, "Up at 4:40 AM. First nap around 6:20 AM."), reply("First nap around 6:20 AM."))],
+    );
+
+    expect(made.night).toEqual({ sleepEventId: night.id, startedAt: utc("19:30", -1), endedAt: utc("04:40") });
+    expect(made.dayStart).toBe(utc("04:40"));
+    expect(made.rows.map((r) => r.id)).toEqual(early.map((r) => r.id));
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/bounds|night_/);
+  });
+});
+
+describe("LUL-121 cases 6 and 7: a 2-week-old asleep at 02:00", () => {
+  const ctx = setupApi();
+  const NOW = utc("02:00");
+  const open = () => event("sleep", at("21:30", -1), {}, null);
+  const NEWBORN_MORNING = { canWakeFrom: at("06:00"), shouldWakeBy: at("06:30"), mustWakeBy: at("07:30") };
+  const newbornNight = (sleep: TestEvent): unknown[] => [
+    nightRow(sleep),
+    row("nap-1", "nap", at("07:20"), at("07:30"), at("07:50"), "Short wake windows at this age.", { durationMin: 60 }),
+    row("nap-2", "nap", at("09:20"), at("09:30"), at("09:50"), "Another nap.", { durationMin: 60 }),
+  ];
+  const LINE = "Asleep since 9:30 PM. Morning around 6:30 AM.";
+  const sleepsOnly = (sleep: TestEvent): Step[] => [
+    calls(plan(newbornNight(sleep), LINE), gradient("bedtime", NEWBORN_MORNING), reply(LINE)),
+  ];
+  /** With a feed logged the model is asked once for feeds, and still plans none. */
+  const sleepsOnlyAfterLoggedFeed = (sleep: TestEvent): Step[] => [...sleepsOnly(sleep), calls(reply(LINE))];
+  const isOverdue = (r: Row) => r.why?.startsWith("No feed logged since") === true;
+
+  it("case 6: night feeds follow the night spacing from the 1:10 AM feed, with no overdue line", async () => {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(14) });
+    const sleep = open();
+    const feed = event("feed_breast", at("01:10"), {});
+    const { plan: made, statusLine } = await backfill(ctx, session.token, NOW, [sleep, feed], sleepsOnlyAfterLoggedFeed(sleep));
+
+    expect(made.status).toBe("fresh");
+    expectNightPlan(made.rows, sleep.id);
+    const feeds = feedRows(made.rows);
+    // 0-14 days: every 3 h at night, counted from the feed the parent entered.
+    expect(feeds[0]!.likely).toBe(utc("04:10"));
+    expect(feeds.every((r) => ms(r.likely) > ms(NOW))).toBe(true);
+    const times = [utc("01:10"), ...feeds.map((r) => r.likely)];
+    for (let i = 1; i < times.length; i += 1) {
+      expect((ms(times[i]!) - ms(times[i - 1]!)) / MIN, `gap before ${times[i]}`).toBeLessThanOrEqual(180);
+    }
+    // The overdue row does not fire for the feed just entered.
+    expect(made.rows.filter(isOverdue)).toEqual([]);
+    expect(made.rows.some((r) => r.dueNow)).toBe(false);
+    expect(statusLine ?? "").not.toContain("No feed logged");
+    expect(ctx.openrouter.chats[0]!.context.newbornFeeds).toMatchObject({ nightSpacingMin: 180 });
+  });
+
+  it("case 6: Feeding now (a feed at 02:00) plans the next feed at 5:00, with no overdue line", async () => {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(14) });
+    const sleep = open();
+    const { plan: made } = await backfill(
+      ctx,
+      session.token,
+      NOW,
+      [sleep, event("feed_bottle", at("02:00"), {})],
+      sleepsOnlyAfterLoggedFeed(sleep),
+    );
+
+    expect(feedRows(made.rows)[0]!.likely).toBe(utc("05:00"));
+    expect(made.rows.filter(isOverdue)).toEqual([]);
+    expect(made.rows.some((r) => r.dueNow)).toBe(false);
+  });
+
+  it("case 6: the night spacing holds when the model leaves the night's row out", async () => {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(14) });
+    const sleep = open();
+    const dayOnly = plan(
+      [
+        row("nap-1", "nap", at("07:20"), at("07:30"), at("07:50"), "Short wake windows at this age.", { durationMin: 60 }),
+        row("nap-2", "nap", at("09:20"), at("09:30"), at("09:50"), "Another nap.", { durationMin: 60 }),
+      ],
+      "First nap around 7:30 AM.",
+    );
+    const { plan: made } = await backfill(ctx, session.token, NOW, [sleep, event("feed_breast", at("01:10"), {})], [
+      calls(dayOnly, reply("First nap around 7:30 AM.")),
+      calls(dayOnly, reply("First nap around 7:30 AM.")),
+    ]);
+
+    expectNightPlan(made.rows, sleep.id);
+    expect(feedRows(made.rows)[0]!.likely).toBe(utc("04:10"));
+    expect(made.rows.filter(isOverdue)).toEqual([]);
+  });
+
+  it("case 7: with no feed entered, the first feed is one night spacing after the plan is made", async () => {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(14) });
+    const sleep = open();
+    const { plan: made } = await backfill(ctx, session.token, NOW, [sleep], sleepsOnly(sleep));
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    expectNightPlan(made.rows, sleep.id);
+    // The no-log rule: counted from now, at the night's spacing (3 h), never "due now".
+    expect(feedRows(made.rows)[0]!.likely).toBe(utc("05:00"));
+    expect(made.rows.filter(isOverdue)).toEqual([]);
+    expect(made.rows.some((r) => r.dueNow)).toBe(false);
+    // No feed is written to the log.
+    expect((await storedEvents(ctx, session.baby.id)).map((e) => e.type)).toEqual(["sleep"]);
+    const sync = await request("GET", "/api/sync", { token: session.token });
+    expect(sync.body.events.map((e: { type: string }) => e.type)).toEqual(["sleep"]);
+  });
+});
+
+describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
+  const ctx = setupApi();
+
+  it("plans no regular feed before bedtime + 2 h: the server adds none at this age", async () => {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(70) });
+    const sleep = event("sleep", at("19:30", -1), {}, null);
+    const rows = [
+      nightRow(sleep),
+      row("nap-1", "nap", at("08:20"), at("08:30"), at("08:50"), "First nap.", { durationMin: 60 }),
+      row("nap-2", "nap", at("11:00"), at("11:15"), at("11:35"), "Second nap.", { durationMin: 75 }),
+    ];
+    const line = "Asleep since 7:30 PM. Morning around 6:30 AM.";
+    const { plan: made } = await backfill(ctx, session.token, utc("22:00", -1), [sleep], [
+      calls(
+        plan(rows, line),
+        gradient("bedtime", { canWakeFrom: at("06:00"), shouldWakeBy: at("06:30"), mustWakeBy: at("07:15") }),
+        reply(line),
+      ),
+    ]);
+
+    expect(made.status).toBe("fresh");
+    expect(made.night).toEqual({ sleepEventId: sleep.id, startedAt: utc("19:30", -1) });
+    // Past 8 weeks the server plans no feeds of its own (LUL-114), and the dream feed is off.
+    expect(ctx.openrouter.chats[0]!.context.newbornFeeds).toBeUndefined();
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toContain("Do not include a dream_feed row");
+    const feeds = made.rows.filter((r) => r.kind === "feed" || r.kind === "dream_feed");
+    expect(feeds.filter((r) => ms(r.likely) < ms(utc("19:30", -1)) + 2 * HOUR)).toEqual([]);
+    expect(feeds).toEqual([]);
+  });
+
+  it.todo("LUL-117: an older baby gets no awake feed shortly after bedtime (a dream feed is fine)");
+});
+
+describe("LUL-121 case 9: 07:00 is today's flow, unchanged", () => {
+  const ctx = setupApi();
+
+  it("plans the day from the morning wake, with tonight's bedtime, in one model call", async () => {
+    const session = await ctx.signInReady();
+    const night = event("sleep", at("19:30", -1), {}, at("06:30"));
+    const day = [
+      row("nap-1", "nap", at("08:05"), at("08:15"), at("08:35"), "About 1 h 45 min after the wake."),
+      row("nap-2", "nap", at("11:15"), at("11:30"), at("11:50"), "Midday nap."),
+      row("nap-3", "nap", at("14:45"), at("15:00"), at("15:20"), "Afternoon nap."),
+      row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:40"), "Bedtime."),
+    ];
+    const { plan: made, statusLine } = await backfill(ctx, session.token, utc("07:00"), [night], [
+      calls(
+        plan(day, "Next nap around 8:15 AM."),
+        gradient("nap-1", { cueFrom: at("08:05"), idealDown: at("08:15"), mustDownBy: at("08:35") }),
+        reply("Next nap around 8:15 AM."),
+      ),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    expect(made.night).toEqual({ sleepEventId: night.id, startedAt: utc("19:30", -1), endedAt: utc("06:30") });
+    expect(made.dayStart).toBe(utc("06:30"));
+    expect(made.rows.map((r) => [r.id, r.kind, r.likely])).toEqual(
+      day.map((r) => [r.id, r.kind, new Date(r.likely).toISOString()]),
+    );
+    expect(statusLine).toBe("Next nap around 8:15 AM.");
+    const call = ctx.openrouter.chats[0]!;
+    expect(call.context.today.morningWake).toContain("T06:30");
+    // The event trigger of a back-filled night, as before.
+    expect(String(call.last.content)).toContain("Logged: ");
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/bounds|night_/);
+  });
+
+  it("the first plan with nothing logged keeps the onboarding trigger as it is", async () => {
+    const session = await ctx.signInReady();
+    await backfill(ctx, session.token, utc("07:00"), [], [
+      calls(plan([row("nap-1", "nap", at("08:05"), at("08:15"), at("08:35"), "First nap.")], "Next nap around 8:15 AM."), reply("Planned.")),
+    ]);
+    expect(String(ctx.openrouter.chats[0]!.last.content)).toContain(
+      "Trigger: This is the first plan for this baby. The parent has logged what happened today. Plan the " +
+        "rest of the day and the night, and give the next sleep its put-down zone.",
+    );
+  });
+});
+
+describe("LUL-121 case 10: the step restarts and pushes the same events again", () => {
+  const ctx = setupApi();
+  const LINE = "Asleep since 9:30 PM.";
+
+  async function firstRun() {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(14) });
+    const sleep = event("sleep", at("21:30", -1), {}, null);
+    const feed = event("feed_breast", at("01:10"), {});
+    const run = await backfill(ctx, session.token, utc("02:00"), [sleep, feed], [
+      calls(
+        plan([nightRow(sleep)], LINE),
+        gradient("bedtime", { canWakeFrom: at("06:00"), shouldWakeBy: at("06:30") }),
+        reply(LINE),
+      ),
+      calls(reply(LINE)),
+    ]);
+    expect(run.pushed!.body.results.map((r: { status: string }) => r.status)).toEqual(["created", "created"]);
+    return { session, sleep, feed, made: run.plan, before: await storedEvents(ctx, session.baby.id) };
+  }
+  /** The app was closed mid-step: the same events with the same client ids, with the new build's cap. */
+  const pushAgain = (token: string, events: TestEvent[]) =>
+    request("POST", "/api/events", { token, body: { events }, headers: CAP });
+
+  it("writes nothing twice, and a repeat a few seconds later makes no second plan", async () => {
+    const { session, sleep, feed, made, before } = await firstRun();
+    const callsBefore = ctx.openrouter.chats.length;
+
+    ctx.setNow(new Date(ms(utc("02:00")) + 5_000).toISOString());
+    const again = await pushAgain(session.token, [sleep, feed]);
+    expect(again.status).toBe(200);
+    expect(again.body.results.map((r: { status: string }) => r.status)).toEqual(["unchanged", "unchanged"]);
+    const second = await request("POST", "/api/plan", { token: session.token, body: { reason: "onboarding" } });
+    expect(second.status).toBe(200);
+
+    const after = await storedEvents(ctx, session.baby.id);
+    expect(after.map((e) => [e.id, e.rev]).sort()).toEqual(before.map((e) => [e.id, e.rev]).sort());
+    expect(after).toHaveLength(2);
+    expect(after.filter((e) => e.type === "sleep" && e.endAt === null)).toHaveLength(1);
+    expect(ctx.openrouter.chats).toHaveLength(callsBefore);
+    expect(second.body.plan.rows).toEqual(made.rows);
+    expect(second.body.plan.night).toEqual(made.night);
+  });
+
+  it("a repeat minutes later plans again, as today, and that plan is a plan of the night too", async () => {
+    const { session, sleep, feed, made, before } = await firstRun();
+
+    ctx.setNow(utc("02:03"));
+    // The repeat itself plans nothing: nothing changed.
+    const callsBefore = ctx.openrouter.chats.length;
+    const again = await pushAgain(session.token, [sleep, feed]);
+    expect(again.body.results.map((r: { status: string }) => r.status)).toEqual(["unchanged", "unchanged"]);
+    expect(ctx.openrouter.chats).toHaveLength(callsBefore);
+    // The plan request does (the plan is not brand new), and the model now plans a day.
+    const asDay = plan(
+      [
+        row("nap-0", "nap", at("02:30"), at("02:40"), at("03:00"), "A nap now."),
+        row("bedtime", "bedtime", at("03:30"), at("03:45"), at("04:00"), "Bedtime tonight."),
+      ],
+      "Next nap around 2:40 AM. Bedtime around 3:45 AM.",
+    );
+    ctx.openrouter.script(calls(asDay, reply("Planned.")), calls(asDay, reply("Planned.")));
+    const second = await request("POST", "/api/plan", { token: session.token, body: { reason: "onboarding" } });
+
+    expect(second.status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    const after = await storedEvents(ctx, session.baby.id);
+    expect(after.map((e) => [e.id, e.rev]).sort()).toEqual(before.map((e) => [e.id, e.rev]).sort());
+    expect(second.body.plan.night).toEqual(made.night);
+    expectNightPlan(second.body.plan.rows, sleep.id);
+    expect(second.body.plan.rows.map((r: Row) => r.id)).not.toContain("nap-0");
+    const line: string | null = second.body.statusLine ?? null;
+    expect(line === null || !DAY_WORDS.test(line)).toBe(true);
+  });
+});
