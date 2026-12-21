@@ -81,10 +81,11 @@ final class NightOnboardingUITests: LullUITestCase {
     @MainActor func testNapsAreCollapsedAndSayYesterdaysAfterMidnight() {
         let app = night("2026-12-09T03:15")
         tap(app, "night.asleep")
-        XCTAssertTrue(app.buttons["Add yesterday's naps"].exists || has(app, "addNapsDisclosure"))
+        let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "yesterday's naps")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 8), "Add yesterday's naps")
         XCTAssertFalse(has(app, "addNap"), "collapsed")
         keepLayoutShot("naps collapsed")
-        app.buttons["Add yesterday's naps"].firstMatch.tap()
+        heading.tap()
         XCTAssertTrue(exists(app, "addNap"))
         keepLayoutShot("naps open")
     }
