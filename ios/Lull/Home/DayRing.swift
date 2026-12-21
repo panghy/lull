@@ -269,6 +269,30 @@ struct DayRing: View {
         }
     }
 
+    /// A sleep's neon tube: where it is drawn (`DayRingLayout.TubeSpan`) and its outline on the track.
+    struct SleepTube { var id: String; var isOpen: Bool; var span: DayRingLayout.TubeSpan; var path: Path }
+    /// Every sleep's tube, as the Canvas draws them: from its start (never before the ring's) to its end (never after the ring's), the open
+    /// one to now; a short one at least `DayRingLayout.minSleepTubeLength` long (`DayRingLayout.sleepTubeSpans`).
+    static func sleepTubes(model m: DayRingModel, layout l: DayRingLayout) -> [SleepTube] {
+        let now = m.degrees(at: m.now)
+        let raw = m.sleeps.map { s -> (from: Double, to: Double, isOpen: Bool) in
+            let from = m.degrees(at: max(s.start, m.start))
+            return (from, s.end.map { m.degrees(at: min($0, m.end)) } ?? l.arcEndAtNow(start: from, now: now), s.end == nil)
+        }
+        return zip(m.sleeps, l.sleepTubeSpans(raw)).map { s, span in SleepTube(id: s.id, isOpen: s.end == nil, span: span, path: l.tubePath(span)) }
+    }
+
+    /// The running feed's arc, as the Canvas draws it: its outline (the capped arc stroked at the feed's width), its round tip at the
+    /// shading's edge (now). A feed younger than its two caps is a dot as wide as the feed, ending at now (like an open sleep): never
+    /// drawn into the future. Nil when there is no running feed, or it starts after now.
+    static func runningFeedPath(model m: DayRingModel, layout l: DayRingLayout) -> Path? {
+        guard let rf = m.runningFeed, rf.start <= m.now else { return nil }
+        let now = m.degrees(at: m.now)
+        let from = min(m.degrees(at: rf.start), now - 2 * l.capDegrees(l.runningFeedWidth))
+        return l.cappedArc(from: .degrees(from), to: .degrees(now), width: l.runningFeedWidth)
+            .strokedPath(StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
+    }
+
     /// An endpoint time is drawn only when it has text: the landing screen's empty ring (`DayRingModel.landing`) has none, so its ends
     /// dissolve straight into the sunrise and the moon.
     static func drawsAnchorText(_ a: DayRingModel.Anchor) -> Bool { !a.text.isEmpty }
@@ -279,7 +303,6 @@ struct DayRing: View {
         let style = Style(model: m, increasedContrast: increasedContrast)
         func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
         let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
-        let nowA = ang(m.now)
         let plannedOpacity = m.planIsStale ? 0.45 : 1.0
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
         let markers = m.markers(layout: l)
@@ -332,19 +355,10 @@ struct DayRing: View {
                 L.stroke(line, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
             }
             // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
-            let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
-            let tubes: [(pill: Path, color: Color)] = m.sleeps.map { s in
-                let from = ang(max(s.start, m.start))
-                let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
-                return (l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke), s.end == nil ? p.napNow : p.nap)
-            }
+            let tubes: [(pill: Path, color: Color)] = Self.sleepTubes(model: m, layout: l).map { ($0.path, $0.isOpen ? p.napNow : p.nap) }
             Self.neonTubes(&L, tubes, backdrop: p.bg, glow: style.glow, u: u)
             // the running feed's arc, its round end at the shading's edge
-            if let rf = m.runningFeed, rf.start <= m.now {
-                let from = ang(rf.start)
-                L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
-                         with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
-            }
+            if let feed = Self.runningFeedPath(model: m, layout: l) { L.fill(feed, with: .color(p.mint.opacity(mintOpacity))) }
             // the badges are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
             for (c, r) in markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }

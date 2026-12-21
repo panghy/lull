@@ -127,8 +127,9 @@ final class IPadUITests: XCTestCase {
         XUIDeviceReset()
     }
 
-    /// On an iPad mini a ring popup is a popover only where it fits from its target: the 7:20 bottle, low on the left, opens its editor as the
-    /// card (a form sheet), and the predicted bottle near the top opens its full-size popover under it; in portrait and in landscape.
+    /// On an iPad mini a ring popup is a popover only where it fits from its target (LUL-73: under, over, beside, else the card): the 7:20
+    /// bottle, low on the left, has no room under or over it for its editor: beside it where that fits (portrait), else the card (landscape);
+    /// the predicted bottle near the top opens its full-size popover clear of its ghost; in portrait and in landscape.
     @MainActor func testOnAnIPadMiniALowBadgeOpensTheCardAndAWellPlacedOneAFullPopover() throws {
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             XCUIDevice.shared.orientation = orientation
@@ -136,13 +137,19 @@ final class IPadUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
             let win = app.windows.firstMatch.frame
             guard min(win.width, win.height) < 800 else { app.terminate(); XUIDeviceReset(); throw XCTSkip("an iPad mini's room") }
-            // low on the left: no room under or over it for the editor, so the card
+            // low on the left: no room under or over it for the editor, so beside it (portrait) or the card (landscape: 700 pt fit nowhere)
             let early = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'ring.entry' AND label CONTAINS '7:20'")).firstMatch
             XCTAssertTrue(early.waitForExistence(timeout: 5))
             XCTAssertGreaterThan(early.frame.midY, app.descendants(matching: .any)["dayRing"].firstMatch.frame.midY, "low on the ring")
             early.tap()
             XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the editor")
-            XCTAssertEqual(app.popovers.count, 0, "the card, not a squashed popover (\(orientation.rawValue))")
+            XCTAssertEqual(app.popovers.count, orientation == .portrait ? 1 : 0, "beside it in portrait, the card in landscape (\(orientation.rawValue))")
+            if app.popovers.count > 0 {
+                let p = app.popovers.firstMatch.frame
+                XCTAssertGreaterThanOrEqual(p.minX, early.frame.maxX - 1, "beside the badge, not over it")
+                XCTAssertGreaterThanOrEqual(p.height, 690, "the whole 700 points, never squashed")
+                XCTAssertTrue(win.contains(p), "whole, inside the window")
+            }
             XCTAssertTrue(app.buttons["saveEvent"].isHittable)
             app.terminate()
             // near the top: the predicted bottle's card fits under its ghost, full size
@@ -153,7 +160,8 @@ final class IPadUITests: XCTestCase {
             let card = b.descendants(matching: .any)["card.predicted"].firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 5))
             XCTAssertEqual(b.popovers.count, 1, "a popover (\(orientation.rawValue))")
-            XCTAssertGreaterThanOrEqual(card.frame.minY, ghost.frame.maxY, "under the ghost")
+            // under the ghost, or beside it where under would cover the ring's countdown (LUL-2): never over the ghost
+            XCTAssertFalse(card.frame.insetBy(dx: 1, dy: 1).intersects(ghost.frame), "clear of the ghost: \(card.frame) vs \(ghost.frame)")
             XCTAssertTrue(win.contains(card.frame), "whole, inside the window")
             for id in ["predictedFeed.title", "predictedFeed.summary", "predictedFeed.log"] {
                 XCTAssertTrue(b.descendants(matching: .any)[id].firstMatch.isHittable, "\(id) shows (\(orientation.rawValue))")
@@ -186,8 +194,8 @@ final class IPadUITests: XCTestCase {
         XUIDeviceReset()
     }
 
-    /// One badge opens its editor: a 440 point popover where its 700 points fit under or over the badge (portrait, a badge near the top; the
-    /// 13 inch in landscape), else the card; never a squashed popover.
+    /// One badge opens its editor: a 440 point popover where its 700 points fit under, over or beside the badge (portrait, a badge near the
+    /// top; the 13 inch in landscape), else the card; never a squashed popover, never over the badge.
     @MainActor func testOnTheIPadOneBadgeOpensItsEditorInA440PointPopover() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch(["LULL_RING_FEEDS": "1"])
@@ -202,17 +210,21 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(b.waitForExistence(timeout: 8))
         b.tap()
         XCTAssertTrue(land.buttons["saveEvent"].waitForExistence(timeout: 5))
-        // RingPopover.placement: a popover only where its 700 points (and the 13 pt arrow and 12 pt margin) fit under or over the badge,
-        // else the card. Which one depends on the iPad: the 11 inch has no such room in landscape; the 13 inch has it under a badge near
-        // the top (LUL-59: this test said "never in landscape", true only of the smaller iPads). The window's top is the status bar's, so
-        // the room is measured to within 30 pt; in that band either is right, but never a squashed popover.
+        // RingPopover.placement: a popover only where its 700 points (and the 13 pt arrow and 12 pt margin) fit under, over or beside the
+        // badge (LUL-73), else the card. Which one depends on the iPad: the 11 inch has no such room in landscape (its page is under 700 pt
+        // tall); the 13 inch has it (LUL-59: this test said "never in landscape", true only of the smaller iPads). Never a squashed
+        // popover, never one over its badge, always whole on the screen.
         let window = land.windows.firstMatch.frame
-        let room = max(window.maxY - b.frame.maxY, b.frame.minY - window.minY) - 25
+        // the 13 inch in landscape (its page over 1000 pt both ways): the editor fits beside or under the badge, so always the popover
+        if min(window.width, window.height) > 1000 {
+            XCTAssertTrue(land.popovers.firstMatch.waitForExistence(timeout: 3))
+            XCTAssertEqual(land.popovers.count, 1, "the 13 inch in landscape: a popover, not the card (\(window))")
+        }
         if land.popovers.count > 0 {
-            XCTAssertGreaterThanOrEqual(room, 700 - 30, "a popover only where the editor fits under or over the badge: \(room) pt")
-            XCTAssertGreaterThanOrEqual(land.popovers.firstMatch.frame.height, 690, "the whole 700 points, never squashed")
-        } else {
-            XCTAssertLessThan(room, 700 + 30, "the card only where the editor does not fit beside the badge: \(room) pt")
+            let p = land.popovers.firstMatch.frame
+            XCTAssertGreaterThanOrEqual(p.height, 690, "the whole 700 points, never squashed")
+            XCTAssertFalse(p.insetBy(dx: 1, dy: 1).intersects(b.frame), "never over the badge: \(p) vs \(b.frame)")
+            XCTAssertTrue(window.contains(p), "whole, inside the window")
         }
         XCTAssertTrue(land.buttons["saveEvent"].isHittable, "whole, Save within reach")
         XUIDeviceReset()

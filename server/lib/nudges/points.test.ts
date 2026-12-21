@@ -310,12 +310,39 @@ describe("prompt ids", () => {
 });
 
 describe("the words of a nudge", () => {
-  it("writes the clock like the app: 12-hour, no am or pm, in the family's zone", () => {
-    expect(clock(at("16:00"), "UTC")).toBe("4:00");
-    expect(clock(at("00:05"), "UTC")).toBe("12:05");
-    expect(clock(at("12:30"), "UTC")).toBe("12:30");
-    expect(clock(at("16:00"), "Europe/Amsterdam")).toBe("5:00");
-    expect(clock(at("16:00"), "Asia/Kolkata")).toBe("9:30");
+  it("writes a 12-hour clock with AM/PM, in the family's zone (the default: LUL-93)", () => {
+    expect(clock(at("16:00"), "UTC")).toBe("4:00 PM");
+    expect(clock(at("00:05"), "UTC")).toBe("12:05 AM");
+    expect(clock(at("12:30"), "UTC")).toBe("12:30 PM");
+    expect(clock(at("07:05"), "UTC", "h12")).toBe("7:05 AM");
+    expect(clock(at("16:00"), "Europe/Amsterdam")).toBe("5:00 PM");
+    expect(clock(at("16:00"), "Asia/Kolkata")).toBe("9:30 PM");
+  });
+
+  it("writes a 24-hour clock for h23, two digits for the hour, like the app (LUL-93)", () => {
+    expect(clock(at("16:00"), "UTC", "h23")).toBe("16:00");
+    expect(clock(at("00:05"), "UTC", "h23")).toBe("00:05");
+    expect(clock(at("07:05"), "UTC", "h23")).toBe("07:05");
+    expect(clock(at("12:30"), "UTC", "h23")).toBe("12:30");
+    expect(clock(at("16:00"), "Europe/Amsterdam", "h23")).toBe("17:00");
+    expect(clock(at("22:45"), "Asia/Kolkata", "h23")).toBe("04:15");
+  });
+
+  it("the should-wake title follows the hour cycle; the other kinds have no time (LUL-93)", () => {
+    const milo = { name: "Milo", pronoun: "he" } as const;
+    const title = (hourCycle?: "h12" | "h23", alertPrefix?: string) =>
+      nudgeCopy("should_wake", at("16:00"), "UTC", milo, { hourCycle, alertPrefix }).title;
+
+    expect(title()).toBe("Wake Milo by 4:00 PM");
+    expect(title("h12")).toBe("Wake Milo by 4:00 PM");
+    expect(title("h23")).toBe("Wake Milo by 16:00");
+    expect(title("h23", "Milo")).toBe("Milo: Wake him by 16:00");
+    expect(title("h12", "Milo")).toBe("Milo: Wake him by 4:00 PM");
+    for (const kind of ["must_put_down", "must_wake", "dream_feed"] as const) {
+      expect(nudgeCopy(kind, at("16:00"), "UTC", milo, { hourCycle: "h23" })).toEqual(
+        nudgeCopy(kind, at("16:00"), "UTC", milo),
+      );
+    }
   });
 
   it("leads with the baby's name", () => {
@@ -326,7 +353,7 @@ describe("the words of a nudge", () => {
       body: "Milo is past the ideal window.",
     });
     expect(nudgeCopy("should_wake", at("16:15"), "UTC", milo)).toEqual({
-      title: "Wake Milo by 4:15",
+      title: "Wake Milo by 4:15 PM",
       body: "This protects the next nap and bedtime.",
     });
     expect(nudgeCopy("must_wake", at("16:30"), "UTC", milo)).toEqual({
@@ -355,7 +382,7 @@ describe("the words of a nudge", () => {
       title: "Put him down now",
       body: "He is past the ideal window.",
     });
-    expect(nudgeCopy("should_wake", at("16:15"), "UTC", boy).title).toBe("Wake him by 4:15");
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", boy).title).toBe("Wake him by 4:15 PM");
     expect(nudgeCopy("must_wake", at("16:30"), "UTC", boy).title).toBe("Wake him now");
   });
 
@@ -366,7 +393,7 @@ describe("the words of a nudge", () => {
       title: "Put her down now",
       body: "She is past the ideal window.",
     });
-    expect(nudgeCopy("should_wake", at("16:15"), "UTC", girl).title).toBe("Wake her by 4:15");
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", girl).title).toBe("Wake her by 4:15 PM");
     expect(nudgeCopy("must_wake", at("16:30"), "UTC", girl).title).toBe("Wake her now");
   });
 
@@ -377,7 +404,7 @@ describe("the words of a nudge", () => {
         title: "Put them down now",
         body: "They are past the ideal window.",
       });
-      expect(nudgeCopy("should_wake", at("16:15"), "UTC", baby).title).toBe("Wake them by 4:15");
+      expect(nudgeCopy("should_wake", at("16:15"), "UTC", baby).title).toBe("Wake them by 4:15 PM");
       expect(nudgeCopy("must_wake", at("16:30"), "UTC", baby).title).toBe("Wake them now");
     }
   });
@@ -386,12 +413,12 @@ describe("the words of a nudge", () => {
     const long = { name: "Maximilian-Alexander Jr", pronoun: "he" } as const;
     const fits = { name: "Maximilian-Alexander", pronoun: "he" } as const;
 
-    expect(nudgeCopy("should_wake", at("16:15"), "UTC", long).title).toBe("Wake him by 4:15");
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", long).title).toBe("Wake him by 4:15 PM");
     expect(nudgeCopy("must_put_down", at("15:10"), "UTC", long).body).toBe(
       "He is past the ideal window.",
     );
     expect(nudgeCopy("should_wake", at("16:15"), "UTC", fits).title).toBe(
-      "Wake Maximilian-Alexander by 4:15",
+      "Wake Maximilian-Alexander by 4:15 PM",
     );
   });
 
@@ -402,7 +429,7 @@ describe("the words of a nudge", () => {
       body: "Mia is past the ideal window.",
     });
     expect(nudgeCopy("should_wake", at("16:15"), "UTC", mia, { alertPrefix: "Mia" })).toEqual({
-      title: "Mia: Wake her by 4:15",
+      title: "Mia: Wake her by 4:15 PM",
       body: "This protects the next nap and bedtime.",
     });
     expect(nudgeCopy("must_wake", at("16:30"), "UTC", mia, { alertPrefix: "Mia" })).toEqual({
@@ -417,7 +444,7 @@ describe("the words of a nudge", () => {
     const unnamed = { name: null, pronoun: null } as const;
     expect(nudgeCopy("should_wake", at("16:15"), "UTC", unnamed, { alertPrefix: "Baby 2" })).toEqual(
       {
-        title: "Baby 2: Wake them by 4:15",
+        title: "Baby 2: Wake them by 4:15 PM",
         body: "This protects the next nap and bedtime.",
       },
     );

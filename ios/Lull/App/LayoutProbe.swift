@@ -40,7 +40,7 @@ private struct LayoutProbeModifier: ViewModifier {
     @State private var instance = UUID()
 
     @ViewBuilder func body(content: Content) -> some View {
-        if let sink {
+        if let sink, !id.isEmpty {   // an empty name: no probe (BabyAvatar's, unless it is given one)
             // gone from the hierarchy: .null, with the instance, so the harness forgets the frame only if no newer instance has
             // reported since (SwiftUI does not order the old instance's onDisappear before the new one's first frame: NoMac, Dec 21,
             // the SE's pinned zone bar and banner, laid out again once measured, were forgotten that way)

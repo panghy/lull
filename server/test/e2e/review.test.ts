@@ -183,8 +183,8 @@ describe("S1: repair and drop are counted per call", () => {
     ]);
     expect(await ctx.db.select().from(eventTable)).toHaveLength(2);
     expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      "Logged nap 9:00–10:00",
-      "Logged nap 1:00–2:00",
+      "Logged nap 9:00–10:00 AM",
+      "Logged nap 1:00–2:00 PM",
       "Logged both naps.",
     ]);
   });
@@ -647,7 +647,7 @@ describe("optional findings", () => {
     await ctx.advance(20_000);
 
     expect(ctx.openrouter.chats).toHaveLength(4);
-    expect(ctx.openrouter.chats[2]!.last.content).toContain("Logged: nap 2:10–3:05");
+    expect(ctx.openrouter.chats[2]!.last.content).toContain("Logged: nap 14:10–15:05");
     const after = await request("GET", "/api/plan", { token });
     expect(after.body.plan.rows[0].likely).toBe(utc("16:55"));
     expect(after.body.replanAt).toBeUndefined();

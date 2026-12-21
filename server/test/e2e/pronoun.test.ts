@@ -200,7 +200,7 @@ describe("the planner writes about the baby by name, and with the pronoun", () =
     await push(session.token, [event("diaper", at("11:30"), { kind: "wet" })]);
 
     expect(namingOf(-1)).toContain('{"name":"Mila","pronoun":"she"}');
-    expect(systemOf(-1)).toContain('("Wake <name> by 4:00 to protect bedtime.")');
+    expect(systemOf(-1)).toContain('("Wake <name> by 4:00 PM to protect bedtime.")');
   });
 
   it("keeps a name that reads like an instruction out of the naming guidance and system prompt", async () => {

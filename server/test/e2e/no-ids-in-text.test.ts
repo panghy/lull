@@ -322,7 +322,7 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     expect(del.status).toBe(200);
     const deleteTrigger = String(ctx.openrouter.chats.at(-1)!.last.content);
     expect(deleteTrigger).toContain(
-      "Removed from the log: crying (rolling, eyes open, hungry cues) at 2:35.",
+      "Removed from the log: crying (rolling, eyes open, hungry cues) at 14:35.",
     );
 
     // Invalid stir details (newline / >32 chars / >8 items) are rejected on push and patch (400).

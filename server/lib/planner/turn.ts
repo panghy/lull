@@ -98,6 +98,8 @@ import {
 } from "../tools/schemas";
 
 import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { RECEIPT_CLOCK } from "../hour-cycle";
+import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
 import {
   boundsErrorText,
@@ -388,6 +390,8 @@ export interface TurnInput {
   budgetMs?: number;
   /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
   isMorningBatch?: boolean;
+  /** The request carried `X-Lull-Caps: open-sleep-ask` (LUL-112): see `TurnDraft.openSleepAsk`. */
+  openSleepAsk?: boolean;
 }
 
 export interface TurnResult {
@@ -542,6 +546,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     context,
     purpose: input.purpose,
     writer,
+    ...(input.openSleepAsk ? { openSleepAsk: true } : {}),
     // The row of a false start is free again before the model works on the plan.
     rows: inForce ? await freeFailedStarts(db, babyId, inForce) : null,
     planChanged: false,
@@ -1206,6 +1211,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (synced.length > 0) {
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
+        // LUL-110: the parent reads a plain line, so the reasons are kept here and in the
+        // stored note.
+        if (planStatus === "flagged") {
+          console.warn("planner saved a flagged plan", {
+            event: "plan_flagged",
+            turnId,
+            problems: boundsReport.sleepProblems,
+          });
+        }
         note =
           boundsReport.sleepProblems.length > 0
             ? stripInternalLeaks(boundsReport.sleepProblems.join(" ")) || null
@@ -1375,7 +1389,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const receiptRows: NewChatRow[] = draft.receipts.map((receipt) => ({
     kind: "receipt",
     visible: true,
-    content: { text: receipt.text, undo: receipt.undo },
+    // LUL-93: the times of the text are 24-hour (`describeEvent`); the mark says so.
+    content: { text: receipt.text, undo: receipt.undo, clock: RECEIPT_CLOCK },
   }));
 
   const turnLogRev = Math.max(
@@ -1581,7 +1596,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             timeZone: context.timeZone,
           })));
     // The status line and the decision card of a superseded turn describe a plan nobody sees.
+    // LUL-99: the texts this turn saves, for the count of bare times once it is committed.
+    const savedTexts: { card?: string; statusLine?: string } = {};
     if (!superseded) {
+      if (statusLine !== undefined) savedTexts.statusLine = statusLine.slice(0, 300);
+      if (!staleDecision && draft.decision) savedTexts.card = draft.decision.text;
       await saveStatus(tx, babyId, {
         ...(statusLine !== undefined
           ? { statusLine: statusLine.slice(0, 300) }
@@ -1720,7 +1739,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         },
       });
 
-    return { planRow, set, rows, superseded, cancelled: false };
+    return { planRow, set, rows, superseded, cancelled: false, savedTexts };
   };
 
   let saved: Awaited<ReturnType<typeof save>>;
@@ -1741,6 +1760,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (gate) emitGate(gate.reset());
     return cancelledResult(failure === undefined);
   }
+  if ("savedTexts" in saved && saved.savedTexts) logBareTimes(saved.savedTexts, context.timeZone);
 
   const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
   if (plan) {

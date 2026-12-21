@@ -67,5 +67,10 @@ export function eventJson(row: EventRow) {
     updatedAt: row.updatedAt.toISOString(),
     deletedAt: row.deletedAt?.toISOString() ?? null,
     ...(row.plannedRow ? { plannedRow: row.plannedRow } : {}),
+    // LUL-112: the server closed this sleep when a new one started; the end is a guess. Also
+    // in `payload.endedBy`, where it is stored. Absent on every other event.
+    ...(row.type === "sleep" && row.endAt !== null && row.payload.endedBy === "auto"
+      ? { endedBy: "auto" as const }
+      : {}),
   };
 }

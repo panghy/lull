@@ -12,7 +12,14 @@ import type { z } from "zod";
 
 import type { Db } from "../db/client";
 import { event, profileFact, type VolumeUnit } from "../db/schema";
-import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
+import { OpenSleepConflict } from "../events/open-sleep";
+import {
+  deleteEvent,
+  patchEventWithBefore,
+  upsertEventsWithBefore,
+  type AutoClosedSleep,
+  type EventWriter,
+} from "../events/store";
 import { HttpError } from "../http";
 import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
@@ -42,15 +49,18 @@ import { formatVolume, normalizePlannedVolumeMl } from "../planner/volume";
 import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
-import { addDays, clock, clock12, daysBetween, instantOfLocal } from "../time";
+import { addDays, clock, clock24, daysBetween, instantOfLocal, toLocalIso } from "../time";
 
 import type { TurnPurpose } from "./registry";
 import { TOOL_ARGS, type ToolArgs, type ToolName } from "./schemas";
 
 export interface Receipt {
   text: string;
-  /** How the app undoes the change through the events API. */
-  undo: { op: "delete"; eventId: string } | { op: "restore"; event: ReturnType<typeof eventJson> };
+  /**
+   * How the app undoes the change through the events API. Absent on the receipt of a sleep
+   * the server closed with a guessed end (LUL-112): the parent fixes that end in History.
+   */
+  undo?: { op: "delete"; eventId: string } | { op: "restore"; event: ReturnType<typeof eventJson> };
 }
 
 /** What a turn has decided so far. Saved when the turn ends. */
@@ -59,6 +69,11 @@ export interface TurnDraft {
   context: PlanningContext;
   purpose: TurnPurpose;
   writer: EventWriter;
+  /**
+   * The app sent `X-Lull-Caps: open-sleep-ask` on the chat request (LUL-112): log_event does
+   * not start a sleep while one is open, and tells the model to ask when the baby woke.
+   */
+  openSleepAsk?: boolean;
   /** The working plan: the current plan's rows until the model changes them. */
   rows: PlanRow[] | null;
   /**
@@ -775,16 +790,21 @@ async function setProfileFact(
 
 /* ------------------------------------------------------------------------------------------ */
 
-/** "nap 2:10-3:05", "bottle 130 ml at 3:48" / "bottle 4 oz at 3:48": an event in the words of a receipt. */
+/**
+ * "nap 14:10–15:05", "bottle 130 ml at 15:48" / "bottle 4 oz at 15:48": an event in the words
+ * of a receipt. LUL-93: its times are 24-hour, two digits for the hour. That is how a receipt
+ * is stored and how the planner reads it; the app gets it in its own hour cycle
+ * (`receiptInHourCycle`, when a chat row is sent).
+ */
 export function describeEvent(
   row: EventRow,
   timeZone: string,
   volumeUnit: VolumeUnit = "ml",
 ): string {
-  const start = clock12(row.startAt, timeZone);
+  const start = clock24(row.startAt, timeZone);
   const span =
     row.endAt && row.endAt.getTime() !== row.startAt.getTime()
-      ? `${start}–${clock12(row.endAt, timeZone)}`
+      ? `${start}–${clock24(row.endAt, timeZone)}`
       : undefined;
   const payload = row.payload;
   switch (row.type) {
@@ -841,33 +861,99 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
     );
   }
   const id = randomUUID();
-  const [result] = await upsertEvents(
-    draft.db,
-    draft.writer,
-    [
-      {
-        id,
-        type: args.type,
-        startAt: args.startAt,
-        endAt: args.endAt ?? null,
-        payload: args.payload ?? {},
-        source: "model",
-      },
-    ],
-    context.now,
-  );
+  let stored: Awaited<ReturnType<typeof upsertEventsWithBefore>>;
+  try {
+    stored = await upsertEventsWithBefore(
+      draft.db,
+      draft.writer,
+      [
+        {
+          id,
+          type: args.type,
+          startAt: args.startAt,
+          endAt: args.endAt ?? null,
+          payload: args.payload ?? {},
+          source: "model",
+        },
+      ],
+      context.now,
+      { openSleepAsk: draft.openSleepAsk === true },
+    );
+  } catch (error) {
+    if (!(error instanceof OpenSleepConflict)) throw error;
+    return done({ logged: false, ...openSleepResult(error, context) });
+  }
+  const [result] = stored.results;
   if (!result || result.status === "rejected") {
     return fail(
       result?.status === "rejected" ? result.error.message : "The event could not be stored.",
     );
   }
+  await noteAutoClosed(draft, stored.autoClosed);
   draft.events.set(id, result.event);
   draft.planMayChange = true;
   draft.receipts.push({
     text: `Logged ${describeEvent(result.event, context.timeZone, volumeUnit)}`,
     undo: { op: "delete", eventId: id },
   });
-  return done({ logged: true, eventId: id });
+  return done({
+    logged: true,
+    eventId: id,
+    ...autoClosedResult(stored.autoClosed, context),
+  });
+}
+
+/**
+ * LUL-112, a build that asks the parent itself: what the model reads when a call would open
+ * a second sleep. Not a mistake of the call, so not a refusal to repair: the model gets the
+ * open sleep as the result and asks the parent.
+ */
+function openSleepResult(error: OpenSleepConflict, context: PlanningContext) {
+  const open = error.openSleep;
+  return {
+    error: "open_sleep",
+    openSleep: {
+      ...open,
+      start: toLocalIso(new Date(open.start), context.timeZone),
+      expectedWakeAt: open.expectedWakeAt
+        ? toLocalIso(new Date(open.expectedWakeAt), context.timeZone)
+        : null,
+    },
+    note:
+      "A sleep is already in progress, so nothing was changed. Ask the parent when the baby " +
+      "woke up from it. When they answer, set its endAt with edit_event, then send this " +
+      "call again. Do not leave two sleeps open and do not guess the wake-up time.",
+  };
+}
+
+/**
+ * LUL-112, an older build: the server closed the sleep that was in progress. The parent sees
+ * it as a receipt of its own, with no Undo: the end is a guess they fix in History.
+ */
+async function noteAutoClosed(draft: TurnDraft, autoClosed: AutoClosedSleep[]): Promise<void> {
+  const { context } = draft;
+  for (const closed of autoClosed) {
+    draft.events.set(closed.event.id, closed.event);
+    draft.receipts.push({
+      text: `Ended ${describeEvent(closed.event, context.timeZone, volumeUnitOf(context))} (the end is a guess)`,
+    });
+  }
+  // A row tied to a sleep that turned out to be a false start is free again.
+  if (autoClosed.length > 0) await freeRows(draft);
+}
+
+function autoClosedResult(autoClosed: AutoClosedSleep[], context: PlanningContext) {
+  if (autoClosed.length === 0) return {};
+  return {
+    autoClosed: autoClosed.map((closed) => ({
+      eventId: closed.event.id,
+      endAt: toLocalIso(closed.event.endAt!, context.timeZone),
+      endAtApproximate: true,
+    })),
+    note:
+      "A sleep was still in progress: the server ended it at a guessed time. Tell the " +
+      "parent, and ask when the baby really woke if it matters for the plan.",
+  };
 }
 
 async function findEvent(draft: TurnDraft, id: string): Promise<EventRow | undefined> {
@@ -899,7 +985,7 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
   const old = await findEvent(draft, eventId);
   if (!old) return fail(`eventId: there is no event ${eventId} in the log`);
   try {
-    const updated = await patchEvent(
+    const { event: updated, autoClosed } = await patchEventWithBefore(
       draft.db,
       draft.writer,
       eventId,
@@ -912,7 +998,10 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
         ...(changes.payload ? { payload: changes.payload } : {}),
       },
       draft.context.now,
+      { openSleepAsk: draft.openSleepAsk === true },
     );
+    await noteAutoClosed(draft, autoClosed);
+    if (autoClosed.length > 0) draft.planMayChange = true;
     draft.events.set(eventId, updated);
     await freeRows(draft);
     // A status loosens the plan by what its details say, so any change to one counts.
@@ -930,8 +1019,11 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
       text: `Changed ${describeEvent(updated, timeZone, volumeUnit)} (was ${describeEvent(old, timeZone, volumeUnit)})`,
       undo: { op: "restore", event: eventJson(old) },
     });
-    return done({ changed: true, eventId });
+    return done({ changed: true, eventId, ...autoClosedResult(autoClosed, draft.context) });
   } catch (error) {
+    if (error instanceof OpenSleepConflict) {
+      return done({ changed: false, ...openSleepResult(error, draft.context) });
+    }
     return storeError(error);
   }
 }

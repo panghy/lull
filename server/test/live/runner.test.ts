@@ -223,7 +223,7 @@ describe("the live runner", () => {
     expect(timeline).toContain("# Live run: prd-day");
     expect(timeline).toContain("asleep at 15:10, with the morning's log");
     expect(timeline).toContain("| nap-now | nap | 15:10 |");
-    expect(timeline).toContain("Changed bottle 130 ml at 1:05 (was bottle 120 ml at 1:05)");
+    expect(timeline).toContain("Changed bottle 130 ml at 13:05 (was bottle 120 ml at 13:05)");
     expect(timeline).toContain("morning wake at 06:45");
   });
 
