@@ -233,7 +233,9 @@ struct RemindersHintCard: View {
             decision: store.homeDecision(now: store.now) != nil, question: store.question.map { $0.expiresAt > store.now } == true,
             pronoun: store.shouldAskPronoun, doctor: store.doctorNotice(on: .home) != nil, planNote: store.planNote != nil,
             babyNotice: store.babyNotice != nil, lastError: store.lastError != nil, billingBanner: billingBanner, freePill: freePill)
-        let prompt = hint.auth.map { store.shouldAskForNotifications(status: $0) } == true || store.promptedThisLaunch
+        // Home's own ask is pending (the launch asks once, unless this is the mock, which never asks) or ran in this launch
+        let pending = !AppEnvironment.shared.isMock && hint.auth.map { store.shouldAskForNotifications(status: $0) } == true
+        let prompt = pending || store.promptedThisLaunch
         return hint.decision(plan: store.plan, events: store.events, onboardingSession: store.onboardingPending || store.onboardedThisLaunch,
                              others: others, systemPrompt: prompt)
     }
@@ -361,6 +363,5 @@ struct RemindersHintSheet: View {
             .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
         .presentationDetents([.medium, .large]).presentationBackground(Theme.bg)
-        .accessibilityIdentifier("remindersHint.sheet")
     }
 }

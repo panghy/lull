@@ -12,12 +12,18 @@ final class RemindersHintUITests: LullUITestCase {
         XCTAssertTrue(h.waitForExistence(timeout: 10), "the hint shows")
         return h
     }
+    /// Where the page has no room under the ring (the SE), the one line is just below the fold: scroll to it, as a person does.
+    @MainActor private func reveal(_ app: XCUIApplication, _ h: XCUIElement) {
+        var tries = 0
+        while !h.isHittable && tries < 4 { app.scrollViews["homeScroll"].swipeUp(); tries += 1 }
+    }
     @MainActor private func isCompact(_ h: XCUIElement) -> Bool { h.label == "Reminders are off" }
 
     /// Taps Turn on (`turnOn`) or Not now: in the sheet when the hint is one line, else on the full card's button.
     @MainActor private func press(_ app: XCUIApplication, turnOn: Bool) {
         let h = hint(app)
         if isCompact(h) {
+            reveal(app, h)
             h.tap()
             let id = turnOn ? "remindersHint.sheet.turnOn" : "remindersHint.sheet.notNow"
             XCTAssertTrue(el(app, id).waitForExistence(timeout: 5), "the sheet's buttons")
@@ -34,6 +40,7 @@ final class RemindersHintUITests: LullUITestCase {
         let h = hint(app)
         if isCompact(h) {
             XCTAssertEqual(h.label, "Reminders are off")
+            reveal(app, h)
             h.tap()
             XCTAssertTrue(el(app, "remindersHint.sheet.text").waitForExistence(timeout: 5))
             XCTAssertTrue(el(app, "remindersHint.sheet.text").label.hasPrefix("Get a nudge before"), el(app, "remindersHint.sheet.text").label)
@@ -70,9 +77,51 @@ final class RemindersHintUITests: LullUITestCase {
         let app = launch(now: "2026-12-08T18:10", extra: ["LULL_NOTIF_AUTH": "denied", "LULL_REMINDERS_HINT": "missed"])
         let h = hint(app)
         var text = h.label
-        if isCompact(h) { h.tap(); XCTAssertTrue(el(app, "remindersHint.sheet.text").waitForExistence(timeout: 5)); text = el(app, "remindersHint.sheet.text").label }
+        if isCompact(h) { reveal(app, h); h.tap(); XCTAssertTrue(el(app, "remindersHint.sheet.text").waitForExistence(timeout: 5)); text = el(app, "remindersHint.sheet.text").label }
         XCTAssertTrue(text.contains("You missed a reminder for") && text.contains("Turn on reminders?"), text)
         press(app, turnOn: false)
         XCTAssertTrue(el(app, "remindersHint").waitForNonExistence(timeout: 5))
+    }
+
+    // MARK: the one line, its sheet, and the pictures (kept with the result: lifetime .keepAlways)
+
+    @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+    @MainActor private func launchAt(_ size: String?, extra: [String: String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
+        if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", size] }
+        app.launch()
+        return app
+    }
+
+    /// Where the hint is one line, it is one VoiceOver button, and its tap opens the sheet with the full text and both buttons.
+    @MainActor func testTheOneLineOpensTheSheetWithTheFullText() {
+        let app = launchAt("UICTContentSizeCategoryAccessibilityXXXL", extra: ["LULL_NOTIF_AUTH": "off"])
+        let h = hint(app)
+        XCTAssertEqual(h.label, "Reminders are off", "the one line at the accessibility sizes")
+        reveal(app, h)
+        XCTAssertTrue(h.isHittable)
+        keep(app, "ax5-compact-line")
+        h.tap()
+        let text = el(app, "remindersHint.sheet.text")
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertTrue(text.label.hasPrefix("Get a nudge before"), text.label)
+        XCTAssertTrue(el(app, "remindersHint.sheet.turnOn").exists && el(app, "remindersHint.sheet.notNow").exists)
+        keep(app, "compact-sheet-open")
+        el(app, "remindersHint.sheet.notNow").tap()
+        XCTAssertTrue(el(app, "remindersHint").waitForNonExistence(timeout: 5), "the sheet's Not now is the card's: gone")
+    }
+
+    @MainActor func testPicturesWithTheQuestionCardAndAlone() {
+        let withQuestion = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off", "LULL_BABY": "1"])
+        XCTAssertTrue(el(withQuestion, "pronounCard").waitForExistence(timeout: 10))
+        XCTAssertFalse(el(withQuestion, "remindersHint").exists)
+        keep(withQuestion, "question-card-hint-hidden")
+        withQuestion.terminate()
+        let alone = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off"])
+        _ = hint(alone)
+        keep(alone, "hint-alone-default")
     }
 }
