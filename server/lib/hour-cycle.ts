@@ -23,7 +23,7 @@ export function hourCycleOf(value: string | null | undefined): HourCycle {
  * reference a bare "4:00" stays as written, as it was stored. The zone is not used without one.
  */
 function inCycle(text: string, cycle: HourCycle): string {
-  return cycle === "h12" ? text : cardTimes(text, "UTC", undefined, cycle);
+  return cycle === "h23" ? cardTimes(text, "UTC", undefined, cycle) : text;
 }
 
 interface UpdateTexts {
@@ -31,9 +31,12 @@ interface UpdateTexts {
   decision?: { text: string } | null;
 }
 
-/** An `update` (ios/API.md "Update") with its status line and card in `cycle`. Not changed in place. */
-export function updateInHourCycle<T extends UpdateTexts>(update: T, cycle: HourCycle): T {
-  if (cycle === "h12") return update;
+/**
+ * An `update` (ios/API.md "Update") with its status line and card in `cycle` (h12 when
+ * undefined). Not changed in place.
+ */
+export function updateInHourCycle<T extends UpdateTexts>(update: T, cycle: HourCycle | undefined): T {
+  if (cycle !== "h23") return update;
   return {
     ...update,
     ...(typeof update.statusLine === "string" ? { statusLine: inCycle(update.statusLine, cycle) } : {}),
@@ -44,7 +47,8 @@ export function updateInHourCycle<T extends UpdateTexts>(update: T, cycle: HourC
 }
 
 /** A response body with an `update` (events, sync, chat, answers): that update in `cycle`. */
-export function bodyInHourCycle<T extends { update?: UpdateTexts | null }>(body: T, cycle: HourCycle): T {
-  if (cycle === "h12" || !body.update) return body;
-  return { ...body, update: updateInHourCycle(body.update, cycle) };
+export function bodyInHourCycle<T extends object>(body: T, cycle: HourCycle | undefined): T {
+  const update = (body as { update?: UpdateTexts | null }).update;
+  if (cycle !== "h23" || !update) return body;
+  return { ...body, update: updateInHourCycle(update, cycle) };
 }

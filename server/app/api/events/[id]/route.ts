@@ -32,7 +32,7 @@ async function answer(
     memberId: string;
     deviceHeader?: string;
     widgetAction?: WidgetAction;
-    hourCycle: Session["hourCycle"];
+    hourCycle?: Session["hourCycle"];
   },
   babyId: string,
   before: EventRow,

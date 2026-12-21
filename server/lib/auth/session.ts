@@ -38,7 +38,7 @@ export interface Session {
   /** Value of `X-Lull-Widget-Action`, when `commit` or `undo`. */
   widgetAction?: WidgetAction;
   /** `X-Lull-Hour-Cycle` (LUL-75): how the app writes a clock; "h12" when not sent (older apps). */
-  hourCycle: HourCycle;
+  hourCycle?: HourCycle;
 }
 
 export function newDeviceToken(): { token: string; tokenHash: string } {
