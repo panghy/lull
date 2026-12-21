@@ -4,6 +4,7 @@ import { FEED_REMINDER_WINDOW_MS } from "../live-activities/project";
 import { openDecision, type PlanningContext } from "../planner/context";
 import type { PlanRow } from "../planner/types";
 
+import { toolRuleField } from "../planner/refusal-log";
 import { describeEvent, runTool, type TurnDraft } from "./handlers";
 
 const NOW = new Date("2026-12-16T21:00:00.000Z");
@@ -627,6 +628,8 @@ describe("edit_plan_rows (LUL-68)", () => {
       edits: [{ rowId: "feed-2", remove: true }],
     });
     expect(out).toMatchObject({ ok: false, error: expect.stringContaining("update_plan first") });
+    // the refusal log names the field (LUL-80): the error starts with it
+    expect(out.ok ? undefined : toolRuleField(out.error)).toBe("edits");
   });
 
   it("moves only the named row, keeps every other row object untouched, and keeps time order", async () => {
@@ -703,6 +706,7 @@ describe("edit_plan_rows (LUL-68)", () => {
     const refused = await runTool(draftWith(rowsOf(), { purpose: "plan" }), "edit_plan_rows", edit);
     expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("not for a new plan") });
     expect(refused).toMatchObject({ error: expect.stringContaining("Send update_plan") });
+    expect(refused.ok ? undefined : toolRuleField(refused.error)).toBe("edits");
     for (const extra of [{ planSent: true }, { correctionPending: true }]) {
       const out = await runTool(draftWith(rowsOf(), { purpose: "plan", ...extra }), "edit_plan_rows", edit);
       expect(out.ok).toBe(true);

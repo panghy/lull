@@ -112,6 +112,9 @@ describe("toolRuleField", () => {
     ["edits.0: remove takes no other field", "edits.0"],
     ["eventId: there is no event 8c0b3a52-1f7e-4c55-9a3e-0d5a4b6c7d8e in the log", "eventId"],
     ["deadline: must be in the future", "deadline"],
+    // LUL-80: edit_plan_rows' refusals before any edit is read (handlers.test.ts checks the real texts)
+    ["edits: there is no plan yet to edit. Call update_plan first.", "edits"],
+    ["edits: edit_plan_rows fixes rows of a plan sent in this turn; it is not for a new plan. Send update_plan with the whole plan.", "edits"],
   ])("takes the field from %j", (error, field) => {
     expect(toolRuleField(error)).toBe(field);
   });
