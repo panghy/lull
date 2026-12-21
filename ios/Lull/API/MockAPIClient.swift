@@ -531,6 +531,8 @@ final class MockAPIClient: APIClient {
         try gate("put"); try gate("patch"); try scope(write: true)
         patchRequests.append(e); putCount += 1
         if e.id == openSleepConflict?.id, e.end != nil { openSleepConflict = nil }
+        // LUL-112: re-opening a sleep while another is open is 409 `open_sleep`, like a new one
+        if let c = openSleepConflict, e.type == EventKind.sleep, e.end == nil, e.id != c.id { throw APIError.openSleep(c) }
         widgetActions.append(("patch", [e.id], WidgetActionScope.current))
         if let err = rejectPut(e) {
             if case .server(let code, _) = err, code >= 500 { throw err }
@@ -542,6 +544,7 @@ final class MockAPIClient: APIClient {
         if let problem = Self.validate(e) { rejectedByValidation.append("\(e.id): \(problem)"); throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(problem)"}}"#) }
         if e.updatedAt <= old.updatedAt { throw APIError.stale(old) }
         var n = e; n.source = old.source; n.deletedAt = nil; n.memberId = old.memberId; n.plannedRow = plannedRow(for: n, old: old)
+        n.endedBy = e.end == old.end ? old.endedBy : nil   // the server owns the mark: a new end removes it
         put(n)
         plan.status = "fresh"
         return EventResponse(event: n, update: servesPlan ? update() : nil)
