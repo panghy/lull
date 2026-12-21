@@ -1502,7 +1502,7 @@ const FROM_A_BUMP =
 /** After a noise: it happens in sleep (LUL-90), "whimpers in her sleep", "moans as he falls asleep". */
 const IN_SLEEP =
   "[^.;,?!]{0,20}?\\b(?:in (?:his|her|their) sleep|while (?:asleep|sleeping|dozing)|when (?:asleep|sleeping|dreaming)" +
-  "|(?:as|when|before|while) (?:(?:he|she|they|baby)\\s+)?(?:falls?|falling|drifts?|drifting|goes|going|dozes|dozing) (?:asleep|off|to sleep))";
+  "|(?:as|when|before|while) (?:(?:he|she|they|baby)\\s+)?(?:falls?|fell|falling|drifts?|drifted|drifting|goes|went|going|dozes|dozed|dozing) (?:asleep|off|to sleep))";
 
 /** Builds one case-insensitive, global pattern from a list of alternatives. */
 function anyOf(alternatives: string[]): RegExp {
@@ -1580,7 +1580,7 @@ const FUSSING =
 
 /**
  * Vague worry about the baby (LUL-90, P&D: the generic line, at every age): "he's not right",
- * "something isn't right (with him)", listless, "just lying there", moaning. Not "not right now",
+ * "something isn't right (with him)", listless, "just lying there", moaning or whimpering. Not "not right now",
  * "the latch isn't right", "something's not right with the schedule", a baby "just lying there
  * awake" or "cooing", moaning in sleep, or a parent "moaning about" something.
  */
@@ -1588,7 +1588,7 @@ const VAGUE_SIGNS = anyOf([
   `(?:he|she|they|baby|the baby|my baby|lo|something)(?:['’]s|['’]re|\\s+(?:is|are|was|has been|seems?|looks?))?(?:\\s+(?:just|really|definitely|still|quite|been))*\\s+${NOT_WORD}(?:\\s+(?:just|quite|really|been|acting|seem(?:ing)?|look(?:ing)?))*\\s+right(?![- ](?:now|away|side|handed|hand|there|here|size|amount|time|way|on|for)\\b)(?!\\s+(?:with|about|in|on)\\s+(?!(?:him|her|them|my baby|the baby|baby)\\b))`,
   "listless(?:ness)?",
   `(?:just|only) (?:lying|lies|lay|laying|lie) (?:there|around|about)(?!\\s+(?:(?:so|very|quite)\\s+)?(?:awake|wide awake|babbling|cooing|smiling|happily|happy|chatting|kicking|playing|content(?:ed(?:ly)?)?|looking around|talking|singing|giggling|laughing|calmly))(?!${AWAKE_IN_BED})`,
-  `moan(?:s|ing|ed)?(?!\\s+(?:about|at|that|on)\\b)(?!${IN_SLEEP})(?!${FUSSING})`,
+  `(?:moan(?:s|ing|ed)?|whimper(?:s|ing|ed)?)(?!\\s+(?:about|at|that|on)\\b)(?!${IN_SLEEP})(?!${FUSSING})`,
 ]);
 
 /** Hard to wake (LUL-90, P&D): the emergency line when the baby is ill, generic otherwise. */
