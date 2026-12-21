@@ -184,9 +184,13 @@ struct DayRingLayout: Equatable {
     func labelFonts(typeSize: DynamicTypeSize) -> LabelFonts {
         let category = Self.uiCategory(min(typeSize, Theme.ringTypeLimit))
         func font(_ design: CGFloat, _ w: UIFont.Weight) -> UIFont {
-            let size = Theme.scaledSize(design * u, category: category)
-            let f = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: w]]), size: size)
-            return f.familyName == "Inter" ? f : .systemFont(ofSize: size, weight: w)
+            // the design size times the text size's factor (what Font.custom relative to its style does); `scaledValue` of the size itself
+            // would round it to a third of a point
+            let size = design * u
+            let factor = UIFontMetrics(forTextStyle: Theme.textStyle(forSize: size))
+                .scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)) / 100
+            let f = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: w]]), size: size * factor)
+            return f.familyName == "Inter" ? f : .systemFont(ofSize: size * factor, weight: w)
         }
         return LabelFonts(planned: font(12.5, .semibold), regular: font(12, .medium))
     }
