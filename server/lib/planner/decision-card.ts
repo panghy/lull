@@ -5,7 +5,7 @@
  * row's times. When a later plan moves those times (a chat "let him sleep longer", a re-plan,
  * an undo), the card is stale: it is withdrawn, and the planner may send a new one. A card
  * about a gradient point also never outlives its point by long, and its times are written the
- * way the app shows them (12-hour, with AM/PM).
+ * way the app shows them (12-hour, with AM/PM; LUL-75 writes them in the app's hour cycle).
  */
 import { localParts } from "../time";
 
@@ -106,10 +106,10 @@ export function decisionHolds(
  * a space or punctuation (not "1:30:00"). An AM/PM after it is a whole word ("4:55 PM", "4:55
  * a.m."), never the start of one ("4:55 AMANDA").
  */
-const BEFORE = String.raw`(?<=^|[\s(\[{"'“‘—–-])`;
+const BEFORE = String.raw`(?<=^|[\s(\[{"'“‘—–\-~≈*_«‹])`;
 const CLOCK = String.raw`(\d{1,2}):([0-5]\d)`;
 const HALF = String.raw`\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`;
-const AFTER = String.raw`(?=$|[\s,;!?)\]}"'”’…—–-]|[.:](?!\d))`;
+const AFTER = String.raw`(?=$|[\s,;!?)\]}"'”’…—–\-*_»›]|[.:](?!\d))`;
 
 /** Any clock time in a text, with its AM/PM when it has one. */
 const ANY_TIME = new RegExp(`${BEFORE}${CLOCK}(?:${HALF})?${AFTER}`, "g");
@@ -145,7 +145,8 @@ export function textStatesPoint(decision: DecisionRecord, row: PlanRow, timeZone
 /**
  * The card as the app may show it now, or undefined: past its deadline (or its point's
  * limit), or stale for the plan in force. The deadline sent is the capped one, so an app that
- * hides cards at their deadline (every build) hides it on time; the text has 12-hour times.
+ * hides cards at their deadline (every build) hides it on time; the text has 12-hour times
+ * (the response applies the app's hour cycle, LUL-75).
  */
 export function liveDecision(
   decision: DecisionRecord,
@@ -160,11 +161,14 @@ export function liveDecision(
   if (input.rows && !decisionHolds(decision, input.rows, { timeZone: input.timeZone })) {
     return undefined;
   }
+  // LUL-75: the structured time behind the card, if any. A card with none leaves a bare
+  // "4:00" as written (it was read against when it was shown before).
+  const pointTime = row && decision.point ? pointTimeOf(row, decision.point) : undefined;
   const reference = decision.pointAt
     ? new Date(decision.pointAt)
-    : row && decision.point
-      ? new Date(pointTimeOf(row, decision.point) ?? decision.shownAt)
-      : new Date(decision.shownAt);
+    : pointTime
+      ? new Date(pointTime)
+      : undefined;
   return {
     ...decision,
     text: input.timeZone ? cardTimes(decision.text, input.timeZone, reference) : decision.text,
@@ -172,40 +176,160 @@ export function liveDecision(
   };
 }
 
-/**
- * A clock time to rewrite: "16:55", "4:55", "04:55" standing alone, with nothing like AM/PM
- * after it (a time with AM/PM is already the app's way; "4:55 AMANDA" is left alone too).
- */
-const TIME_TOKEN = new RegExp(`${BEFORE}${CLOCK}(?!\\s?[AaPp]\\.?[Mm])${AFTER}`, "g");
+/** How the app writes a clock: "4:55 PM" (h12) or "16:55" (h23). LUL-75. */
+export type HourCycle = "h12" | "h23";
 
 /**
- * The family's hour cycle is not stored, and the app shows times like "5:45 PM". The model
- * reads 24-hour times in its context and sometimes copies them ("16:55"): write every time of
- * a card the app's way. "16:55" is 4:55 PM, "00:30" 12:30 AM. A time that could be either
- * ("4:00", from the prompt's examples; "12:10", noon or midnight) is the one nearer
- * `reference` (the card's point, else when it was shown). Numbers that are not times are left
- * alone.
+ * What follows the start of a range that has one AM/PM, at its end: the start's closing marks,
+ * a range word ("-", "–", "—", "to", "and", "until", "till"), then a 12-hour time with its
+ * AM/PM, minutes or not ("-11:00 PM", "**-**11:00 PM", " and ~5 pm"). Groups: the end's hour,
+ * minute (when written) and AM/PM letter.
  */
-export function cardTimes(text: string, timeZone: string, reference: Date): string {
-  const local = localParts(reference, timeZone);
-  const refMinute = local.hour * 60 + local.minute;
+const SHARED_HALF = new RegExp(
+  String.raw`^[*_»›]*(?:\s*[-–—]\s*|\s+(?:to|and|until|till)\s+)[~≈*_«‹]*(\d{1,2})(?::([0-5]\d))?\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`,
+);
+
+/**
+ * The 24-hour hour of a bare 1-12 start of a range with one AM/PM (`after` is the text after
+ * it): the range's AM/PM, or the other one when that would put the start after the end
+ * ("11:30-12:15 PM" stays morning). Undefined when it does not start such a range.
+ */
+function sharedHour(hour: number, minute: number, after: string): number | undefined {
+  const shared = SHARED_HALF.exec(after);
+  if (!shared) return undefined;
+  const [, endH, endM, endHalf] = shared as unknown as [string, string, string | undefined, string];
+  const endHour = Number(endH);
+  if (endHour < 1 || endHour > 12) return undefined;
+  const pm = endHalf.toLowerCase() === "p";
+  const end = ((endHour % 12) + (pm ? 12 : 0)) * 60 + Number(endM ?? 0);
+  const start = (hour % 12) + (pm ? 12 : 0);
+  return start * 60 + minute > end ? (start + 12) % 24 : start;
+}
+
+/**
+ * An hour with no minutes, with its AM/PM ("7 PM", "7pm.", "2 a.m.") or bare (then only as the
+ * start of a range with one AM/PM: "from 9 to 10 PM", "3-5 PM"). "7 PM-ish" is a time; "5 PMs"
+ * is not.
+ */
+const HOUR_TOKEN = new RegExp(
+  `${BEFORE}(\\d{1,2})(?:\\s?([AaPp])(\\.?)[Mm](\\.?)(?![A-Za-z]))?${AFTER}`,
+  "g",
+);
+
+/**
+ * Whether a dot after "p.m." / "pm." stays once the AM/PM is gone: it may also end the sentence
+ * ("by 7:00 PM."). After "a.m." only at the end of the text or before a capital.
+ */
+function keptDot(innerDot: string | undefined, trailingDot: string | undefined, after: string): string {
+  return trailingDot && (!innerDot || after === "" || /^\s+[A-Z]/.test(after)) ? "." : "";
+}
+
+/**
+ * Any clock time to rewrite, with its AM/PM when it has one ("4:55 PM", "16:55pm"). A time
+ * followed by a word that only starts like AM/PM ("4:55 AMANDA") is left alone.
+ */
+const CLOCK_TOKEN = new RegExp(
+  `${BEFORE}${CLOCK}(?:\\s?([AaPp])(\\.?)[Mm](\\.?)(?![A-Za-z])|(?!\\s?[AaPp]\\.?[Mm]))${AFTER}`,
+  "g",
+);
+
+/**
+ * Every clock time of a model-written text (a card, the Home status line) in `cycle`: "4:55 PM"
+ * (h12, the default: what older apps show) or "16:55" / "07:25" (h23, no AM/PM). The model reads
+ * 24-hour times in its context and sometimes copies them ("16:55"). Marks around a time stay
+ * ("~4:30", "**16:55**", "«16:55»"); a 24-hour time with a stray AM/PM ("16:55pm") is read as
+ * 24-hour. A time that already has a 12-hour AM/PM is kept as written in h12 ("5:45pm").
+ *
+ * A time that could be either side of noon ("4:00", from the prompt's examples; "12:10", noon
+ * or midnight) is the one nearer `reference`, the structured time behind the text (the card's
+ * point). With no `reference` it is left as written: nothing says which it is. Numbers that are
+ * not times are left alone. The start of a range with one AM/PM ("10:30-11:00 PM") takes the
+ * range's AM/PM in h23 ("22:30-23:00") and stays as written in h12. An hour with no minutes
+ * and an AM/PM ("7 PM", "2 a.m.") is "19:00" / "02:00" in h23 and stays as written in h12.
+ */
+export function cardTimes(
+  text: string,
+  timeZone: string,
+  reference?: Date,
+  cycle: HourCycle = "h12",
+): string {
+  let refMinute: number | undefined;
+  if (reference) {
+    const local = localParts(reference, timeZone);
+    refMinute = local.hour * 60 + local.minute;
+  }
   const distance = (minute: number) => {
-    const d = Math.abs(minute - refMinute) % 1440;
+    const d = Math.abs(minute - refMinute!) % 1440;
     return Math.min(d, 1440 - d);
   };
-  return text.replace(TIME_TOKEN, (match, h: string, m: string) => {
+  // h23: first a bare hour that starts a range with one AM/PM ("9 to 10 PM", "11 to 12:30 PM"),
+  // while its end still has the AM/PM; it becomes "21:00", which the h:mm pass keeps.
+  const source = cycle === "h12" ? text : hourOnly(text, "bare");
+  const withClock = source.replace(CLOCK_TOKEN, (match: string, ...groups: unknown[]) => {
+    const [h, m, half, innerDot, trailingDot] = groups as [string, string, string?, string?, string?];
+    const offset = groups[5] as number;
+    const after = source.slice(offset + match.length);
+    const dot = keptDot(innerDot, trailingDot, after);
     let hour = Number(h);
     if (hour > 23) return match;
     const minute = Number(m);
-    if (hour >= 1 && hour <= 12 && !h.startsWith("0")) {
+    if (half !== undefined && hour >= 1 && hour <= 12) {
+      // Already 12-hour with AM/PM: h12 keeps it as written.
+      if (cycle === "h12") return match;
+      hour = (hour % 12) + (half.toLowerCase() === "p" ? 12 : 0);
+    } else if (
+      half === undefined &&
+      hour >= 1 &&
+      hour <= 12 &&
+      !h.startsWith("0") &&
+      sharedHour(hour, minute, after) !== undefined
+    ) {
+      // The start of a range with one AM/PM ("10:30-11:00 PM", "4:30 and 5 PM"): its AM/PM.
+      // h12 keeps it as written: the one AM/PM already reads for both.
+      if (cycle === "h12") return match;
+      hour = sharedHour(hour, minute, after)!;
+    } else if (half === undefined && hour >= 1 && hour <= 12 && !h.startsWith("0")) {
       // Either side of noon ("4:00"), or noon or midnight ("12:10"): take the one nearer the
-      // card's own time. On a tie, 1-11 stay AM and 12 stays noon.
+      // card's own time. On a tie, 1-11 stay AM and 12 stays noon. No time to go by: as written.
+      if (refMinute === undefined) return match;
       const am = hour % 12;
       const pm = am + 12;
       const [dAm, dPm] = [distance(am * 60 + minute), distance(pm * 60 + minute)];
       hour = dPm < dAm || (dPm === dAm && hour === 12) ? pm : am;
     }
+    // "16:55", "07:25", "00:30", and "16:55pm" / "0:30 am": already a 24-hour hour.
+    if (cycle === "h23") return `${String(hour).padStart(2, "0")}:${m}${half ? dot : ""}`;
     const twelve = hour % 12 === 0 ? 12 : hour % 12;
-    return `${twelve}:${m} ${hour < 12 ? "AM" : "PM"}`;
+    return `${twelve}:${m} ${hour < 12 ? "AM" : "PM"}${half ? dot : ""}`;
+  });
+  // h12 keeps hour-only times as written ("7 PM"). In h23 they go last, so a range's end is
+  // still "5 PM" when its start ("4:30 to 5 PM") is read.
+  return cycle === "h12" ? withClock : hourOnly(withClock, "half");
+}
+
+/**
+ * Hour-only times in 24-hour time: the bare starts of ranges with one AM/PM ("from 9 to 10 PM"
+ * → "from 21:00 to 10 PM"), or the hours with an AM/PM ("7 PM" → "19:00"). Others are left
+ * alone. Before a spaced dash a bare number is a range's start only after "from" / "between":
+ * in "Day 2 – 3 PM nap" or "Naps: 2 - 7 PM" it is not a time, in "from 2 - 3 PM" it is. "to",
+ * "until", "till", "and" and a dash with no spaces ("3-5 PM") need nothing before.
+ */
+const SPACED_DASH = /^[*_»›]*\s+[-–—]/;
+const RANGE_OPENER = /(?:^|\s)(?:from|between)\s+[~≈*_«‹]*$/i;
+function hourOnly(text: string, which: "bare" | "half"): string {
+  return text.replace(HOUR_TOKEN, (match: string, ...groups: unknown[]) => {
+    const [h, half, innerDot, trailingDot] = groups as [string, string?, string?, string?];
+    const offset = groups[4] as number;
+    const after = text.slice(offset + match.length);
+    const bare = Number(h);
+    if (bare < 1 || bare > 12 || (half === undefined) !== (which === "bare")) return match;
+    const hour =
+      half !== undefined
+        ? (bare % 12) + (half.toLowerCase() === "p" ? 12 : 0)
+        : h.startsWith("0") || (SPACED_DASH.test(after) && !RANGE_OPENER.test(text.slice(0, offset)))
+          ? undefined
+          : sharedHour(bare, 0, after);
+    if (hour === undefined) return match;
+    return `${String(hour).padStart(2, "0")}:00${half ? keptDot(innerDot, trailingDot, after) : ""}`;
   });
 }

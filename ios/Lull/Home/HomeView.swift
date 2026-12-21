@@ -18,6 +18,10 @@ struct HomeView: View {
     var openSettings: () -> Void = {}
     /// "Now showing Mia" with Undo, after a switch.
     @State private var babyToast: BabySwitcher.Toast?
+    #if DEBUG
+    /// Set only by LullTests' layout harness (LUL-84): a toast to show from the start, as if the baby had just been switched.
+    @Environment(\.layoutInitialBabyToast) private var layoutInitialBabyToast
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
     @Environment(\.tabActive) private var tabActive
@@ -126,6 +130,9 @@ struct HomeView: View {
         }
         .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { Task { @MainActor in homePage = HomePages.stats } } }
         .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
+        #if DEBUG
+        .onAppear { if babyToast == nil, let t = layoutInitialBabyToast { babyToast = t } }
+        #endif
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
@@ -468,7 +475,7 @@ struct HomeView: View {
                 .background(alignment: .top) {
                     if let w = window {
                         ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
-                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true)
+                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
                             .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
                     }
                 }
@@ -964,7 +971,7 @@ struct DecisionBanner: View {
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular.tint(tint.opacity(0.08)), in: .rect(cornerRadius: 26))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 0.75))
-        .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner")
+        .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner").layoutProbe("decisionBanner")
     }
 
     @ViewBuilder private var icon: some View {

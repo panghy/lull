@@ -112,8 +112,9 @@ describe("LUL-74: stale wake decision cards", () => {
       ),
       say("Milo is napping."),
     );
+    // LUL-75: a card about a row with no point has no pointAt: a bare 12:30 is left as written.
     expect((await push(session.token, s.events)).body.update.decision).toMatchObject({
-      text: "Put Milo down by 12:30 PM for the midday nap.",
+      text: "Put Milo down by 12:30 for the midday nap.",
     });
 
     ctx.setNow(utc("09:10"));
@@ -350,7 +351,8 @@ describe("LUL-74: stale wake decision cards", () => {
     const undo = await request("DELETE", `/api/events/${bottle.id}`, { token: session.token });
     expect(undo.status).toBe(200);
     expect(undo.body.update.plan.rows.find((r: any) => r.id === "nap-2").likely).toBe(utc("12:15"));
-    expect(undo.body.update.decision).toMatchObject({ text: "Put Milo down by 12:30 PM for the midday nap." });
+    // LUL-75: no point, no pointAt: the bare 12:30 is left as written.
+    expect(undo.body.update.decision).toMatchObject({ text: "Put Milo down by 12:30 for the midday nap." });
   });
 
   it("review 1: a stir and a re-plan with the same wake times keep the card", async () => {

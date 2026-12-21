@@ -55,7 +55,9 @@ struct ChatView: View {
             ScrollView {
                     // every row laid out, not a lazy stack: on iOS 26.5 a send with the keyboard up could set the lazy stack and the bottom
                     // anchor re-anchoring each other on every pass (rows measured, the bottom moved, measured again), freezing the page with the
-                    // memory climbing (LUL-63). The thread is at most the server's 300 messages (ChatStreamUITests: a full one stays prompt).
+                    // memory climbing (LUL-63). The server keeps 300 messages, so a pulled thread is about that many (ChatStreamUITests: a
+                    // full one stays prompt), plus any of this phone's not yet on the server. The client does not trim: each turn sent here
+                    // is appended, so the thread can grow past 300 until the next refreshChat replaces it with the server's.
                     VStack(spacing: 10) {
                         if store.chat.isEmpty {
                             Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
@@ -227,7 +229,7 @@ struct ChatView: View {
     private var header: some View {
         VStack(spacing: 6) {
         HStack(spacing: 10) {
-            Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text).layoutProbe("chatTitle")
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if !inTab { Button("Done") { hold.end(); dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }

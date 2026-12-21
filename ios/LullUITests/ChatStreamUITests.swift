@@ -210,4 +210,32 @@ final class ChatStreamUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5), "Copy on the reply")
         el(app, "chatScroll").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()   // closes the menu
     }
+
+    /// LUL-67, measuring only (not in the gate): the app's CPU time while a long reply streams a word at a time, into a thread of
+    /// LULL_PERF_COUNT seeded messages (default 300). Run it at 300 and at 24: the difference per token is what each row costs a redraw.
+    /// TEST_RUNNER_LULL_PERF=1 runs it.
+    @MainActor func testPerfStreamingCostPerTokenInAFullThread() throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["LULL_PERF"] == "1", "measuring only: TEST_RUNNER_LULL_PERF=1 runs it")
+        let count = env["LULL_PERF_COUNT"] ?? "300"
+        let app = launch("longtokens", extra: ["LULL_SEED_CHAT": "long", "LULL_SEED_CHAT_COUNT": count, "LULL_UITEST_NO_ANIM": "1"])
+        let input = app.textFields["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        input.tap()
+        let finals = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'"))
+        var turn = 0
+        let options = XCTMeasureOptions(); options.iterationCount = 3
+        measure(metrics: [XCTCPUMetric(application: app), XCTClockMetric()], options: options) {
+            turn += 1
+            input.typeText("how is the day going \(turn)")
+            app.buttons["chatSend"].tap()
+            let mine = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label == %@", "how is the day going \(turn)")).firstMatch
+            if !mine.waitForExistence(timeout: 4) { app.buttons["chatSend"].tap() }
+            XCTAssertTrue(mine.waitForExistence(timeout: 8), "sent \(turn)")
+            // no polling while it streams: each query snapshots the app's accessibility tree (every row), which would be measured too
+            sleep(30)
+            let done = NSPredicate { _, _ in finals.count >= turn }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 60), .completed, "reply \(turn) streamed in full")
+        }
+    }
 }

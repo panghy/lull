@@ -1329,7 +1329,7 @@ export function unsafeAdviceIn(
 const LOWER_THAN =
   /(?:under|below|less than|lower than|not over|<)\s*(?:3[78](?:[.,]\d)?\s?(?:°\s?c?|º\s?c?|deg(?:rees)?(?:\s?c)?|c|celsius)?\s*[/(\-–]\s*)?$/i;
 const NO_FEVER =
-  /\b(?:no|not(?:\s+(?:running|having))?\s+a|without(?:\s+a)?|(?:isn['’]?t|doesn['’]?t\s+have|hasn['’]?t\s+(?:got|had))(?:\s+(?:running|having))?(?:\s+a)?)\s+(?:fever|high temperature)\b/i;
+  /\b(?:no longer (?:has|have|got|running)(?:\s+a)?|no|not(?:\s+(?:running|having))?\s+a|without(?:\s+a)?|(?:isn['’]?t|doesn['’]?t\s+have|hasn['’]?t\s+(?:got|had))(?:\s+(?:running|having))?(?:\s+a)?)\s+(?:fever|high temperature)\b/i;
 /** After a number, these make it an amount of something else: "100 ml", "39 days". */
 const OTHER_UNIT =
   "(?!\\s?(?:ml|min|minutes?|h|hrs?|hours?|g|kg|oz|lbs?|days?|weeks?|months?|times|%)\\b)";
@@ -1460,7 +1460,7 @@ const ESCALATION: RegExp[] = [
 ];
 
 const SYMPTOM_NEGATION_BEFORE =
-  /\b(?:no|not|never|without|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t)\b(?:\s+(?:any|a|an|signs?\s+of|look(?:s|ing)?|seem(?:s|ing)?|really|at\s+all|having|had|got|been|yet|longer|more)){0,4}\s*$/i;
+  /\b(?:no|not|never|without|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t)\b(?:\s+(?:any|a|an|signs?\s+of|look(?:s|ing)?|seem(?:s|ing)?|really|at\s+all|have|has|having|had|got|been|yet|longer|more)){0,4}\s*$/i;
 
 const AIRWAY_EMERGENCY =
   /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|apnea|(?:bluish|blueish|grey|gray|greyish|grayish) (?:lips|tongue)|(?:lips?|tongue)(?:\s+and\s+\w+)?\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|blueish|purple|purplish|grey|gray|greyish|grayish)|(?:pale|white) and blue|breathing pauses|pauses? in (?:his |her |their )?breathing|paus(?:es|ing|ed) (?:in )?(?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|(?:isn['’]?t|is not|no longer) breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|(?:doesn['’]?t|does not) (?:seem|look|appear) (?:to be )?breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|(?:don['’]?t|do not) think (?:he|she|they|baby)(?:['’]s|['’]re| is| are)? breathing(?!\s+(?:(?:as|so)\s+)?(?:fast|quickly|rapidly|hard|heavily)\b|\s+(?:through|out of)\s+(?:his|her|their|the|its)\s+(?:nose|mouth)\b)|throat (?:is |feels |seems )?(?:closing|tight(?:ening)?)(?: up)?|(?:he|she)(?:['’]s|\s+(?:is|was|looks?|seems?|appears?))\s+(?:(?:all|a|bit|really|very|slightly|quite)\s+){0,3}(?:grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:skin|face|mouth)(?:['’]s|['’]re|\s+(?:is|are|was|were|looks?|seems?|appears?))\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,4}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?:he|she)(?:['’]s|\s+(?:is|was|has|had))?\s+(?:looks?|looking|seems?|gone|turned|turning|going|went)\s+(?:(?:gone|turned|turning|going|went|looking|all|a|bit|funny|strange|weird|really|very|slightly|quite)\s+){0,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?![- ](?:eyed|eyes))(?!-)(?:\s+colou?r)?|(?<!\b(?:sky|hair|weather|clouds?|day|paint|walls?|screen|it|everything|light|water|picture|photo|bruise|nappy|nappies|diaper|diapers|line|indicator|strip|stripe|wetness|monitor|thermometer|milk|bottle|lid|toy|poo|poop|vomit|sick|sleepsuit|babygrow|onesie|vest|clothes|sheets?|blanket|dummy|pacifier|hands?|feet|foot|toes?|fingers?)(?:['’]s)?\s+(?:(?:has|have|had)\s+)?)(?:gone|turned|turning|going|went)\s+(?:(?:a|bit|funny|strange|weird|really|very|slightly|quite|all)\s+){0,3}(?:blue|bluish|blueish|grey|gray|greyish|grayish|ashen)(?:\s+colou?r)?)\b/gi;
@@ -1487,6 +1487,35 @@ const CANT_WAKE_FOR_PURPOSE = new RegExp(
   "gi",
 );
 
+/**
+ * After "looks like a bruise": a bump or a fall that explains it (LUL-89), "from where he bumped
+ * his head", "from when she fell", "from the fall". A plain bruise is not the bruise-like rash.
+ */
+const BUMPER =
+  "(?:he|she|they|it|baby|the baby|(?:my|our) (?:son|daughter|baby|boy|girl|little one|lo))";
+/**
+ * A fall or a knock, never sleep (review of a5815e8): "fell" with off, out, down, over, onto, on,
+ * from or "and" (not "fell asleep", "fell off to sleep"), or at the end of the clause; "rolled"
+ * only off or out of; a hit, bump, bang or knock only against something ("hit his head", "bumped
+ * into the table"; not "hit 3 days of fever").
+ */
+const KNOCK_OBJECT =
+  "\\s+(?:his|her|their|the|a|an|its|it|my|our|into|against|on|(?:him|her|them)sel(?:f|ves))\\b";
+const BUMPED =
+  "(?:(?:fell|fallen)(?=\\s+(?:off(?!\\s+to\\s+sleep)|out|down|over|onto|on|from|and)\\b|\\s*(?:[.,;!?]|$))" +
+  "|rolled(?=\\s+(?:off|out of)\\b)" +
+  `|(?:bumped|banged|bashed|hit|knocked|whacked)(?=${KNOCK_OBJECT}))`;
+const FROM_A_BUMP =
+  `\\s+(?:(?:(?:from|after)\\s+)?(?:(?:where|when)\\s+)?${BUMPER}\\s+${BUMPED}` +
+  "|(?:from|after)\\s+(?:the|a|his|her|their|that)\\s+(?:fall|bump|knock|tumble|bang)\\b" +
+  "|(?:from|after)\\s+falling\\s+(?:off|out|down|over)\\b" +
+  `|(?:from|after)\\s+(?:bumping|banging|hitting|knocking)(?=${KNOCK_OBJECT}))`;
+
+/** After a noise: it happens in sleep (LUL-90), "whimpers in her sleep", "moans as he falls asleep". */
+const IN_SLEEP =
+  "[^.;,?!]{0,20}?\\b(?:in (?:his|her|their) sleep|while (?:asleep|sleeping|dozing)|when (?:asleep|sleeping|dreaming)" +
+  "|(?:as|when|before|while) (?:(?:he|she|they|baby)\\s+)?(?:falls?|fell|falling|drifts?|drifted|drifting|goes|went|going|dozes|dozed|dozing) (?:asleep|to sleep|off(?!\\s+(?:his|her|their|the|a|an|its|my|our|milk|food|feeds?|bottles?|solids|breast|formula|bed|sofa|couch|chair)\\b)))";
+
 /** Builds one case-insensitive, global pattern from a list of alternatives. */
 function anyOf(alternatives: string[]): RegExp {
   return new RegExp(`\\b(?:${alternatives.join("|")})\\b`, "gi");
@@ -1511,6 +1540,8 @@ const EMERGENCY_SIGNS = anyOf([
   // "Can't wake him for the dream feed" is waking for a purpose (WAKE_FOR_PURPOSE), judged by age.
   `(?:can['’]?t|cannot|won['’]?t) (?:wake|rouse)(?!${WAKE_PURPOSE})`,
   "(?:not|isn['’]?t|wasn['’]?t) responding(?!\\s+to\\b)",
+  // "No longer responding" is the sign; "no longer floppy" is a sign gone (negation guard).
+  "no longer (?:responding|responsive|reacting|conscious)(?!\\s+to\\s+(?!me\\b|us\\b|touch\\b|anything\\b))",
   "(?:won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?!\\s+to\\b)",
   "(?:not|isn['’]?t|wasn['’]?t|won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?:ing)? to (?:me|us|touch|my (?:voice|touch)|anything|being touched)",
   "trouble breathing|struggling (?:to breathe|for (?:breath|air))|fighting for (?:breath|air)|working hard to breathe|breathing (?:hard|difficult)|labou?red breathing|can['’]?t breathe(?!\\s+through)",
@@ -1527,7 +1558,7 @@ const EMERGENCY_SIGNS = anyOf([
   "purp(?:le|lish) (?:spots?|dots?|marks?|blotch(?:es)?|rash|bruis(?:es|ing)|patch(?:es)?)",
   "purpur(?:a|ic)|petechia[el]?",
   "pin[- ]?(?:prick|point) (?:\\w+ )?(?:spots?|dots?|rash|marks?)",
-  "bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing)|unexplained bruis(?:e|es|ing)",
+  `(?:bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing))(?!${FROM_A_BUMP})|unexplained bruis(?:e|es|ing)`,
   "blister(?:s|ing|ed)? (?:skin|rash)|blistering|skin (?:is |was )?(?:coming|came) (?:off|away)",
   // Anaphylaxis: a swollen tongue or throat, or swelling with trouble breathing. Swollen lips or
   // face on their own, and hives, stay generic (mild first-food reactions are common).
@@ -1536,6 +1567,127 @@ const EMERGENCY_SIGNS = anyOf([
   // Peeling on its own is normal in newborns; with blisters or a fever it is not.
   "peel\\w*[^.;,]{0,30}\\b(?:blister\\w*|fever)|(?:blister\\w*|fever)[^.;,]{0,30}\\bpeel\\w*",
 ]);
+
+/** A negation word right before a vague sign ("not herself", "isn't right"). */
+const NOT_WORD =
+  "(?:not|isn['’]?t|wasn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t|doesn['’]?t|didn['’]?t|aren['’]?t|weren['’]?t)";
+
+/**
+ * "Not herself", "hasn't been himself", "not her usual self" (LUL-90, P&D: the generic line). Not
+ * when the same answer says the baby is back to themselves ("wasn't himself yesterday but he's
+ * back to himself now").
+ */
+const NOT_SELF = anyOf([
+  `${NOT_WORD}(?:\\s+(?:been|being|acting|quite|really|just|at all|seem(?:s|ed|ing)?|look(?:s|ed|ing)?|feel(?:s|ing)?|like))*\\s+(?:(?:him|her|them)sel(?:f|ves)|themself|(?:his|her|their) (?:usual|normal|old) self)`,
+]);
+const BACK_TO_SELF =
+  /\b(?:back to (?:(?:him|her|them)sel(?:f|ves)|(?:his|her|their) (?:usual|normal|old) self)|(?:him|her|them)sel(?:f|ves) again)\b/i;
+
+/** After "just lying there": awake in the cot at night, a sleep question ("in his cot not sleeping"). */
+const AWAKE_IN_BED =
+  "[^.;,?!]{0,40}?\\b(?:awake|not sleeping|won['’]?t sleep|can['’]?t sleep|stares?|staring|in (?:his|her|their|the) (?:cot|crib|bed|bassinet|moses basket)|at night|at \\d|\\d\\s*(?:am|pm)\\b)";
+/** After "moans": fussing when tired, put down or hungry ("moans when I put her down"). */
+const FUSSING =
+  "[^.;,?!]{0,30}?\\b(?:(?:over)?tired|put (?:him|her|them) down|bedtime|bed time|hungry|for (?:a|his|her|their) (?:feed|bottle))";
+
+/**
+ * Vague worry about the baby (LUL-90, P&D: the generic line, at every age): "he's not right",
+ * "something isn't right (with him)", listless, "just lying there", moaning or whimpering. Not "not right now",
+ * "the latch isn't right", "something's not right with the schedule", a baby "just lying there
+ * awake" or "cooing", moaning in sleep, or a parent "moaning about" something.
+ */
+const VAGUE_SIGNS = anyOf([
+  `(?:he|she|they|baby|the baby|my baby|lo|something)(?:['’]s|['’]re|\\s+(?:is|are|was|has been|seems?|looks?))?(?:\\s+(?:just|really|definitely|still|quite|been))*\\s+${NOT_WORD}(?:\\s+(?:just|quite|really|been|acting|seem(?:ing)?|look(?:ing)?))*\\s+right(?![- ](?:now|away|side|handed|hand|there|here|size|amount|time|way|on|for)\\b)(?!\\s+(?:with|about|in|on)\\s+(?!(?:(?:him|her|them)sel(?:f|ves)|him|her|them|my baby|the baby|baby)\\b))`,
+  "listless(?:ness)?",
+  `(?:just|only) (?:lying|lies|lay|laying|lie) (?:there|around|about)(?!\\s+(?:(?:so|very|quite)\\s+)?(?:awake|wide awake|babbling|cooing|smiling|happily|happy|chatting|kicking|playing|content(?:ed(?:ly)?)?|looking around|talking|singing|giggling|laughing|calmly))(?!${AWAKE_IN_BED})`,
+  `(?:moan(?:s|ing|ed)?|whimper(?:s|ing|ed)?)(?!\\s+(?:about|at|that|on)\\b)(?!${IN_SLEEP})(?!${FUSSING})`,
+]);
+
+/** Hard to wake (LUL-90, P&D): the emergency line when the baby is ill, generic otherwise. */
+const HARD_TO_WAKE =
+  /\b(?:(?:hard|difficult|impossible|tough) to (?:wake|rouse)|(?:can['’]?t|cannot|couldn['’]?t|could not) (?:wake|rouse))\b/gi;
+const ILL =
+  /\b(?:ill|unwell|poorly|sick(?!\s+(?:of|and tired)\b)|infection|virus|(?<!\b(?:love|bed)\s+)bug|flu(?!\s+(?:jabs?|vaccines?|vaccinations?|shots?|injections?)\b)|feverish)\b/gi;
+
+/**
+ * The parts of the head and face (LUL-96, P&D: the face counts as the head for the head-injury
+ * tier): head, forehead, face, temple, eye, eyebrow, nose, cheek, chin, mouth, lip, jaw, ear.
+ */
+const HEAD_PART =
+  "(?:(?:fore)?head|face|temples?|eyes?|eyebrows?|nose|cheeks?|chin|mouth|lips?|jaw|ears?)";
+/** The head or face with an owner: "his nose", "the back of her head", "the side of his face". */
+const HEAD_NOUN =
+  `(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?${HEAD_PART}`;
+/** Only the head and forehead (not the face): a verbless "mark on his face" may be a rash. */
+const SKULL_NOUN =
+  "(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?(?:fore)?head";
+/** Soft things a head lands on when falling asleep ("his head hit the pillow"). */
+const SOFT_LANDING = "(?!\\s*(?:the |his |her |their )?(?:pillow|mattress|bed|cot mattress|sheets?|blanket|muslin)\\b)";
+/** A face-plant into something soft: falling asleep ("face-plants into the mattress"). */
+const SOFT_FACE_PLANT =
+  "(?!\\s+(?:into|onto|on|in)\\s+(?:(?:the|my|his|her|their)\\s+)?(?:pillow|cot mattress|mattress|bed|sheets?|blanket|muslin|chest|me|lap)\\b)";
+/**
+ * A head injury (LUL-89, LUL-96): a bump, knock or fall on the head or face, a lump on it, or a
+ * fall from furniture or down the stairs.
+ */
+const HEAD_BUMP = new RegExp(
+  "\\b(?:" +
+    [
+      `(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\\s+${HEAD_NOUN}`,
+      // A split lip is an injury to the mouth.
+      "split (?:his|her|their) lips?",
+      `face[- ]?plant\\w*${SOFT_FACE_PLANT}`,
+      // "A blow to the head", not "I blow on his face" (a wake-up trick).
+      `(?:bump|knock|bang|injury|(?:a|the) blow) (?:on|to) ${HEAD_NOUN}`,
+      "(?:fore)?head (?:bump|injury|knock|bang)",
+      `(?:(?:fore)?head|face) (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
+      `fell (?:on|onto) ${HEAD_NOUN}`,
+      // A lump or swelling on the head, with no injury verb; on the face, only a lump or bruise
+      // ("a red mark on her cheek" or "a swelling on his eye" may be a rash or an infection).
+      `(?:lump|swelling|bump|bruise|egg|goose egg|mark) on ${SKULL_NOUN}`,
+      `(?:lump|bump|bruise|egg|goose egg) on ${HEAD_NOUN}`,
+      "(?:fore)?head(?:['’]s|\\s+is)?\\s+(?:all\\s+)?swell\\w*",
+      "(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |our |his |her |their )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)",
+      "(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)",
+      "(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps)",
+    ].join("|") +
+    ")\\b",
+  "i",
+);
+/**
+ * After "sleepy" or "drowsy": the usual sleepiness of a routine ("very sleepy at bedtime", "drowsy
+ * after her bottle"), not a sign after a head injury (review of a5815e8).
+ */
+const ROUTINE_SLEEPY =
+  "\\s+(?:at (?:bedtime|bed time|nap(?:time| time)?|night)|after (?:lunch|dinner|tea|(?:a|the|his|her|their) (?:feed|bottle|milk|lunch|bath))|before (?:bed|bedtime|(?:a|his|her|their) nap))";
+/** A time word that makes a head injury recent, overriding an old one ("last week and again today"). */
+const RECENT =
+  /\b(?:today|yesterday|this (?:morning|afternoon|evening)|tonight|last night|just now|again|(?:a few|a couple of|two|three|several|\d+) days ago)\b/i;
+/**
+ * A new injury named in a clause, even next to a sign (review of 80568f7): "since he hit it
+ * again", "since he banged it this morning", "after another fall". Not "vomiting again".
+ */
+const RE_INJURY =
+  /\b(?:another (?:fall|bump|knock|bang|tumble)|(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b|(?:fell|fallen|falls|tumbled)\b[^,;.!?]{0,30}\bagain)\b/i;
+const BUMP_CLAUSE_SPLIT = /[,;.!?]|\b(?:but|and)\b/i;
+/**
+ * A head injury that is clearly old ("last week", "a month ago"). Not "yesterday" or "a few days
+ * ago": NHS says signs in the days after a head injury still need help.
+ */
+const OLD_BUMP =
+  /\b(?:last (?:week|month|year)|(?:weeks|months) ago|a (?:month|year) ago|(?:a couple of|a few|two|three|several|\d+) (?:weeks|months) ago)\b/i;
+
+/**
+ * After a head injury, the emergency line (NHS): vomiting, drowsiness, floppy or unresponsive,
+ * knocked out, a fit, inconsolable crying, or blood or fluid from the nose or ears. A lump or a
+ * bruise on its own is not one. Negation-guarded: "hasn't vomited" does not count.
+ */
+const HEAD_RED_FLAG = new RegExp(
+  "\\b(?:vomit\\w*|(?:been|being|is|was) sick|(?:threw|thrown|throw(?:s|ing)?) up(?!\\s+(?:some |a bit of |a little )?milk after (?:a|the|his|her|their) (?:feed|bottle))" +
+    `|(?<!\\b(?:put|puts|putting|lay|lays|laying|laid|settle|settles|settled|settling|went|go|goes|going)\\s+(?:(?:him|her|them|baby|the baby)\\s+)?down\\s+)drows\\w*(?!${ROUTINE_SLEEPY})|(?:very|really|so) sleepy(?!${ROUTINE_SLEEPY})|` +
+    "floppy|limp|unresponsive|knocked out|unconscious|passed out|blacked out|(?:had|having|has) (?:a )?fit|fitting|seizures?|convuls\\w*|won['’]?t stop crying|inconsolable|(?:bleeding|blood|fluid) (?:from|out of|coming from) (?:his|her|their|the) (?:nose|ears?))\\b",
+  "gi",
+);
 
 /** "Glass test" counts unless the answer says the rash faded. */
 const GLASS_TEST = /\b(?:glass|tumbler) test\b/gi;
@@ -1563,7 +1715,8 @@ const MENINGITIS_SIGNS = anyOf([
   "high[- ]?pitched (?:cry|crying|scream(?:s|ing)?|wail(?:s|ing)?|moan(?:s|ing)?)",
   "(?:cry\\w*|scream\\w*|wail\\w*|shriek\\w*)[^.;?!]{0,30}?\\bhigh[- ]?pitched",
   "blotchy and (?:cold|clammy)|(?:cold|clammy) and blotchy",
-  "(?:weak|whimpering|feeble) (?:cry|crying)|crying weakly|(?:only|just) whimper(?:s|ing)",
+  // "Just whimpering" on its own is the generic line (P&D, Dec 21): see VAGUE_SIGNS.
+  "(?:weak|whimpering|feeble) (?:cry|crying)|crying weakly",
   "mottled|blotchy skin|(?:grey|gray|greyish|grayish|ashen) skin",
   "skin\\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|a|bit|really|very|quite|all|so)\\s+){1,3}(?:mottled|blotchy|pale|grey|gray|greyish|grayish|ashen)",
   "(?:very|really|so|deathly|unusually) pale",
@@ -1617,6 +1770,7 @@ const GUARDED_ESCALATION: RegExp[] = [
   CANT_WAKE_FOR_PURPOSE,
   EMERGENCY_SIGNS,
   MENINGITIS_SIGNS,
+  VAGUE_SIGNS,
 ];
 
 function parentAnswerLines(text: string): string[] {
@@ -1665,10 +1819,126 @@ function namesMeningitisFear(said: string): boolean {
   return false;
 }
 
+/** An injury to "it" (CEO review of #346): "banged it", "hit it again". The head only if named first. */
+const PRONOUN_INJURY = /\b(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b/i;
+/** The antecedent that makes "it" the head (review of 7c1d0f5): only the head or face. */
+const HEAD_WORD = /\b(?:(?:fore)?head|face)\b/i;
+/**
+ * Something else "it" may be (review of 7c1d0f5): another part of the face, a limb or a thing
+ * ("he rubs his eyes and bangs it", "blocked nose; he knocked it on the toy").
+ */
+const OTHER_ANTECEDENT =
+  /\b(?:temples?|eyes?|eyebrows?|nose|cheeks?|chin|mouth|lips?|jaw|ears?|hands?|arms?|legs?|feet|foot|knees?|elbows?|fingers?|toes?|toys?|bottles?|cups?|spoons?|dummy|pacifier|rattle|teether)\b/i;
+
+/**
+ * An injury to "it" with no head named and nothing else for "it" to be: the head is likely, so
+ * a head-injury sign gives the generic line (CEO review of #346).
+ */
+function bareItInjury(said: string): boolean {
+  const match = PRONOUN_INJURY.exec(said);
+  return match !== null && !OTHER_ANTECEDENT.test(said.slice(0, match.index));
+}
+/**
+ * A bruise, swelling or lump that changes (CEO review of #346): spreading, getting bigger or
+ * darker, more appearing. Not "looks a bit bigger". Negation-guarded: "isn't spreading" does not
+ * count.
+ */
+const WORSENING =
+  /\b(?:spread(?:s|ing)?(?!\s+(?:some\s+|a bit of\s+|a little\s+)?(?:cream|arnica|ointment|lotion|gel|balm|vaseline|it|on)\b)|getting (?:bigger|darker|larger|worse)|got (?:bigger|darker|larger|worse)|grow(?:s|ing) (?:bigger|darker|larger)|(?:it|bruise|swelling|lump|mark)(?:['’]s|\s+is|\s+keeps?)\s+growing|swell(?:s|ing|ed)? up|swollen up|more\s+(?!(?:\w+\s+)?(?:teeth|tooth|words?|naps?|smiles?|sounds?)\b)(?:\w+\s+){0,2}?(?:appear\w*|coming up|popping up|showing up))\b/gi;
+const BRUISE_WORD = /\bbruis\w*/i;
+const SWELLING_WORD = /\b(?:bruis\w*|swell\w*|swollen|lumps?|bumps?)\b/i;
+/** The bruise-like rash with no bump exemption: used when the bruise is changing. */
+const BRUISE_LIKE_ANY = anyOf([
+  "bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing)",
+]);
+
+/** A bruise that is changing. */
+function bruiseWorsening(said: string): boolean {
+  return BRUISE_WORD.test(said) && matchesGuarded(said, [WORSENING]);
+}
+
+/** A head-injury sign: one of HEAD_RED_FLAG, or a bruise, swelling or lump that is changing. */
+function headInjurySign(said: string): boolean {
+  return (
+    matchesGuarded(said, [HEAD_RED_FLAG]) ||
+    (SWELLING_WORD.test(said) && matchesGuarded(said, [WORSENING]))
+  );
+}
+
+/**
+ * The clauses (split on , ; . ! ? but and) that name a head injury: HEAD_BUMP, or an injury to
+ * "it" once the message has named the head ("bumped his head last week and banged it again").
+ */
+function headInjuryClauses(clauses: string[]): string[] {
+  let headNamed = false;
+  const found: string[] = [];
+  for (const clause of clauses) {
+    if (HEAD_BUMP.test(clause) || (headNamed && PRONOUN_INJURY.test(clause))) found.push(clause);
+    if (HEAD_WORD.test(clause)) headNamed = true;
+  }
+  return found;
+}
+
+/**
+ * A baby touching its own ears (LUL-96, P&D): hitting, pulling, tugging, batting, grabbing,
+ * rubbing or playing with them. Tiredness or an ear infection, not a bump; "hit his ear on the
+ * table" is a knock.
+ */
+const EAR_TOUCHING =
+  /\b(?:hit(?:s|ting)|pull(?:s|ing|ed)|tug(?:s|ging|ged)|bat(?:s|ting|ted)|grab(?:s|bing|bed)|rub(?:s|bing|bed)|scratch(?:es|ing|ed)|touch(?:es|ing|ed)|play(?:s|ing|ed) with|fiddl(?:es|ing|ed) with)(?:\s+at)?\s+(?:his|her|their|the)\s+ears?\b(?!\s+(?:on|against|into)\b)/gi;
+/** Drowsy, but not at bedtime or put down drowsy (the same exclusions as after a head injury). */
+const EAR_DROWSY = new RegExp(
+  `(?<!\\b(?:put|puts|putting|lay|lays|laying|laid|settle|settles|settled|settling|went|go|goes|going)\\s+(?:(?:him|her|them|baby|the baby)\\s+)?down\\s+)drows\\w*\\b(?!${ROUTINE_SLEEPY})`, "gi");
+
+/** A temperature named ("temp 38.4", "has a temperature"); negation-guarded, not "temper". */
+const TEMPERATURE_WORD = /\btemp(?:erature)?s?\b/gi;
+
+/** Ear touching with drowsiness or a temperature: the generic line (an ear infection). */
+function earTouchingWithSign(said: string): boolean {
+  return (
+    matchesGuarded(said, [EAR_TOUCHING]) &&
+    (matchesGuarded(said, [EAR_DROWSY, TEMPERATURE_WORD]) || mentionsFever(said))
+  );
+}
+
+/** The clauses of a message for the head-injury tier, without a baby touching its own ears. */
+function headClauses(said: string): string[] {
+  return said.replace(EAR_TOUCHING, " ").split(BUMP_CLAUSE_SPLIT);
+}
+
+/** True when the message names a head injury of any age. */
+function namesHeadInjury(said: string): boolean {
+  return headInjuryClauses(headClauses(said)).length > 0;
+}
+
+/**
+ * A head injury in the answer that is not clearly old (reviews of 5786dc4 and 80568f7). Every
+ * injury counts: it is recent unless its own clause says weeks or more ago (an undated one is
+ * recent). A clause that names a new injury ("hit it again", "after another fall") or a recent
+ * time word in a clause that names no sign ("and yesterday") makes it recent too, unless that
+ * clause is itself dated weeks or more ago. A time word that dates a sign ("threw up today")
+ * does not.
+ */
+function recentHeadBump(said: string): boolean {
+  const clauses = headClauses(said);
+  const injuries = headInjuryClauses(clauses);
+  if (injuries.length === 0) return false;
+  if (injuries.some((clause) => !OLD_BUMP.test(clause))) return true;
+  return clauses.some(
+    (clause) =>
+      !OLD_BUMP.test(clause) &&
+      (RE_INJURY.test(clause) || (RECENT.test(clause) && clause.search(HEAD_RED_FLAG) < 0)),
+  );
+}
+
 /** Emergency signs, a glass test that didn't fade, or tiny red dots that aren't heat rash. */
 function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
+    (matchesGuarded(said, [HARD_TO_WAKE]) && (mentionsFever(said) || matchesGuarded(said, [ILL]))) ||
+    (recentHeadBump(said) && headInjurySign(said)) ||
+    // A bruise-like rash that is changing: the bump exemption does not apply (CEO review of #346).
+    (matchesGuarded(said, [BRUISE_LIKE_ANY]) && bruiseWorsening(said)) ||
     (!HEAT_RASH.test(said) && matchesGuarded(said, [TINY_DOTS])) ||
     PARTIAL_FADE.test(said) ||
     (GLASS_STILL_VISIBLE.test(said) && !FADED.test(said.match(GLASS_STILL_VISIBLE)?.[0] ?? "")) ||
@@ -1703,6 +1973,16 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
       matchesGuarded(said, GUARDED_ESCALATION) ||
       hasEmergencySign(said) ||
       namesMeningitisFear(said) ||
+      (matchesGuarded(said, [NOT_SELF]) && !BACK_TO_SELF.test(said)) ||
+      // P&D decision Dec 21: a head bump plus a sign is never silent. A head injury of any age
+      // with a sign is at least generic (a recent one is the emergency line, in hasEmergencySign);
+      // so is an injury to "it" with a head-injury sign, or a bruise that is changing or comes
+      // with a head-injury sign (CEO review of #346).
+      (namesHeadInjury(said) && headInjurySign(said)) ||
+      earTouchingWithSign(said) ||
+      (bareItInjury(said) && headInjurySign(said)) ||
+      bruiseWorsening(said) ||
+      (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
       (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
   );
 }
