@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { bodyInHourCycle, hourCycleOf, LULL_HOUR_CYCLE_HEADER, updateInHourCycle } from "./hour-cycle";
+import { cardTimes } from "./planner/decision-card";
 
 describe("LUL-75 hourCycleOf (X-Lull-Hour-Cycle)", () => {
   it("is the header the app sends", () => {
@@ -85,5 +86,20 @@ describe("LUL-75 bodyInHourCycle", () => {
     const body = { events: [], hasMore: true };
     expect(bodyInHourCycle(body, "h23")).toEqual(body);
     expect(bodyInHourCycle(body, "h12")).toBe(body);
+  });
+});
+
+describe("LUL-75 review: the status line with a shared AM/PM", () => {
+  it.each([
+    ["Nap 10:30-11:00 PM.", "Nap 22:30-23:00."],
+    ["Nap 1:30–2:00 PM, then bedtime.", "Nap 13:30–14:00, then bedtime."],
+    ["Wake between 4:30 and 5:00 PM.", "Wake between 16:30 and 17:00."],
+    ["Nap 11:30-12:15 PM.", "Nap 11:30-12:15."],
+  ])("%s", (line, h23) => {
+    // As updateJson stores it (12-hour, no reference), then as the response writes it.
+    const stored = cardTimes(line, "America/New_York");
+    expect(stored).toBe(line);
+    expect(updateInHourCycle({ statusLine: stored }, "h12").statusLine).toBe(line);
+    expect(updateInHourCycle({ statusLine: stored }, "h23").statusLine).toBe(h23);
   });
 });
