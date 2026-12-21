@@ -207,3 +207,64 @@ describe("LUL-74 review: only real clock times are rewritten", () => {
     expect(cardTimes(input, TZ, afternoon)).toBe(expected);
   });
 });
+
+describe("LUL-75 cardTimes in the device's hour cycle", () => {
+  const afternoon = new Date("2026-12-08T21:55:00Z"); // 4:55 PM in New York
+  it.each([
+    // input, 12-hour, 24-hour
+    ["Wake Arden by 16:55", "Wake Arden by 4:55 PM", "Wake Arden by 16:55"],
+    ["Up by 07:25", "Up by 7:25 AM", "Up by 07:25"],
+    ["Already 4:55 PM", "Already 4:55 PM", "Already 16:55"],
+    ["Already 5:45pm", "Already 5:45pm", "Already 17:45"],
+    ["Wake by 4:55 a.m.", "Wake by 4:55 a.m.", "Wake by 04:55"],
+    ["Feed at 12:10 AM, nap at 12:05 PM", "Feed at 12:10 AM, nap at 12:05 PM", "Feed at 00:10, nap at 12:05"],
+    ["Wake by ~4:30", "Wake by ~4:30 PM", "Wake by ~16:30"],
+    ["Wake by ≈16:55", "Wake by ≈4:55 PM", "Wake by ≈16:55"],
+    ["Wake by **16:55**", "Wake by **4:55 PM**", "Wake by **16:55**"],
+    ["Wake by _16:55_", "Wake by _4:55 PM_", "Wake by _16:55_"],
+    ["Wake by «16:55»", "Wake by «4:55 PM»", "Wake by «16:55»"],
+    ["Wake by 16:55pm", "Wake by 4:55 PM", "Wake by 16:55"],
+    ["Wake by **4:55 PM**", "Wake by **4:55 PM**", "Wake by **16:55**"],
+    ["9:00-10:00", "9:00 PM-10:00 PM", "21:00-22:00"],
+    ["Ask 4:55 AMANDA", "Ask 4:55 AMANDA", "Ask 4:55 AMANDA"],
+    ["Not times: 120:30, 1:30:00, 24:00", "Not times: 120:30, 1:30:00, 24:00", "Not times: 120:30, 1:30:00, 24:00"],
+  ])("%s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ, afternoon)).toBe(h12);
+    expect(cardTimes(input, TZ, afternoon, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, afternoon, "h23")).toBe(h23);
+  });
+
+  it.each([
+    // No structured time behind the text: a bare 1-12 time with no AM/PM is left as written.
+    ["Nap at 4:30", "Nap at 4:30", "Nap at 4:30"],
+    ["Nap at ~4:30", "Nap at ~4:30", "Nap at ~4:30"],
+    ["Nap at 12:10", "Nap at 12:10", "Nap at 12:10"],
+    // Unambiguous times are still rewritten.
+    ["Nap at ≈16:55", "Nap at ≈4:55 PM", "Nap at ≈16:55"],
+    ["Nap at 4:30 PM", "Nap at 4:30 PM", "Nap at 16:30"],
+    ["Nap at 07:25", "Nap at 7:25 AM", "Nap at 07:25"],
+  ])("no reference: %s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+
+  it("liveDecision leaves a bare time as written when the card has no pointAt and no point", () => {
+    const noPoint = card({ rowId: undefined, point: undefined, basis: undefined, text: "Feed around 4:00" });
+    expect(liveDecision(noPoint, { now: new Date("2026-12-08T14:10:00Z"), timeZone: TZ })?.text).toBe(
+      "Feed around 4:00",
+    );
+  });
+
+  it("liveDecision reads a bare time against the card's pointAt", () => {
+    const pointed = card({
+      rowId: undefined,
+      point: undefined,
+      basis: undefined,
+      pointAt: "2026-12-08T21:00:00.000Z",
+      text: "Feed around 4:00",
+    });
+    expect(liveDecision(pointed, { now: new Date("2026-12-08T14:10:00Z"), timeZone: TZ })?.text).toBe(
+      "Feed around 4:00 PM",
+    );
+  });
+});
