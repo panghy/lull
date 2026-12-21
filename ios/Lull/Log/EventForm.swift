@@ -174,8 +174,10 @@ struct EventDraft: Equatable {
                 let o = unfinished ? Double(offered.trimmingCharacters(in: .whitespaces)) : nil
                 p["offeredMl"] = .number(max(taken, o ?? taken))
             } else { p["takenMl"] = nil; p["offeredMl"] = nil }
+            // LUL-81: amounts edited by hand are no longer the follow-up card's answer
+            if p["takenMl"] != extra["takenMl"] || p["offeredMl"] != extra["offeredMl"] { p["followUp"] = nil }
         case EventKind.breast:
-            for k in ["milk", "takenMl", "offeredMl"] { p[k] = nil }
+            for k in ["milk", "takenMl", "offeredMl", "followUp"] { p[k] = nil }
             p["sides"] = .array(sides.map { .string($0) })
             // the minutes per side and the feeding time, for the sides used; a feed without minutes keeps what it had
             let per = sides.compactMap { s in sideMinutes[s].map { (s, $0) } }

@@ -88,6 +88,7 @@ import {
   type TurnResult,
   type UndoCheckpointCandidate,
 } from "./turn";
+import { settleBottleFollowUp } from "./bottle-follow-up";
 import { attemptUndoTipSnapOrInFlightCancel } from "./undo";
 import type {
   DecisionRecord,
@@ -1029,6 +1030,18 @@ export async function planAfterEvents(
         tipSnapped: false,
       };
     }
+  }
+
+  // LUL-81: a bottle follow-up answer (or its Undo) that keeps taken >= half of offered, or a
+  // repeat of an answer already planned, is a quiet fact: stored and pushed by the route, with
+  // no model turn now. Decided inside the planner_state lock, where it also advances the plan's
+  // logRev past the answer; with a call running or a re-plan pending it takes the normal path.
+  if (
+    changes.length === 1 &&
+    changes[0]!.change === "updated" &&
+    (await settleBottleFollowUp(db, babyId, changes[0]!.beforeEvent, changes[0]!.event, now()))
+  ) {
+    return NO_IN_FLIGHT_CANCEL;
   }
 
   // An Undo (deletion) of a newly logged event that is still pending or being planned right now

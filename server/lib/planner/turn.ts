@@ -129,6 +129,7 @@ import {
   type BoundsProblem,
   type BoundsReport,
 } from "./guards";
+import { coalescedBottleRepeats, pendingAfterAbsorb } from "./bottle-follow-up";
 import { emitPlanSaved } from "./hooks";
 import {
   carryNewbornFeeds,
@@ -1554,6 +1555,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         }
       }
     }
+    // LUL-81: repeat answers to a bottle this turn saw answered (another phone, same sync
+    // window) written while it ran are covered by it: the saved plan takes their rev and their
+    // ids leave the pending queue, so the bottle re-plans once.
+    const repeats =
+      input.purpose === "plan" && failure === undefined && !superseded && planLogRev === turnLogRev
+        ? await coalescedBottleRepeats(tx, babyId, context.events, turnLogRev)
+        : undefined;
+    const savedLogRev = repeats ? Math.max(planLogRev, repeats.rev) : planLogRev;
+    const accountedLogRev = repeats ? Math.max(turnLogRev, repeats.rev) : turnLogRev;
+    const absorbed = repeats && lockedState ? pendingAfterAbsorb(lockedState, repeats) : undefined;
+    if (absorbed) {
+      await tx.update(plannerState).set(absorbed).where(eq(plannerState.babyId, babyId));
+    }
     // Capture pre-mutation tip values while holding the `baby` + `planner_state` lock.
     const [lastChat] = await tx
       .select({ seq: chatMessage.seq })
@@ -1588,7 +1602,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: resolvedDayStart,
             night: toStoredNight(night),
             nightRuledOut: night.ruledOut,
-            logRev: planLogRev,
+            logRev: savedLogRev,
             createdAt: now,
           })
         : undefined;
@@ -1597,9 +1611,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       plannerAccountedForLog &&
       latest &&
       latest.id === context.plan?.id &&
-      turnLogRev > latest.logRev
+      accountedLogRev > latest.logRev
     ) {
-      await advancePlanLogRev(tx, latest.id, turnLogRev);
+      await advancePlanLogRev(tx, latest.id, accountedLogRev);
     }
     const set = draft.question
       ? await createQuestionSet(
