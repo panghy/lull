@@ -6,6 +6,8 @@ import XCTest
 /// LUL-84 step 6: an app view rendered in a window of a real iPhone's size and safe area, at a given text size, and the frames of its
 /// named views (`.layoutProbe`, debug builds) in the window's space: what a layout UI test reads from accessibility frames, in a fraction
 /// of a second, with no app launch. The unit suite runs on the iPhone 17 Pro, the UI suite's phone.
+/// Not the device's: what the app reads from the key window (the test host's), not from SwiftUI: LogSheet.windowBottomInset
+/// (LogSheet:100) and the log sheet's size (LayoutMode:415). A log-sheet layout test would need care there.
 @MainActor final class LayoutHarness {
     struct Device {
         let name: String
@@ -52,11 +54,12 @@ import XCTest
         } else {
             root = AnyView(view.environment(\.layoutProbe, sink))
         }
-        let host = UIHostingController(rootView: root)
-        self.host = host
-        window.rootViewController = host
+        // the host's screen first (a plain controller), so the root is decided before it is built: it renders once, under its
+        // final safe area, and its onAppear and .task run once
+        window.rootViewController = UIViewController()
         window.isHidden = false
         window.layoutIfNeeded()
+        let host: UIHostingController<AnyView>
         if window.safeAreaInsets.top > device.safeArea.top {
             // A device with less room at the top than the host's screen (the SE's 20 pt status bar under the 17 Pro's 62 pt island).
             // UIKit's safe area can be added to, not taken away (NoMac, Dec 21: a window moved down, or a view offset in its window, both
@@ -65,13 +68,19 @@ import XCTest
             // sees under `safeAreaProbe`, measured as RootView measures it, and settle() checks it before any test reads a frame.
             let d = device.safeArea
             setSafeArea = d
-            host.safeAreaRegions = []
-            host.rootView = AnyView(root
+            host = UIHostingController(rootView: AnyView(root
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { e in
                     sink(Self.safeAreaProbe, CGRect(x: e.leading, y: e.top, width: e.trailing, height: e.bottom))
                 }
-                .safeAreaPadding(EdgeInsets(top: d.top, leading: d.left, bottom: d.bottom, trailing: d.right)))
+                .safeAreaPadding(EdgeInsets(top: d.top, leading: d.left, bottom: d.bottom, trailing: d.right))))
+            host.safeAreaRegions = []
+            self.host = host
+            window.rootViewController = host
         } else {
+            host = UIHostingController(rootView: root)
+            self.host = host
+            window.rootViewController = host
+            window.layoutIfNeeded()
             // the device's safe area: what the window does not already get from the screen it is on
             let has = window.safeAreaInsets
             host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, device.safeArea.top - has.top), left: max(0, device.safeArea.left - has.left),
