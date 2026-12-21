@@ -36,6 +36,8 @@ final class WatchStore {
 
     private(set) var snapshot: WatchSnapshot
     private(set) var undoPill: WatchUndoPill?
+    /// LUL-112: set when Asleep was tapped with a sleep open; the Now pane shows it with Done.
+    var alreadyAsleepNotice: String?
     private(set) var pendingCount = 0
     private(set) var isSignedIn: Bool
     /// The screen the Watch is on (a deep link lands on Now).

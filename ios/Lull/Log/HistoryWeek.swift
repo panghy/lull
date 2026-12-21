@@ -162,6 +162,9 @@ enum HistoryDay {
 
 /// A History row: the time on the left, the ring's glyph, the title over the detail, and a sleep's duration on the right.
 enum HistoryRowText {
+    /// LUL-112: under a sleep the server closed by itself.
+    static func autoEndedNote(_ e: EventDTO) -> String? { nil }
+
     static func time(_ e: EventDTO, calendar: Calendar) -> String { Fmt.clockAmPm(e.start, calendar: calendar) }
 
     /// A sleep's span and place ("11:04 am – 12:38 pm · Crib"); the others as everywhere in the app.

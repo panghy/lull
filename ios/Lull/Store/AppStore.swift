@@ -86,6 +86,8 @@ final class AppStore {
     /// Bumped when a question answer could not be sent, so the question views reset and can be answered again.
     private(set) var answerAttempt = 0
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
+    /// LUL-112: the open sleep a new one ran into, while the sheet asks what to do.
+    var openSleepAsk: OpenSleepAsk?
     var lastError: String? { didSet { if lastError != nil { ratingPrompt?.errorOccurred() } } }
     var sessionExpired = false
     /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family

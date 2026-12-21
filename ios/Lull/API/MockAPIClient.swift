@@ -112,6 +112,8 @@ final class MockAPIClient: APIClient {
     private(set) var chatHistoryCalls = 0
     /// Whole next push refused with this error (for example a 400), before any event is looked at.
     var failBatchOnce: APIError?
+    /// LUL-112: another phone has this sleep open on the server (`LULL_OPEN_SLEEP_RACE=1`): a new open sleep is answered 409 `open_sleep`.
+    var openSleepConflict: OpenSleepInfo?
     /// Smaller pages than the app asks for, to test paging.
     var pageLimit: Int?
     /// Answers carry the plan `update` (the planner's proposal). Off, the server is as it is today.

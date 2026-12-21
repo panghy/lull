@@ -8,6 +8,8 @@ enum APIError: Error, Equatable {
     case stale(EventDTO)
     /// The server answered 2xx but the body did not decode. The write itself was accepted.
     case undecodable
+    /// 409 `open_sleep` (LUL-112): the baby already has an open sleep, and this build asked for the answer. Nothing was saved.
+    case openSleep(OpenSleepInfo)
 }
 
 /// What the app tells the server about this install: `PATCH /api/device`.

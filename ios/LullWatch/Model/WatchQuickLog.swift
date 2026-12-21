@@ -61,6 +61,8 @@ nonisolated struct WatchPlannedLog: Equatable, Sendable {
     var title: String
     /// "120 ml", "Wet", "Left", "14m".
     var detail: String?
+    /// LUL-112: "Already asleep since 2:10 PM": a sleep was open, so nothing is written and the Watch says so.
+    var notice: String? = nil
 }
 
 nonisolated enum WatchQuickLog {
