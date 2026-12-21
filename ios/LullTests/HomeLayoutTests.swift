@@ -165,7 +165,9 @@ import XCTest
         let near = try await render(store, settled: ["dayRing", "headline"])
         let ring = near.frame("dayRing"), headline = near.frame("headline"), nearBar = near.frames["zoneBar"] != nil
         print("LUL-84 layout: testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt 14:30 dayRing=\(farRing) headline=\(farHeadline) bar=\(farBar) 14:40 dayRing=\(ring) headline=\(headline) bar=\(nearBar)")
-        XCTAssertEqual(headline.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.height) vs \(farHeadline.height)")
+        // LUL-100: "Next nap around 3:35 PM for ~45 minutes." is wider than the "3:35pm" it was: it may take the headline's second line
+        // (the card allows two); the countdown stays one line
+        XCTAssertLessThan(farHeadline.height, 50, "at most two lines: \(farHeadline.height)")
         XCTAssertLessThan(headline.height, 30)
         if abs(headline.height - farHeadline.height) < 0.5 {
             if nearBar == farBar {

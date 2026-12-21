@@ -1769,7 +1769,7 @@ import SwiftUI
         XCTAssertTrue(soon.accessibilityLabel.contains("Wake in 45 minutes"), soon.accessibilityLabel)
         XCTAssertTrue(long.accessibilityLabel.contains("Asleep for 2 hours"), long.accessibilityLabel)
         for (name, p) in faces {
-            XCTAssertNil(p.accessibilityLabel.range(of: #"\b\d+:\d\d:\d\d\b|\b\d+:\d\d\b(?! ?[ap]m)"#, options: .regularExpression),
+            XCTAssertNil(p.accessibilityLabel.range(of: #"\b\d+:\d\d:\d\d\b|\b\d+:\d\d\b(?! ?[APap][Mm])"#, options: .regularExpression),
                          "\(name): no timer digits in \(p.accessibilityLabel)")
         }
     }
