@@ -123,15 +123,21 @@ extension AppStore {
     }
 
     /// The server said 409 `open_sleep` to a sleep this phone started: drop that sleep and ask with the server's open sleep.
-    func askAfterConflict(_ found: OpenSleepInfo?, rejected e: EventDTO, reopening: Bool = false) async {
-        var info: OpenSleepInfo
-        if let found { info = found }
-        else {
-            // The 409 named no sleep: the refresh finds the open one (else the parent gets a plain line)
-            await refresh()
-            guard let open = home.openSleep, open.id != e.id else { lastError = "Another sleep is open. Check History."; return }
-            info = openSleepAsk(for: open, newStart: e.start, location: "").open
+    func askAfterConflict(_ found: OpenSleepInfo?, rejected e: EventDTO, reopening: Bool = false) {
+        guard let found else {
+            // The 409 named no sleep: a refresh (after this flush ends) finds the open one, else the parent gets a plain line
+            Task { [weak self] in
+                guard let self else { return }
+                await self.flush()   // let the flush in progress end first: a refresh inside it would wait on it
+                await self.refresh()
+                if let open = self.home.openSleep, open.id != e.id {
+                    let a = self.openSleepAsk(for: open, newStart: e.start, location: e.text("location") ?? self.prefs.lastLocation)
+                    self.askAfterConflict(a.open, rejected: e, reopening: reopening)
+                } else { self.lastError = "Another sleep is open. Check History." }
+            }
+            return
         }
+        var info = found
         // A sleep this phone's own member started is not "another caregiver's"
         if let mine = familyAccount()?.member.id.lowercased(), info.startedBy?.memberId.lowercased() == mine { info.startedBy = nil }
         openSleepAsk = OpenSleepAsk(open: info, newStart: e.start, location: e.text("location") ?? prefs.lastLocation, now: now, baby: ref,

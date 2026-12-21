@@ -1064,9 +1064,9 @@ final class AppStore {
                     // LUL-112: a sleep is open on the server (another phone started it): nothing was saved. One by one, to find the new sleep.
                     if batch.count > 1 { batchLimit = 1; continue }
                     let rejected = batch[0].event
-                    dropRejected(opID: batch[0].opID, eventID: rejected.id, kind: "put")
+                    dropRejected(opID: batch[0].opID, eventID: rejected.id, kind: "put", quiet: true)
                     needsPlan = true
-                    if onScreen { await askAfterConflict(found, rejected: rejected); sleepStateChanged() }
+                    if onScreen { askAfterConflict(found, rejected: rejected); sleepStateChanged() }
                     else { lastError = OpenSleepAsk.offScreenMessage(baby: BabyRef(baby: babies.first { $0.id.lowercased() == opBaby.lowercased() })) }
                     continue
                 }
@@ -1241,8 +1241,8 @@ final class AppStore {
             case .openSleep(let found):
                 // LUL-112: re-opening a sleep while another is open: nothing changed on the server. The op is removed whatever the parent
                 // answers (cursor reset: the next pull brings the server's copy back), and the same sheet asks.
-                dropRejected(opID: opID, eventID: eventID, kind: "patch")
-                if op.babyId == currentKey { await askAfterConflict(found, rejected: event, reopening: true) }
+                dropRejected(opID: opID, eventID: eventID, kind: "patch", quiet: true)
+                if op.babyId == currentKey { askAfterConflict(found, rejected: event, reopening: true) }
                 else { lastError = OpenSleepAsk.offScreenMessage(baby: BabyRef(baby: babies.first { $0.id.lowercased() == op.babyId.lowercased() })) }
                 return .done(needsPlan: true)
             default:
@@ -1275,7 +1275,8 @@ final class AppStore {
         return nil
     }
 
-    private func dropRejected(opID: UUID, eventID: String, kind: String, reason: String? = nil) {
+    /// `quiet`: an open-sleep 409 is answered by its own sheet or message, not by this line.
+    private func dropRejected(opID: UUID, eventID: String, kind: String, reason: String? = nil, quiet: Bool = false) {
         if let o = op(withID: opID) { context.delete(o) }
         if let c = cached(eventID), c.localOnly {
             // The server never had it: drop the local copy too, so the cache matches the server.
@@ -1290,6 +1291,7 @@ final class AppStore {
         try? context.save()
         refreshPendingCount(); reloadEvents()
         // the server's own words when it gave them ("payload.takenMl: must be a number from 0 to 1000")
+        if quiet { return }
         lastError = reason.map { "Lull could not save that change: \($0)" } ?? "Lull could not save a change: the server rejected it."
     }
 

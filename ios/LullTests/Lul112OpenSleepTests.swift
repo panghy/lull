@@ -431,6 +431,7 @@ import SwiftUI
         mock.openSleepConflictBodyless = true
         _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
         await store.flush()
+        for _ in 0..<150 where store.openSleepAsk == nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(store.openSleepAsk?.open.id, theirs.id, "asked, with the open sleep the refresh found")
         XCTAssertNil(store.lastError)
         XCTAssertEqual(store.pendingCount, 0, "dropped, not retried")
