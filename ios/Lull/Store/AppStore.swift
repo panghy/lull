@@ -786,8 +786,28 @@ final class AppStore {
         saveBlob("doctorDismissed", dismissedDoctorIDs)
     }
 
-    /// Why the plan is flagged, while it is.
-    var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
+    /// LUL-110: the one line Home shows in the plan-note spot. A plan flagged for another reason gets the plain flagged line, never the
+    /// server's note, and keeps the spot even if the hint is there too; else the unlogged-sleep line. The hint is as old as the plan
+    /// (the store refuses older plans after a write, and the local shift copies the old plan, field and all), so a sleep in the local log
+    /// that is still going, or that ended after the wake, hides the line at once. The time it names is the ring's awake-since.
+    var planNotice: PlanNotice? {
+        if plan?.status == "flagged" { return .flagged }
+        guard let u = plan?.likelyUnloggedSleep else { return nil }
+        // Like the server, nothing for a wake 24 h old or older. The server cuts times to milliseconds, so the sleep the hint is measured
+        // from can end a hair after `lastWakeAt` here: a sleep counts as after the wake only by more than a millisecond.
+        guard now.timeIntervalSince(u.lastWakeAt) < PlanNotice.unloggedSleepMaxAge else { return nil }
+        let after = u.lastWakeAt.addingTimeInterval(0.001)
+        let logged = events.contains { $0.type == EventKind.sleep && !$0.deleted && ($0.end == nil || $0.end! > after) }
+        if logged { return nil }
+        // The time shown is the ring's awake-since (the end of the last logged sleep here), so the line and "Awake for" count from the same
+        // wake; the server's `lastWakeAt` (which also counts a `day_start`) only decides whether the line shows, and is the time when
+        // nothing local says when the baby woke.
+        let h = home
+        // Within a minute (the server cuts to milliseconds) the two are the same wake: the server's time stays.
+        let local = h.phase == .awake && h.sinceKnown && h.since <= now ? h.since : nil
+        let wake = local.flatMap { abs($0.timeIntervalSince(u.lastWakeAt)) > 60 ? $0 : nil } ?? u.lastWakeAt
+        return .unloggedSleep(since: wake)
+    }
 
     /// The decision banner to show: none once its deadline has passed.
     /// The planner's own status line, hidden while a newer plan is awaited.
