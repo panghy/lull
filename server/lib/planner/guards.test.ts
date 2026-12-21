@@ -23,6 +23,7 @@ import {
   findInternalLeak,
   inspectBounds,
   isSafeReplacement,
+  likelyUnloggedSleep,
   needsDoctor,
   needsParentSupport,
   parentSupportLine,
@@ -1411,5 +1412,105 @@ describe("the bounds error names a dropped decision card (LUL-68)", () => {
       "Your decision card was not kept because it refers to feed-2; send it again if it still " +
         "applies after your fix.",
     );
+  });
+});
+
+describe("a sleep that was likely not logged (LUL-110)", () => {
+  // New York, 8 December. A nap was logged 8:00 to 8:40 and nothing since.
+  const TZ = "America/New_York";
+  const ny = (hhmm: string) => new Date(`2026-12-08T${hhmm}:00-05:00`);
+  const lastWake = ny("08:40");
+  const nap = (id: string, likely: string, extra: Partial<PlanRow> = {}): PlanRow => ({
+    id,
+    kind: "nap",
+    earliest: ny(likely).toISOString(),
+    likely: ny(likely).toISOString(),
+    latest: ny(likely).toISOString(),
+    why: "Next nap.",
+    ...extra,
+  });
+  const base = (ageDays: number, now: string, rows: PlanRow[], lastWakeAt: Date | null = lastWake) => ({
+    rows,
+    now: ny(now),
+    ageDays,
+    reference: referenceRow(ageDays),
+    lastWakeAt,
+    openSleepId: null,
+    openSleepStartAt: null,
+    napsLoggedToday: 1,
+    timeZone: TZ,
+  });
+  // Two weeks old: wake windows up to 1 h, so the limit is 2 h. Six months: 3 h, so 6 h.
+  const NEWBORN = 14;
+  const SIX_MONTHS = 183;
+
+  it.each(["11:00", "14:00", "17:00"])(
+    "does not flag a newborn's plan at %s for a wake that is already past the limit",
+    (now) => {
+      const soon = new Date(ny(now).getTime() + 30 * 60_000).toISOString();
+      const input = base(NEWBORN, now, [
+        { ...nap("nap-2", "00:00"), earliest: soon, likely: soon, latest: soon },
+      ]);
+      const report = inspectBounds(input);
+      expect(report.sleepProblems).toEqual([]);
+      expect(report.details).toEqual([]);
+      expect(likelyUnloggedSleep(input)).toEqual({ lastWakeAt: lastWake });
+    },
+  );
+
+  it("still flags a wake window the model planned too long after a recent wake", () => {
+    const input = base(NEWBORN, "10:35", [nap("nap-2", "13:00")], ny("10:30"));
+    const report = inspectBounds(input);
+    expect(report.sleepProblems).toEqual([
+      "The wake window before a planned nap is 2 h 30 min. That is more than twice the top of the usual range at this age (1 h).",
+    ]);
+    expect(report.details[0]).toMatchObject({ kind: "wake_window", rowId: "nap-2" });
+    expect(likelyUnloggedSleep(input)).toBeNull();
+  });
+
+  it("measures from the last wake up to the limit itself", () => {
+    // 10:40 is exactly 2 h after the wake: not past the limit yet, so the check still runs.
+    const input = base(NEWBORN, "10:40", [nap("nap-2", "11:00")]);
+    expect(inspectBounds(input).details.map((d) => d.kind)).toEqual(["wake_window"]);
+    expect(likelyUnloggedSleep(input)).toBeNull();
+    const after = base(NEWBORN, "10:41", [nap("nap-2", "11:00")]);
+    expect(inspectBounds(after).details).toEqual([]);
+    expect(likelyUnloggedSleep(after)).toEqual({ lastWakeAt: lastWake });
+  });
+
+  it("still flags a gap the model planned between two sleeps ahead", () => {
+    const first = nap("nap-2", "11:30", {
+      gradient: { canWakeFrom: ny("12:00").toISOString(), ladder: [] },
+    });
+    const report = inspectBounds(base(NEWBORN, "11:00", [first, nap("nap-3", "15:00")]));
+    expect(report.details.map((d) => [d.kind, d.rowId])).toEqual([["wake_window", "nap-3"]]);
+    expect(report.sleepProblems).toEqual([
+      "The wake window before a planned nap is 3 h. That is more than twice the top of the usual range at this age (1 h).",
+    ]);
+  });
+
+  it("uses the limit of the age: a six-month-old is not past it until 6 h", () => {
+    // 5 h 20 min awake: inside the limit, so nothing changes.
+    const inside = base(SIX_MONTHS, "14:00", [nap("nap-2", "14:30")]);
+    expect(inspectBounds(inside).details).toEqual([]);
+    expect(likelyUnloggedSleep(inside)).toBeNull();
+    // A nap planned 6 h 20 min after the wake is flagged as before.
+    const planned = base(SIX_MONTHS, "11:00", [nap("nap-2", "15:00")]);
+    expect(inspectBounds(planned).details.map((d) => d.kind)).toEqual(["wake_window"]);
+    expect(likelyUnloggedSleep(planned)).toBeNull();
+    // 8 h 20 min awake: past the limit.
+    const past = base(SIX_MONTHS, "17:00", [nap("nap-2", "17:30")]);
+    expect(inspectBounds(past).details).toEqual([]);
+    expect(likelyUnloggedSleep(past)).toEqual({ lastWakeAt: lastWake });
+  });
+
+  it("has no hint while asleep, with no wake logged, or a day after the last wake", () => {
+    const reference = referenceRow(NEWBORN);
+    expect(likelyUnloggedSleep({ now: ny("11:00"), lastWakeAt: null, reference })).toBeNull();
+    const dayLater = new Date(lastWake.getTime() + 24 * 3_600_000);
+    expect(likelyUnloggedSleep({ now: dayLater, lastWakeAt: lastWake, reference })).toBeNull();
+    expect(
+      likelyUnloggedSleep({ now: new Date(dayLater.getTime() - 60_000), lastWakeAt: lastWake, reference }),
+    ).toEqual({ lastWakeAt: lastWake });
   });
 });
