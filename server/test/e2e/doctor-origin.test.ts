@@ -1,0 +1,206 @@
+/**
+ * LUL-86: a "call your doctor" line (`safety: "doctor"`) says where the words that triggered it were given, as
+ * `safetyOrigin`: `"chat"` for a chat message, `"home"` for an answer on Home (the default for an answer from an
+ * app that does not say), `"onboarding"` for an onboarding answer. The app shows a banner on Home only for
+ * `"home"`, and in onboarding only for `"onboarding"`; the chat shows every line. The field is additive: rows
+ * stored before it have none, and an older app ignores it.
+ */
+import { asc, eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { chatMessage } from "@/lib/db/schema";
+
+import { request, setupApi } from "../harness";
+import { calls, say, tool } from "../openrouter-mock";
+import { at, event, push, reply, utc } from "../planner-helpers";
+
+const chat = (token: string, text: string) => request("POST", "/api/chat", { token, body: { text } });
+const answer = (token: string, id: string, answers: unknown[], surface?: string) =>
+  request("POST", `/api/questions/${id}/answers`, {
+    token,
+    body: { answers },
+    ...(surface ? { headers: { "X-Lull-Surface": surface } } : {}),
+  });
+const eqId = (id: string) => eq(chatMessage.id, id);
+const doctorLines = (messages: any[]) => messages.filter((m) => m.safety === "doctor");
+
+describe("LUL-86: where a doctor line came from", () => {
+  const ctx = setupApi();
+  const unwell = [
+    {
+      text: "What is his temperature?",
+      options: ["None", "Under 38 °C", "38 °C or higher", "Not checked"],
+    },
+    { text: "How is he feeding?", options: ["As usual", "A bit less", "Much less or refusing"] },
+  ];
+
+  /** A seven-week-old; the parent says he is unwell and the model asks two questions. */
+  async function asked() {
+    const session = await ctx.signInReady({ birthDate: "2026-10-20" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: unwell, expiresInMin: 5 })),
+      say("Two quick questions."),
+    );
+    const started = await chat(session.token, "I think he is unwell");
+    expect(doctorLines(started.body.messages)).toEqual([]);
+    return { token: session.token as string, set: started.body.update.question };
+  }
+
+  const fever = (set: any) => [{ itemId: set.items[0].id, option: "38 °C or higher", skipped: false }];
+  const all = (set: any) =>
+    set.items.map((item: any, index: number) => ({
+      itemId: item.id,
+      option: index === 0 ? "38 °C or higher" : "As usual",
+      skipped: false,
+    }));
+
+  it("marks a line from a chat message as chat", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Poor thing. I loosened today's plan."));
+
+    const res = await chat(session.token, "He has a fever of 38.5 and is not feeding well");
+
+    expect(res.body.messages).toMatchObject([
+      { kind: "model", safety: "doctor", safetyOrigin: "chat" },
+      { kind: "model", text: "Poor thing. I loosened today's plan." },
+    ]);
+    expect(res.body.messages[1].safetyOrigin).toBeUndefined();
+    const thread = await request("GET", "/api/chat", { token: session.token });
+    expect(doctorLines(thread.body).map((m: any) => m.safetyOrigin)).toEqual(["chat"]);
+  });
+
+  it("marks the parent-support line from a chat message as chat too", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("I am here."));
+
+    const res = await chat(session.token, "I want to hurt myself");
+
+    const lines = doctorLines(res.body.messages);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.map((m: any) => m.safetyOrigin)).toEqual(lines.map(() => "chat"));
+  });
+
+  it("marks a line from a Home card answer as home (a partial answer, no model call)", async () => {
+    const { token, set } = await asked();
+    ctx.setNow(utc("10:01"));
+
+    const res = await answer(token, set.id, fever(set), "home");
+
+    expect(res.status).toBe(200);
+    expect(res.body.messages).toMatchObject([{ kind: "model", safety: "doctor", safetyOrigin: "home" }]);
+    const thread = await request("GET", "/api/chat", { token });
+    expect(thread.body.at(-1)).toMatchObject({ safety: "doctor", safetyOrigin: "home" });
+  });
+
+  it("marks a line from a Home card answer as home when the answer finishes the set (a model turn)", async () => {
+    const { token, set } = await asked();
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Please call now."));
+
+    const res = await answer(token, set.id, all(set), "home");
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["home"]);
+    expect(res.body.messages.find((m: any) => m.text === "Please call now.").safetyOrigin).toBeUndefined();
+  });
+
+  it("marks a line from a Home card answer as home when the model cannot be called", async () => {
+    const { token, set } = await asked();
+    ctx.useDeps({ secrets: undefined });
+    ctx.setNow(utc("10:01"));
+
+    const res = await answer(token, set.id, all(set), "home");
+
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((m: any) => [m.safety, m.safetyOrigin])).toEqual([["doctor", "home"]]);
+  });
+
+  it("marks a line from a question answered in the chat as chat", async () => {
+    const { token, set } = await asked();
+    ctx.setNow(utc("10:01"));
+
+    const partial = await answer(token, set.id, fever(set), "chat");
+    expect(doctorLines(partial.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["chat"]);
+  });
+
+  it("marks a line from an answer of an app that does not say where as home", async () => {
+    const { token, set } = await asked();
+    ctx.setNow(utc("10:01"));
+
+    const res = await answer(token, set.id, fever(set));
+
+    expect(doctorLines(res.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["home"]);
+  });
+
+  it("treats an unknown surface as one that was not given", async () => {
+    const { token, set } = await asked();
+    ctx.setNow(utc("10:01"));
+
+    const res = await answer(token, set.id, fever(set), "watch");
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["home"]);
+  });
+
+  it("marks a line from an onboarding answer as onboarding, whatever surface the app names", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-10-20" });
+    ctx.setNow(utc("10:00"));
+    const three = ["How is he today?", "Bedtime?", "Naps?"].map((text) => ({ text, options: ["A", "B"] }));
+    ctx.openrouter.script(calls(tool("ask_question", { questions: three })));
+    const { question: set } = (
+      await request("POST", "/api/onboarding/questions", { token: session.token, body: {} })
+    ).body;
+
+    ctx.openrouter.script(say("Thanks."));
+    const res = await answer(
+      session.token,
+      set.id,
+      set.items.map((item: any, index: number) => ({
+        itemId: item.id,
+        ...(index === 0 ? { text: "he has a fever of 38.4" } : { option: "A" }),
+        skipped: false,
+      })),
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["onboarding"]);
+  });
+
+  it("adds no doctor line for a decision answered on Home", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-10-20" });
+    ctx.setNow(utc("15:02"));
+    ctx.openrouter.script(calls(reply("Letting him sleep.")));
+
+    const res = await push(session.token, [
+      event("decision", at("15:02"), { choice: "let_sleep", promptId: "nap-3:should_wake_by" }),
+    ]);
+
+    expect(res.status).toBe(200);
+    const rows = await ctx.db.select().from(chatMessage).orderBy(asc(chatMessage.seq));
+    expect(rows.filter((row) => (row.content as any)?.safety === "doctor")).toEqual([]);
+  });
+
+  it("leaves a line stored before LUL-86 untagged", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Poor thing."));
+    await chat(session.token, "He has a fever of 38.5");
+    // What an older server wrote: the same row with no origin.
+    const rows = await ctx.db.select().from(chatMessage);
+    for (const row of rows) {
+      const content = row.content as Record<string, unknown>;
+      if (content.safety !== "doctor") continue;
+      const { origin: _origin, ...old } = content;
+      await ctx.db.update(chatMessage).set({ content: old }).where(eqId(row.id));
+    }
+
+    const thread = await request("GET", "/api/chat", { token: session.token });
+    const [line] = doctorLines(thread.body);
+    expect(line).toMatchObject({ safety: "doctor" });
+    expect(line).not.toHaveProperty("safetyOrigin");
+  });
+});
