@@ -23,22 +23,10 @@ struct WatchAODRingView: View {
             ZStack {
                 ring(diameter: d, width: w)
                 VStack(spacing: 1) {
-                    // TF45 (P&D): "Feeding · Left" on one line when it fits; otherwise "Feeding" / "Left", the dot dropped. Other labels wrap at
-                    // a space as before.
-                    ViewThatFits(in: .horizontal) {
-                        Text(model.label).lineLimit(1)
-                        if let lines = WatchAODRing.wrappedLabel(model.label) {
-                            VStack(spacing: 0) {
-                                ForEach(lines, id: \.self) { Text($0).lineLimit(1).minimumScaleFactor(Self.minimumTextScale) }
-                            }
-                        } else {
-                            Text(model.label).lineLimit(2).minimumScaleFactor(Self.minimumTextScale)
-                        }
-                    }
-                    .font(LullActivityFont.ui(compact ? 14 : 15, .semibold)).foregroundStyle(model.tint.color)
-                    .multilineTextAlignment(.center)
-                    // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
-                    .layoutPriority(1)
+                    WatchAODRingLabel(label: model.label, compact: compact)
+                        .foregroundStyle(model.tint.color)
+                        // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
+                        .layoutPriority(1)
                     Text(model.timer)
                         .font(.system(size: compact ? 30 : 34, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(model.overdue ? LullPalette.overdue : LullPalette.text)
@@ -84,6 +72,50 @@ struct WatchAODRingView: View {
         return Circle().fill(tint).overlay(Circle().stroke(Color.black, lineWidth: 2))
             .frame(width: w * 1.7, height: w * 1.7)
             .position(x: d / 2 + r * CGFloat(cos(angle)), y: d / 2 + r * CGFloat(sin(angle)))
+    }
+}
+
+/// TF45 (P&D): the ring's label. One line when it fits, shrunk by at most 10% (`oneLineMinimumScale`); otherwise "Feeding · Left" reads
+/// "Feeding" / "Left", the dot dropped, at full size (it never shrinks); other labels wrap at a space and may shrink to `minimumTextScale`.
+/// One view for Now and the breast sheet.
+struct WatchAODRingLabel: View {
+    let label: String
+    var compact = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            // ViewThatFits judges a child by its ideal width; ShrinkableLine offers 90% of it, so a line that fits once shrunk is chosen
+            ShrinkableLine(minimumScale: WatchAODRing.oneLineMinimumScale) {
+                Text(label).lineLimit(1).minimumScaleFactor(WatchAODRing.oneLineMinimumScale)
+            }
+            if let lines = WatchAODRing.wrappedLabel(label) {
+                VStack(spacing: 0) {
+                    ForEach(lines, id: \.self) { Text($0).lineLimit(1) }
+                }
+            } else {
+                Text(label).lineLimit(2).minimumScaleFactor(WatchAODRingView.minimumTextScale)
+            }
+        }
+        .font(LullActivityFont.ui(compact ? 14 : 15, .semibold))
+        .multilineTextAlignment(.center)
+    }
+}
+
+/// One child whose ideal width is reported as `minimumScale` of its own: a `minimumScaleFactor` Text inside then shrinks into the width it
+/// is given. With a real width it is the child's own answer.
+struct ShrinkableLine: Layout {
+    let minimumScale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        if proposal.width != nil, proposal.width != .infinity { return child.sizeThatFits(proposal) }
+        let ideal = child.sizeThatFits(.unspecified)
+        return CGSize(width: ideal.width * minimumScale, height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

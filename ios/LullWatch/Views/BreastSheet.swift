@@ -32,14 +32,12 @@ struct BreastSheet: View {
                     .accessibilityIdentifier("breastAOD")
                     .transition(.opacity)
             } else {
-                // wrist up only the card scrolls, in its own ScrollView
-                ScrollView {
-                    Group {
-                        if let feed = openFeed { nursing(feed) } else { idle }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("breastCard")
+                // wrist up: TF43's card (the sheet container scrolls it)
+                Group {
+                    if let feed = openFeed { nursing(feed) } else { idle }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("breastCard")
                 .transition(.opacity)
             }
         }

@@ -86,6 +86,10 @@ nonisolated enum WatchAODRing {
     /// TF45 (P&D): a label with a side ("Feeding · Left") that cannot fit one line wraps as its two parts, the dot dropped: "Feeding" /
     /// "Left". Nil for every other label (they wrap at a space as before; "Feeding" alone never wraps). On screen only: VoiceOver reads the
     /// model's words.
+    /// P&D (B): how far the one-line label may shrink before it wraps (keeps "Feeding · Right" on one line at default text, 42 and 49 mm).
+    /// The wrapped form never shrinks.
+    static let oneLineMinimumScale: CGFloat = 0.9
+
     static func wrappedLabel(_ label: String) -> [String]? {
         let parts = label.components(separatedBy: " · ")
         guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
