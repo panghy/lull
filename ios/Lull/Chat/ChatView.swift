@@ -604,11 +604,17 @@ extension UIResponder {
             if frames == 0 { return "failed 0/0" }
             return missedCommit ? "failed missed-commit \(stale)/\(frames)" : "\(stale)/\(frames)"
         }
+        /// The probe's whole mark for the trace, without a "," (the trace's delimiter): "composer<n>:<result> early <e> first <t>ms
+        /// gap <g>ms <skip> armed <bw|aw|->".
+        func mark(index: Int, firstMs: Int, maxGapMs: Int, armedBy: String) -> String {
+            "composer\(index):\(result) early \(earlyText) first \(firstMs)ms gap \(maxGapMs)ms \(skipText) armed \(armedBy)"
+        }
         var earlyText: String { early.map { $0 ? "1" : "0" } ?? "-" }
         var skipText: String {
             guard let f = firstSkip else { return "skip \(skipped)" }
             let via = byFrame.map { $0 ? "frame" : "fallback" } ?? "-"
-            let atCommit = ranAtCommit.map { ", commit ran \($0 ? 1 : 0)" } ?? ""
+            // never a "," in a mark: ChatTrace joins its steps with "," and the UI test splits on it
+            let atCommit = ranAtCommit.map { "; commit ran \($0 ? 1 : 0)" } ?? ""
             return "skip \(skipped) (sent \(f.sent ? 1 : 0) ran \(f.ran ? 1 : 0) via \(via)\(atCommit))"
         }
         /// A mark's result as a test reads it (ProbeVerdict.counts in the UI tests has the same rule): nil unless it is "<stale>/<frames>" with a frame.
@@ -707,7 +713,7 @@ extension UIResponder {
         l.invalidate(); link = nil
         Self.count += 1
         let c = counted
-        ChatTrace.shared.probe("composer\(Self.count):\(c.result) early \(c.earlyText) first \(firstMs)ms gap \(maxGapMs)ms \(c.skipText) armed \(armedBy)")
+        ChatTrace.shared.probe(c.mark(index: Self.count, firstMs: firstMs, maxGapMs: maxGapMs, armedBy: armedBy))
         if Self.running === self { Self.running = nil }
     }
 }

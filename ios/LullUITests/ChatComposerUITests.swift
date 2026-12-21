@@ -164,7 +164,7 @@ final class ChatComposerUITests: XCTestCase {
                 let end = Date().addingTimeInterval(5)
                 var steps: [String] = []
                 while Date() < end {
-                    steps = ((trace.value as? String) ?? "").split(separator: ",").map(String.init)
+                    steps = ProbeVerdict.traceSteps((trace.value as? String) ?? "")
                     if steps.contains(where: { $0.hasPrefix(key) }) { break }
                     usleep(100_000)
                 }

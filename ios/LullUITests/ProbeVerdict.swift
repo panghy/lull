@@ -61,11 +61,14 @@ enum ProbeVerdict: Equatable {
         return last
     }
 
-    /// The first skipped tick's diagnosis: "(sent <0|1> ran <0|1>[ via <frame|fallback|->][, commit ran <0|1>])".
+    /// The focus trace's steps: ChatTrace joins them with "," (so a mark never holds one).
+    static func traceSteps(_ trace: String) -> [String] { trace.split(separator: ",").map(String.init) }
+
+    /// The first skipped tick's diagnosis: "(sent <0|1> ran <0|1>[ via <frame|fallback|->][; commit ran <0|1>])".
     struct SkipDiagnosis {
         let text: String, sent: Bool, ran: Bool, via: String?, commitRan: Bool?
         init?(_ body: String) {
-            let pattern = #"\(sent ([01]) ran ([01])(?: via (frame|fallback|-))?(?:, commit ran ([01]))?\)"#
+            let pattern = #"\(sent ([01]) ran ([01])(?: via (frame|fallback|-))?(?:; commit ran ([01]))?\)"#
             guard let re = try? NSRegularExpression(pattern: pattern),
                   let m = re.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) else { return nil }
             func group(_ i: Int) -> String? { Range(m.range(at: i), in: body).map { String(body[$0]) } }
