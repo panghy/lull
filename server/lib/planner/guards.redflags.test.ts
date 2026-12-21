@@ -460,8 +460,8 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["he won't wake for the dream feed", 150, "none"],
     ["he won't wake for the dream feed", 42, "generic"],
     ["he won't wake for the dream feed", null, "generic"],
-    ["can't wake her for her bottle", 89, "generic"],
-    ["can't wake her for her bottle", 90, "none"],
+    ["she won't wake for her bottle", 89, "generic"],
+    ["she won't wake for her bottle", 90, "none"],
     ["won't wake him for the school run", 42, "generic"],
     // P&D: "can't wake her (from her nap)" is generic at every age; only "won't wake for" is age-judged.
     ["can't wake her from her nap", 200, "generic"],

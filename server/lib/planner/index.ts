@@ -46,6 +46,7 @@ import type { ToolName } from "../tools/schemas";
 import { loadContext } from "./context";
 import {
   decisionPhrase,
+  doctorAgeDays,
   doctorLine,
   needsDoctor,
   needsParentSupport,
@@ -1869,7 +1870,7 @@ export async function answerQuestion(
               },
             ]
           : []),
-        ...(needsDoctor(said, prepared.context.age?.ageDays ?? null)
+        ...(needsDoctor(said, doctorAgeDays(prepared.context.age))
           ? [
               {
                 kind: "model_text" as const,
@@ -1877,7 +1878,7 @@ export async function answerQuestion(
                 content: {
                   text: doctorLine(
                     said,
-                    prepared.context.age?.ageDays ?? null,
+                    doctorAgeDays(prepared.context.age),
                     prepared.context.baby,
                   ),
                   safety: "doctor",

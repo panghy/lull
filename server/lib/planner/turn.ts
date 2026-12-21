@@ -105,6 +105,7 @@ import {
   checkedCallIndex,
   droppedCardNotice,
   flaggedRowIds,
+  doctorAgeDays,
   doctorLine,
   findInternalLeak,
   holdsNamePlaceholder,
@@ -1352,12 +1353,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         },
       });
     }
-    if (needsDoctor(input.opening.text, babyAgeDays)) {
+    if (needsDoctor(input.opening.text, doctorAgeDays(context.age))) {
       rowsToAdd.push({
         kind: "model_text",
         visible: true,
         content: {
-          text: doctorLine(input.opening.text, babyAgeDays, context.baby),
+          text: doctorLine(input.opening.text, doctorAgeDays(context.age), context.baby),
           safety: "doctor",
           byServer: true,
           ...(input.safetyOrigin ? { origin: input.safetyOrigin } : {}),
