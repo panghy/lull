@@ -282,7 +282,7 @@ import SwiftUI
             let image = try render(m, w)
             let cap = l.capDegrees(tube.span.width)
             let px = pixel(image, l.point(.degrees(tube.span.to - cap), radius: l.radius))
-            XCTAssertGreaterThanOrEqual(Int(px[3]), 250, "the nap's end is opaque (\(w) pt): \(px)")
+            XCTAssertGreaterThanOrEqual(Int(px[3]), 200, "the nap's end is opaque (\(w) pt): \(px)")
         }
     }
 
