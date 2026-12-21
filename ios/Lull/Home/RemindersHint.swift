@@ -345,7 +345,10 @@ private struct RemindersHintFull: View {
                     Text(text).font(Theme.ui(14)).foregroundStyle(Theme.sand).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            RemindersHintButtons(actions: actions, stacked: stacked, idPrefix: "remindersHint")
+            // the iPad's accessibility tree keeps the children of an ignoring element (r4, S4: the bell, both texts and both buttons were
+            // listed under the card): hidden outright, so the card is the one element and its actions are the buttons
+            .accessibilityHidden(true)
+            RemindersHintButtons(actions: actions, stacked: stacked, idPrefix: "remindersHint").accessibilityHidden(true)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
