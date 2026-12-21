@@ -27,6 +27,7 @@ async function failed(
   status: number,
   body: unknown,
   headers: Record<string, string> = {},
+  key: string = KEY,
 ): Promise<OpenRouterError> {
   const openrouter = createOpenRouterClient({
     fetch: async () =>
@@ -39,7 +40,7 @@ async function failed(
       }),
   });
   try {
-    await openrouter.chat(KEY, { model: MODEL, messages: [{ role: "user", content: "hi" }] });
+    await openrouter.chat(key, { model: MODEL, messages: [{ role: "user", content: "hi" }] });
   } catch (error) {
     if (error instanceof OpenRouterError) return error;
     throw error;
@@ -81,15 +82,6 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
       "404 no endpoints found",
       404,
       error(404, `No endpoints found for ${MODEL}.`),
-      "unavailable",
-      true,
-      "unavailable:404:no_endpoints",
-      false,
-    ],
-    [
-      "404 no endpoints found that support tool use",
-      404,
-      error(404, "No endpoints found that support tool use."),
       "unavailable",
       true,
       "unavailable:404:no_endpoints",
@@ -163,7 +155,40 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
     ],
     // Unsure: a 4xx that names nothing. Tried once more, then the calm line.
     ["400 that names nothing", 400, error(400, "Bad request"), "unavailable", true, "unavailable:400", false],
-    // A 400 that is not clearly about the model id is unsure too, whatever else it says.
+    // Lasting, and the model (or what the parent's OpenRouter settings leave of it) is the
+    // problem: no provider of this model can do what Lull needs. No retry, the model line.
+    [
+      "404 no endpoints found that support tool use",
+      404,
+      error(404, "No endpoints found that support tool use."),
+      "rejected",
+      false,
+      "rejected:404:no_tool_endpoints",
+      true,
+    ],
+    [
+      "404 no endpoints found that support another parameter",
+      404,
+      error(404, "No endpoints found that support the provided 'reasoning' parameter."),
+      "rejected",
+      false,
+      "rejected:404:no_capable_endpoints",
+      true,
+    ],
+    [
+      "404 no endpoints found matching the data policy",
+      404,
+      error(
+        404,
+        "No endpoints found matching your data policy (Paid model training). Configure: https://openrouter.ai/settings/privacy",
+      ),
+      "rejected",
+      false,
+      "rejected:404:data_policy",
+      true,
+    ],
+    // Lasting, and trying again cannot help (the same request is as long the next time), but
+    // it is not the model id: no retry, no backoff, the calm line.
     [
       "400 over the model's context length",
       400,
@@ -171,9 +196,9 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
         400,
         "This endpoint's maximum context length is 200000 tokens. However, you requested about 250000 tokens.",
       ),
-      "unavailable",
-      true,
-      "unavailable:400",
+      "rejected",
+      false,
+      "rejected:400:context_length",
       false,
     ],
     // Lasting, and the model is the problem: no retry, "pick another model".
@@ -303,6 +328,24 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
       expect(text).toMatch(/^[a-z_]+:\d{3}(:[a-z0-9_]{1,40})?$/);
       expect(text.toLowerCase()).not.toContain("secretword");
     }
+  });
+
+  it("drops a code that is only digits: the status is there already", async () => {
+    expect(failureOutcome(await failed(400, error("400", "Bad request")))).toBe("unavailable:400");
+    expect(failureOutcome(await failed(200, error("502", "Bad gateway")))).toBe("unavailable:502");
+    expect(classifyFailure(400, { code: "0042", message: "Bad request" }).code).toBeNull();
+    expect(classifyFailure(400, { code: "e42", message: "Bad request" }).code).toBe("e42");
+  });
+
+  it("strips the caller's key from the code, whatever the key looks like", async () => {
+    // Not shaped like an OpenRouter key, so only knowing the key itself can take it out.
+    const oddKey = "customkey-ABC123456789";
+    const thrown = await failed(500, error(`upstream ${oddKey} failed`, "down"), {}, oddKey);
+    const outcome = failureOutcome(thrown);
+    expect(outcome).toMatch(/^unavailable:500:[a-z0-9_]{1,40}$/);
+    expect(outcome).not.toContain("customkey");
+    expect(outcome).not.toContain("abc123456789");
+    expect(classifyFailure(500, { code: `x ${oddKey} y` }, oddKey).code).toBe("x_key_y");
   });
 
   it("gives the kind of an outcome back, with or without the detail", () => {

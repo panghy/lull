@@ -11,7 +11,7 @@
  * - The failed call's row holds the HTTP status and the error code, never the message.
  */
 import { asc, eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { llmCall, plannerState } from "@/lib/db/schema";
 import {
@@ -325,11 +325,101 @@ describe("LUL-119: a passing OpenRouter failure is tried once more", () => {
       token: session.token,
     });
     expect(turns.status).toBe(200);
+    // The turn recovered on its retry: its outcome is its last call's, so it reads "ok". The
+    // failed call is still in its list.
     expect(turns.body.turns[0]).toMatchObject({
       callCount: 2,
       label: "Chat · 2 model calls",
-      outcome: "unavailable:404:no_endpoints",
+      outcome: "ok",
     });
+    expect(turns.body.turns[0].calls.map((call: any) => call.outcome)).toEqual([
+      "unavailable:404:no_endpoints",
+      "ok",
+    ]);
+
+    // A turn that failed twice reads as its last call does.
+    ctx.openrouter.script(NO_ENDPOINTS, { fail: 503 });
+    await ctx.advance(1_000);
+    await chat(session.token, "and now?");
+    const after = await request("GET", "/api/debug/calls?group=turn", { token: session.token });
+    expect(after.body.turns[0]).toMatchObject({ callCount: 2, outcome: "unavailable:503" });
+  });
+
+  it.each([
+    ["that support tool use", "No endpoints found that support tool use.", "rejected:404:no_tool_endpoints"],
+    [
+      "matching the data policy",
+      "No endpoints found matching your data policy (Paid model training).",
+      "rejected:404:data_policy",
+    ],
+  ])("chat: no endpoints %s is lasting: no retry, the model line", async (_what, message, outcome) => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script({ fail: 404, message });
+
+    const res = await chat(session.token, "how was his night?");
+
+    expect(texts(res)).toContain(MODEL_LINE);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(ctx.retryWaits).toEqual([]);
+    expect((await callRows(session.family.id)).map((call) => call.outcome)).toEqual([outcome]);
+  });
+
+  it("a request over the model's context is lasting: no retry, no backoff, the calm line", async () => {
+    const tooLong: Step = {
+      fail: 400,
+      message:
+        "This endpoint's maximum context length is 200000 tokens. However, you requested about 250000 tokens.",
+    };
+    const session = await withPlan();
+    const before = ctx.openrouter.chats.length;
+
+    // A plan turn: one call, the plan is shifted calmly, and the backoff does not take it up.
+    ctx.setNow(utc("11:05"));
+    ctx.openrouter.script(tooLong);
+    const pushed = await push(session.token, [event("cue", at("11:05"), { kind: "yawning" })]);
+    expect(pushed.body.update.plan.status).toBe("shifted");
+    expect(pushed.body.update.statusLine).toBe(SHIFTED_STATUS);
+    expect(pushed.body.update.replanAt).toBeUndefined();
+    const [state] = await ctx.db.select().from(plannerState);
+    expect(state!.planRetryCount).toBe(0);
+    expect(state!.retryAfter).toBeNull();
+
+    // A chat turn: one call, the calm line, never the model line.
+    await ctx.advance(60_000);
+    ctx.openrouter.script(tooLong);
+    const res = await chat(session.token, "how is today going?");
+    expect(texts(res)).toContain(CHAT_FAILED_TEXT);
+    expect(texts(res)).not.toContain(MODEL_LINE);
+
+    expect(ctx.openrouter.chats).toHaveLength(before + 2);
+    expect(ctx.retryWaits).toEqual([]);
+    expect((await callRows(session.family.id)).slice(-2).map((call) => call.outcome)).toEqual([
+      "rejected:400:context_length",
+      "rejected:400:context_length",
+    ]);
+  });
+
+  it("managed: a request over the model's context raises the ops alert and stays calm", async () => {
+    const session = await ctx.signInReady({ tier: "standard", key: false });
+    ctx.setNow(utc("10:00"));
+    const alerts = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      ctx.openrouter.script({
+        fail: 400,
+        message: "This endpoint's maximum context length is 200000 tokens.",
+      });
+      const res = await chat(session.token, "how was his night?");
+
+      expect(texts(res)).toContain(CHAT_FAILED_TEXT);
+      expect(ctx.openrouter.chats).toHaveLength(1);
+      expect(alerts.mock.calls).toContainEqual([
+        "managed_llm_ops_alert",
+        expect.objectContaining({ kind: "rejected", status: 400, code: "context_length" }),
+      ]);
+    } finally {
+      alerts.mockRestore();
+    }
   });
 
   it("honours Retry-After, and skips the retry when it is over the cap", async () => {
