@@ -216,14 +216,13 @@ final class RemindersHintUITests: LullUITestCase {
         sleep(3)
     }
 
-    /// N1 and M1 in the real app: with LUL-81's bottle follow-up due, the bottle card shows and the hint line does not (the hint shows
-    /// 4 minutes earlier, with no bottle). The picture is kept for P&D.
+    /// N1 and M1 in the real app: with LUL-81's bottle follow-up due, the bottle card shows and the hint line does not (the same minute, 2:10 PM, with no bottle: the hint shows). The picture is kept for P&D.
     @MainActor func testTheHintYieldsToTheBottleCard() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the bottle card test is the phone's")
-        let control = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off", "LULL_NOW": "2026-12-08T16:14"])
+        let control = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off"])
         XCTAssertTrue(el(control, "remindersHint").waitForExistence(timeout: 10), "control: no bottle card, the hint shows")
         control.terminate()
-        let app = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off", "LULL_NOW": "2026-12-08T16:14", "LULL_BOTTLE_FOLLOWUP": "1"])
+        let app = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off", "LULL_BOTTLE_FOLLOWUP": "1"])
         XCTAssertTrue(el(app, "bottleFollowUp").waitForExistence(timeout: 10) || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'bottle go'")).firstMatch.waitForExistence(timeout: 5), "the bottle card shows")
         XCTAssertFalse(el(app, "remindersHint").waitForExistence(timeout: 3), "one notice at a time: no hint line under the ring")
         keep(app, "bottle-card-no-hint")

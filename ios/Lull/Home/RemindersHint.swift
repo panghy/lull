@@ -331,6 +331,8 @@ private struct RemindersHintButtons: View {
 }
 
 /// The full card: one VoiceOver element (title and body) with two actions; the buttons are for the eye and the finger.
+/// The visuals are hidden from accessibility and the element is a clear layer over them (r4, S4): on the iPad `.ignore` on the container
+/// still listed the bell, both texts and both buttons under the card, and hiding the children one by one did not remove them either.
 private struct RemindersHintFull: View {
     let hint: RemindersHintModel
     let text: String
@@ -345,19 +347,20 @@ private struct RemindersHintFull: View {
                     Text(text).font(Theme.ui(14)).foregroundStyle(Theme.sand).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            // the iPad's accessibility tree keeps the children of an ignoring element (r4, S4: the bell, both texts and both buttons were
-            // listed under the card): hidden outright, so the card is the one element and its actions are the buttons
-            .accessibilityHidden(true)
-            RemindersHintButtons(actions: actions, stacked: stacked, idPrefix: "remindersHint").accessibilityHidden(true)
+            RemindersHintButtons(actions: actions, stacked: stacked, idPrefix: "remindersHint")
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(RemindersHint.fullCardLabel(title: RemindersHint.title(), body: text)).accessibilityAddTraits(.isButton)
-        .accessibilityAction { Task { await actions.turnOn() } }   // the default activation is Turn on
-        .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[0]) { Task { await actions.turnOn() } }
-        .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[1]) { actions.notNow() }
-        .accessibilityIdentifier("remindersHint")
+        .accessibilityHidden(true)
+        .overlay {
+            Color.clear.allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(RemindersHint.fullCardLabel(title: RemindersHint.title(), body: text)).accessibilityAddTraits(.isButton)
+                .accessibilityAction { Task { await actions.turnOn() } }   // the default activation is Turn on
+                .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[0]) { Task { await actions.turnOn() } }
+                .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[1]) { actions.notNow() }
+                .accessibilityIdentifier("remindersHint")
+        }
     }
 }
 
