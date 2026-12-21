@@ -569,6 +569,11 @@ export function newbornFeedGapProblems(
 const BEDTIME_FEED_SLACK_MS = 15 * MINUTE_MS;
 /** LUL-117: with no dream feed planned, the first feed of the night is not before this. */
 const FIRST_NIGHT_FEED_AFTER_MS = 2 * HOUR_MS;
+/**
+ * LUL-117: a dream feed is this night's only up to this long after bedtime. A later row of the
+ * kind (one near morning, or tomorrow evening's) does not stretch the span to it.
+ */
+const DREAM_FEED_WITHIN_MS = 5 * HOUR_MS;
 
 /** What `dropPostBedtimeFeeds` did with a plan. */
 export interface PostBedtimeFeedDrop {
@@ -578,14 +583,33 @@ export interface PostBedtimeFeedDrop {
   dropped: { rowId: string; detail: string }[];
 }
 
+export interface PostBedtimeFeedOptions {
+  /** The time of the turn: a bedtime that has not started has not put him to sleep before it. */
+  now: Date;
+  /** The parent's time zone, for the local times in the log. UTC if unset. */
+  timeZone?: string;
+  /** When each logged sleep started, by event id: a started bedtime is measured from it. */
+  sleepStarts?: ReadonlyMap<string, Date>;
+}
+
 /**
  * LUL-117: a baby past the newborn feeds, down for the night, is not woken for a regular feed
  * an hour after bedtime. Whatever the model planned, a regular feed (kind "feed") whose likely
  * time is in this span is taken out of the plan before it is saved:
  *
- * - from bedtime's likely time + 15 min (a feed up to there is the bedtime feed running late),
- * - to the dream feed planned for that night, or, with no dream feed, to bedtime + 2 h: a
- *   regular feed from there on is the first feed of the night and is kept.
+ * - from bedtime + 15 min (a feed up to there is the bedtime feed running late),
+ * - to the dream feed planned for that night (one within 5 h of bedtime), or, with no dream
+ *   feed, to bedtime + 2 h: a regular feed from there on is the first feed of the night and is
+ *   kept.
+ *
+ * Bedtime is the row's likely time, or, for a row that has started (it has a `sleepEventId`)
+ * and whose sleep is in `sleepStarts`, when he really fell asleep.
+ *
+ * A bedtime that has not started has not put him to sleep yet, so, as with an overdue nap in
+ * `outOfBounds`, its span does not start in the past: the 15 min run from now when now is
+ * after the likely time. The feed that is due now, while he is still awake after a late
+ * bedtime, is the bedtime feed and is kept. Only the start moves: the end stays where the plan
+ * put the night (the row's likely time), so a late bedtime drops fewer feeds, never more.
  *
  * A dream feed is never dropped, and neither is a feed before bedtime. Each bedtime row has its
  * own span, up to the next bedtime row.
@@ -602,15 +626,21 @@ export interface PostBedtimeFeedDrop {
 export function dropPostBedtimeFeeds(
   rows: PlanRow[],
   referenceAgeDays: number | null | undefined,
-  timeZone = "UTC",
+  options: PostBedtimeFeedOptions,
 ): PostBedtimeFeedDrop {
   if (typeof referenceAgeDays !== "number" || newbornFeedBand(referenceAgeDays) !== null) {
     return { rows, dropped: [] };
   }
+  const timeZone = options.timeZone ?? "UTC";
+  const nowMs = options.now.getTime();
   const local = (at: number) => clock(new Date(at), timeZone);
   const bedtimes = rows
     .filter((row) => row.kind === "bedtime")
-    .map((row) => ({ id: row.id, at: Date.parse(row.likely) }))
+    .map((row) => {
+      const started = typeof row.sleepEventId === "string";
+      const realStart = started ? options.sleepStarts?.get(row.sleepEventId!)?.getTime() : undefined;
+      return { id: row.id, started, at: realStart ?? Date.parse(row.likely) };
+    })
     .filter((bedtime) => Number.isFinite(bedtime.at))
     .sort((a, b) => a.at - b.at);
   const dropped: PostBedtimeFeedDrop["dropped"] = [];
@@ -619,9 +649,14 @@ export function dropPostBedtimeFeeds(
     const dreamFeed = rows
       .filter((row) => row.kind === "dream_feed")
       .map((row) => Date.parse(row.likely))
-      .filter((at) => at > bedtime.at && at < nextBedtime)
+      .filter(
+        (at) => at > bedtime.at && at <= bedtime.at + DREAM_FEED_WITHIN_MS && at < nextBedtime,
+      )
       .sort((a, b) => a - b)[0];
-    const from = bedtime.at + BEDTIME_FEED_SLACK_MS;
+    // He is asleep from a started bedtime's time; before an unstarted one, and until now when
+    // it is overdue, he is awake.
+    const asleepFrom = bedtime.started ? bedtime.at : Math.max(bedtime.at, nowMs);
+    const from = asleepFrom + BEDTIME_FEED_SLACK_MS;
     const to = Math.min(dreamFeed ?? bedtime.at + FIRST_NIGHT_FEED_AFTER_MS, nextBedtime);
     for (const row of rows) {
       const likely = Date.parse(row.likely);

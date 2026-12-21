@@ -1362,11 +1362,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // LUL-117: past the newborn feeds, a regular feed the model planned shortly after bedtime
       // is taken out here, whatever the model: it is not asked again and the plan is not
       // flagged. A newborn's plan is left as it is (the fill below governs its feeds).
-      const afterBedtime = dropPostBedtimeFeeds(
-        keptRows,
-        context.age?.referenceAgeDays ?? null,
+      // A bedtime that has not started is not held against the feed he is awake for, and one
+      // that has is measured from when he fell asleep.
+      const afterBedtime = dropPostBedtimeFeeds(keptRows, context.age?.referenceAgeDays ?? null, {
+        now,
         timeZone,
-      );
+        sleepStarts: new Map(
+          liveEvents
+            .filter((row) => row.type === "sleep" && !row.deletedAt)
+            .map((row) => [row.id, row.startAt]),
+        ),
+      });
       if (afterBedtime.dropped.length > 0) {
         console.warn("planner dropped regular feeds planned shortly after bedtime", {
           event: "post_bedtime_feed_dropped",
