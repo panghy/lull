@@ -106,7 +106,8 @@ describe("automatic retry for failed plan turns", () => {
     const t0 = Date.parse(utc("11:05"));
     ctx.setNow(new Date(t0).toISOString());
 
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const pushed = await push(token, [event("cue", at("11:05"), { kind: "grumpy" })]);
     const retryAt = new Date(t0 + PLAN_RETRY_BACKOFF_MS[0]).toISOString();
     expect(pushed.body.update.replanAt).toBe(retryAt);
@@ -138,7 +139,8 @@ describe("automatic retry for failed plan turns", () => {
     // Retry 1 at +1 min fails -> schedules retry 2 at +3 min (> 75 s -> NOT advertised in replanAt).
     clockMs = retry1At;
     ctx.setNow(new Date(clockMs).toISOString());
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const r1 = await request("GET", "/api/sync", { token });
     const retry2At = clockMs + 180_000;
     expect(r1.body.update.plan.status).toBe("shifted");
@@ -154,13 +156,13 @@ describe("automatic retry for failed plan turns", () => {
     ctx.setNow(new Date(clockMs + 60_000).toISOString());
     const early2 = await request("GET", "/api/sync", { token });
     expect(early2.body.update.replanAt).toBeUndefined();
-    expect(ctx.openrouter.chats).toHaveLength(callsStart + 2);
+    expect(ctx.openrouter.chats).toHaveLength(callsStart + 3);
 
     // Once within 75 s of the retry time (30 s left), replanAt is advertised without calling yet.
     ctx.setNow(new Date(clockMs + 150_000).toISOString());
     const soon2 = await request("GET", "/api/sync", { token });
     expect(soon2.body.update.replanAt).toBe(new Date(retry2At).toISOString());
-    expect(ctx.openrouter.chats).toHaveLength(callsStart + 2);
+    expect(ctx.openrouter.chats).toHaveLength(callsStart + 3);
 
     // Retry 2 at +3 min fails -> schedules retry 3 at +10 min (> 75 s -> NOT advertised in replanAt).
     clockMs = retry2At;
@@ -181,7 +183,7 @@ describe("automatic retry for failed plan turns", () => {
     ctx.setNow(new Date(clockMs + 300_000).toISOString());
     const early3 = await request("GET", "/api/sync", { token });
     expect(early3.body.update.replanAt).toBeUndefined();
-    expect(ctx.openrouter.chats).toHaveLength(callsStart + 3);
+    expect(ctx.openrouter.chats).toHaveLength(callsStart + 4);
 
     // Retry 3 at +10 min fails -> stops retrying; no replanAt, pending cleared.
     clockMs = retry3At;
@@ -206,26 +208,33 @@ describe("automatic retry for failed plan turns", () => {
     const laterPlan = await request("GET", "/api/plan", { token });
     expect(laterSync.body.update.replanAt).toBeUndefined();
     expect(laterPlan.body.replanAt).toBeUndefined();
-    expect(ctx.openrouter.chats).toHaveLength(callsStart + 4);
+    expect(ctx.openrouter.chats).toHaveLength(callsStart + 5);
 
-    // All 4 attempts (initial + 3 retries) are logged in llm_call with purpose "plan".
+    // All 4 attempts (initial + 3 retries) are logged in llm_call with purpose "plan". The 503
+    // attempt is two calls: the failed one and its one quick retry in the same turn (LUL-119).
     const debugRes = await request("GET", "/api/debug/calls", { token });
     expect(debugRes.status).toBe(200);
     expect(
-      debugRes.body.slice(0, 4).map((c: any) => ({ purpose: c.purpose, outcome: c.outcome })),
+      debugRes.body.slice(0, 5).map((c: any) => ({ purpose: c.purpose, outcome: c.outcome })),
     ).toEqual([
       { purpose: "plan", outcome: "timeout" },
       { purpose: "plan", outcome: "timeout" },
-      { purpose: "plan", outcome: "unavailable" },
+      { purpose: "plan", outcome: "unavailable:503" },
+      { purpose: "plan", outcome: "unavailable:503" },
       { purpose: "plan", outcome: "timeout" },
     ]);
   });
 
   it("does not retry on non-transient failures (401 invalid_key, 402 no_credit, 400 rejected, or validation drop)", async () => {
     for (const [label, step, expectedOutcome] of [
-      ["401 invalid_key", { fail: 401 as const }, "invalid_key"],
-      ["402 no_credit", { fail: 402 as const }, "no_credit"],
-      ["400 rejected", { fail: 400 as const }, "rejected"],
+      ["401 invalid_key", { fail: 401 as const }, "invalid_key:401"],
+      ["402 no_credit", { fail: 402 as const }, "no_credit:402"],
+      // LUL-119: "rejected" is what names the model; a 4xx that names nothing is tried again.
+      [
+        "400 rejected",
+        { fail: 400 as const, message: "test/unknown is not a valid model ID" },
+        "rejected:400:invalid_model",
+      ],
       [
         "validation drop",
         calls(tool("update_plan", { rows: "not-an-array" })),

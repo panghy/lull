@@ -9,7 +9,7 @@ import SwiftUI
     let pro = HomeView.statusTextWidth(screenWidth: 402), se = HomeView.statusTextWidth(screenWidth: 375)
     let long = "Mostly on track, though the morning nap ran 20 minutes short, so the next nap may come a little early; watch for sleepy cues from about 3:15 and aim to have him down by 3:45 so bedtime can stay at 7:00."
     let short = "Mostly on track. Nap near 3:45."
-    let headline = "Next nap around 3:35pm for ~1 h 45 min."
+    let headline = "Next nap around 3:35 PM for ~1 h 45 min."
 
     func testTheWidthsFollowHomesPadding() {
         XCTAssertEqual(pro, 402 - 2 * HomeView.pageMargin - 2 * HomeView.statusPadding)
@@ -27,9 +27,9 @@ import SwiftUI
     func testTheLimitIsTwoLines() {
         XCTAssertEqual(StatusTruncation.lineLimit, 2)
         // about three lines of text at the SE: cut; about two: not
-        let three = "Wake by 5:35pm. He napped a little longer than planned, so the evening may run late; keep the room dim."
+        let three = "Wake by 5:35 PM. He napped a little longer than planned, so the evening may run late; keep the room dim."
         XCTAssertTrue(StatusTruncation.isTruncated(three, style: .detail, width: se))
-        XCTAssertFalse(StatusTruncation.isTruncated("Wake by 5:35pm. He napped a little longer than planned today.", style: .detail, width: se))
+        XCTAssertFalse(StatusTruncation.isTruncated("Wake by 5:35 PM. He napped a little longer than planned today.", style: .detail, width: se))
     }
 
     func testLargerTextIsCutSooner() {

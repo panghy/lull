@@ -25,6 +25,25 @@ import SwiftData
         XCTAssertEqual(sel(t(0, 30)).readout, "12:30 AM")
     }
 
+    /// LUL-107: the readout is `Fmt.time`, not the locale's own short style: a 12-hour phone outside the US is "2:38 PM", not
+    /// "2:38 pm" (en_GB, en_AU, en_IN) or "2:38 p.m." (en_CA); a 24-hour phone is "07:25" (the locale's "7:25" had no zero).
+    func testReadoutIsTheOneTimeStyleInEveryRegion() {
+        defer { Fmt.use24hOverride = nil }
+        Fmt.use24hOverride = false
+        for id in ["en_GB", "en_AU", "en_IN", "en_CA", "en_US"] {
+            var c = cal; c.locale = Locale(identifier: id)
+            let s = TimeSelection(value: t(14, 38), now: now, calendar: c, locale: Locale(identifier: id))
+            XCTAssertEqual(s.readout, "2:38 PM", id)
+            XCTAssertEqual(s.wheelNote, "Only up to now (2:50 PM)", id)
+        }
+        Fmt.use24hOverride = true
+        let early = TimeSelection(value: t(7, 25), now: now, calendar: cal, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(early.readout, "07:25")
+        XCTAssertEqual(early.wheelNote, "Only up to now (14:50)")
+        Fmt.use24hOverride = false
+        XCTAssertEqual(early.readout, "7:25 AM")
+    }
+
     func testHintCountsBackFromNow() {
         XCTAssertEqual(sel(now).hint, "now")
         XCTAssertEqual(sel(t(14, 38)).hint, "12 min ago")

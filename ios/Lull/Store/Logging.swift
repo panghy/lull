@@ -325,7 +325,7 @@ extension AppStore {
         let endedFeed: Bool = end == nil && (feed.map { $0.startedAt <= start } ?? false)
         if endedFeed { finishFeed(at: start) }
         let e = log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
-        if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(Fmt.clock(start, calendar: calendar), ref), eventIDs: [], at: now) }
+        if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(at: start, calendar: calendar, ref), eventIDs: [], at: now) }
         if end == nil { sleepStateChanged(); ratingPrompt?.logged(.bedtimePutDown) }
         return e
     }

@@ -680,6 +680,69 @@ All times are local to the family's time zone. Three things for the app:
 The code is [`lib/planner/night.ts`](lib/planner/night.ts) (the rules) and
 [`lib/planner/settle.ts`](lib/planner/settle.ts) (the read).
 
+#### A first plan made in the night (LUL-121)
+
+Onboarding in the night (18:00 to 05:59 on the phone) uses no new API. The app pushes ordinary
+events and then calls `POST /api/plan` with `reason: "onboarding"`, as by day:
+
+| The parent says | The app pushes |
+|---|---|
+| Asleep for the night | One open sleep from the bedtime given. |
+| Awake in the night | One ended sleep from the bedtime to the wake-up. Nothing is open. |
+| Not in bed yet | Nothing for the night; today's naps as by day. |
+| Up for the day | Last night as an ended sleep. For a wake-up before 5:00 also a `day_start` at the wake-up: without it the night is still open (see "Does not close" above). |
+| Last feed (optional) | A `feed_breast` or `feed_bottle` event, with or without details. |
+
+With no plan in force the night is decided from the log by the same table, and the model reads
+it as `night` in its context. While that night is open, the plan made is a plan of the night:
+
+1. The night has its own row: a `bedtime` row with `sleepEventId` of a sleep of this night,
+   `likely` at the time that sleep began, and the morning wake in `gradient.canWakeFrom`,
+   `shouldWakeBy` and `mustWakeBy`. It is the first sleep row of the plan. An app that sums up
+   the plan must not print this row as a bedtime to come.
+2. No `nap` and no `bedtime` that has not started is planned between the start of the night
+   and that morning wake (`shouldWakeBy`, else `canWakeFrom`, else `mustWakeBy`, else 5:00).
+3. The model is asked once to fix a plan that breaks 1 or 2 (`night_row`,
+   `sleep_before_morning` in the bounds check). What is still wrong is put right by the
+   server and logged as `night_rows_fixed`: a bedtime planned inside the night becomes the
+   night's row, a missing row is added (`bedtime`, or `bedtime-night` when that id is taken),
+   and the early rows are removed. A night's row without any morning marker gets the server's
+   estimate as `canWakeFrom` only: the shortest usual night of the age counted from the start
+   of the night, never before 5:00 and never after 6:00 of that morning (a night that began at
+   23:00 or 1:00 would otherwise stay open until 9:00 or 11:00). The server never guesses
+   `shouldWakeBy` or `mustWakeBy`, because those send wake prompts. A morning the server
+   estimated is no cut-off for removing rows: then only what is planned before 5:00 is removed.
+   The plan is not flagged.
+4. `statusLine` of such a plan never names a bedtime, and a line written for rows the server
+   removed or re-tied is not shown (`null`).
+
+5. When `POST /api/plan` with `reason: "onboarding"` makes the plan itself while a night is
+   open (the push's own call failed, or the step was restarted), its trigger says so: "This is
+   the first plan for this baby, and it is made in the night: …" (`ONBOARDING_NIGHT_TRIGGER`).
+   At 21:00 with nobody in bed, and by day, the trigger is the day's.
+
+This holds for a plan made with no plan in force, and for a plan made again with
+`reason: "onboarding"` (the step was restarted). Every other plan of a night is as before: a
+false start in the evening still gets its new bedtime. Under the same condition, and only then,
+two bounds are relaxed: a waking in the night does not start the wake window of a sleep planned
+for after the morning, and a plan with no nap is not "no day sleep".
+
+The onboarding step may push its events twice before it asks for the plan (the parent went
+back and changed the answer). The second push plans for reason "events" and is not held to
+these rules, so `POST /api/plan` with `reason: "onboarding"` answers with the plan just made
+only when that plan keeps rules 1 and 2. Otherwise it plans again, under the rules.
+
+For every plan, outside onboarding too: "no day sleep" is not raised when the first bedtime row
+that has not started lies in the evening or the night (from 16:00, before 5:00) and is less
+than the top of the age's wake window away from now, because no nap could fit.
+
+Around 5:00 the clock rules decide, so the app offers "Awake in the night" only until 4:59.
+With no plan (no can-wake time), a wake-up at 5:10 closes the night and a sleep from 5:40 is a
+nap. A wake-up at 4:50 keeps the night open, and a sleep from 5:05 stays in that night
+(`plan.night`), but the daily summaries and the day's nap count go by the start of a sleep and
+count it as a nap. The code is [`lib/planner/night-plan.ts`](lib/planner/night-plan.ts); the tests are
+[`test/e2e/night-onboarding.test.ts`](test/e2e/night-onboarding.test.ts).
+
 ### When the model is called
 
 | Trigger | What happens |
@@ -697,7 +760,40 @@ Every model call (plan, chat, onboarding, and compaction) streams from OpenRoute
 and distinguish `idle_timeout` vs `total_timeout` in `llm_call.validation` (and server logs),
 while recording the HTTP status and short sanitized error reason (`http 503: …`, `http 429: …`,
 `http 400: …`, redacted from `GET /api/debug/calls` for non-founder managed tiers) on other failures,
-while upstream 5xx/network errors log `outcome: "unavailable"`. The call at the end of a debounce window runs
+while upstream 5xx/network errors log `outcome: "unavailable"`.
+
+**What a failed call is taken for (LUL-119).** The HTTP status alone does not say: OpenRouter
+sends passing routing and provider failures as a 4xx too. `classifyFailure` (lib/llm/openrouter.ts)
+reads the status and OpenRouter's error object (`error.code`, `error.message`, which keys
+`error.metadata` has; never the prompt or the answer):
+
+| The answer | Kind | Then |
+|---|---|---|
+| 429, 5xx, a network failure, a stream that broke | `unavailable` | one retry in the turn |
+| "No endpoints found for <model>", no provider available (any status) | `unavailable` (`no_endpoints`) | one retry in the turn |
+| An upstream provider error, `metadata.provider_name` / `raw` (400, 404, 422, 5xx) | `unavailable` (`provider_error`) | one retry in the turn |
+| A 4xx that names nothing (unsure) | `unavailable` | one retry in the turn, then the calm line |
+| 408 | `timeout` | one retry in the turn |
+| No bytes for 20 s, or the turn's cap | `timeout` | no retry in the turn |
+| Invalid model id, unknown model, a model closed to this key or region | `rejected` (`invalid_model`, `model_not_found`, `model_no_access`) | no retry; BYOK reads "Pick another model in Settings" |
+| "No endpoints found that support …" (tool use, a parameter), "… matching your data policy" | `rejected` (`no_tool_endpoints`, `no_capable_endpoints`, `data_policy`) | no retry; BYOK reads "Pick another model in Settings" (the model's abilities, or the parent's OpenRouter privacy and provider settings) |
+| Over the model's context length | `rejected` (`context_length`) | no retry and no backoff (the same request is as long the next time); the calm line; an ops alert on managed |
+| 403 moderation (`metadata.reasons` / `flagged_input`) | `rejected` (`moderation`) | no retry; the calm line (it is about this message, not the key or the model) |
+| 401, any other 403 | `invalid_key` | no retry; the key line |
+| 402 | `no_credit` | no retry; the credit line |
+
+The one retry waits 300–900 ms (jittered), or `Retry-After` when OpenRouter sends one of at
+most 10 s; a longer `Retry-After`, or less than 10 s of turn budget after the wait, means no
+retry. It is once per turn (one failure is at most two calls), never after the caller
+cancelled, and never once answer text of that call went to the client. Background compaction
+is not retried. A failed call's `llm_call.outcome` is the kind, then the HTTP status and the
+code when there are any: `unavailable:429`, `unavailable:404:no_endpoints`,
+`rejected:400:invalid_model`; `ok`, `timeout`, `unavailable` and `cancelled` stay plain for a
+call without an HTTP status. Read the kind with `outcomeKind` (the text before the first `:`).
+A code that is only digits is dropped, and the caller's key is stripped from a code first.
+`GET /api/debug/calls` shows the whole outcome to BYOK families and founders, and the kind
+only to managed tiers. In `?group=turn` a turn's `outcome` is its last call's, so a turn that
+recovered on its retry reads `ok`. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`) under the enclosing route's 120 s deadline: it
 caps its turn budget to the remaining route time minus a 10 s safety margin, and if less
 than 30 s of model budget remains it skips claiming and leaves `pending_since` intact so a
@@ -712,7 +808,9 @@ due within **75 s** (covering the first 1 min retry, so the app's planning light
 on foreground `GET /api/sync` / `GET /api/plan` pulls, pull-to-refresh, or the nudge job (after
 the nudge push is sent, under the same 120 s route deadline rules), rather than holding a
 serverless function open across the backoff. Non-transient
-failures (missing/invalid key, 401/402/400 from OpenRouter, or validation drops) do not retry.
+failures (missing/invalid key, 401/402 from OpenRouter, a `rejected` answer such as an invalid
+model id, or validation drops) do not retry. Each attempt of the backoff is a turn of its own, so
+it may hold the one quick retry described above.
 Success, a chat turn that saves a fresh/flagged plan, or a new event resets the retry count and
 backoff. Every attempt is logged in `llm_call` (`purpose: "plan"`) so Settings → Debug shows it.
 

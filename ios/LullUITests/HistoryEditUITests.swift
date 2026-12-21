@@ -63,15 +63,13 @@ final class HistoryEditUITests: LullUITestCase {
         XCTAssertTrue(edited.waitForExistence(timeout: 5))
         XCTAssertTrue(edited.label.contains("Right + Left"), "it ended on the left: \(edited.label)")
         XCTAssertNotEqual(edited.label, before, "the start moved")
-    }
-
-    /// A refused edit says why on History, in the server's words (the mock refuses the seeded events: their ids are not UUIDs).
-    @MainActor func testARefusedEditSaysWhyOnHistory() {
-        let app = launch()
-        tap(app, "tab.history")
-        let bottle = app.buttons.matching(identifier: "logRow.feed_bottle").firstMatch
-        XCTAssertTrue(bottle.waitForExistence(timeout: 8))
-        bottle.tap()
+        // LUL-84 step 5 (from testARefusedEditSaysWhyOnHistory, deleted; FeedEditTests.testARefusedEditShowsTheServersWords has the
+        // words): a refused edit says why on History, and a tap dismisses it. The mock refuses the seeded 120 ml bottle (its id is
+        // not a UUID).
+        let seeded = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '120 ml'")).firstMatch
+        if !seeded.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(seeded.waitForExistence(timeout: 5))
+        seeded.tap()
         tap(app, "editTaken.plus")
         tap(app, "saveEvent")
         let err = app.descendants(matching: .any)["logError"].firstMatch
@@ -176,13 +174,13 @@ final class HistoryEditUITests: LullUITestCase {
         row.tap()
         for _ in 0..<12 { tap(app, "start.minus5") } // an hour back
         tap(app, "saveEvent")
-        // it is now on Monday, 11:30 pm, with the night sleep that began that evening
+        // it is now on Monday, 11:30 PM, with the night sleep that began that evening
         XCTAssertTrue(app.buttons["logRow.diaper"].waitForNonExistence(timeout: 2), "no longer today")
         XCTAssertFalse(app.buttons["logRow.diaper"].waitForExistence(timeout: 1), "and it does not come back")
         tap(app, "dayChip.2026-12-07")
         let moved = app.buttons.matching(identifier: "logRow.diaper").firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 5))
-        XCTAssertTrue(moved.label.contains("11:30 pm"), moved.label)
+        XCTAssertTrue(moved.label.contains("11:30 PM"), moved.label)
         XCTAssertTrue(app.buttons["logRow.sleep"].exists)
     }
 }

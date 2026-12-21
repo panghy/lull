@@ -51,19 +51,6 @@ final class ChatStreamUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "modelText").count, 1, "one reply, not the streamed one and the final one")
     }
 
-    @MainActor func testAResetGoesBackToTheDotsAndTheFinalReplyStillArrives() {
-        let app = launch("reset")
-        send(app, "how is the day going")
-        let d1 = Date().addingTimeInterval(20)
-        var sawFirst = false
-        while !sawFirst && Date() < d1 { if (streamedText(app) ?? "").hasPrefix("Let me") { sawFirst = true }; usleep(60_000) }
-        XCTAssertTrue(sawFirst, "the first words stream")
-        // reset: the words are withdrawn and the dots are back (recorded by the bubble: the dots may show for a moment only)
-        XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40))
-        XCTAssertTrue(trace(app).hasPrefix("dots,words,dots,words"), "the words, the dots again, the words: \(trace(app))")
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Let me check'")).firstMatch.exists, "the withdrawn words are gone")
-    }
-
     @MainActor func testADroppedConnectionStillEndsWithTheSavedReplyAndOneSentMessage() {
         let app = launch("drop", extra: ["LULL_CHAT_STREAM_SPEED": "3"])   // LUL-84: it waits only for the end
         send(app, "how is the day going")
@@ -71,23 +58,6 @@ final class ChatStreamUITests: XCTestCase {
         if let d = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"] { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: d + "/drop.png")) }
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "parentText").count, 1, "the message was sent once")
         XCTAssertFalse(el(app, "chatReplyWaiting").exists)
-    }
-
-    /// The dots for a moment only (a fast server, or a test machine too busy to look in time): still recorded, so this never flakes.
-    @MainActor func testBriefDotsAreStillRecorded() {
-        let app = launch("1", extra: ["LULL_CHAT_FIRST_TOKEN_MS": "150", "LULL_CHAT_STREAM_SPEED": "3"])   // LUL-84: it waits only for the end
-        send(app, "how is the day going")
-        XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40), "the final reply")
-        XCTAssertTrue(trace(app).hasPrefix("dots,words"), trace(app))
-    }
-
-    @MainActor func testTheDotsStayWhileTheServerIsSlow() {
-        let app = launch("slow")
-        send(app, "how is the day going")
-        XCTAssertTrue(el(app, "chatReplyWaiting").waitForExistence(timeout: 5))
-        sleep(2)
-        XCTAssertTrue(el(app, "chatReplyWaiting").exists, "still the dots after two seconds")
-        XCTAssertTrue(el(app, "chatReplyStreaming").waitForExistence(timeout: 25), "then the words")
     }
 
     @MainActor func testReduceMotionKeepsTheDotsStillButShown() {

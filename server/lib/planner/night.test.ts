@@ -9,6 +9,7 @@ import {
   runsIntoTheNight,
   type NightState,
 } from "./night";
+import { dailySummary, dayState, isNightSleep } from "./summaries";
 import type { PlanRow } from "./types";
 
 /** A time on 8 December (or another day), in UTC, which is the family's zone here. */
@@ -1625,5 +1626,74 @@ describe("the night, decided at the end of a turn", () => {
       });
       expect(afterShift.night).toEqual(afterDelete.night);
     });
+  });
+});
+
+/**
+ * LUL-121: a waking around 5:00 with no plan (so no can-wake time: the night closes with a
+ * wake-up at or after 5:00). These pin what the rules do. The app offers "Awake in the night"
+ * only until 4:59 because of (a).
+ */
+describe("around 5:00 with no plan (LUL-121)", () => {
+  const noPlan = { rows: null, rowsBefore: null };
+  const first = (end: string) => sleep("s1", t("20:00", 7), t(end));
+
+  it("(a) woke 5:10, back down 5:40: the 5:10 wake closes the night, and the 5:40 sleep is a nap", () => {
+    // 5:15, awake: the wake-up came after 5:00, so it was the morning's.
+    const awake = decide({ ...noPlan, sleeps: [first("05:10")], now: t("05:15") });
+    expect(awake).toEqual({
+      night: { sleepEventId: "s1", startedAt: t("20:00", 7), endedAt: t("05:10") },
+      ruledOut: [],
+      closedBy: "wake",
+    });
+
+    // 5:40: a sleep that starts at 5:00 or later is not night sleep by either clock rule.
+    const sleeps = [first("05:10"), sleep("s2", t("05:40"))];
+    const down = decide({ ...noPlan, before: awake, sleeps, now: t("05:45") });
+    expect(down.night).toEqual(awake.night);
+    expect(down.ruledOut).toEqual(["s2"]);
+    expect(isNightSleep(new Date(t("05:40")), ZONE)).toBe(false);
+    expect(opensNightByClock(new Date(t("05:40")), null, ZONE)).toBe(false);
+    const day = dayState(sleeps, new Date(t("05:45")), ZONE, down.night);
+    expect(day.dayStart?.toISOString()).toBe(t("05:10"));
+    expect(day.napsToday.map((nap) => nap.id)).toEqual(["s2"]);
+  });
+
+  it("(b) woke 4:50, back down 5:05: the night stays open and takes the 5:05 sleep", () => {
+    // 4:55, awake: no wake-up at or after 5:00 yet, so the night is open.
+    const awake = decide({ ...noPlan, sleeps: [first("04:50")], now: t("04:55") });
+    expect(awake.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7) });
+
+    // 5:10, asleep again: an open night is not asked again by the start of a later sleep.
+    const sleeps = [first("04:50"), sleep("s2", t("05:05"))];
+    const down = decide({ ...noPlan, before: awake, sleeps, now: t("05:10") });
+    expect(down).toBe(awake);
+    expect(down.ruledOut).toEqual([]);
+
+    // 7:00, up: the night ends with that wake-up, and the day starts from it.
+    const up = [first("04:50"), sleep("s2", t("05:05"), t("07:00"))];
+    const morning = decide({ ...noPlan, before: down, sleeps: up, now: t("07:05") });
+    expect(morning.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7), endedAt: t("07:00") });
+    expect(dayState(up, new Date(t("07:05")), ZONE, morning.night).dayStart?.toISOString()).toBe(t("07:00"));
+  });
+
+  it("(b) but the summaries go by the start of a sleep: they count the 5:05 sleep as a nap", () => {
+    const awake = decide({ ...noPlan, sleeps: [first("04:50")], now: t("04:55") });
+    const sleeps = [first("04:50"), sleep("s2", t("05:05"))];
+    // While it goes on, the day state lists it with today's naps though the night is open.
+    expect(isNightSleep(new Date(t("05:05")), ZONE)).toBe(false);
+    expect(dayState(sleeps, new Date(t("05:10")), ZONE, awake.night).napsToday.map((nap) => nap.id)).toEqual(["s2"]);
+    // After the 7:00 wake the daily summaries have it as a nap of the 8th, not as night sleep.
+    const up = [first("04:50"), sleep("s2", t("05:05"), t("07:00"))];
+    expect(dailySummary(up, "2026-12-07", ZONE)).toMatchObject({ nightSleepMin: 530, nightWakings: 0 });
+    expect(dailySummary(up, "2026-12-08", ZONE)).toMatchObject({ napCount: 1, daySleepMin: 115 });
+  });
+
+  it("(b) with nobody looking between 4:50 and 5:05, the 5:05 sleep is judged by its start: no night", () => {
+    // No read and no plan at 4:55: the first look finds a sleep in progress since 5:05.
+    const sleeps = [first("04:50"), sleep("s2", t("05:05"))];
+    const late = decide({ ...noPlan, sleeps, now: t("05:10") });
+    expect(late.night).toBeNull();
+    expect(late.ruledOut).toEqual(["s2"]);
   });
 });

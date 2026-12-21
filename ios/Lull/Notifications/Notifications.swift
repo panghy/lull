@@ -111,7 +111,7 @@ final class LocalNudges {
                 let sleep = slept[row.id]
                 if let d = g?.mustDownBy, !Self.putDownMet(row: row, rows: rows, sleeps: sleeps, downBy: d) { out.append(Point(id: "\(row.id).down", date: d, title: title("Put \(who) down now"), body: "\(whoIs) past the ideal window.", category: NudgeCategory.putDown, act: true)) }
                 if sleep?.end != nil { continue }
-                if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: title("Wake \(who) by \(Fmt.clock(d))"), body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
+                if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: title("Wake \(who) by \(Fmt.time(d, calendar: calendar))"), body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
                 if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: title("Wake \(who) now"), body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
             }
         }

@@ -114,15 +114,22 @@ export interface ModelInfo {
 }
 
 export type OpenRouterErrorKind =
-  /** OpenRouter refused the key (401 or 403). */
+  /** OpenRouter refused the key (401, or a 403 about the key). */
   | "invalid_key"
   /** The key is out of credit (402). */
   | "no_credit"
   /** No answer in time. */
   | "timeout"
-  /** The network failed, OpenRouter answered 5xx or 429, or the answer could not be read. */
+  /**
+   * The network failed, OpenRouter answered 5xx or 429, the answer could not be read, or
+   * OpenRouter sent a routing or provider failure as a 4xx ("No endpoints found", an upstream
+   * provider error). A 4xx that names nothing is here too: it is tried once more (LUL-119).
+   */
   | "unavailable"
-  /** OpenRouter refused the request itself (another 4xx), for example an unknown model. */
+  /**
+   * OpenRouter refused the request and will refuse it again: the model id is wrong, unknown or
+   * not open to this key (`isModelProblem`), or the input was flagged by moderation.
+   */
   | "rejected"
   /** Cancelled by the caller before a response arrived (for example, parent tapped Undo). */
   | "cancelled";
@@ -130,16 +137,39 @@ export type OpenRouterErrorKind =
 /** Why a call timed out: stream/header silence vs overall call cap. */
 export type TimeoutReason = "idle_timeout" | "total_timeout";
 
+/** What the answer said beyond the kind (LUL-119). Never text of the prompt or the answer. */
+export interface FailureDetail {
+  /** A short code, [a-z0-9_] and at most 40 characters: ours ("no_endpoints") or OpenRouter's. */
+  code?: string | null;
+  /** True when the same call may work a moment later. Default: only for "unavailable". */
+  transient?: boolean;
+  /** What `Retry-After` asked for, in milliseconds. */
+  retryAfterMs?: number;
+}
+
 /** A failed OpenRouter call. The message never holds the key. */
 export class OpenRouterError extends Error {
+  /** A short code for the log: ours ("no_endpoints", "invalid_model") or OpenRouter's own. */
+  readonly code: string | null;
+  /** True when the same call may work a moment later, so one retry in the turn is worth it. */
+  readonly transient: boolean;
+  /** What `Retry-After` asked for, in milliseconds. Undefined when OpenRouter sent none. */
+  readonly retryAfterMs: number | undefined;
+
   constructor(
     readonly kind: OpenRouterErrorKind,
     message: string,
     readonly status?: number,
     readonly reason?: TimeoutReason,
+    detail: FailureDetail = {},
   ) {
     super(message);
     this.name = "OpenRouterError";
+    this.code = detail.code ?? null;
+    // A time-out has used its time; a failure without a status that is "unavailable" (the
+    // network, a stream that broke) passes on its own.
+    this.transient = detail.transient ?? kind === "unavailable";
+    this.retryAfterMs = detail.retryAfterMs;
   }
 }
 
@@ -195,12 +225,212 @@ export interface OpenRouterOptions {
   appTitle?: string;
 }
 
-function errorKind(status: number): OpenRouterErrorKind {
-  if (status === 401 || status === 403) return "invalid_key";
-  if (status === 402) return "no_credit";
-  if (status === 408) return "timeout";
-  if (status === 429 || status >= 500) return "unavailable";
-  return "rejected";
+const MAX_CODE_CHARS = 40;
+
+/** A code for the log: lower case, [a-z0-9_] only, at most 40 characters. Null when empty. */
+function sanitizeCode(value: unknown, key?: string): string | null {
+  if (typeof value !== "string") return null;
+  // The caller's key first, whatever it looks like; then anything shaped like a key.
+  const code = sanitizeFailureText(key ? value.replaceAll(key, "[key]") : value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, MAX_CODE_CHARS)
+    .replace(/_+$/, "");
+  // Only digits is the status again ("400"): it would add nothing to "unavailable:400".
+  return code && !/^\d+$/.test(code) ? code : null;
+}
+
+/** The model id is wrong. */
+const INVALID_MODEL_RE = /not a valid model|invalid model/i;
+/** Routing found no provider right now: the model is fine, and the next try may find one. */
+const NO_ENDPOINTS_RE =
+  /no endpoints? (?:found|available)|no (?:allowed |available )?(?:model )?providers? (?:are |is )?available|no available (?:model )?provider/i;
+/** OpenRouter does not know the model, or no longer serves it. */
+const MODEL_NOT_FOUND_RE =
+  /\bmodel\b.*(?:\bnot found\b|\bdoes not exist\b|\bdoesn't exist\b|\bno longer (?:available|supported)\b|\bdeprecated\b|\bhas been (?:removed|retired)\b)|\b(?:unknown|no such) model\b/i;
+/**
+ * No provider of the model can do what the request needs ("No endpoints found that support
+ * tool use"), or none passes the account's privacy settings ("… matching your data policy").
+ * Neither passes on its own: it is the model's abilities or the parent's OpenRouter settings.
+ */
+const NO_CAPABLE_ENDPOINTS_RE = /no endpoints? (?:found|available) that support/i;
+const DATA_POLICY_RE = /no endpoints? (?:found|available) matching your data policy/i;
+/** The request is longer than the model takes. The same request is as long the next time. */
+const CONTEXT_LENGTH_RE = /maximum context length|context (?:length|window) (?:is |was )?exceeded/i;
+/** The model is there but not for this key, account or region. */
+const NO_ACCESS_RE =
+  /not allowed|no access|(?:do|does) not have access|don't have access|access denied|not permitted|restricted|not available in your (?:region|country)/i;
+const MODERATION_RE = /moderation|\bflagged\b/i;
+
+/** The codes that say the model itself is the problem: only these read "pick another model". */
+const MODEL_PROBLEM_CODES: ReadonlySet<string> = new Set([
+  "invalid_model",
+  "model_not_found",
+  "model_no_access",
+  "no_tool_endpoints",
+  "no_capable_endpoints",
+  "data_policy",
+]);
+
+export interface FailureClass {
+  kind: OpenRouterErrorKind;
+  code: string | null;
+  transient: boolean;
+}
+
+/**
+ * What a failed answer is taken for (LUL-119), from the HTTP status and OpenRouter's error
+ * object: `error.code`, `error.message` and which keys `error.metadata` has. Nothing else is
+ * read, and the message is only matched, never kept.
+ *
+ * - Passing ("unavailable", tried once more): 429, 5xx, "No endpoints found" or no provider
+ *   available, an upstream provider error (`metadata.provider_name` / `metadata.raw`) on any
+ *   status, and a 4xx that names nothing (unsure: one more try, then the calm line).
+ *   408 stays "timeout" and is tried once more as well.
+ * - Lasting: 401 and a 403 about the key ("invalid_key"), 402 ("no_credit"), and "rejected":
+ *   an invalid, unknown or closed model, a model none of whose providers can serve the request
+ *   ("No endpoints found that support …", "… matching your data policy"): these read "pick
+ *   another model" (`isModelProblem`). Also "rejected", with the calm line: a request over the
+ *   model's context (trying again cannot help) and a 403 moderation refusal (about this
+ *   message). Any other 400 that does not clearly name the model is passing.
+ */
+export function classifyFailure(status: number, error: unknown, key?: string): FailureClass {
+  const record = (error && typeof error === "object" ? error : {}) as {
+    code?: unknown;
+    message?: unknown;
+    metadata?: unknown;
+  };
+  const message = typeof error === "string" ? error : (textOrNull(record.message) ?? "");
+  const metadata = (
+    record.metadata && typeof record.metadata === "object" ? record.metadata : {}
+  ) as Record<string, unknown>;
+  const fromProvider = "provider_name" in metadata || "raw" in metadata;
+  const moderated = "reasons" in metadata || "flagged_input" in metadata;
+  // OpenRouter's own code when it is a word ("server_error"); a number is the status again.
+  const named = sanitizeCode(record.code, key);
+  const lasting = (kind: OpenRouterErrorKind, code: string | null): FailureClass => ({
+    kind,
+    code: code ?? named,
+    transient: false,
+  });
+  const passing = (code: string | null, kind: OpenRouterErrorKind = "unavailable"): FailureClass => ({
+    kind,
+    code: code ?? named,
+    transient: true,
+  });
+
+  if (status === 401) return lasting("invalid_key", null);
+  if (status === 402) return lasting("no_credit", null);
+  if (status === 408) return passing(null, "timeout");
+  if (status === 429) return passing(null);
+  // Before the plain "No endpoints found": these two name why, and the why does not pass.
+  if (NO_CAPABLE_ENDPOINTS_RE.test(message)) {
+    return lasting("rejected", /\btools?\b/i.test(message) ? "no_tool_endpoints" : "no_capable_endpoints");
+  }
+  if (DATA_POLICY_RE.test(message)) return lasting("rejected", "data_policy");
+  const noEndpoints = NO_ENDPOINTS_RE.test(message);
+  if (status >= 500 || status < 400) {
+    return passing(noEndpoints ? "no_endpoints" : fromProvider ? "provider_error" : null);
+  }
+
+  // Another 4xx. What the message names decides; the order matters.
+  if (status === 403 && (moderated || MODERATION_RE.test(message))) {
+    return lasting("rejected", "moderation");
+  }
+  if (INVALID_MODEL_RE.test(message)) return lasting("rejected", "invalid_model");
+  if (noEndpoints) return passing("no_endpoints");
+  if (MODEL_NOT_FOUND_RE.test(message)) return lasting("rejected", "model_not_found");
+  // Lasting, but not the model id: no retry and no backoff, and the calm line.
+  if (CONTEXT_LENGTH_RE.test(message)) return lasting("rejected", "context_length");
+  if (status === 403) {
+    // A 403 that names the model is about the model; any other 403 is about the key.
+    return /\bmodel\b/i.test(message) && NO_ACCESS_RE.test(message)
+      ? lasting("rejected", "model_no_access")
+      : lasting("invalid_key", null);
+  }
+  if (/\bmodel\b/i.test(message) && NO_ACCESS_RE.test(message)) {
+    return lasting("rejected", "model_no_access");
+  }
+  if (fromProvider) return passing("provider_error");
+  // Unsure: tried once more, and the calm line if it fails again. Never "pick another model".
+  return passing(null);
+}
+
+/**
+ * True when the failure says the model is the problem (its id, who may use it, or what its
+ * providers can do under the account's settings): the parent should pick another one.
+ */
+export function isModelProblem(error: OpenRouterError): boolean {
+  return error.kind === "rejected" && error.code !== null && MODEL_PROBLEM_CODES.has(error.code);
+}
+
+/**
+ * The `llm_call.outcome` of a failed call: the kind, then the HTTP status and the code when
+ * there are any ("unavailable:429", "rejected:400:invalid_model"). A failure without a status
+ * keeps the plain kind ("timeout", "unavailable", "cancelled"). Never message text.
+ */
+export function failureOutcome(error: OpenRouterError): string {
+  if (error.status === undefined) return error.kind;
+  const code = sanitizeCode(error.code);
+  return code ? `${error.kind}:${error.status}:${code}` : `${error.kind}:${error.status}`;
+}
+
+/** The kind an outcome starts with: "ok", or a failure kind without its status and code. */
+export function outcomeKind(outcome: string | null | undefined): string {
+  if (!outcome) return "ok";
+  const colon = outcome.indexOf(":");
+  return colon === -1 ? outcome : outcome.slice(0, colon);
+}
+
+/** The wait before the one retry of a passing failure: a short, jittered while. */
+export const TRANSIENT_RETRY_MIN_MS = 300;
+export const TRANSIENT_RETRY_MAX_MS = 900;
+/** A longer `Retry-After` than this is not waited for: the turn fails calmly instead. */
+export const RETRY_AFTER_CAP_MS = 10_000;
+/** What must be left of the turn's time after the wait, for the second call to be worth it. */
+export const TRANSIENT_RETRY_MIN_BUDGET_MS = 10_000;
+
+/**
+ * How long to wait before trying a failed call once more, or null for no retry: the failure
+ * is lasting, `Retry-After` is over the cap, or too little of the turn's time would be left.
+ */
+export function transientRetryDelayMs(
+  error: OpenRouterError,
+  remainingMs: number,
+  random: () => number = Math.random,
+): number | null {
+  if (!error.transient || error.kind === "cancelled") return null;
+  const jitter = Math.round(
+    TRANSIENT_RETRY_MIN_MS + random() * (TRANSIENT_RETRY_MAX_MS - TRANSIENT_RETRY_MIN_MS),
+  );
+  const asked = error.retryAfterMs ?? 0;
+  if (asked > RETRY_AFTER_CAP_MS) return null;
+  const delay = Math.max(jitter, asked);
+  return remainingMs - delay >= TRANSIENT_RETRY_MIN_BUDGET_MS ? delay : null;
+}
+
+/** `Retry-After` in milliseconds: seconds or an HTTP date. Undefined when absent or unreadable. */
+function parseRetryAfterMs(value: string | null | undefined): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+(\.\d+)?$/.test(text)) return Math.round(Number(text) * 1000);
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
+/** Waits `ms`, or less when `signal` aborts. Never rejects. */
+export function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 
 function isTimeout(error: unknown): boolean {
@@ -346,6 +576,8 @@ function redactedFailureError(
   status: number,
   rawMessage: unknown,
   key: string | undefined,
+  failure?: unknown,
+  retryAfterMs?: number,
 ): OpenRouterError {
   // An error text may quote the request. The key must never reach a log: it is taken
   // out first, and only then is the text cut.
@@ -353,7 +585,19 @@ function redactedFailureError(
   if (key) detail = detail.replaceAll(key, "[key]");
   detail = sanitizeFailureText(detail) || "no detail";
   detail = detail.slice(0, 300);
-  return new OpenRouterError(errorKind(status), `OpenRouter answered ${status}: ${detail}`, status);
+  const { kind, code, transient } = classifyFailure(status, failure, key);
+  return new OpenRouterError(kind, `OpenRouter answered ${status}: ${detail}`, status, undefined, {
+    code,
+    transient,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  });
+}
+
+/** The status of an error object in a 200 answer or a stream: its numeric code, or 502. */
+function embeddedStatus(failure: unknown): number {
+  const code =
+    failure && typeof failure === "object" ? numberOrNull((failure as { code?: unknown }).code) : null;
+  return code !== null && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 502;
 }
 
 function parseUsage(raw: unknown): ChatUsage {
@@ -597,15 +841,19 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     // OpenRouter can answer 200 with an error body when the upstream provider failed.
     const failure = record.error as { message?: unknown; code?: unknown; metadata?: unknown } | string | undefined;
     if (!response.ok || failure) {
-      const failureCode =
-        failure && typeof failure === "object" ? numberOrNull(failure.code) : null;
-      const status = response.ok ? (failureCode ?? 502) : response.status;
+      const status = response.ok ? embeddedStatus(failure) : response.status;
       const detail = extractErrorDetail(failure, {
         recordMessage: record.message,
         rawText,
         statusText: response.statusText,
       });
-      throw redactedFailureError(status, detail, key);
+      throw redactedFailureError(
+        status,
+        detail,
+        key,
+        failure,
+        parseRetryAfterMs(response.headers?.get("retry-after")),
+      );
     }
     if (body === undefined) {
       throw new OpenRouterError("unavailable", "OpenRouter's answer was not JSON");
@@ -741,9 +989,12 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         | string
         | undefined;
       if (topError) {
-        const status =
-          (typeof topError === "object" ? numberOrNull(topError.code) : null) ?? 502;
-        throw redactedFailureError(status, extractErrorDetail(topError), key);
+        throw redactedFailureError(
+          embeddedStatus(topError),
+          extractErrorDetail(topError),
+          key,
+          topError,
+        );
       }
 
       if (id === null) id = textOrNull(chunk.id);
@@ -764,9 +1015,12 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         | string
         | undefined;
       if (choiceError) {
-        const status =
-          (typeof choiceError === "object" ? numberOrNull(choiceError.code) : null) ?? 502;
-        throw redactedFailureError(status, extractErrorDetail(choiceError), key);
+        throw redactedFailureError(
+          embeddedStatus(choiceError),
+          extractErrorDetail(choiceError),
+          key,
+          choiceError,
+        );
       }
 
       const reason = textOrNull(choice.finish_reason);

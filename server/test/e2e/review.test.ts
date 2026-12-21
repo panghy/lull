@@ -445,10 +445,15 @@ describe("S6: a key problem is not an outage", () => {
   ])("says what is wrong when OpenRouter answers %i (%s)", async (status, _what, line) => {
     const token = await withPlan();
 
-    ctx.openrouter.script({ fail: status });
+    // LUL-119: the model line needs an error that names the model, not a bare 404.
+    const failure = {
+      fail: status,
+      ...(status === 404 ? { message: "Model anthropic/claude-sonnet-5.5 not found" } : {}),
+    };
+    ctx.openrouter.script(failure);
     const pushed = await push(token, [event("cue", at("11:01"), { kind: "yawning" })]);
     await ctx.advance(60_000);
-    ctx.openrouter.script({ fail: status });
+    ctx.openrouter.script(failure);
     const said = await chat(token, "how is today going?");
 
     // The plan is still shifted, and the lines name the problem and where to fix it.
@@ -465,7 +470,8 @@ describe("S6: a key problem is not an outage", () => {
   it("still shows calm shifted-plan copy for a real outage", async () => {
     const token = await withPlan();
 
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const pushed = await push(token, [event("cue", at("11:01"), { kind: "yawning" })]);
 
     expect(pushed.body.update.statusLine).toBe(

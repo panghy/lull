@@ -285,14 +285,14 @@ import SwiftData
     func testTheCardNamesTheFeedAndItsButtonInOunces() {
         let s = feedState(unit: "oz")
         XCTAssertEqual(LullActivityPresentation.feedName(s), "Bottle ~4 oz")
-        let p = LullActivityPresentation(babyId: theo.id, state: s, now: at(14, 20), calendar: cal)
+        let p = LullActivityPresentation(babyId: theo.id, style: .full, state: s, now: at(14, 20), calendar: cal)
         let log = try! XCTUnwrap(p.pills.last)
         XCTAssertEqual(log.title, "Log 4 oz")
         XCTAssertEqual(log.request.amountMl, 118, "the tap still sends whole ml")
         XCTAssertTrue(log.accessibilityLabel.contains("4 fluid ounce"), log.accessibilityLabel)
         XCTAssertTrue(p.accessibilityLabel.contains("about 4 fluid ounces"), p.accessibilityLabel)
         XCTAssertFalse(p.accessibilityLabel.contains("ml"))
-        let overdue = LullActivityPresentation(babyId: theo.id, state: feedState(unit: "oz", phase: .feedOverdue), now: at(15, 0), calendar: cal)
+        let overdue = LullActivityPresentation(babyId: theo.id, style: .full, state: feedState(unit: "oz", phase: .feedOverdue), now: at(15, 0), calendar: cal)
         XCTAssertEqual(overdue.pills.last?.title, "Log 4 oz")
     }
 
@@ -301,7 +301,7 @@ import SwiftData
             let s = feedState(unit: unit, ml: 120)
             XCTAssertEqual(s.unit, .ml)
             XCTAssertEqual(LullActivityPresentation.feedName(s), "Bottle ~120 ml")
-            XCTAssertEqual(LullActivityPresentation(babyId: theo.id, state: s, now: at(14, 20), calendar: cal).pills.last?.title, "Log 120 ml")
+            XCTAssertEqual(LullActivityPresentation(babyId: theo.id, style: .full, state: s, now: at(14, 20), calendar: cal).pills.last?.title, "Log 120 ml")
         }
         let v1 = #"{"schemaVersion":1,"babyName":"Theo","babyColorIndex":2,"showBabyName":false,"phase":"feed_upcoming","feedMethod":"bottle","feedAmountMl":120}"#
         let decoded = try JSONDecoder().decode(State.self, from: Data(v1.utf8))

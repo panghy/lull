@@ -88,6 +88,7 @@ import {
   type TurnResult,
   type UndoCheckpointCandidate,
 } from "./turn";
+import { nightPlanProblems } from "./night-plan";
 import { settleBottleFollowUp } from "./bottle-follow-up";
 import { attemptUndoTipSnapOrInFlightCancel } from "./undo";
 import type {
@@ -293,6 +294,16 @@ const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">
   manual: "The parent asked for a fresh plan. Plan the rest of the day and the night.",
 };
 
+/**
+ * LUL-121: the trigger of the onboarding plan when it is made while a night is in progress
+ * (the baby asleep for the night, or awake in it). It says what the guard of such a plan
+ * holds it to (night-plan.ts), so the first plan needs no correction round.
+ */
+export const ONBOARDING_NIGHT_TRIGGER =
+  "This is the first plan for this baby, and it is made in the night: the night is in progress. " +
+  "Keep the bedtime row tied to the night's sleep and give it its morning wake zone. Plan nothing " +
+  "before the morning wake: no bedtime and no nap. Then plan the day from the morning wake.";
+
 function profileTriggerText(reason: string): string {
   if (reason === "profile: dream feed on") {
     return (
@@ -381,7 +392,11 @@ async function forcedReplan(
         ? hardLimitText(reason, context.timeZone)
         : reason.kind === "event"
           ? "Events were logged. Update the plan if it changes."
-          : TRIGGER_TEXT[reason.kind]);
+          : reason.kind === "onboarding" &&
+              context.night !== null &&
+              context.night.endedAt === undefined
+            ? ONBOARDING_NIGHT_TRIGGER
+            : TRIGGER_TEXT[reason.kind]);
     return runTurn(prepared, {
       purpose: "plan",
       reason,
@@ -434,7 +449,13 @@ export async function replanNow(
       (!state.leaseUntil || state.leaseUntil.getTime() <= at) &&
       at - state.lastCallAt.getTime() < DEBOUNCE_MS &&
       latest.createdAt.getTime() >= state.lastCallAt.getTime();
-    if (justMade) return currentUpdate(familyId, babyId, deviceId, sourceDevice);
+    // LUL-121: in a night that is in progress the plan just made is the answer only when it is
+    // a plan of the night. The step may have pushed its events twice (the parent went back and
+    // changed the answer): the second push plans for reason "events", which the night's guard
+    // does not hold, so that plan may say "Bedtime tonight" at 3 AM. Then this request plans.
+    if (justMade && (await isPlanOfTheNight(db, familyId, babyId, at))) {
+      return currentUpdate(familyId, babyId, deviceId, sourceDevice);
+    }
   }
   const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   await forcedReplan(familyId, babyId, { kind }, deviceId, {
@@ -444,6 +465,20 @@ export async function replanNow(
     routeDeadlineMs,
   });
   return currentUpdate(familyId, babyId, deviceId, sourceDevice, { routeDeadlineMs });
+}
+
+/** False when a night is in progress and the plan in force breaks a rule of night-plan.ts. */
+async function isPlanOfTheNight(db: ReturnType<typeof getDeps>["db"], familyId: string, babyId: string, atMs: number): Promise<boolean> {
+  const context = await loadContext(db, familyId, new Date(atMs), babyId);
+  if (!context.plan || context.night === null || context.night.endedAt !== undefined) return true;
+  const problems = nightPlanProblems({
+    rows: context.plan.rows as PlanRow[],
+    night: context.night,
+    sleeps: context.events.filter((row) => row.type === "sleep"),
+    timeZone: context.timeZone,
+    reference: context.reference?.row ?? null,
+  });
+  return problems.length === 0;
 }
 
 /* ---- Events ------------------------------------------------------------------------------- */

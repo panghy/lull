@@ -111,16 +111,23 @@ struct DayRingLayout: Equatable {
     /// The tubes of a ring's sleeps (in time order, each `from`...`to` in degrees, the open one running to now):
     /// - a finished sleep shorter than `minSleepTubeDegrees` grows to it, centred on its middle;
     /// - an open sleep keeps its tip at now (the shading's edge) and is at least a dot as wide as the pill, ending there;
+    /// - when that would poke its cap past the ring's end or start (`ring`), it slides inward until the cap ends exactly there;
     /// - two tubes that would then overlap touch instead: both stop at the middle of the real gap between the sleeps, so each still covers
     ///   its own times. A tube cut shorter than the pill's width is drawn thinner (as wide as it is long), so it never pokes past the cut.
     /// Sleeps that really overlap are left as they are.
-    func sleepTubeSpans(_ spans: [(from: Double, to: Double, isOpen: Bool)]) -> [TubeSpan] {
+    func sleepTubeSpans(_ spans: [(from: Double, to: Double, isOpen: Bool)], ring: ClosedRange<Double>? = nil) -> [TubeSpan] {
         let minD = minSleepTubeDegrees, dot = 2 * capDegrees(pillWidth)
         var out: [(Double, Double)] = spans.map { s in
             if s.isOpen { return (min(s.from, s.to - dot), s.to) }
             guard s.to - s.from < minD else { return (s.from, s.to) }
             let mid = (s.from + s.to) / 2
-            return (mid - minD / 2, mid + minD / 2)
+            var lo = mid - minD / 2, hi = mid + minD / 2
+            // near either end the pill slides inward until its cap ends exactly at the ring's end (or start), its length unchanged
+            if let ring {
+                if hi > ring.upperBound { lo -= hi - ring.upperBound; hi = ring.upperBound }
+                if lo < ring.lowerBound { hi += ring.lowerBound - lo; lo = ring.lowerBound }
+            }
+            return (lo, hi)
         }
         for i in out.indices.dropFirst() where out[i].0 < out[i - 1].1 && spans[i].from >= spans[i - 1].to {
             let cut = (spans[i - 1].to + spans[i].from) / 2

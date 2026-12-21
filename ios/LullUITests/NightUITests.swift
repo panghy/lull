@@ -135,7 +135,7 @@ final class NightUITests: LullUITestCase {
         let title = app.descendants(matching: .any)["predictedFeed.title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Dream feed, in about 40 min")
-        XCTAssertEqual(app.staticTexts["predictedFeed.summary"].label, "~3:30 am for ~120 ml")
+        XCTAssertEqual(app.staticTexts["predictedFeed.summary"].label, "~3:30 AM for ~120 ml")
         XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.why"].firstMatch.exists)
         let log = app.buttons["predictedFeed.log"]
         XCTAssertEqual(log.label, "Log this dream feed")
@@ -158,7 +158,7 @@ final class NightUITests: LullUITestCase {
         app.swipeLeft()
         let row = app.descendants(matching: .any)["timeline.predicted-p-df"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the dream feed is coming up")
-        XCTAssertEqual(row.label, "Dream feed, around 3:30 am, about 120 ml")
+        XCTAssertEqual(row.label, "Dream feed, around 3:30 AM, about 120 ml")
     }
 
     /// The Dream feed switch was turned off after the plan was made: its stale dream feed row shows nowhere (no ghost, no countdown, no
