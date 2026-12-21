@@ -111,14 +111,40 @@ import SwiftUI
         XCTAssertEqual(m.pastBedtime?.upperBound, m.end)
     }
 
-    /// The bedtime has a label at its own place (a planned time, "~7:00"), and the end anchor no longer claims a time at the edge.
-    func testTheBedtimeHasALabelAtItsOwnPlaceAndTheEdgeSaysNothingElse() throws {
+    /// P&D (r2): past bedtime the right caption says the planned bedtime in the overdue tint (the ring's end is "now", not a time worth
+    /// a caption); there is no "~7:00" label inside the ring; the small tick marks the place. Before bedtime the caption is as it was.
+    func testPastBedtimeTheRightCaptionIsThePlannedBedtimeInTheOverdueTint() throws {
         let m = past
-        XCTAssertTrue(m.labels.contains { $0.style == .planned && $0.time == t(19) && $0.text == "~7:00" }, "\(m.labels)")
-        XCTAssertTrue(m.endAnchor.text.isEmpty, "the ring's end is not bedtime any more: \(m.endAnchor.text)")
+        XCTAssertEqual(m.endAnchor.text, "~7:00 PM")
+        XCTAssertTrue(m.endAnchor.isOverdue)
+        XCTAssertFalse(m.startAnchor.isOverdue)
+        XCTAssertEqual(DayRing.anchorColor(m.endAnchor, palette: .day, increasedContrast: false), RingPalette.day.overdue)
+        XCTAssertTrue(DayRing.drawsAnchorText(m.endAnchor))
+        XCTAssertFalse(m.labels.contains { $0.style == .planned && $0.time == t(19) }, "no in-ring planned label at the bedtime angle: \(m.labels)")
+        XCTAssertFalse(m.labels.contains { $0.text == "~7:00" })
+        Fmt.use24hOverride = true
+        XCTAssertEqual(past.endAnchor.text, "~19:00", "24 hour phones")
+    }
+
+    func testBeforeBedtimeTheCaptionIsUnchanged() {
         let before = ring(day(nap: (t(17, 9), t(17, 32))).filter { $0.id != "b1930" }, now: t(18, 54))
-        XCTAssertEqual(before.endAnchor.text, "~7:00 PM", "before bedtime the end anchor is unchanged")
+        XCTAssertEqual(before.endAnchor.text, "~7:00 PM")
+        XCTAssertFalse(before.endAnchor.isOverdue)
+        XCTAssertEqual(DayRing.anchorColor(before.endAnchor, palette: .day, increasedContrast: false), RingPalette.day.lavender)
         XCTAssertFalse(before.labels.contains { $0.text == "~7:00" })
+    }
+
+    /// The caption is one line on every ring, the largest text on the SE (320 pt wide box) included: the Canvas draws it without wrapping
+    /// (`Text` in a Canvas is laid out at its ideal width), so it is as wide as one line of 12.5 u semibold, "~7:00 PM", and fits the box.
+    func testTheCaptionIsOneLineAndFitsTheBox() {
+        let m = past
+        for w in [230, 320, 362, 760] as [CGFloat] {
+            let l = DayRingLayout(boxWidth: w)
+            let font = UIFont.systemFont(ofSize: 12.5 * l.u, weight: .semibold)
+            let size = (m.endAnchor.text as NSString).size(withAttributes: [.font: font])
+            XCTAssertLessThan(size.height, 2 * font.lineHeight * 0.75, "one line (\(w) pt)")
+            XCTAssertLessThanOrEqual(size.width, 2 * 38 * l.u, "the text fits where it is anchored (\(w) pt)")
+        }
     }
 
     // MARK: Drawing
@@ -162,9 +188,38 @@ import SwiftUI
         }
     }
 
-    /// The ends still dissolve into the sunrise and the moon: the track at each end is (nearly) clear, mid-ring it is not.
-    func testTheEndsStillDissolve() throws {
+    /// P&D (r2): the sunrise dissolve stays at the start; past bedtime the end is "now" and never fades the newest data; before bedtime
+    /// both ends dissolve as before.
+    func testPastBedtimeOnlyTheStartDissolves() throws {
         let m = past
+        XCTAssertFalse(DayRing.dissolvesEnd(m)); XCTAssertTrue(DayRing.dissolvesStart(m))
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let image = try render(m, w)
+            let mid = pixel(image, l.point(.degrees(270), radius: l.radius))
+            let s = pixel(image, l.point(.degrees(DayRingGeometry.startDegrees), radius: l.radius))
+            XCTAssertLessThan(Int(s[3]), Int(mid[3]) * 3 / 4, "the start dissolves (\(w) pt): \(s) vs \(mid)")
+            let e = pixel(image, l.point(.degrees(endDeg - 1), radius: l.radius))
+            XCTAssertGreaterThanOrEqual(Int(e[3]), Int(mid[3]) * 3 / 4, "the end does not fade (\(w) pt): \(e) vs \(mid)")
+        }
+    }
+
+    /// The nap 6:50 to 7:25 PM: its tube, right up to its end, is drawn at full strength (the end is 7:40, within the old dissolve's reach).
+    func testTheNapTubeNearTheEndIsNotFaded() throws {
+        let m = past
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
+            let image = try render(m, w)
+            let cap = l.capDegrees(tube.width)
+            let px = pixel(image, l.point(.degrees(tube.span.to - cap), radius: l.radius))
+            XCTAssertGreaterThanOrEqual(Int(px[3]), 250, "the nap's end is opaque (\(w) pt): \(px)")
+        }
+    }
+
+    func testBeforeBedtimeBothEndsStillDissolve() throws {
+        let m = ring(day(nap: (t(17, 9), t(17, 32))).filter { $0.id != "b1930" }, now: t(18, 54))
+        XCTAssertTrue(DayRing.dissolvesEnd(m)); XCTAssertTrue(DayRing.dissolvesStart(m))
         for w in widths {
             let l = DayRingLayout(boxWidth: w)
             let image = try render(m, w)
@@ -173,6 +228,44 @@ import SwiftUI
                 let e = pixel(image, l.point(.degrees(end), radius: l.radius))
                 XCTAssertLessThan(Int(e[3]), Int(mid[3]) * 3 / 4, "the end at \(end) degrees dissolves (\(w) pt): \(e) vs \(mid)")
             }
+        }
+    }
+
+    // MARK: The minimum pill near either end (P&D r2)
+
+    /// A 5 minute nap ending at now, past bedtime: the minimum pill would poke its cap past the ring's end, so it shifts in until its cap
+    /// ends exactly there; its length is the minimum, unchanged.
+    func testAShortNapEndingAtNowPastBedtimeEndsExactlyAtTheRingsEnd() throws {
+        let m = ring(day(nap: (t(19, 35), t(19, 40))), now: t(19, 40))
+        XCTAssertEqual(m.end, t(19, 40))
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
+            XCTAssertEqual(tube.span.to, endDeg, accuracy: 0.5, "the outer cap is at the ring's end (\(w) pt)")
+            XCTAssertEqual(tube.span.to - tube.span.from, l.minSleepTubeDegrees, accuracy: 1e-9, "same length (\(w) pt)")
+        }
+    }
+
+    /// The same at the start: a 5 minute nap just after the ring's start shifts out of the start's way.
+    func testAShortNapAtTheStartStartsExactlyAtTheRingsStart() throws {
+        let m = ring(day(nap: (t(7), t(7, 5))), now: t(19, 40))
+        XCTAssertEqual(m.start, t(6, 57))
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
+            XCTAssertEqual(tube.span.from, DayRingGeometry.startDegrees, accuracy: 0.5, "the outer cap is at the ring's start (\(w) pt)")
+            XCTAssertEqual(tube.span.to - tube.span.from, l.minSleepTubeDegrees, accuracy: 1e-9, "same length (\(w) pt)")
+        }
+    }
+
+    /// A short nap in the middle is centred, as before.
+    func testAShortNapInTheMiddleIsStillCentred() throws {
+        let m = ring(day(nap: (t(13), t(13, 5))), now: t(19, 40))
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
+            XCTAssertEqual((tube.span.from + tube.span.to) / 2, m.degrees(at: t(13, 2).addingTimeInterval(30)), accuracy: 1e-9, "centred (\(w) pt)")
+            XCTAssertEqual(tube.span.to - tube.span.from, l.minSleepTubeDegrees, accuracy: 1e-9)
         }
     }
 

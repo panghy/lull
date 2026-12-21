@@ -41,6 +41,8 @@ struct DayRingModel: Equatable {
         var kind: Kind; var time: Date; var isEstimate: Bool
         /// "7:05 AM", "~7:00 PM": the time as the phone shows it (an estimate has a ~).
         var text: String
+        /// LUL-104 r2: past the planned bedtime the caption is that bedtime, drawn in the overdue tint.
+        var isOverdue = false
     }
 
     var start: Date
@@ -322,6 +324,11 @@ struct DayRing: View {
 
     /// An endpoint time is drawn only when it has text: the landing screen's empty ring (`DayRingModel.landing`) has none, so its ends
     /// dissolve straight into the sunrise and the moon.
+    static func dissolvesStart(_ m: DayRingModel) -> Bool { true }
+    static func dissolvesEnd(_ m: DayRingModel) -> Bool { true }
+    static func anchorColor(_ a: DayRingModel.Anchor, palette p: RingPalette, increasedContrast: Bool) -> Color {
+        increasedContrast ? p.text : (a.kind == .sun ? p.sunInk : p.lavender)
+    }
     static func drawsAnchorText(_ a: DayRingModel.Anchor) -> Bool { !a.text.isEmpty }
 
     static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false,
