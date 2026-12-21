@@ -916,8 +916,8 @@ struct RunningFeedBar: View {
 
 struct UpcomingSheet: View {
     let rows: [PlanRow]
-    /// A row's time, "~2:35".
-    static func timeText(_ r: PlanRow, calendar: Calendar = .current) -> String { "~" + Fmt.clock(r.gradient?.idealDown ?? r.likely, calendar: calendar) }
+    /// A row's time, "~2:35 PM" (it stands alone in its row).
+    static func timeText(_ r: PlanRow, calendar: Calendar = .current) -> String { "~" + Fmt.time(r.gradient?.idealDown ?? r.likely, calendar: calendar) }
     var body: some View {
         NavigationStack {
             List(rows) { r in

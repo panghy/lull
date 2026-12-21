@@ -237,7 +237,7 @@ struct OverdueSleep: Equatable {
     var overdueAt: Date { downBy ?? ideal.addingTimeInterval(LiveActivityProjection.overdueAfter) }
     var isBedtime: Bool { row.kind == PlanKind.bedtime }
     var label: String { (isBedtime ? "Bedtime" : "Nap") + (pastDownBy ? " overdue" : " now") }
-    /// "was due 2:55 pm · down by 3:10 pm".
+    /// "was due 2:55 PM · down by 3:10 PM".
     func detail(calendar: Calendar) -> String {
         "was due \(Fmt.clockAmPm(ideal, calendar: calendar))" + (downBy.map { " · down by \(Fmt.clockAmPm($0, calendar: calendar))" } ?? "")
     }
@@ -674,8 +674,8 @@ extension HomeModel {
     }
 
     /// The status box's line and what VoiceOver reads. Within the hour, as the centre counts, a short line that fits on one line of a
-    /// phone ("Nap in 55 min · 3:35pm · ~1 h 45 min"), so the status box never grows and the ring never shrinks for it; VoiceOver reads the
-    /// sentence ("Next nap in 55 minutes, around 3:35pm, for about 1 hour 45 minutes."). Beyond the hour, the sentence itself.
+    /// phone ("Nap in 55 min · 3:35 PM · ~1 h 45 min"), so the status box never grows and the ring never shrinks for it; VoiceOver reads the
+    /// sentence ("Next nap in 55 minutes, around 3:35 PM, for about 1 hour 45 minutes."). Beyond the hour, the sentence itself.
     struct HeadlineLine: Equatable {
         var text: String
         var spoken: String

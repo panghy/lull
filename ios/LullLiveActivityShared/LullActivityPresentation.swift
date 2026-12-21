@@ -233,7 +233,7 @@ nonisolated struct LullActivityPresentation: Equatable {
     }
 
     static func targetLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, calendar: Calendar) -> String? {
-        let t = s.targetDate.map { Fmt.clock($0, calendar: calendar) }
+        let t = s.targetDate.map { Fmt.time($0, calendar: calendar) }
         switch s.target {
         case .wakeIn: return t.map { "Ideal wake \($0)" }
         case .wakeBy: return t.map { "Wake by \($0)" }
@@ -249,7 +249,7 @@ nonisolated struct LullActivityPresentation: Equatable {
             guard s.target == .feedNow else { return "\(what) · \(t)" }
             return p == .feedOverdue ? "\(what) · was due \(t)" : "\(what) · due \(t)"
         case nil:
-            if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(Fmt.clock(started, calendar: calendar))" }
+            if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(Fmt.time(started, calendar: calendar))" }
             return nil
         }
     }

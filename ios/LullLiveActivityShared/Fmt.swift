@@ -9,6 +9,8 @@ nonisolated enum Fmt {
     static var phoneUses24h: Bool { use24hOverride ?? uses24Hour() }
 
     /// "1:10" (no suffix: the reader knows the day part), or "13:10" when the phone is set to 24-hour time.
+    /// LUL-100 rule: the compact style is for a time inside a chip, a ring or an eyebrow, or next to a full time. A time that is its own
+    /// line, or the main fact of one, is the full style, `time` ("1:10 PM").
     static func clock(_ d: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.hour, .minute], from: d)
         let h = c.hour ?? 0, m = c.minute ?? 0
@@ -16,8 +18,13 @@ nonisolated enum Fmt {
         let h12 = h % 12 == 0 ? 12 : h % 12
         return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
     }
-    /// LUL-100: a time in a sentence (the Home headline): the one style, `time`: "5:25 PM", or "17:25" on a 24-hour phone.
-    static func headlineClock(_ d: Date, calendar: Calendar = .current) -> String { time(d, calendar: calendar) }
+    /// LUL-100: a time in a sentence (the Home headline): the one style, `time`, with a no-break space (U+00A0) before AM or PM so the
+    /// suffix never wraps onto the next line alone: "5:25\u{00A0}PM", or "17:25" on a 24-hour phone. `time` itself keeps a plain space
+    /// (receipts and the server's text compare against it).
+    static func headlineClock(_ d: Date, calendar: Calendar = .current) -> String {
+        let z = zoneClock(d, calendar: calendar)
+        return z.suffix.map { z.main + "\u{00A0}" + $0 } ?? z.main
+    }
     /// A time as the zone bar shows it: "1:10" with a small "PM", or "13:10" in the phone's 24-hour style.
     struct ZoneClock: Equatable {
         var main: String
@@ -29,6 +36,7 @@ nonisolated enum Fmt {
         if use24h { return ZoneClock(main: String(format: "%02d:%02d", h, m), suffix: nil) }
         return ZoneClock(main: String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), suffix: h < 12 ? "AM" : "PM")
     }
+    /// The full style ("4:55 PM"): use it when the time stands alone or is the main fact of its line; `clock` is for chips, rings and eyebrows.
     /// LUL-75: the one helper for a structured time in full (a card's `pointAt`, an invite's expiry): "4:55 PM", or "16:55" / "07:25"
     /// with no AM/PM when the device is set to 24-hour time.
     static func time(_ d: Date, calendar: Calendar = .current) -> String { zoneClock(d, calendar: calendar).text }

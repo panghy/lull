@@ -18,13 +18,9 @@ struct TimeSelection: Equatable {
     private var shown: Date { min(value, now) }
 
     /// "2:38 PM"
-    var readout: String {
-        let f = DateFormatter()
-        f.locale = locale; f.calendar = calendar; f.timeZone = calendar.timeZone
-        f.dateStyle = .none; f.timeStyle = .short
-        // The system puts a narrow no-break space before AM and PM.
-        return f.string(from: shown).replacingOccurrences(of: "\u{202F}", with: " ")
-    }
+    /// The one style, `Fmt.time` (LUL-100/107): not the locale's own short style ("2:38 pm" in en_GB, "2:38 p.m." in en_CA), and
+    /// "07:25" with no AM/PM on a 24-hour phone.
+    var readout: String { Fmt.time(shown, calendar: calendar) }
 
     /// nil for today, "Yesterday", or the weekday for older days.
     var dayLabel: String? {

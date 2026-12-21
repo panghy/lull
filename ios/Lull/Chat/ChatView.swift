@@ -859,7 +859,7 @@ private struct SendGlass: ViewModifier {
     }
 }
 
-/// The small centred line for work the app did in the chat ("Logged a feed · 2:35").
+/// The small centred line for work the app did in the chat ("Logged a feed · 2:35 PM").
 enum ChatWorkRow {
-    static func text(_ text: String, at: Date, calendar: Calendar = .current) -> String { "\(text) · \(Fmt.clock(at, calendar: calendar))" }
+    static func text(_ text: String, at: Date, calendar: Calendar = .current) -> String { "\(text) · \(Fmt.time(at, calendar: calendar))" }
 }

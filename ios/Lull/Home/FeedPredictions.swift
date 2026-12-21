@@ -36,7 +36,7 @@ struct FeedPrediction: Equatable, Identifiable {
     var at: Date
     /// The plan's dream feed (a "dream_feed" row): a feed like the others, with a moon on its ghost and its own name.
     var isDreamFeed = false
-    /// Due, still not logged 1 hour after it was due (`LiveActivityProjection.feedEnd`): kept in Coming up ("was due 10:30 pm"),
+    /// Due, still not logged 1 hour after it was due (`LiveActivityProjection.feedEnd`): kept in Coming up ("was due 10:30 PM"),
     /// but the ring, its centre, the headline and the nudge let go of it.
     var isPastWindow = false
     /// Due and 15 minutes after it was due, never before its likely time (`LiveActivityProjection.feedOverdueAt`): the warm amber overdue
@@ -148,13 +148,13 @@ struct FeedPrediction: Equatable, Identifiable {
 
 private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 
-/// The card a ghost opens, in the ring cards' one look: "Predicted feed", "Bottle, in about 25 min", the time and the amount ("~2:40 pm for
+/// The card a ghost opens, in the ring cards' one look: "Predicted feed", "Bottle, in about 25 min", the time and the amount ("~2:40 PM for
 /// ~120 ml"; for a breast feed the side to start on), the planner's reason, and one action, Log it. A dream feed: "Dream feed", "Dream feed,
 /// in about 25 min".
 struct PredictedFeedCard: Equatable {
     var kicker: String
     var title: String
-    /// "~2:40 pm for ~120 ml", "~4:15 pm, start on the right side", "Now for ~120 ml · was due 2:40 pm".
+    /// "~2:40 PM for ~120 ml", "~4:15 PM, start on the right side", "Now for ~120 ml · was due 2:40 PM".
     var summary: String
     var why: String?
     var logLabel: String

@@ -43,13 +43,13 @@ extension DayRingModel {
 /// A line of a card: "Ideal put-down", "2:55 PM".
 struct RingCardLine: Equatable { var label: String; var value: String }
 
-/// A planned nap or bedtime, read only: the ideal put-down time and the expected length ("~2:55 pm for ~50 min"), and the plan's reason.
+/// A planned nap or bedtime, read only: the ideal put-down time and the expected length ("~2:55 PM for ~50 min"), and the plan's reason.
 /// No main action: "Ask about this nap" is a quiet link.
 struct PlannedSleepCard: Equatable {
     var rowID: String
     var isBedtime: Bool
     var title: String
-    /// "~2:55 pm for ~50 min", "~7:00 pm for ~11 h 50 min", "~2:55 pm" when the plan gives no length. No put-down window.
+    /// "~2:55 PM for ~50 min", "~7:00 PM for ~11 h 50 min", "~2:55 PM" when the plan gives no length. No put-down window.
     var summary: String
     let actionTitle: String? = nil
     /// The plan row's own explanation, when it has one.
