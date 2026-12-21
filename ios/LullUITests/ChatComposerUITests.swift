@@ -104,6 +104,69 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(focusSoon(app), "still focused after the keyboard's Send")
     }
 
+    /// What the field shows, sampled as fast as XCUITest can for `seconds` from now (the placeholder when empty).
+    @MainActor func samples(_ app: XCUIApplication, for seconds: TimeInterval) -> [String] {
+        let end = Date().addingTimeInterval(seconds)
+        var out: [String] = []
+        while Date() < end { out.append((input(app).value as? String) ?? "") }
+        return out
+    }
+
+    /// LUL-60: the instant a message is sent the box is empty, and it stays empty (the sent text never shows again, even for a frame),
+    /// whether it went by the button or the keyboard's Send. Typed with the keyboard's autocorrection and predictions on; each message
+    /// ends mid-word or misspelt, so a suggestion is pending at the send. The app's probe (`ComposerProbe`, LULL_CHAT_TRACE=1, debug
+    /// builds) reads the text view on every frame for a second after the send and marks the result in the focus trace; the test also
+    /// samples the field itself as fast as XCUITest can. Before the fix every keyboard Send failed the "early 0" check (the bubble's work ran
+    /// first, the sent text held ~100-270 ms; 15/15 on the iOS 26.5 simulator).
+    @MainActor func testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty() throws {
+        // typeText's key events count as a hardware keyboard on the iPad on iOS 27 and fold its keyboard mid-test (system UI), as in
+        // testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway
+        let fold = UIDevice.current.userInterfaceIdiom == .pad && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+        if fold && ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] != "1" {
+            throw XCTSkip("typeText's hardware-keyboard events fold the iPad keyboard (system UI), see TF42 real-iPad check")
+        }
+        let app = launch(trace: true)
+        XCTAssertTrue(input(app).waitForExistence(timeout: 10))
+        input(app).tap()
+        let trace = app.descendants(matching: .any)["chatFocusTrace"].firstMatch
+        for (i, viaButton) in [true, false, true, false, true, false].enumerated() {
+            let tag = "q\(i) is the"
+            input(app).typeText("\(tag) \(["napp", "teh", "feedin", "wakign", "sleepi", "bedtiem"][i])")
+            // the previous reply may still be on its way (Send is off until it lands)
+            XCTAssertTrue(app.buttons["chatSend"].waitFor(enabled: true, timeout: 10), "send #\(i) can send")
+            if viaButton { app.buttons["chatSend"].tap() } else { input(app).typeText("\n") }
+            let how = viaButton ? "button" : "return"
+            let seen = samples(app, for: 1.5)
+            // either case: the field may capitalize the first letter (as in the tap-after-send test)
+            let leaked = seen.filter { $0.range(of: tag, options: .caseInsensitive) != nil }
+            XCTAssertTrue(leaked.isEmpty, "\(how) send #\(i): the sent text showed in \(leaked.count)/\(seen.count) samples: \(Set(leaked))")
+            // and the field ends empty (its value is then the placeholder): nothing came back, not even a part of a word (a pending
+            // autocorrection or prediction applied after the send)
+            let left = (input(app).value as? String) ?? ""
+            XCTAssertTrue(left.isEmpty || left == input(app).placeholderValue, "\(how) send #\(i): the field ended with \"\(left)\"")
+            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", tag)).firstMatch
+            XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(how) send #\(i) sent")
+            // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>"
+            let key = "composer\(i + 1):"
+            let end = Date().addingTimeInterval(5)
+            var steps: [String] = []
+            while Date() < end {
+                steps = ((trace.value as? String) ?? "").split(separator: ",").map(String.init)
+                if steps.contains(where: { $0.hasPrefix(key) }) { break }
+                usleep(100_000)
+            }
+            let step = steps.first { $0.hasPrefix(key) }
+            XCTAssertNotNil(step, "\(how) send #\(i): the probe reported (trace \(steps))")
+            if let step {
+                XCTAssertTrue(step.dropFirst(key.count).hasPrefix("0/"), "\(how) send #\(i): frames still showing the sent text: \(step)")
+                // the empty box is on screen before the send's work: that work (the new bubble, the thread's layout) does not hold the
+                // screen with the sent text still showing. Before the fix the keyboard's Send ran it first, holding the text ~200 ms.
+                XCTAssertTrue(step.contains(" early 0 "), "\(how) send #\(i): the bubble's work ran before the empty box was drawn (\(step))")
+            }
+            print("LUL60 \(how) send #\(i): \(step ?? "-") samples \(leaked.count)/\(seen.count)")
+        }
+    }
+
     /// The two seconds of kept focus after a send end at once on a tap on the messages: the keyboard goes away and stays away.
     @MainActor func testATapOnTheMessagesJustAfterASendPutsTheKeyboardAway() {
         let app = launch()
@@ -154,5 +217,14 @@ final class ChatComposerUITests: XCTestCase {
         sleep(3)
         XCTAssertFalse(hasFocus(input(app)), "the tap put the keyboard away, and the hold did not bring it back")
         XCTAssertEqual(app.keyboards.count, 0)
+    }
+}
+
+private extension XCUIElement {
+    /// Enabled (or not) within `timeout`.
+    @MainActor func waitFor(enabled: Bool, timeout: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if isEnabled == enabled { return true }; usleep(100_000) }
+        return false
     }
 }

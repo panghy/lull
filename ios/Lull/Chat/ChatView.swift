@@ -25,6 +25,8 @@ struct ChatView: View {
     /// It takes the focus back once at most, so it never fights a message's Copy menu (see ChatComposer.FocusHold). No long-press
     /// gesture ends it: one on the thread competed with the messages' own long-press and the Copy menu stopped opening (LUL-62).
     @State private var hold = ChatComposer.FocusHold()
+    /// A send between its tap and its work, a frame later (see send()): no second send, and no suggestion chip, in that frame (LUL-60).
+    @State private var sendGate = ChatComposer.SendGate()
     /// The thread follows the reply while pinned to the bottom (see ChatPin).
     @State private var pin = ChatPin()
     @State private var position = ScrollPosition(edge: .bottom)
@@ -313,7 +315,7 @@ struct ChatView: View {
     /// composer has text; the row keeps its height, so the thread does not jump as the chip comes and goes.
     private var chips: some View {
         HStack(spacing: 8) {
-            if let s = ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy, input: input) {
+            if let s = ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy || !sendGate.open, input: input) {
                 Button { Task { await store.send(s) } } label: { Text(s).lineLimit(1).truncationMode(.tail).suggestion() }
                     .accessibilityHint(ChatSuggestion.hint).accessibilityIdentifier("chatSuggestion")
             } else {
@@ -324,7 +326,7 @@ struct ChatView: View {
         }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
     }
 
-    private var canSend: Bool { ChatComposer.canSend(input, busy: store.chatBusy) }
+    private var canSend: Bool { ChatComposer.canSend(input, busy: store.chatBusy || !sendGate.open) }
 
     /// The field's height with one line, and the send button's: they match, the button at the bottom as the field grows (as Messages).
     static let fieldHeight: CGFloat = 52
@@ -375,13 +377,24 @@ struct ChatView: View {
 
     /// Sends and keeps the keyboard up (as Messages): scrolling the conversation is what puts it away.
     private func send() {
-        guard canSend else { return }
+        guard canSend, sendGate.start(epoch: store.currentEpoch) else { return }
         let t = input; input = ""
         ChatTrace.shared.mark("send")
+        #if DEBUG
+        let before = store.chat.count
+        ComposerProbe.watch(sent: t) { store.chat.count > before }
+        #endif
         // if anything takes the focus in the next two seconds, it comes back once (see hold), so the keyboard stays up
         hold.start(at: Date())
         focused = true
-        Task { await store.send(t) }
+        // LUL-60: the empty box reaches the screen first. The new bubble and the thread's layout take a few frames' work; started in
+        // the same turn (as the keyboard's Send does, from inside the text view's change), they held the sent text on screen ~200 ms.
+        // A switch to another baby in that frame drops the message rather than send it to that baby.
+        Task {
+            await ChatComposer.nextFrame()
+            guard sendGate.finish(epoch: store.currentEpoch) else { return }
+            await store.send(t)
+        }
     }
 }
 
@@ -448,11 +461,54 @@ enum ChatComposer {
     /// An input method is composing in this text input (marked text, e.g. kana before conversion).
     @MainActor static func composing(_ input: UITextInput?) -> Bool { input?.markedTextRange != nil }
 
+    /// Returns at the next frame, once what is already changed (the emptied field) is on screen: true. Never later than `fallback`
+    /// (false): with no frame coming (the app in the background, the screen off) it returns then. The fallback is long (250 ms) so the
+    /// frame wins a main-thread stall: at 50 ms, a stall of 200-300 ms (the Mac under load) made both due together and the fallback ran
+    /// first, the send's work before the emptied box was drawn. `linked: false` (tests) waits for the fallback only.
+    @discardableResult
+    @MainActor static func nextFrame(fallback: Duration = .milliseconds(250), linked: Bool = true) async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in OneFrame.wait(fallback: fallback, linked: linked) { c.resume(returning: $0) } }
+    }
+
+    /// One send at a time from its tap until the store has it (a frame later, see nextFrame), when the store's chatBusy takes over.
+    /// It also keeps the baby on screen at the tap (the store's epoch): a switch in that frame drops the message.
+    struct SendGate {
+        private var startedAt: Int?
+        /// No send is starting.
+        var open: Bool { startedAt == nil }
+        /// Starts a send under `epoch`; false (send nothing) while another is starting.
+        mutating func start(epoch: Int) -> Bool {
+            guard startedAt == nil else { return false }
+            startedAt = epoch
+            return true
+        }
+        /// The frame has passed: the gate opens, and true when the send is still for the baby on screen (`epoch` now).
+        mutating func finish(epoch: Int) -> Bool {
+            defer { startedAt = nil }
+            return startedAt == epoch
+        }
+    }
+
     /// Something to send (not only spaces or new lines), and no reply on its way.
     static func canSend(_ text: String, busy: Bool) -> Bool { !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
-/// The text input that has the keyboard now (the field being edited), found through the responder chain.
+/// Calls back once: at the next display frame (true), or after `fallback` if no frame comes first (false).
+@MainActor private final class OneFrame: NSObject {
+    private var done: ((Bool) -> Void)?
+    private var link: CADisplayLink?
+    static func wait(fallback: Duration, linked: Bool, _ done: @escaping (Bool) -> Void) {
+        let f = OneFrame(); f.done = done
+        if linked {
+            // the link holds its target until invalidated
+            let l = CADisplayLink(target: f, selector: #selector(tick)); f.link = l; l.add(to: .main, forMode: .common)
+        }
+        Task { try? await Task.sleep(for: fallback); f.fire(byFrame: false) }
+    }
+    @objc private func tick() { fire(byFrame: true) }
+    private func fire(byFrame: Bool) { link?.invalidate(); link = nil; let d = done; done = nil; d?(byFrame) }
+}
+
 /// The parent's message in its bubble, with Copy on a long-press. A view of its own, compared by its text and sender: built inline in
 /// ChatView.body, every redraw of the page gave the bubble's .contextMenu a new closure, and SwiftUI swapped the visible menu for a new one
 /// each time (UpdateContextMenuInteraction -> _replaceVisibleMenu). On a busy phone the page redraws often enough that the open menu
@@ -479,6 +535,7 @@ struct ParentMessage: View, Equatable {
     }
 }
 
+/// The text input that has the keyboard now (the field being edited), found through the responder chain.
 @MainActor enum FirstResponder {
     fileprivate static weak var found: UIResponder?
     static var current: UIResponder? {
@@ -493,6 +550,58 @@ struct ParentMessage: View, Equatable {
 extension UIResponder {
     @objc fileprivate func lullCaptureFirstResponder() { FirstResponder.found = self }
 }
+
+#if DEBUG
+/// UI tests only (LULL_CHAT_TRACE=1; debug builds only): after a send, reads the text the field's text view really holds on every frame
+/// for a second and marks in the focus trace (`ChatTrace.mark`, not the bubble's steps, which tests compare exactly) how many frames
+/// still held the sent text, and whether the send's work (the new bubble) had already run when the first frame came ("early 1": that
+/// work held the screen with the sent text still showing). "composer1:0/60 early 0 first 20ms gap 40ms@3.21": the first send, a box
+/// empty from the first frame on, drawn before the bubble's work; the times are for reading, not asserted (LUL-60).
+@MainActor final class ComposerProbe: NSObject {
+    private static var running: ComposerProbe?
+    private static var count = 0
+    private let sent: String
+    /// Whether the send's work (the new bubble) has run.
+    private let sendRan: () -> Bool
+    private var early = false
+    private var frames = 0, stale = 0
+    private var link: CADisplayLink?
+    private let start = CACurrentMediaTime()
+    private var last: CFTimeInterval?, firstMs = 0, maxGapMs = 0
+
+    private init(sent: String, sendRan: @escaping () -> Bool) { self.sent = sent.trimmingCharacters(in: .whitespacesAndNewlines); self.sendRan = sendRan }
+
+    static func watch(sent: String, sendRan: @escaping () -> Bool) {
+        guard ChatTrace.enabled else { return }
+        running?.finish()
+        let p = ComposerProbe(sent: sent, sendRan: sendRan)
+        running = p
+        let l = CADisplayLink(target: p, selector: #selector(tick)); l.add(to: .main, forMode: .common); p.link = l
+    }
+
+    private func sample() {
+        let r = FirstResponder.current
+        let text = (r as? UITextView)?.text ?? (r as? UITextField)?.text ?? ""
+        frames += 1
+        if !sent.isEmpty && text.contains(sent) { stale += 1 }
+    }
+
+    @objc private func tick() {
+        let t = CACurrentMediaTime()
+        if let l = last { maxGapMs = max(maxGapMs, Int((t - l) * 1000)) } else { firstMs = Int((t - start) * 1000); early = sendRan() }
+        last = t
+        if t < start + 1 { sample() } else { finish() }
+    }
+
+    private func finish() {
+        guard let l = link else { return }
+        l.invalidate(); link = nil
+        Self.count += 1
+        ChatTrace.shared.mark("composer\(Self.count):\(stale)/\(frames) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms")
+        if Self.running === self { Self.running = nil }
+    }
+}
+#endif
 
 private extension View {
     /// A suggestion under the thread, as in the mock: smaller than a chip, on the state's soft tint.

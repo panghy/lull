@@ -99,4 +99,65 @@ import XCTest
         XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.1)))
         XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.1)))
     }
+
+    /// LUL-60: a send waits one frame (the emptied field drawn) before its work: the wait comes back, and not in the same turn (work
+    /// queued on the main actor before the wait runs first).
+    func testNextFrameComesBackAfterTheCurrentTurn() async {
+        let steps = Steps()
+        Task { steps.list.append("turn") }
+        let start = Date()
+        await ChatComposer.nextFrame()
+        steps.list.append("frame")
+        XCTAssertEqual(steps.list, ["turn", "frame"], "the current turn (and its drawing) finished first")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1, "one frame, not a stall")
+    }
+
+    /// LUL-60: with no frame coming (no display link: the app in the background, the screen off) the wait still ends, at its fallback
+    /// (the default, 250 ms).
+    func testNextFrameNeverHangs() async {
+        let start = Date()
+        let byFrame = await ChatComposer.nextFrame(linked: false)
+        let waited = Date().timeIntervalSince(start)
+        XCTAssertFalse(byFrame, "no frame was asked for: the fallback ended it")
+        XCTAssertGreaterThanOrEqual(waited, 0.2, "it waited for the fallback, long enough for a frame to win over a stall")
+        // 1 s, not the fallback's own 250 ms, so a loaded Mac does not flake: a hang is what this catches
+        XCTAssertLessThan(waited, 1, "and came back, not stuck waiting for a frame")
+    }
+
+    /// LUL-60 (Mac run under load): a main thread blocked past the old 50 ms fallback made the fallback and the frame due together, and
+    /// the fallback ran first: the send's work ran before the emptied box was drawn. With a display there, the frame ends the wait.
+    func testABlockedMainThreadStillWaitsForTheFrame() async {
+        // runs once the wait is armed (its link and its fallback set up, synchronously in nextFrame) and the test has suspended. 80 ms:
+        // past the old 50 ms fallback (that code fails here), ~170 ms short of the 250 ms one, so a loaded Mac does not flake
+        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.08) }
+        let byFrame = await ChatComposer.nextFrame()
+        XCTAssertTrue(byFrame, "an 80 ms stall: the display link's frame, not the fallback, ended the wait")
+    }
+
+    /// LUL-60: the send's work starts a frame after the tap, before the store's chatBusy is set. A second tap (or the suggestion chip) in
+    /// that frame sends nothing; once the store has the first send, its own busy flag takes over.
+    func testADoubleTapSendsOnce() {
+        var gate = ChatComposer.SendGate()
+        XCTAssertTrue(gate.open)
+        XCTAssertTrue(gate.start(epoch: 3), "the first tap sends")
+        XCTAssertFalse(gate.open, "Send and the chip are off until the frame")
+        XCTAssertFalse(gate.start(epoch: 3), "a second tap in the same frame sends nothing")
+        XCTAssertTrue(gate.finish(epoch: 3), "the frame passed: the first send goes ahead")
+        XCTAssertTrue(gate.open)
+        XCTAssertTrue(gate.start(epoch: 3), "the next message can be sent")
+    }
+
+    /// LUL-60: a switch to another baby (or a sign-out) during that frame: the message is not sent to the baby now on screen.
+    func testASendStartedBeforeABabySwitchIsDropped() {
+        var gate = ChatComposer.SendGate()
+        XCTAssertTrue(gate.start(epoch: 3))
+        XCTAssertFalse(gate.finish(epoch: 4), "the epoch moved on: dropped")
+        XCTAssertTrue(gate.open, "and the gate is open for the new baby")
+        XCTAssertTrue(gate.start(epoch: 4))
+    }
+}
+
+/// Order of steps on the main actor (testNextFrameComesBackAfterTheCurrentTurn).
+@MainActor private final class Steps {
+    var list: [String] = []
 }
