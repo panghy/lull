@@ -140,6 +140,17 @@ struct ChatView: View {
                     .accessibilityValue(ChatTrace.shared.focusText).accessibilityIdentifier("chatFocusTrace")
             }
         }
+        // UI tests only (LULL_CHAT_TRACE=1, debug builds): what the keyboard's own hide key does, which the iPhone's keyboard lacks:
+        // resigns the first responder, with no tap on the thread (LUL-85, ChatComposerUITests)
+        .overlay(alignment: .topLeading) {
+            if ChatTrace.enabled {
+                Button {
+                    ChatTrace.shared.mark("test-dismiss")
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                } label: { Color.clear.frame(width: 30, height: 30).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Test: put the keyboard away").accessibilityIdentifier("chatTestDismissKeyboard")
+            }
+        }
         .background(Backdrop())
         .task { await store.refreshChat() }
         // a message started elsewhere ("Ask about this nap" on Home): in the field to edit and send, never sent by itself

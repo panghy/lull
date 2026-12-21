@@ -231,6 +231,79 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertFalse(hasFocus(input(app)), "the tap put the keyboard away, and the hold did not bring it back")
         XCTAssertEqual(app.keyboards.count, 0)
     }
+
+    /// LUL-85: just after a send (by the button, then by the keyboard's Send), the person puts the keyboard away with the keyboard's
+    /// own key. It stays away, the field unfocused, for at least two seconds (the old hold's length: it brought the keyboard straight
+    /// back), and a tap on the field brings it back. Typed with the on-screen keys (typeText folds the iPad's keyboard, see above).
+    @MainActor func testAKeyboardDismissJustAfterASendKeepsTheKeyboardDown() {
+        let app = launch(trace: true)
+        let field = input(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        for (i, viaButton) in [true, false].enumerated() {
+            let how = viaButton ? "button" : "return"
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(how): the on-screen keyboard is up")
+            let word = ["first", "second"][i]
+            for c in word { key(app, String(c)).tap() }
+            // the previous reply may still be on its way (Send is off until it lands)
+            XCTAssertTrue(app.buttons["chatSend"].waitFor(enabled: true, timeout: 10), "\(how): can send")
+            if viaButton { app.buttons["chatSend"].tap() } else { sendKey(app).tap() }
+            XCTAssertTrue(focusSoon(app), "\(how): focused after the send")
+            // at once: well inside the two seconds the old hold kept the focus
+            dismissKeyboard(app)
+            checkTheKeyboardStaysDown(app, for: 2.5, how)
+            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", word)).firstMatch
+            XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(how): sent")
+            // a tap on the field brings it back (and the next round types into it)
+            input(app).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(how): a tap on the field brings the keyboard back")
+            XCTAssertTrue(focusSoon(app), "\(how): and the field has the focus")
+        }
+        print("LUL85-FOCUS-TRACE: \((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "none")")
+    }
+
+    /// LUL-85: the same with the other way a person puts the keyboard away, a swipe down on the messages (interactive dismiss).
+    @MainActor func testASwipeDownJustAfterASendKeepsTheKeyboardDown() {
+        let app = launch(trace: true)
+        let field = input(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the on-screen keyboard is up")
+        for c in "first" { key(app, String(c)).tap() }
+        app.buttons["chatSend"].tap()
+        XCTAssertTrue(focusSoon(app))
+        app.descendants(matching: .any)["chatScroll"].firstMatch.swipeDown()
+        checkTheKeyboardStaysDown(app, for: 2.5, "swipe")
+        input(app).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the field brings the keyboard back")
+        XCTAssertTrue(focusSoon(app))
+        print("LUL85-FOCUS-TRACE: \((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "none")")
+    }
+
+    /// Puts the keyboard away as the person does with the keyboard's own key. The iPad's on-screen keyboard has one ("Hide
+    /// keyboard"); the iPhone's has none, so there the page's test hook (LULL_CHAT_TRACE=1, debug builds) does what that key does:
+    /// resigns the first responder, with no tap on the thread.
+    @MainActor func dismissKeyboard(_ app: XCUIApplication) {
+        let hide = app.keyboards.firstMatch.buttons.matching(NSPredicate(format: "label ==[c] 'hide keyboard' OR identifier ==[c] 'hide keyboard' OR label ==[c] 'dismiss keyboard'")).firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad && hide.exists { hide.tap(); return }
+        let hook = app.descendants(matching: .any)["chatTestDismissKeyboard"].firstMatch
+        XCTAssertTrue(hook.exists, "the dismiss hook is there (LULL_CHAT_TRACE=1)")
+        hook.tap()
+    }
+
+    /// After a dismiss: the keyboard goes (up to 1 s for its animation), then stays down with the field unfocused until `seconds`
+    /// from the call, sampled every 0.2 s.
+    @MainActor func checkTheKeyboardStaysDown(_ app: XCUIApplication, for seconds: TimeInterval, _ how: String) {
+        let start = Date(), end = start.addingTimeInterval(seconds)
+        let goneBy = start.addingTimeInterval(1)
+        while app.keyboards.count > 0 && Date() < goneBy { usleep(100_000) }
+        while Date() < end {
+            let t = String(format: "%.1f", Date().timeIntervalSince(start))
+            if hasFocus(input(app)) { XCTFail("\(how): the field had the focus \(t) s after the dismiss"); return }
+            if app.keyboards.count > 0 { XCTFail("\(how): the keyboard was up \(t) s after the dismiss"); return }
+            usleep(200_000)
+        }
+    }
 }
 
 private extension XCUIElement {
