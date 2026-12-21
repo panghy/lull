@@ -308,11 +308,12 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertTrue(breast.contains("WatchAODScreen(store: store"))
     }
 
-    /// P&D should-fix: wrist down the breast card hides the sheet's close ✕ (its navigation bar) and its scroll indicator.
-    func testTheBreastCardHidesItsCloseButtonAndScrollIndicatorWristDown() throws {
+    /// P&D should-fix: wrist down the breast card hides the sheet's close ✕ (its navigation bar). The scroll bar is the system sheet's own,
+    /// which P&D accepted (TF45), so there is no indicator modifier to keep: it never reached that bar.
+    func testTheBreastCardHidesItsCloseButtonWristDown() throws {
         let breast = try source("LullWatch/Views/BreastSheet.swift")
         XCTAssertTrue(breast.contains(".toolbar(dimmed ? .hidden : .automatic, for: .navigationBar)"), "no close ✕ wrist down")
-        XCTAssertTrue(breast.contains(".scrollIndicators(dimmed ? .hidden : .automatic)"), "no scroll indicator wrist down")
+        XCTAssertFalse(breast.contains(".scrollIndicators("), "no no-op indicator modifier: the bar is the system sheet's")
     }
 
     /// TF45: wrist down the breast sheet draws the AOD screen full size and in no ScrollView of ours (TF44 put it in one and the ring came
@@ -376,6 +377,23 @@ final class Lul53AODRingTests: XCTestCase {
         let now = try source("LullWatch/Views/NowView.swift")
         XCTAssertTrue(now.contains("\"breastrunright\""), "and it opens the breast sheet")
         XCTAssertTrue(try source("LullWatchUITests/Lul53AODRingUITests.swift").contains("(\"breastrunright\", \"feeding-right-breast-card\")"))
+    }
+
+    /// Review M1: the drift check is keyed on exact screens (the Studio gate runs on Series 12 46 mm, which no nearest-width guess may map
+    /// to 49 mm); an unknown screen skips only the drift check and prints its ring, and the Now == breast-sheet check runs on every screen.
+    func testTheDriftCheckIsKeyedOnExactScreensAndTheRingCheckIsUnconditional() throws {
+        let ui = try source("LullWatchUITests/Lul53AODRingUITests.swift")
+        XCTAssertTrue(ui.contains("screen: CGSize(width: 187, height: 223), diameter: 153"))
+        XCTAssertTrue(ui.contains("screen: CGSize(width: 211, height: 257), diameter: 172.5"))
+        XCTAssertFalse(ui.contains("< 195") || ui.contains(">= 195") || ui.contains("screenWidth <"), "no nearest-width guess")
+        XCTAssertTrue(ui.contains("print(\"LUL53 now.width="), "an unknown screen prints its ring for the table")
+        let test = try section(ui, from: "func testTheBreastSheetsAODRingIsNowsRingSameSizeSamePlace", to: "static let fitTestRings")
+        let skipped = try section(test, from: "} else {", to: "// unconditional")
+        XCTAssertFalse(skipped.contains("XCTAssert"), "an unknown screen skips only the drift check")
+        let always = try section(test, from: "// unconditional", to: nil)
+        for check in ["breast.width, now.width", "breast.height, now.height", "breast.midX, now.midX", "breast.midY, now.midY"] {
+            XCTAssertTrue(always.contains(check), check)
+        }
     }
 
     /// Review nit 1: the UI size test and the fit test use the same measured ring sizes, so a drift fails the gate instead of the fit test

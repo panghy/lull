@@ -76,17 +76,23 @@ final class Lul53AODRingUITests: XCTestCase {
 
     /// TF45 (the TF44 regression, lul-53-aod-sheet-bar d037447): inside a ScrollView the breast sheet's AOD ring came out smaller and
     /// lower than Now's, and the suite passed because nothing measured it. Same device, same feed (Feeding · Left), measured frames: the
-    /// breast sheet's ring is Now's ring, the same size in the same place (±2 pt, P&D), at the default and the largest text size. The gate
-    /// runs it on both the 42 and the 49 mm simulators. P&D: if hiding the scroll bar ever costs ring geometry, the bar stays.
+    /// breast sheet's ring is Now's ring, the same size in the same place (±2 pt, P&D), at the default and the largest text size, on every
+    /// screen the suite runs on. P&D: if hiding the scroll bar ever costs ring geometry, the bar stays.
     @MainActor func testTheBreastSheetsAODRingIsNowsRingSameSizeSamePlace() {
         for largest in [false, true] {
-            let (now, screenWidth) = aodRingFrame("nursing", inside: nil, largestText: largest)
+            let (now, screen) = aodRingFrame("nursing", inside: nil, largestText: largest)
             let (breast, _) = aodRingFrame("breastrun", inside: "breastAOD", largestText: largest)
             let note = "largest text \(largest): Now \(now), breast sheet \(breast)"
             XCTAssertGreaterThan(now.width, 100, note)
-            // review nit 1: Now's ring is still the size the fit test measures against (Lul53AODRingFitTests.rings)
-            XCTAssertEqual(min(now.width, now.height), Self.fitTestDiameter(screenWidth: screenWidth), accuracy: 2,
-                           "Now's ring drifted from the fit test's measured size; update both: " + note)
+            // review nit 1 / M1: on a screen the fit test measured, Now's ring is still that size (Lul53AODRingFitTests.rings). On any other
+            // screen (e.g. the Studio's 46 mm) only this drift check is skipped, and the measured size is printed for the table.
+            if let measured = Self.fitTestDiameter(screen: screen) {
+                XCTAssertEqual(min(now.width, now.height), measured, accuracy: 2,
+                               "Now's ring drifted from the fit test's measured size; update both: " + note)
+            } else {
+                print("LUL53 now.width=\(now.width) now.height=\(now.height) screen=\(Int(screen.width))x\(Int(screen.height)) largest=\(largest)")
+            }
+            // unconditional, every screen: the breast sheet's ring is Now's
             XCTAssertEqual(breast.width, now.width, accuracy: 2, "same size: " + note)
             XCTAssertEqual(breast.height, now.height, accuracy: 2, "same size: " + note)
             XCTAssertEqual(breast.midX, now.midX, accuracy: 2, "same place: " + note)
@@ -94,12 +100,17 @@ final class Lul53AODRingUITests: XCTestCase {
         }
     }
 
-    /// The ring sizes the fit test measures against (Lul53AODRingFitTests.rings, NoMac watchOS 27.2): the smaller screen is 42 mm.
-    static let fitTestRings: [(name: String, diameter: CGFloat)] = [("42 mm", diameter: 153), ("49 mm", diameter: 172.5)]
-    static func fitTestDiameter(screenWidth: CGFloat) -> CGFloat { screenWidth < 195 ? fitTestRings[0].diameter : fitTestRings[1].diameter }
+    /// The ring sizes the fit test measures against (Lul53AODRingFitTests.rings, NoMac watchOS 27.2), keyed on the exact screen in points:
+    /// 42 mm Series 11 is 187 × 223, 49 mm Ultra 3 is 211 × 257. Any other screen has no entry (nil), never a nearest guess.
+    static let fitTestRings: [(name: String, screen: CGSize, diameter: CGFloat)] = [
+        ("42 mm", screen: CGSize(width: 187, height: 223), diameter: 153), ("49 mm", screen: CGSize(width: 211, height: 257), diameter: 172.5),
+    ]
+    static func fitTestDiameter(screen: CGSize) -> CGFloat? {
+        fitTestRings.first { abs($0.screen.width - screen.width) < 1 && abs($0.screen.height - screen.height) < 1 }?.diameter
+    }
 
     /// The wrist-down ring's frame for a scenario, found inside `container` when given (the breast sheet), after the cross-fade.
-    @MainActor private func aodRingFrame(_ scenario: String, inside container: String?, largestText: Bool) -> (CGRect, screenWidth: CGFloat) {
+    @MainActor private func aodRingFrame(_ scenario: String, inside container: String?, largestText: Bool) -> (CGRect, screen: CGSize) {
         let app = launch(scenario, aod: true, largestText: largestText)
         defer { app.terminate() }
         var root: XCUIElement = app
@@ -110,7 +121,7 @@ final class Lul53AODRingUITests: XCTestCase {
         let ring = root.descendants(matching: .any)["aodRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 10), scenario)
         sleep(1)
-        return (ring.frame, app.windows.firstMatch.frame.width)
+        return (ring.frame, app.windows.firstMatch.frame.size)
     }
 
     // MARK: Shots for P&D (attached)
