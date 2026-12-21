@@ -814,6 +814,10 @@ struct DayRingGeometry: Equatable {
         let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }).map { $0.gradient?.idealDown ?? $0.likely }
         var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
         if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }
+        // LUL-104: while it is still a day ring the ring does not end before now, nor before the last thing logged today: past bedtime it
+        // runs on (the bedtime marker keeps its own time), so what happens then draws at its own angle instead of piling up at the end
+        let lastLogged = events.filter { !$0.deleted && $0.start >= d0 && $0.start <= now }.map { $0.end ?? $0.start }.max()
+        d1 = max(d1, now, lastLogged ?? d1)
         return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil)
     }
 

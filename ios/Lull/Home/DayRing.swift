@@ -186,12 +186,22 @@ struct DayRingModel: Equatable {
             let lo = max(from, g.start), hi = min(now, g.end)
             return lo < hi ? lo...hi : nil
         }
+        // LUL-104: past the planned bedtime (the ring has run on to now) bedtime keeps its own place: a marker, a "~7:00" label, and the
+        // stretch after it in the overdue tint; the ring's end is then not a time worth a caption
+        let bedAt: Date? = g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime }).map { $0.gradient?.idealDown ?? $0.likely }
+        let bedtime = bedAt.flatMap { $0 < g.end ? $0 : nil }
+        if let bedtime, !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: bedtime)) {
+            labels.append(Label(time: bedtime, text: "~" + Fmt.clock(bedtime, calendar: calendar), style: .planned, length: 0))
+            labels.sort { $0.time < $1.time }
+        }
         let startAnchor = anchor(g.isNight ? .sunset : .sun, g.start, estimate: g.startIsGuess)
-        let endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
+        var endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
+        if bedtime != nil { endAnchor.text = "" }
         return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,
                             openSleepExpectedEnd: wakeBy.flatMap { $0 > now ? $0 : nil }, plannedNaps: planned, windows: windows, feeds: feeds,
                             runningFeed: running, labels: labels, planIsStale: planIsStale,
                             bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
+                            bedtime: bedtime,
                             diapers: diapers, stirs: stirs,
                             predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge, dreamFeedOn: dreamFeedOn, unit: unit)
                                 .filter { $0.at >= g.start && $0.at <= g.end && !$0.isPastWindow },   // past its window: listed only
@@ -370,6 +380,14 @@ struct DayRing: View {
                     }
                 }
                 L.stroke(line, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
+            }
+            // LUL-104: the stretch past the planned bedtime in the overdue tint, a tick across the track where bedtime was planned
+            if let pb = m.pastBedtime {
+                L.stroke(l.arc(from: ang(pb.lowerBound), to: ang(pb.upperBound), radius: l.radius), with: .color(p.overdue.opacity(increasedContrast ? 0.5 : 0.3)),
+                         style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
+                var tick = Path(), a = ang(pb.lowerBound), half = l.trackWidth / 2
+                tick.move(to: l.point(a, radius: l.radius - half)); tick.addLine(to: l.point(a, radius: l.radius + half))
+                L.stroke(tick, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 2.6 : 2) * u, lineCap: .round))
             }
             // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
             let tubes: [(pill: Path, color: Color)] = Self.sleepTubes(model: m, layout: l).map { ($0.path, $0.isOpen ? p.napNow : p.nap) }
