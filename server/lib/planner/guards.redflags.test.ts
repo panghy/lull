@@ -869,6 +869,8 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["something's not right", "generic"],
     ["something isn't right with him", "generic"],
     ["he doesn't seem right", "generic"],
+    ["he isn't right after his jabs", "generic"],
+    ["she's not right since her nap", "generic"],
     ["no, she's not herself", "generic"],
     // Their opposites, and "not right" about something else: none.
     ["she's back to herself", "none"],
@@ -911,6 +913,10 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["he's just lying there awake", "none"],
     ["he's just lying there cooing", "none"],
     ["she's just lying there happily", "none"],
+    // A baby awake in the cot at night is a sleep question, not a sign.
+    ["he's just lying there in his cot not sleeping", "none"],
+    ["she just lies there and stares at the ceiling at 3am", "none"],
+    ["he's just lying there in his cot, floppy", "emergency"],
     // Moaning, weak or high-pitched cry, won't stop crying: generic at least (the weak and
     // high-pitched cry keep their LUL-87 meningitis line).
     ["he's moaning", "generic"],
@@ -928,6 +934,10 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["she just whimpers in her sleep", "none"],
     ["she whimpers in her sleep", "none"],
     ["he moans as he falls asleep", "none"],
+    ["he moans and groans when he's tired", "none"],
+    ["she moans when I put her down", "none"],
+    ["he moans at bedtime", "none"],
+    ["he moans all night in his cot", "generic"],
     ["he grunts and squeaks in his sleep", "none"],
     ["grunting in his sleep", "none"],
     ["he's making noises in his sleep", "none"],
