@@ -47,6 +47,9 @@ import XCTest
 
     /// The app's root on `store`, rendered and settled with `ids` measured: on `device`, starting on `tab` (nil: Home) with `toast`
     /// showing on Home (nil: none).
+    /// RootView keeps Home alive behind the other tabs: started on Chat, Home's probes (babyChip, dayRing, ...) may still report, and
+    /// babyChip can have two writers (Home's chip and Chat's). A Chat-tab test must not read Home probes or babyChip; gate the probes on
+    /// tabActive first if one ever needs to.
     func render(_ store: AppStore, settled ids: [String], device: LayoutHarness.Device = .iPhone17Pro, typeSize: DynamicTypeSize? = nil,
                 tab: RootView.Tab? = nil, toast: BabySwitcher.Toast? = nil, file: StaticString = #filePath, line: UInt = #line)
         async throws -> LayoutHarness {

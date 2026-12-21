@@ -38,7 +38,10 @@ private struct LayoutProbeModifier: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if let sink {
-            // gone from the hierarchy: .null, so the harness forgets its last frame (an absent view never reads as present)
+            // gone from the hierarchy: .null, so the harness forgets its last frame (an absent view never reads as present). Views that
+            // swap under one id (Home's capsule: .id("saved-…") and .id("toast-…"), both "undoCapsule"): SwiftUI does not order the old
+            // view's onDisappear before the new one's first report, so a swap while measuring could forget the new frame (a settle
+            // timeout, loudly). If a test ever swaps capsules while measuring, key the sink per instance.
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sink(id, $0) }
                 .onDisappear { sink(id, .null) }
         } else {
