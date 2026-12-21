@@ -53,19 +53,36 @@ export function bodyInHourCycle<T extends object>(body: T, cycle: HourCycle | un
   return { ...body, update: updateInHourCycle(update, cycle) };
 }
 
-/** A stored receipt time: 24-hour, two digits for the hour ("07:05", "14:10"; `clock24`). */
-const STORED_TIME = /(?<![\d:])([01]\d|2[0-3]):([0-5]\d)(?![\d:])/g;
+/**
+ * A stored receipt time, 24-hour with two digits for the hour ("07:05", "14:10"; `clock24`),
+ * alone or as the start of a range ("14:10–15:05").
+ */
+const STORED_TIME =
+  /(?<![\d:])([01]\d|2[0-3]):([0-5]\d)(?:–([01]\d|2[0-3]):([0-5]\d))?(?![\d:])/g;
+
+const twelve = (h: string, m: string) => `${Number(h) % 12 === 0 ? 12 : Number(h) % 12}:${m}`;
+const half = (h: string) => (Number(h) < 12 ? "AM" : "PM");
 
 /**
- * LUL-93: a chat receipt ("Logged nap 14:10–15:05", stored 24-hour) in `cycle`. 24-hour as
- * stored; 12-hour (the default: what older apps get) as receipts always were, with no AM/PM
- * ("Logged nap 2:10–3:05"). A receipt stored before LUL-93 is already 12-hour and stays as
- * written in both: nothing says which side of noon its times are.
+ * LUL-93: the text of a chat receipt stored 24-hour ("Logged nap 14:10–15:05") in `cycle`.
+ * 24-hour: as stored. 12-hour (the default: what an app that sends no header gets) has AM/PM:
+ * "Logged sleep from 2:10 PM"; once for a range in one half of the day ("Logged nap 2:10–3:05
+ * PM"), on both ends for one across noon or midnight ("11:40 AM–12:20 PM", "7:30 PM–7:00 AM").
+ * Each value of an edit is written on its own ("Changed nap 2:10–3:05 PM (was nap 2:10–2:50
+ * PM)"). Only for a receipt marked as stored 24-hour (`RECEIPT_CLOCK`): see `rowJson`.
  */
 export function receiptInHourCycle(text: string, cycle: HourCycle | undefined): string {
   if (cycle === "h23") return text;
-  return text.replace(STORED_TIME, (_match, h: string, m: string) => {
-    const hour = Number(h) % 12;
-    return `${hour === 0 ? 12 : hour}:${m}`;
+  return text.replace(STORED_TIME, (_match, h: string, m: string, endH?: string, endM?: string) => {
+    if (endH === undefined || endM === undefined) return `${twelve(h, m)} ${half(h)}`;
+    const start = half(h) === half(endH) ? twelve(h, m) : `${twelve(h, m)} ${half(h)}`;
+    return `${start}–${twelve(endH, endM)} ${half(endH)}`;
   });
 }
+
+/**
+ * The mark on a stored receipt whose times are 24-hour (`content.clock`, LUL-93). A receipt
+ * saved before has none: its times are 12-hour with no AM/PM ("Logged dirty diaper at 10:50"),
+ * nothing says which half of the day they are, and it is sent as written.
+ */
+export const RECEIPT_CLOCK = "h24";

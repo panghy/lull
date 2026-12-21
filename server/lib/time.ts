@@ -107,8 +107,8 @@ export function duration(minutes: number): string {
 }
 
 /**
- * "15:10", "07:05": the 24-hour clock a receipt is stored with (LUL-93). Two digits for the
- * hour, so a stored time can be told from an older 12-hour one ("3:10").
+ * "15:10", "07:05": the 24-hour clock a receipt is stored with (LUL-93), two digits for the
+ * hour.
  */
 export function clock24(instant: Date, timeZone: string): string {
   const p = localParts(instant, timeZone);
@@ -116,8 +116,9 @@ export function clock24(instant: Date, timeZone: string): string {
 }
 
 /**
- * "3:10": the 12-hour clock of a receipt as a 12-hour app reads it (no AM/PM). Receipts are
- * stored with `clock24`; `receiptInHourCycle` writes this form from it.
+ * "3:10": the 12-hour clock with no AM/PM, as receipts were written before LUL-93. Receipts
+ * are stored with `clock24` now, and `receiptInHourCycle` adds the AM/PM; tests compare it
+ * with this.
  */
 export function clock12(instant: Date, timeZone: string): string {
   const p = localParts(instant, timeZone);

@@ -21,7 +21,7 @@ import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { chatMessage, question } from "../db/schema";
-import { receiptInHourCycle, type HourCycle } from "../hour-cycle";
+import { RECEIPT_CLOCK, receiptInHourCycle, type HourCycle } from "../hour-cycle";
 import type { ChatMessage as ModelMessage } from "../llm/openrouter";
 import { questionJson } from "../questions";
 import { clock } from "../time";
@@ -125,11 +125,12 @@ function rowJson(
     case "work":
       return { ...base, kind: "work", text: WORK_TEXT };
     case "receipt":
-      // LUL-93: stored 24-hour, sent in the app's hour cycle.
+      // LUL-93: stored 24-hour (and marked so), sent in the app's hour cycle. An older
+      // receipt is 12-hour with no AM/PM and stays as written.
       return {
         ...base,
         kind: "receipt",
-        text: receiptInHourCycle(text, hourCycle),
+        text: content.clock === RECEIPT_CLOCK ? receiptInHourCycle(text, hourCycle) : text,
         ...(content.undo ? { undo: content.undo } : {}),
       };
     case "question": {
