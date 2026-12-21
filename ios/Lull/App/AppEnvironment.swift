@@ -139,9 +139,12 @@ final class AppEnvironment {
                 let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]
                 // slow on purpose: a UI test needs seconds to look at each stage. LULL_CHAT_FIRST_TOKEN_MS and LULL_CHAT_STREAM_SPEED
                 // (LUL-84) in UITestSwitches.streamTiming
+                // (UITestSwitches is debug-only; a release build has no mock server, so nothing here runs in one)
+                #if DEBUG
                 let timing = UITestSwitches.streamTiming(mode: mode, env: env)
                 mock.streamDelayMs = timing.delayMs
                 mock.streamFirstDelayMs = timing.firstDelayMs
+                #endif
                 switch mode {
                 case "reset": mock.streamScript = [.delta("Let me check the "), .delta("log first. "), .reset] + words.map { .delta($0) }
                 case "drop": mock.streamScript = [.delta("Today he "), .delta("is on track. ")]; mock.streamEnd = .dropped

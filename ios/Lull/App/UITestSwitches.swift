@@ -1,5 +1,6 @@
 import Foundation
 
+#if DEBUG
 /// LUL-84: switches that make a UI test run faster without changing what it checks. They are read in debug builds only (a release
 /// build passes no environment), on the mock server only, and each is off unless a test asks for it:
 ///
@@ -36,3 +37,4 @@ enum UITestSwitches {
         return .backfill
     }
 }
+#endif

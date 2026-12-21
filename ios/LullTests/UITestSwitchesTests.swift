@@ -1,6 +1,7 @@
 import XCTest
 @testable import Lull
 
+#if DEBUG
 /// LUL-84: the UI tests' speed switches. Each is off unless a test asks, on the mock server only, and none changes what is shown:
 /// at speed 1 the mock stream keeps the waits it always had (pinned here), and the faster stream never shortens the waits tests rely on.
 final class UITestSwitchesTests: XCTestCase {
@@ -52,3 +53,4 @@ final class UITestSwitchesTests: XCTestCase {
         XCTAssertNil(UITestSwitches.onboardingStart(["LULL_ONBOARDING_STEP": "questions"], isMock: true), "only the step a test uses")
     }
 }
+#endif
