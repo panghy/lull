@@ -707,12 +707,14 @@ reads the status and OpenRouter's error object (`error.code`, `error.message`, w
 | The answer | Kind | Then |
 |---|---|---|
 | 429, 5xx, a network failure, a stream that broke | `unavailable` | one retry in the turn |
-| "No endpoints found", no provider available (any status) | `unavailable` (`no_endpoints`) | one retry in the turn |
+| "No endpoints found for <model>", no provider available (any status) | `unavailable` (`no_endpoints`) | one retry in the turn |
 | An upstream provider error, `metadata.provider_name` / `raw` (400, 404, 422, 5xx) | `unavailable` (`provider_error`) | one retry in the turn |
 | A 4xx that names nothing (unsure) | `unavailable` | one retry in the turn, then the calm line |
 | 408 | `timeout` | one retry in the turn |
 | No bytes for 20 s, or the turn's cap | `timeout` | no retry in the turn |
 | Invalid model id, unknown model, a model closed to this key or region | `rejected` (`invalid_model`, `model_not_found`, `model_no_access`) | no retry; BYOK reads "Pick another model in Settings" |
+| "No endpoints found that support …" (tool use, a parameter), "… matching your data policy" | `rejected` (`no_tool_endpoints`, `no_capable_endpoints`, `data_policy`) | no retry; BYOK reads "Pick another model in Settings" (the model's abilities, or the parent's OpenRouter privacy and provider settings) |
+| Over the model's context length | `rejected` (`context_length`) | no retry and no backoff (the same request is as long the next time); the calm line; an ops alert on managed |
 | 403 moderation (`metadata.reasons` / `flagged_input`) | `rejected` (`moderation`) | no retry; the calm line (it is about this message, not the key or the model) |
 | 401, any other 403 | `invalid_key` | no retry; the key line |
 | 402 | `no_credit` | no retry; the credit line |
@@ -725,8 +727,10 @@ is not retried. A failed call's `llm_call.outcome` is the kind, then the HTTP st
 code when there are any: `unavailable:429`, `unavailable:404:no_endpoints`,
 `rejected:400:invalid_model`; `ok`, `timeout`, `unavailable` and `cancelled` stay plain for a
 call without an HTTP status. Read the kind with `outcomeKind` (the text before the first `:`).
+A code that is only digits is dropped, and the caller's key is stripped from a code first.
 `GET /api/debug/calls` shows the whole outcome to BYOK families and founders, and the kind
-only to managed tiers. The call at the end of a debounce window runs
+only to managed tiers. In `?group=turn` a turn's `outcome` is its last call's, so a turn that
+recovered on its retry reads `ok`. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`) under the enclosing route's 120 s deadline: it
 caps its turn budget to the remaining route time minus a 10 s safety margin, and if less
 than 30 s of model budget remains it skips claiming and leaves `pending_since` intact so a

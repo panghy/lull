@@ -389,7 +389,8 @@ export async function recentTurns(
               estimated: shown.some((call) => "estimated" in call && call.estimated === true),
             }),
         latencyMs: sumOf(shown.map((call) => call.latencyMs)),
-        outcome: shown.find((call) => call.outcome !== "ok")?.outcome ?? "ok",
+        // How the turn ended: its last call's. A turn that recovered on a retry reads "ok".
+        outcome: shown.at(-1)!.outcome,
         calls: shown,
       },
     ];

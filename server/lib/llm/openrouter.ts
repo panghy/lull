@@ -228,15 +228,17 @@ export interface OpenRouterOptions {
 const MAX_CODE_CHARS = 40;
 
 /** A code for the log: lower case, [a-z0-9_] only, at most 40 characters. Null when empty. */
-function sanitizeCode(value: unknown): string | null {
+function sanitizeCode(value: unknown, key?: string): string | null {
   if (typeof value !== "string") return null;
-  const code = sanitizeFailureText(value)
+  // The caller's key first, whatever it looks like; then anything shaped like a key.
+  const code = sanitizeFailureText(key ? value.replaceAll(key, "[key]") : value)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, MAX_CODE_CHARS)
     .replace(/_+$/, "");
-  return code || null;
+  // Only digits is the status again ("400"): it would add nothing to "unavailable:400".
+  return code && !/^\d+$/.test(code) ? code : null;
 }
 
 /** The model id is wrong. */
@@ -247,6 +249,15 @@ const NO_ENDPOINTS_RE =
 /** OpenRouter does not know the model, or no longer serves it. */
 const MODEL_NOT_FOUND_RE =
   /\bmodel\b.*(?:\bnot found\b|\bdoes not exist\b|\bdoesn't exist\b|\bno longer (?:available|supported)\b|\bdeprecated\b|\bhas been (?:removed|retired)\b)|\b(?:unknown|no such) model\b/i;
+/**
+ * No provider of the model can do what the request needs ("No endpoints found that support
+ * tool use"), or none passes the account's privacy settings ("… matching your data policy").
+ * Neither passes on its own: it is the model's abilities or the parent's OpenRouter settings.
+ */
+const NO_CAPABLE_ENDPOINTS_RE = /no endpoints? (?:found|available) that support/i;
+const DATA_POLICY_RE = /no endpoints? (?:found|available) matching your data policy/i;
+/** The request is longer than the model takes. The same request is as long the next time. */
+const CONTEXT_LENGTH_RE = /maximum context length|context (?:length|window) (?:is |was )?exceeded/i;
 /** The model is there but not for this key, account or region. */
 const NO_ACCESS_RE =
   /not allowed|no access|(?:do|does) not have access|don't have access|access denied|not permitted|restricted|not available in your (?:region|country)/i;
@@ -257,6 +268,9 @@ const MODEL_PROBLEM_CODES: ReadonlySet<string> = new Set([
   "invalid_model",
   "model_not_found",
   "model_no_access",
+  "no_tool_endpoints",
+  "no_capable_endpoints",
+  "data_policy",
 ]);
 
 export interface FailureClass {
@@ -275,10 +289,13 @@ export interface FailureClass {
  *   status, and a 4xx that names nothing (unsure: one more try, then the calm line).
  *   408 stays "timeout" and is tried once more as well.
  * - Lasting: 401 and a 403 about the key ("invalid_key"), 402 ("no_credit"), and "rejected":
- *   an invalid, unknown or closed model, or a 403 moderation refusal (about this message:
- *   neither the key nor the model). A 400 that does not clearly name the model is passing.
+ *   an invalid, unknown or closed model, a model none of whose providers can serve the request
+ *   ("No endpoints found that support …", "… matching your data policy"): these read "pick
+ *   another model" (`isModelProblem`). Also "rejected", with the calm line: a request over the
+ *   model's context (trying again cannot help) and a 403 moderation refusal (about this
+ *   message). Any other 400 that does not clearly name the model is passing.
  */
-export function classifyFailure(status: number, error: unknown): FailureClass {
+export function classifyFailure(status: number, error: unknown, key?: string): FailureClass {
   const record = (error && typeof error === "object" ? error : {}) as {
     code?: unknown;
     message?: unknown;
@@ -291,7 +308,7 @@ export function classifyFailure(status: number, error: unknown): FailureClass {
   const fromProvider = "provider_name" in metadata || "raw" in metadata;
   const moderated = "reasons" in metadata || "flagged_input" in metadata;
   // OpenRouter's own code when it is a word ("server_error"); a number is the status again.
-  const named = sanitizeCode(record.code);
+  const named = sanitizeCode(record.code, key);
   const lasting = (kind: OpenRouterErrorKind, code: string | null): FailureClass => ({
     kind,
     code: code ?? named,
@@ -307,6 +324,11 @@ export function classifyFailure(status: number, error: unknown): FailureClass {
   if (status === 402) return lasting("no_credit", null);
   if (status === 408) return passing(null, "timeout");
   if (status === 429) return passing(null);
+  // Before the plain "No endpoints found": these two name why, and the why does not pass.
+  if (NO_CAPABLE_ENDPOINTS_RE.test(message)) {
+    return lasting("rejected", /\btools?\b/i.test(message) ? "no_tool_endpoints" : "no_capable_endpoints");
+  }
+  if (DATA_POLICY_RE.test(message)) return lasting("rejected", "data_policy");
   const noEndpoints = NO_ENDPOINTS_RE.test(message);
   if (status >= 500 || status < 400) {
     return passing(noEndpoints ? "no_endpoints" : fromProvider ? "provider_error" : null);
@@ -319,6 +341,8 @@ export function classifyFailure(status: number, error: unknown): FailureClass {
   if (INVALID_MODEL_RE.test(message)) return lasting("rejected", "invalid_model");
   if (noEndpoints) return passing("no_endpoints");
   if (MODEL_NOT_FOUND_RE.test(message)) return lasting("rejected", "model_not_found");
+  // Lasting, but not the model id: no retry and no backoff, and the calm line.
+  if (CONTEXT_LENGTH_RE.test(message)) return lasting("rejected", "context_length");
   if (status === 403) {
     // A 403 that names the model is about the model; any other 403 is about the key.
     return /\bmodel\b/i.test(message) && NO_ACCESS_RE.test(message)
@@ -333,7 +357,10 @@ export function classifyFailure(status: number, error: unknown): FailureClass {
   return passing(null);
 }
 
-/** True when the failure says the model is the problem: the parent should pick another one. */
+/**
+ * True when the failure says the model is the problem (its id, who may use it, or what its
+ * providers can do under the account's settings): the parent should pick another one.
+ */
 export function isModelProblem(error: OpenRouterError): boolean {
   return error.kind === "rejected" && error.code !== null && MODEL_PROBLEM_CODES.has(error.code);
 }
@@ -558,7 +585,7 @@ function redactedFailureError(
   if (key) detail = detail.replaceAll(key, "[key]");
   detail = sanitizeFailureText(detail) || "no detail";
   detail = detail.slice(0, 300);
-  const { kind, code, transient } = classifyFailure(status, failure);
+  const { kind, code, transient } = classifyFailure(status, failure, key);
   return new OpenRouterError(kind, `OpenRouter answered ${status}: ${detail}`, status, undefined, {
     code,
     transient,
