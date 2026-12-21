@@ -374,6 +374,56 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // LUL-87 round 5 at b8a0b45: only real questions and explicitly old temperatures are skipped.
+  it.each([
+    ["she does have a temperature", 200, "generic"],
+    ["she does have a temperature", 40, "young-fever"],
+    ["he did have a temperature all night", 200, "generic"],
+    ["he did have a temperature all night", 40, "young-fever"],
+    ["yes he does have a temperature", 200, "generic"],
+    ["yes he does have a temperature", 40, "young-fever"],
+    ["what do I do he has a temperature", 200, "generic"],
+    ["what do I do he has a temperature", 40, "young-fever"],
+    ["I don't know what to do he has a temperature", 200, "generic"],
+    ["I don't know what to do he has a temperature", 40, "young-fever"],
+    ["not sure if it matters he has a temperature", 200, "generic"],
+    ["not sure if it matters he has a temperature", 40, "young-fever"],
+    ["he had a temperature last night and he's not better now", 200, "generic"],
+    ["he had a temperature last night and he's not better now", 40, "young-fever"],
+    ["he had a temperature 2 days ago and still has it", 200, "generic"],
+    ["he had a temperature 2 days ago and still has it", 40, "young-fever"],
+    ["he's had a temperature for days and he's no better now", 200, "generic"],
+    ["he's had a temperature for days and he's no better now", 40, "young-fever"],
+    ["she had a temperature all day, his sister was fine now", 200, "generic"],
+    ["she had a temperature all day, his sister was fine now", 40, "young-fever"],
+    ["do you think he has a temperature?", 200, "generic"],
+    ["do you think he has a temperature?", 40, "young-fever"],
+    ["I reckon she has a temperature", 200, "generic"],
+    ["I reckon she has a temperature", 40, "young-fever"],
+    ["worried he has a temperature", 200, "generic"],
+    ["worried he has a temperature", 40, "young-fever"],
+    ["I've got a temp and so does he", 200, "generic"],
+    ["I've got a temp and so does he", 40, "young-fever"],
+    ["we both have a temperature", 200, "generic"],
+    ["we both have a temperature", 40, "young-fever"],
+    ["how do I know if he has a temperature?", 200, "none"],
+    ["how do I know if he has a temperature?", 40, "none"],
+    ["should I check if she has a temperature?", 200, "none"],
+    ["should I check if she has a temperature?", 40, "none"],
+    ["does he have a temperature?", 200, "none"],
+    ["does he have a temperature?", 40, "none"],
+    ["did she have a temperature?", 200, "none"],
+    ["did she have a temperature?", 40, "none"],
+    ["he had a temperature last week but he's fine now", 200, "none"],
+    ["he had a temperature last week but he's fine now", 40, "none"],
+    ["I have a temperature too", 200, "none"],
+    ["I have a temperature too", 40, "none"],
+    ["he had a temperature 3 weeks ago", 200, "none"],
+    ["he had a temperature 3 weeks ago", 40, "none"],
+  ] as [string, number, string][])("round 5: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   // LUL-87 round 4 at 69e1605.
   it.each([
     // 1. Family nouns as the subject of "is blue".
@@ -406,7 +456,6 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     // 4. The parent's own temperature, and a past one that is gone.
     ["he had a temperature last week but he's fine now", 200, "none"],
     ["I have a temperature too", 200, "none"],
-    ["I've got a temp and so does he", 200, "none"],
     ["he had a temperature this morning", 200, "generic"],
     // 5. Capitalised words that are not the baby.
     ["Mum is blue", 200, "none"],
