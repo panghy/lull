@@ -106,7 +106,19 @@ export function duration(minutes: number): string {
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
-/** "3:10": the 12-hour clock the app shows, for receipts the parent reads. */
+/**
+ * "15:10", "07:05": the 24-hour clock a receipt is stored with (LUL-93). Two digits for the
+ * hour, so a stored time can be told from an older 12-hour one ("3:10").
+ */
+export function clock24(instant: Date, timeZone: string): string {
+  const p = localParts(instant, timeZone);
+  return `${two(p.hour)}:${two(p.minute)}`;
+}
+
+/**
+ * "3:10": the 12-hour clock of a receipt as a 12-hour app reads it (no AM/PM). Receipts are
+ * stored with `clock24`; `receiptInHourCycle` writes this form from it.
+ */
 export function clock12(instant: Date, timeZone: string): string {
   const p = localParts(instant, timeZone);
   return `${p.hour % 12 === 0 ? 12 : p.hour % 12}:${two(p.minute)}`;

@@ -21,6 +21,7 @@ import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { chatMessage, question } from "../db/schema";
+import { receiptInHourCycle, type HourCycle } from "../hour-cycle";
 import type { ChatMessage as ModelMessage } from "../llm/openrouter";
 import { questionJson } from "../questions";
 import { clock } from "../time";
@@ -109,7 +110,12 @@ export interface ChatMessageJson {
 
 type QuestionRow = typeof question.$inferSelect;
 
-function rowJson(row: ChatRow, questions: Map<string, QuestionRow>, now: Date): ChatMessageJson {
+function rowJson(
+  row: ChatRow,
+  questions: Map<string, QuestionRow>,
+  now: Date,
+  hourCycle: HourCycle | undefined,
+): ChatMessageJson {
   const content = row.content as Record<string, unknown>;
   const base = { id: row.id, createdAt: row.createdAt.toISOString() };
   const text = typeof content.text === "string" ? content.text : "";
@@ -119,7 +125,13 @@ function rowJson(row: ChatRow, questions: Map<string, QuestionRow>, now: Date): 
     case "work":
       return { ...base, kind: "work", text: WORK_TEXT };
     case "receipt":
-      return { ...base, kind: "receipt", text, ...(content.undo ? { undo: content.undo } : {}) };
+      // LUL-93: stored 24-hour, sent in the app's hour cycle.
+      return {
+        ...base,
+        kind: "receipt",
+        text: receiptInHourCycle(text, hourCycle),
+        ...(content.undo ? { undo: content.undo } : {}),
+      };
     case "question": {
       const set = questions.get(String(content.questionId));
       // Only a set that can still be answered carries its items.
@@ -144,12 +156,14 @@ function rowJson(row: ChatRow, questions: Map<string, QuestionRow>, now: Date): 
 
 /**
  * Turns stored rows into what the app shows. Hidden rows are left out. "Lull updated the
- * plan" rows with no parent message between them collapse into the last one; receipts stay.
+ * plan" rows with no parent message between them collapse into the last one; receipts stay,
+ * with their times in `hourCycle` (12-hour when the app did not say: older builds; LUL-93).
  */
 export async function toChatJson(
   db: Db | Tx,
   rows: ChatRow[],
   now: Date,
+  hourCycle?: HourCycle,
 ): Promise<ChatMessageJson[]> {
   const visible = rows.filter((row) => row.visible).sort((a, b) => a.seq - b.seq);
   const ids = visible
@@ -161,7 +175,7 @@ export async function toChatJson(
   const out: ChatMessageJson[] = [];
   let lastWork = -1;
   for (const row of visible) {
-    const message = rowJson(row, byId, now);
+    const message = rowJson(row, byId, now, hourCycle);
     if (message.kind === "parent") lastWork = -1;
     if (message.kind === "work") {
       if (lastWork !== -1) out.splice(lastWork, 1);
@@ -172,14 +186,19 @@ export async function toChatJson(
   return out;
 }
 
-export async function listChat(db: Db, babyId: string, now: Date): Promise<ChatMessageJson[]> {
+export async function listChat(
+  db: Db,
+  babyId: string,
+  now: Date,
+  hourCycle?: HourCycle,
+): Promise<ChatMessageJson[]> {
   const rows = await db
     .select()
     .from(chatMessage)
     .where(and(eq(chatMessage.babyId, babyId), eq(chatMessage.visible, true)))
     .orderBy(desc(chatMessage.seq))
     .limit(VISIBLE_LIMIT);
-  return toChatJson(db, rows, now);
+  return toChatJson(db, rows, now, hourCycle);
 }
 
 /* ------------------------------------------------------------------------------------------ */

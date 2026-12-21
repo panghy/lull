@@ -44,6 +44,7 @@ export const POST = authedRoute<Params>(async (request, { db, session }, params)
         })),
         session.deviceHeader,
         surface(request),
+        session.hourCycle,
       ),
       session.hourCycle,
     ),

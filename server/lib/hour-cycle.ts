@@ -52,3 +52,20 @@ export function bodyInHourCycle<T extends object>(body: T, cycle: HourCycle | un
   if (cycle !== "h23" || !update) return body;
   return { ...body, update: updateInHourCycle(update, cycle) };
 }
+
+/** A stored receipt time: 24-hour, two digits for the hour ("07:05", "14:10"; `clock24`). */
+const STORED_TIME = /(?<![\d:])([01]\d|2[0-3]):([0-5]\d)(?![\d:])/g;
+
+/**
+ * LUL-93: a chat receipt ("Logged nap 14:10–15:05", stored 24-hour) in `cycle`. 24-hour as
+ * stored; 12-hour (the default: what older apps get) as receipts always were, with no AM/PM
+ * ("Logged nap 2:10–3:05"). A receipt stored before LUL-93 is already 12-hour and stays as
+ * written in both: nothing says which side of noon its times are.
+ */
+export function receiptInHourCycle(text: string, cycle: HourCycle | undefined): string {
+  if (cycle === "h23") return text;
+  return text.replace(STORED_TIME, (_match, h: string, m: string) => {
+    const hour = Number(h) % 12;
+    return `${hour === 0 ? 12 : hour}:${m}`;
+  });
+}
