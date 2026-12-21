@@ -158,7 +158,10 @@ const statusLine = () =>
     .min(1)
     .max(160)
     .optional()
-    .describe("One calm line for the Home status card: the plan as it is now, after this change");
+    .describe(
+      "One calm line for the Home status card: the plan as it is now, after this change. " +
+        'Clock times with AM/PM ("7:00 PM")',
+    );
 
 export const TOOL_ARGS = {
   update_plan: z.strictObject({
@@ -227,7 +230,8 @@ export const TOOL_ARGS = {
       .min(1)
       .max(200)
       .describe(
-        "The sentence on the card, with the baby's name: a wake-by time and what it protects",
+        "The sentence on the card, with the baby's name: a wake-by time and what it protects. " +
+          'Clock times with AM/PM ("4:00 PM")',
       ),
     reason: z.string().min(1).max(200).optional(),
     recommended: z
@@ -238,7 +242,12 @@ export const TOOL_ARGS = {
           "example feeding",
       ),
     deadline: time("When the card goes away").optional(),
-    rowId: rowId().optional().describe("The plan row this decision is about"),
+    rowId: rowId()
+      .optional()
+      .describe(
+        "The plan row this decision is about. Set it, with point, whenever the card states a " +
+          "time of that row",
+      ),
     point: z
       .enum(GRADIENT_POINTS)
       .optional()
@@ -378,7 +387,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Show one decision card with two or three buttons, when the parent has to act at a gradient " +
     `point. The choice of an action, and recommended, is one of: ${DECISION_CHOICES.join(", ")}. ` +
     `point is one of: ${GRADIENT_POINTS.join(", ")}. Button labels are set by the server from ` +
-    "each choice; never include the baby's name in a button.",
+    "each choice; never include the baby's name in a button. Write clock times with AM/PM " +
+    '("4:00 PM"), and set rowId and point when the card is about a time of a plan row.',
   ask_question:
     "Ask the parent one to three short questions with tap options, only when the answer changes the plan.",
   set_profile_fact:
