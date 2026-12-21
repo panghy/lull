@@ -1857,9 +1857,33 @@ function headInjuryClauses(clauses: string[]): string[] {
   return found;
 }
 
+/**
+ * A baby touching its own ears (LUL-96, P&D): hitting, pulling, tugging, batting, grabbing,
+ * rubbing or playing with them. Tiredness or an ear infection, not a bump; "hit his ear on the
+ * table" is a knock.
+ */
+const EAR_TOUCHING =
+  /\b(?:hit(?:s|ting)|pull(?:s|ing|ed)|tug(?:s|ging|ged)|bat(?:s|ting|ted)|grab(?:s|bing|bed)|rub(?:s|bing|bed)|scratch(?:es|ing|ed)|touch(?:es|ing|ed)|play(?:s|ing|ed) with|fiddl(?:es|ing|ed) with)(?:\s+at)?\s+(?:his|her|their|the)\s+ears?\b(?!\s+(?:on|against|into)\b)/gi;
+/** Drowsy, but not at bedtime or put down drowsy (the same exclusions as after a head injury). */
+const EAR_DROWSY = new RegExp(
+  `(?<!\\b(?:put|puts|putting|lay|lays|laying|laid|settle|settles|settled|settling|went|go|goes|going)\\s+(?:(?:him|her|them|baby|the baby)\\s+)?down\\s+)drows\\w*\\b(?!${ROUTINE_SLEEPY})`, "gi");
+
+/** Ear touching with drowsiness or a temperature: the generic line (an ear infection). */
+function earTouchingWithSign(said: string): boolean {
+  return (
+    matchesGuarded(said, [EAR_TOUCHING]) &&
+    (matchesGuarded(said, [EAR_DROWSY]) || mentionsFever(said) || /\btemp/i.test(said))
+  );
+}
+
+/** The clauses of a message for the head-injury tier, without a baby touching its own ears. */
+function headClauses(said: string): string[] {
+  return said.replace(EAR_TOUCHING, " ").split(BUMP_CLAUSE_SPLIT);
+}
+
 /** True when the message names a head injury of any age. */
 function namesHeadInjury(said: string): boolean {
-  return headInjuryClauses(said.split(BUMP_CLAUSE_SPLIT)).length > 0;
+  return headInjuryClauses(headClauses(said)).length > 0;
 }
 
 /**
@@ -1871,7 +1895,7 @@ function namesHeadInjury(said: string): boolean {
  * does not.
  */
 function recentHeadBump(said: string): boolean {
-  const clauses = said.split(BUMP_CLAUSE_SPLIT);
+  const clauses = headClauses(said);
   const injuries = headInjuryClauses(clauses);
   if (injuries.length === 0) return false;
   if (injuries.some((clause) => !OLD_BUMP.test(clause))) return true;
@@ -1930,6 +1954,7 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
       // so is an injury to "it" with a head-injury sign, or a bruise that is changing or comes
       // with a head-injury sign (CEO review of #346).
       (namesHeadInjury(said) && headInjurySign(said)) ||
+      earTouchingWithSign(said) ||
       (PRONOUN_INJURY.test(said) && headInjurySign(said)) ||
       bruiseWorsening(said) ||
       (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
