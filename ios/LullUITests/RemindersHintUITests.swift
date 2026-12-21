@@ -17,7 +17,13 @@ final class RemindersHintUITests: LullUITestCase {
     @MainActor private func openOptions(_ app: XCUIApplication, _ h: XCUIElement) {
         let page = app.scrollViews["homeScroll"]
         for _ in 0..<2 where page.exists { page.swipeUp() }
-        h.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
+        // the line may sit partly under the soft edge or the "more below" chevron: its top left, then its middle, then its tap
+        let sheet = el(app, "remindersHint.sheet.text")
+        for dy in [0.25, 0.5, 0.1] {
+            h.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: dy)).tap()
+            if sheet.waitForExistence(timeout: 2) { return }
+        }
+        if h.isHittable { h.tap() }
     }
     @MainActor private func isCompact(_ h: XCUIElement) -> Bool { h.label == "Reminders are off" }
 
