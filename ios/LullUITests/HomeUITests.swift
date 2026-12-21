@@ -256,7 +256,7 @@ final class HomeUITests: LullUITestCase {
         XCTAssertEqual(chip.frame.minY, before.minY, accuracy: 1, "the header does not scroll")
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         app.scrollViews["homeScroll"].swipeDown()
-        // the ring is under the header, centred between it and the status (HomeFitUITests checks the centring)
+        // the ring is under the header, centred between it and the status (HomeLayoutTests checks the centring)
         XCTAssertGreaterThanOrEqual(ring.frame.minY, before.maxY - 0.5, "the ring is under the header")
         XCTAssertLessThan(ring.frame.minY, app.buttons["btn.asleep"].frame.minY, "and above the buttons")
     }
@@ -336,20 +336,8 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "back on the ring")
     }
 
-    /// LUL-71: the "Earlier today" summary sits on its own line under its heading on every width. On the 6.9" iPhone (440 pt) it ran on
-    /// the heading's line, across the ambient sun. Run it on the iPhone 17 Pro Max (440 pt: fails before the fix) and the 17 Pro (402 pt).
-    @MainActor func testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth() {
-        let app = launch()
-        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
-        app.swipeLeft()
-        let heading = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
-        let summary = app.staticTexts["timeline.summary"].firstMatch
-        XCTAssertTrue(heading.waitForExistence(timeout: 5), "Earlier today")
-        XCTAssertTrue(summary.exists, "the day's summary")
-        keepLayoutShot("earlier-today")   // kept for the design review (LUL-80), before the checks so a failure keeps it too
-        XCTAssertGreaterThanOrEqual(summary.frame.minY, heading.frame.maxY - 1, "under the heading: \(heading.frame) \(summary.frame)")
-        XCTAssertEqual(summary.frame.minX, heading.frame.minX, accuracy: 2, "at the heading's left: \(heading.frame) \(summary.frame)")
-    }
+    // LUL-71 (the "Earlier today" summary under its heading on every width) is HomeLayoutTests.
+    // testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth (LUL-84 step 6a): rendered, no launch.
 
     /// The question card's swipe-to-skip keeps working inside the Home pager: the card skips and the page stays on the ring.
     @MainActor func testSwipingTheQuestionCardSkipsItAndTheRingStaysOnScreen() {

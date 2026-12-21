@@ -330,6 +330,7 @@ struct TimelineSectionHeader<Trailing: View>: View {
         Text(section.title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
             .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
             .accessibilityAddTraits(.isHeader).accessibilityIdentifier("timeline.heading.\(section.id.rawValue)")
+            .layoutProbe("timeline.heading.\(section.id.rawValue)")
     }
 
     /// Wraps only between its parts ("breast 15 min" stays on one line): the spaces inside a part do not break. At accessibility sizes,
@@ -341,7 +342,7 @@ struct TimelineSectionHeader<Trailing: View>: View {
 
     private func summaryText(_ s: String) -> some View {
         Text(Self.summaryLine(s, accessibilitySize: typeSize.isAccessibilitySize)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-            .accessibilityLabel(s).accessibilityIdentifier("timeline.summary")
+            .accessibilityLabel(s).accessibilityIdentifier("timeline.summary").layoutProbe("timeline.summary")
     }
 }
 

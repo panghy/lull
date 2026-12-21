@@ -764,3 +764,392 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+// LUL-88, LUL-89, LUL-90: negation, a bruise from a bump, and vague wording (P&D tiers).
+describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const TIER_PREFIX: [string, string][] = [
+    ["airway", "If Milo is choking, turning blue"],
+    ["emergency", "This needs urgent help."],
+    ["meningitis", "If you think it could be meningitis or sepsis"],
+    ["young-fever", "A fever under 3 months"],
+    ["rash-fever", "Press a clear glass firmly against the rash."],
+    ["generic", "This can need a doctor's eye."],
+  ];
+  const tierOf = (text: string, ageDays: number | null = 200): string => {
+    if (!needsDoctor(text, ageDays)) return "none";
+    const line = doctorLine(text, ageDays, milo);
+    return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
+  };
+
+  // LUL-88: a negation a few words before the sign undoes it, "doesn't have a" included.
+  it.each([
+    ["he doesn't have a stiff neck", "none"],
+    ["she doesn't have a rash", "none"],
+    ["he has a stiff neck", "meningitis"],
+    ["she has a rash", "none"],
+    ["he doesn't have a high-pitched cry", "none"],
+    ["she doesn't have any purple spots", "none"],
+    ["he doesn't have a fever", "none"],
+    ["he doesn't have a temperature", "none"],
+    ["she hasn't got a stiff neck", "none"],
+    ["no rash", "none"],
+    ["not floppy", "none"],
+    ["hasn't vomited", "none"],
+    ["he hasn't been vomiting repeatedly", "none"],
+    ["he never had a seizure", "none"],
+    ["she isn't unresponsive", "none"],
+    ["she doesn't seem lethargic", "none"],
+    // "No longer" + a sign: the sign is gone.
+    ["he's no longer floppy", "none"],
+    ["he no longer has a fever", "none"],
+    ["she no longer has a stiff neck", "none"],
+    // "No longer" + something a well baby does: that is the sign, so it still fires.
+    ["no longer breathing normally", "airway"],
+    ["he's no longer breathing", "airway"],
+    ["he's no longer responding", "emergency"],
+    ["she's no longer responsive", "emergency"],
+    // In a sleep app, "no longer" + a feed is usually a milestone (night weaning, sleeping through).
+    ["she's no longer waking for night feeds", "none"],
+    ["he's no longer feeding to sleep", "none"],
+    // A sign that is itself worded as a negation is not undone by "no" before it.
+    ["no, he's not breathing", "airway"],
+  ] as [string, string][])("LUL-88: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // LUL-89: an ordinary bruise from a bump is not the bruise-like rash.
+  it.each([
+    ["it looks like a bruise from where he bumped his head", "none"],
+    ["looks like a bruise from when she fell", "none"],
+    ["looks like a bruise from the fall", "none"],
+    ["it looks like a bruise from where she hit her head on the cot", "none"],
+    ["it looks like a bruise from where he banged his head", "none"],
+    ["looks like a bruise from where they bumped into the table", "none"],
+    ["it looks like a bruise from where my son fell off the sofa", "none"],
+    ["it looks like a bruise from where my daughter knocked her leg", "none"],
+    ["it looks like a bruise from where the baby bumped her arm", "none"],
+    ["a bruise on his leg", "none"],
+    ["he bumped his head", "none"],
+    ["he has a bump on his head", "none"],
+    // Still the emergency line: bruise-like spots with no bump to explain them.
+    ["he has a rash that looks like tiny bruises", "emergency"],
+    ["spots that look like bruises", "emergency"],
+    ["unexplained bruises on his legs", "emergency"],
+    ["it looks like a bruise but he didn't bump anything", "emergency"],
+    ["it looks like a bruise from nowhere", "emergency"],
+    ["bruise-like spots on her tummy", "emergency"],
+    // A head bump with a red flag stays the emergency line.
+    ["looks like a bruise from where he bumped his head and he keeps vomiting", "emergency"],
+    ["looks like a bruise from where he bumped his head and now he's floppy", "emergency"],
+    ["he bumped his head and now he's floppy", "emergency"],
+    ["she bumped her head and is unresponsive", "emergency"],
+    ["he bumped his head and vomited", "emergency"],
+    ["he bumped his head and has been sick twice", "emergency"],
+    ["she banged her head and now she's very drowsy", "emergency"],
+    ["he hit his head and had a fit", "emergency"],
+    ["he bumped his head but hasn't vomited", "none"],
+    ["he bumped his head, no vomiting, he's fine", "none"],
+  ] as [string, string][])("LUL-89: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // LUL-90 (P&D): vague wording. The same tier at every age: no under-3-months upgrade.
+  const VAGUE: [string, string][] = [
+    // "Not herself / himself / right": generic.
+    ["she's not herself", "generic"],
+    ["he's not himself", "generic"],
+    ["she isn't herself today", "generic"],
+    ["he's not been himself all day", "generic"],
+    ["she hasn't been herself since the jabs", "generic"],
+    ["he's not quite himself", "generic"],
+    ["she's not her usual self", "generic"],
+    ["he's not right", "generic"],
+    ["she's just not right", "generic"],
+    ["something's not right", "generic"],
+    ["something isn't right with him", "generic"],
+    ["he doesn't seem right", "generic"],
+    ["he isn't right after his jabs", "generic"],
+    ["she's not right since her nap", "generic"],
+    ["no, she's not herself", "generic"],
+    // Their opposites, and "not right" about something else: none.
+    ["she's back to herself", "none"],
+    ["he's back to himself", "none"],
+    ["he's himself again", "none"],
+    ["he wasn't himself yesterday but he's back to himself now", "none"],
+    ["she can't settle herself", "none"],
+    ["she plays by herself for a bit", "none"],
+    ["not right now", "none"],
+    ["the bottle's not right", "none"],
+    ["the latch is not right", "none"],
+    ["I'm not sure I'm doing it right", "none"],
+    ["that's not right, is it?", "none"],
+    ["nap times are not right", "none"],
+    ["something's not right with the schedule", "none"],
+    ["she's not right-handed yet", "none"],
+    // Floppy, limp, unresponsive, hard to wake when ill: emergency.
+    ["she's floppy and has a fever", "emergency"],
+    ["he's limp and unwell", "emergency"],
+    ["he's unresponsive", "emergency"],
+    ["she's hard to wake and has a fever", "emergency"],
+    ["he's hard to wake, he's been ill", "emergency"],
+    ["hard to wake and unwell", "emergency"],
+    ["she's poorly and difficult to wake", "emergency"],
+    ["can't wake her from her nap and she has a fever", "emergency"],
+    ["he is hard to wake", "generic"],
+    ["she isn't hard to wake", "none"],
+    ["he wasn't hard to wake when ill", "none"],
+    ["she's hard to wake but she isn't ill", "generic"],
+    ["I'm sick of him being hard to wake", "generic"],
+    // Listless, lethargic, just lying there: generic.
+    ["he's listless", "generic"],
+    ["she's lethargic", "generic"],
+    ["she's just lying there", "generic"],
+    ["she's not herself, just lying there", "generic"],
+    ["he just lies there and won't feed", "generic"],
+    ["she's not listless", "none"],
+    ["he's not lethargic at all", "none"],
+    ["he isn't just lying there, he's playing", "none"],
+    ["he's just lying there awake", "none"],
+    ["he's just lying there cooing", "none"],
+    ["she's just lying there happily", "none"],
+    // A baby awake in the cot at night is a sleep question, not a sign.
+    ["he's just lying there in his cot not sleeping", "none"],
+    ["she just lies there and stares at the ceiling at 3am", "none"],
+    ["he's just lying there in his cot, floppy", "emergency"],
+    // Moaning, weak or high-pitched cry, won't stop crying: generic at least (the weak and
+    // high-pitched cry keep their LUL-87 meningitis line).
+    ["he's moaning", "generic"],
+    ["he's moaning and won't settle", "generic"],
+    ["she keeps moaning, she's not right", "generic"],
+    ["he won't stop crying", "generic"],
+    ["weak cry", "meningitis"],
+    ["high-pitched cry", "meningitis"],
+    ["he isn't moaning", "none"],
+    ["no moaning", "none"],
+    ["she doesn't have a weak cry", "none"],
+    ["my husband keeps moaning about the night feeds", "none"],
+    // Sleep noises and "won't settle" on their own: none.
+    ["he moans in his sleep", "none"],
+    ["she just whimpers in her sleep", "none"],
+    ["she whimpers in her sleep", "none"],
+    ["he moans as he falls asleep", "none"],
+    ["he moans and groans when he's tired", "none"],
+    ["she moans when I put her down", "none"],
+    ["he moans at bedtime", "none"],
+    ["he moans all night in his cot", "generic"],
+    // Whimpering when awake (P&D): generic, like moaning. "Just whimpering" too: LUL-87 row
+    // changed by P&D decision (Dec 21). A weak or whimpering cry stays meningitis.
+    ["she's whimpering", "generic"],
+    ["he keeps whimpering", "generic"],
+    ["he whimpers all day", "generic"],
+    ["she was whimpering in her cot", "generic"],
+    ["she's just whimpering", "generic"],
+    ["she's just whimpering, not crying properly", "generic"],
+    ["he only whimpers", "generic"],
+    ["a weak, whimpering cry", "meningitis"],
+    ["he's not whimpering", "none"],
+    ["no whimpering", "none"],
+    ["he whimpered a bit as he fell asleep", "none"],
+    ["she whimpers when she's tired", "none"],
+    ["he whimpers when I put him down", "none"],
+    ["he grunts and squeaks in his sleep", "none"],
+    ["grunting in his sleep", "none"],
+    ["he's making noises in his sleep", "none"],
+    ["he won't settle", "none"],
+    ["she won't settle tonight", "none"],
+  ];
+  // Whimpering with another sign takes that sign's tier (P&D, Dec 21).
+  it.each([
+    ["she's just whimpering and has a fever", 200, "generic"],
+    ["she's just whimpering and has a fever", 42, "young-fever"],
+    ["he's whimpering and has a fever of 38.5", 42, "young-fever"],
+    ["she's just whimpering, she has a rash and a fever", 200, "rash-fever"],
+    ["he's whimpering and the rash doesn't fade under a glass", 200, "emergency"],
+    ["she's just whimpering and floppy", 200, "emergency"],
+    ["he's whimpering and limp", 42, "emergency"],
+    ["she's just whimpering, a weak cry", 200, "meningitis"],
+    ["he's whimpering with a high-pitched cry", 200, "meningitis"],
+    ["she's just whimpering and her lips look blue", 200, "airway"],
+  ] as [string, number, string][])("LUL-90 whimpering with another sign: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // Review of a5815e8 (LUL-89/90): the bump exemption, the head-injury tier and the vague rules.
+  it.each([
+    // 1. A bruise-like rash with no bump to explain it stays the emergency line.
+    ["it looks like bruising after she fell asleep", 200, "emergency"],
+    ["spots that look like bruises after she fell asleep", 200, "emergency"],
+    ["looks like a bruise from when he fell asleep in the car seat", 200, "emergency"],
+    ["looks like a bruise from when he rolled over in his sleep", 200, "emergency"],
+    ["looks like a bruise from when she fell off to sleep", 200, "emergency"],
+    ["rash that looks like bruising when he hit 3 days of fever", 200, "emergency"],
+    ["looks like a bruise from when she rolled off the sofa", 200, "none"],
+    ["looks like a bruise from where he fell over", 200, "none"],
+    ["looks like a bruise from when she fell down the step", 200, "none"],
+    ["looks like a bruise from when he hit the table", 200, "none"],
+    ["looks like a bruise from where he knocked into the door", 200, "none"],
+    ["looks like a bruise from falling off the bed", 200, "none"],
+    // 2. Falls out of a cot or down the stairs are head injuries.
+    ["he fell out of the cot and is vomiting", 200, "emergency"],
+    ["she fell out of her high chair and now she's drowsy", 200, "emergency"],
+    ["he fell down the stairs and is vomiting", 200, "emergency"],
+    ["she tumbled down the stairs and was sick twice", 200, "emergency"],
+    ["he fell out of the cot but he's fine", 200, "none"],
+    // 3. Ordinary sleep wording after a bump is not a sign.
+    ["she bumped her head earlier, I put her down drowsy but awake", 200, "none"],
+    ["he bumped his head, then I laid him down drowsy but still awake", 200, "none"],
+    ["she bumped her head earlier, I put her down drowsy", 200, "none"],
+    ["he bumped his head, I lay him down drowsy at 7", 200, "none"],
+    ["she bumped her head this morning and was very sleepy at bedtime", 200, "none"],
+    ["he bumped his head and was drowsy at naptime", 200, "none"],
+    ["she bumped her head and is very sleepy after her bottle", 200, "none"],
+    ["he bumped his head, he's really sleepy after lunch", 200, "none"],
+    ["she bumped her head and gets drowsy before bed", 200, "none"],
+    // P&D decision Dec 21: an old bump + a sign is generic; the sign alone is not a sign of injury.
+    ["he bumped his head last week and now he's drowsy", 200, "generic"],
+    ["last month she banged her head, today she's very sleepy", 200, "generic"],
+    ["he bumped his head weeks ago and was sick today", 200, "generic"],
+    ["she hit her head a month ago and threw up today", 200, "generic"],
+    ["he bumped his head last week and keeps vomiting", 200, "generic"],
+    ["he bumped his head last week and now he's floppy", 200, "emergency"],
+    ["she hit her head a month ago and had a fit today", 200, "emergency"],
+    ["he bumped his head last week and is unresponsive", 200, "emergency"],
+    ["she bumped her head last month, now she's very sleepy at bedtime", 200, "none"],
+    ["he bumped his head weeks ago, I put him down drowsy but awake", 200, "none"],
+    ["she bumped her head last week and threw up some milk after the feed", 200, "none"],
+    ["he bumped his head last week but he's fine", 200, "none"],
+    // Review of 80568f7: "hitting", a new injury in the sign's own clause, lying down drowsy.
+    ["after hitting his head he is vomiting", 200, "emergency"],
+    ["he's vomiting after hitting his head", 200, "emergency"],
+    ["he has been vomiting since hitting his head on the floor", 200, "emergency"],
+    ["he was hitting his head on the cot and now he's drowsy", 200, "emergency"],
+    ["he hit his head last week and is vomiting since he hit it again", 200, "emergency"],
+    ["he hit his head last week and has been vomiting since he banged it this morning", 200, "emergency"],
+    ["he bumped his head last week, this morning he's been vomiting since he knocked it on the cot", 200, "emergency"],
+    ["he fell off the bed last week. Today he's drowsy and vomiting after another fall", 200, "emergency"],
+    ["he bumped his head last week and is vomiting again", 200, "generic"],
+    ["he bumped his head and is lying down drowsy", 200, "emergency"],
+    ["she bumped her head, she went down drowsy at 7", 200, "none"],
+    ["he bumped his head and spat up after his feed", 200, "none"],
+    ["she bumped her head and then threw up some milk after the feed", 200, "none"],
+    ["he bumped his head and has been posseting", 200, "none"],
+    ["he bumped his head, a bit of spit up after the bottle", 200, "none"],
+    // 3. A recent bump with a real sign stays the emergency line (NHS: the days after count).
+    ["bumped his head yesterday and now he keeps vomiting", 200, "emergency"],
+    ["she bumped her head a few days ago and now she's very drowsy", 200, "emergency"],
+    ["he bumped his head and vomited twice", 200, "emergency"],
+    ["she bumped her head and keeps being sick", 200, "emergency"],
+    ["he bumped his head and is drowsy", 200, "emergency"],
+    ["he bumped his head and is very sleepy", 200, "emergency"],
+    ["she bumped her head this morning and threw up her lunch", 200, "emergency"],
+    // Review of 5786dc4: every head injury counts, judged in its own clause; "drowsy but awake"
+    // is only the put-down routine.
+    ["bumped his head a few weeks ago and yesterday, now vomiting", 200, "emergency"],
+    ["he bumped his head last week and fell off the bed today, now vomiting", 200, "emergency"],
+    ["he bumped his head last week and today he fell out of his cot and is vomiting", 200, "emergency"],
+    ["last week he was fine but today he bumped his head and is vomiting", 200, "emergency"],
+    ["he bumped his head last night and is vomiting", 200, "emergency"],
+    ["she bumped her head last month and again this morning, now she's drowsy", 200, "emergency"],
+    ["he bumped his head and he's drowsy but awake", 200, "emergency"],
+    ["he bumped his head on the cot, now he's drowsy but awake", 200, "emergency"],
+    // 4. Hard to wake: not a love bug, bed bugs or a flu jab.
+    ["he's hard to wake, he's such a love bug", 200, "generic"],
+    ["hard to wake since we found bed bugs", 200, "generic"],
+    ["she's hard to wake after her flu jab", 200, "generic"],
+    ["hard to wake after the flu vaccine", 200, "generic"],
+    ["hard to wake and has the flu", 200, "emergency"],
+    ["he's hard to wake, he has a tummy bug", 200, "emergency"],
+    // 5. "Not right in himself / herself".
+    ["he's just not right in himself", 200, "generic"],
+    ["she's not right in herself", 200, "generic"],
+    // 6. "Off" in sleep: not off his feeds, not off the bed.
+    ["he moans when he went off his feeds", 200, "generic"],
+    ["he moans when he falls off the bed", 200, "generic"],
+    ["she moans as she drifts off", 200, "none"],
+    ["he moans when he goes off to sleep", 200, "none"],
+  ] as [string, number, string][])("review of a5815e8: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // CEO review of #346 ("fire when unsure"), tiers confirmed by P&D (Dec 21): a bruise that changes,
+  // or comes with a head-injury sign, loses the bump exemption; an injury to "it" with a head-injury
+  // sign is at least generic. General rule: a head bump plus a sign is never silent.
+  it.each([
+    // (a) A bruise from a bump that spreads, grows, darkens or multiplies, or comes with a sign.
+    ["looks like a bruise after he hit his head and it is spreading", 200, "emergency"],
+    ["a bruise from where he bumped his leg and it's getting bigger", 200, "generic"],
+    ["bruise from the fall, now there are more appearing", 200, "generic"],
+    ["bruise from where he bumped his head, he's fine", 200, "none"],
+    ["looks like a bruise from where she fell and it's getting darker", 200, "emergency"],
+    ["looks like a bruise from where he bumped his leg and more keep appearing", 200, "emergency"],
+    ["a bruise from where he bumped his leg and it's spreading", 200, "generic"],
+    ["a bruise from where he bumped his leg, it's not getting bigger", 200, "none"],
+    ["a bruise from the fall and it isn't spreading", 200, "none"],
+    ["looks like a bruise from where he bumped his leg and now he's drowsy", 200, "generic"],
+    ["a bruise from the fall and he's been sick", 200, "generic"],
+    ["looks like a bruise from where he bumped his head and he's drowsy", 200, "emergency"],
+    ["a bruise from the fall, he was very sleepy at bedtime", 200, "none"],
+    // A growing bruise or swelling after a head bump: recent or undated -> emergency, old -> generic.
+    ["he bumped his head yesterday and the swelling is getting bigger", 200, "emergency"],
+    ["he bumped his head and the bruise is getting bigger", 200, "emergency"],
+    ["she hit her head last night and the lump is spreading", 200, "emergency"],
+    ["he bumped his head last week and the swelling is getting bigger", 200, "generic"],
+    ["she banged her head a month ago and the bruise is spreading", 200, "generic"],
+    ["the bruise on his leg looks a bit bigger", 200, "none"],
+    ["he bumped his head yesterday and the swelling isn't getting bigger", 200, "none"],
+    // (b) An injury to "it" with a head-injury sign: at least generic; emergency for floppy,
+    // unresponsive or a fit, which are emergencies on their own.
+    ["he banged it again yesterday and is drowsy", 200, "generic"],
+    ["he hit it on the table and keeps vomiting", 200, "generic"],
+    ["he bumped it and is floppy", 200, "emergency"],
+    ["he banged it on the door, he's fine", 200, "none"],
+    ["she hit it off the shelf", 200, "none"],
+    ["she whacked it and is unresponsive", 200, "emergency"],
+    ["he knocked it and had a fit", 200, "emergency"],
+    ["he hit it last week and now he's drowsy", 200, "generic"],
+    ["she bumped it this morning and has been sick", 200, "generic"],
+    ["he bashed it, no vomiting, he's fine", 200, "none"],
+    ["he hit it and went down drowsy at 7", 200, "none"],
+    // "It" is the head when the message names the head first: the usual head-injury tiers.
+    ["he bumped his head last week and banged it again yesterday, now drowsy", 200, "emergency"],
+    ["he bumped his head last month and banged it again last week, now drowsy", 200, "generic"],
+    ["he banged it again last week and is drowsy", 200, "generic"],
+    ["his head hit the cot, then he hit it again on the floor and is vomiting", 200, "emergency"],
+    // Review of 2dee79d: the forehead and the back, side or top of the head.
+    ["he bumped his forehead and is vomiting", 200, "emergency"],
+    ["she hit her forehead on the table and is drowsy", 200, "emergency"],
+    ["he hit the back of his head and is vomiting", 200, "emergency"],
+    ["banged the back of her head on the floor, now drowsy", 200, "emergency"],
+    ["he bumped the side of his head last week and now he's drowsy", 200, "generic"],
+    ["he bumped his forehead, he's fine", 200, "none"],
+    // A lump or swelling on the head, with no injury verb: recent or undated -> emergency.
+    ["the lump on his head is getting bigger", 200, "emergency"],
+    ["the swelling on his head is getting bigger", 200, "emergency"],
+    ["his head is swelling up after he fell", 200, "emergency"],
+    ["goose egg on his forehead and keeps vomiting", 200, "emergency"],
+    ["the lump on his head from last week is getting bigger", 200, "generic"],
+    ["there's a lump on his head, he's fine", 200, "none"],
+    ["the lump on her head isn't getting bigger", 200, "none"],
+    // Falling asleep: the head hits the pillow, not a hard thing.
+    ["as soon as his head hit the pillow he was really drowsy", 200, "none"],
+    ["the moment her head hit the mattress she was so sleepy", 200, "none"],
+    ["his head hit the mattress and he went floppy", 200, "emergency"],
+    // Not worsening: spreading a cream, or more teeth, words or naps.
+    ["he bumped his head and I spread some arnica on it", 200, "none"],
+    ["bruise from the fall, I spread cream on it", 200, "none"],
+    ["he bumped his head, I spread it on thickly", 200, "none"],
+    ["a bruise on his leg and more teeth appearing", 200, "none"],
+    ["bruise from the fall, and more words appearing every day", 200, "none"],
+  ] as [string, number, string][])("CEO review of #346: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  it.each(VAGUE)("LUL-90: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+  it.each(VAGUE)("LUL-90 at 6 weeks, no under-3-months upgrade: %s -> %s", (text, tier) => {
+    expect(tierOf(text, 42)).toBe(tier);
+    expect(tierOf(text, null)).toBe(tier);
+  });
+});

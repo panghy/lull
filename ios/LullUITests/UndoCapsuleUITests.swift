@@ -50,17 +50,13 @@ final class UndoCapsuleUITests: XCTestCase {
                           file: file, line: line)
     }
 
-    @MainActor func testOnTheIPhoneTheSavedCapsuleSitsRightOfTheChipAndUndoWorks() throws {
+    /// The capsule's place on the iPhone (right of the chip, 44 pt, at most 360) is HomeLayoutTests.
+    /// testOnTheIPhoneTheSavedCapsuleSitsRightOfTheChip (LUL-84 step 6a): rendered, no launch. Here: its Undo.
+    @MainActor func testOnTheIPhoneTheSavedCapsulesUndoWorks() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad centres it: below")
         let app = launch()
         logDiaper(app)
-        let capsule = el(app, "undoCapsule"), chip = app.buttons["babyChip"].firstMatch
-        XCTAssertTrue(capsule.exists)
-        assertShape(app, capsule)
-        XCTAssertEqual(capsule.frame.midY, chip.frame.midY, accuracy: 4, "in the chip's row")
-        XCTAssertGreaterThanOrEqual(capsule.frame.minX, chip.frame.maxX + 7, "right of the chip, with a gap")
-        XCTAssertEqual(capsule.frame.maxX, app.windows.firstMatch.frame.width - 20, accuracy: 2, "at the row's trailing edge")
-        XCTAssertGreaterThan(el(app, "dayRing").frame.minY, capsule.frame.maxY - 1, "it covers nothing under the row")
+        XCTAssertTrue(el(app, "undoCapsule").exists)
         shot(app, "iphone-saved")
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Diaper saved", "the same VoiceOver text")
         tap(app, "undo")
