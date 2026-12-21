@@ -1082,6 +1082,8 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
   const check = (value: unknown): string | undefined =>
     typeof value === "string" ? findInternalLeak(value) : undefined;
   switch (name) {
+    case "edit_plan_rows":
+      return check(obj.statusLine);
     case "update_plan": {
       const fromStatus = check(obj.statusLine);
       if (fromStatus) return fromStatus;
@@ -1180,6 +1182,12 @@ export function stripInternalLeaksInTool(
             }))
           : obj.rows,
       };
+      if (statusLine === undefined) delete cleaned.statusLine;
+      break;
+    }
+    case "edit_plan_rows": {
+      const statusLine = cleanOptional(obj.statusLine);
+      cleaned = { ...obj, ...(statusLine === undefined ? {} : { statusLine }) };
       if (statusLine === undefined) delete cleaned.statusLine;
       break;
     }
@@ -1442,4 +1450,21 @@ export function needsParentSupport(text: string): boolean {
 /** Immediate crisis support banner shown alongside the reply (reuses `safety: "doctor"`). */
 export function parentSupportLine(): string {
   return PARENT_SUPPORT_LINE;
+}
+
+/** The longest status line a tool may send (update_plan, edit_plan_rows). */
+export const STATUS_LINE_MAX = 160;
+
+/**
+ * The Home status line made from a chat reply, when the plan changed and the model sent no
+ * statusLine (LUL-82): the first line of the reply when it is short enough, else its first
+ * sentence, else nothing (the caller clears the stored line then). The reply comes without its
+ * "Suggest:" line; the caller still runs unsafeAdvice on the result.
+ */
+export function statusLineFromReply(reply: string | undefined): string | undefined {
+  const first = reply?.trim().split("\n")[0]?.trim();
+  if (!first) return undefined;
+  if (first.length <= STATUS_LINE_MAX) return first;
+  const sentence = /^.*?[.!?](?=\s|$)/.exec(first)?.[0];
+  return sentence && sentence.length <= STATUS_LINE_MAX ? sentence : undefined;
 }

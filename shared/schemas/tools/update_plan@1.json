@@ -122,7 +122,7 @@
       "description": "Every planned sleep, dream feed and predicted milk feed from now to tomorrow morning, in time order"
     },
     "statusLine": {
-      "description": "One calm line for the Home status card, when the plan changed in a way worth saying",
+      "description": "One calm line for the Home status card: the plan as it is now, after this change",
       "type": "string",
       "minLength": 1,
       "maxLength": 160

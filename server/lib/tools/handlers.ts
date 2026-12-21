@@ -509,6 +509,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
   // A stable sort: rows that did not move keep their order.
   draft.rows = [...kept].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
   draft.planChanged = true;
+  if (args.statusLine) draft.statusLine = args.statusLine;
 
   const movedSleeps = [...replaced.values()].filter(
     (row) => isSleepRow(row) && byId.get(row.id)!.gradient !== undefined,

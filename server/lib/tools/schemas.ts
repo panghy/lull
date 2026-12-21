@@ -151,6 +151,15 @@ const planRow = z.strictObject({
     ),
 });
 
+/** The Home status line a plan change sends (update_plan and edit_plan_rows, LUL-82). */
+const statusLine = () =>
+  z
+    .string()
+    .min(1)
+    .max(160)
+    .optional()
+    .describe("One calm line for the Home status card: the plan as it is now, after this change");
+
 export const TOOL_ARGS = {
   update_plan: z.strictObject({
     rows: z
@@ -160,14 +169,7 @@ export const TOOL_ARGS = {
       .describe(
         "Every planned sleep, dream feed and predicted milk feed from now to tomorrow morning, in time order",
       ),
-    statusLine: z
-      .string()
-      .min(1)
-      .max(160)
-      .optional()
-      .describe(
-        "One calm line for the Home status card, when the plan changed in a way worth saying",
-      ),
+    statusLine: statusLine(),
   }),
 
   edit_plan_rows: z.strictObject({
@@ -198,6 +200,8 @@ export const TOOL_ARGS = {
       .min(1)
       .max(MAX_PLAN_ROWS)
       .describe("One edit per row. Rows that are not named stay exactly as they are"),
+    // LUL-82: a chat edit changes the plan, so it brings the Home line along.
+    statusLine: statusLine(),
   }),
 
   set_sleep_gradient: z.strictObject({

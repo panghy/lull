@@ -115,6 +115,7 @@ import {
   needsParentSupport,
   parentSupportLine,
   safeReplacement,
+  statusLineFromReply,
   stripInternalLeaks,
   stripInternalLeaksInTool,
   unsafeAdvice,
@@ -1136,7 +1137,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (said?.includes(NAME_PLACEHOLDER)) {
     said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
   }
+  // Whether `said` is still the model's own words (not a line the server put in its place).
+  let saidIsModel = true;
   if (said && hasSecretKeyLeak(said, key)) {
+    saidIsModel = false;
     said = "I can only help with your baby and Lull.";
     chatSuggestion = null;
   }
@@ -1145,6 +1149,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
   if (said) said = storable(said).slice(0, 4_000);
   if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
+    saidIsModel = false;
     said = safeReplacement(context.baby);
     chatSuggestion = null;
   }
@@ -1298,10 +1303,18 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ? `${toFix} Until then there is no plan.`
       : "Couldn't build the plan just now. Try again in a moment.";
   }
+  // LUL-82: the rows changed in this turn (a chat edit too) and the model sent no line: the
+  // line comes from the reply, or the old one is cleared below. It never describes a plan
+  // that is gone. A reply the server wrote in place of the model's is not a status line.
+  const rowsChanged = draft.planChanged && planRows !== null && planStatus !== "shifted";
+  if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
+    statusLine = statusLineFromReply(said);
+  }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
-  const clearStatusLine = staleStatusDropped && statusLine === undefined;
+  // So is the line of a plan this turn changed, when no new one could be made.
+  const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {

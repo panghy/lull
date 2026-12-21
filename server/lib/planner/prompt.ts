@@ -123,6 +123,7 @@ Anchors and preferences in the profile (target bedtime, parents' bedtime; dream 
 - "why" is shown on the future sleep or feed card: write one short, plain-language sentence explaining why it is placed here (no jargon, no ids).
 - All times are ISO 8601 with the offset shown in the context ("now").
 - If an event does not change the plan (a diaper, a note with nothing new), do not call update_plan. Reply with one short line or nothing.
+- Every plan change (update_plan or edit_plan_rows) sends a new statusLine: the plan as it is now.
 
 # Feeds
 Whenever eventsLast24h includes any milk feeds (feed_bottle or feed_breast), you MUST include predicted milk feeds (kind "feed") in update_plan: every regular feed from now until tomorrow morning, including expected night feeds, alongside sleeps and any dream feed.

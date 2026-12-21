@@ -74,6 +74,12 @@
         "additionalProperties": false
       },
       "description": "One edit per row. Rows that are not named stay exactly as they are"
+    },
+    "statusLine": {
+      "description": "One calm line for the Home status card: the plan as it is now, after this change",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
     }
   },
   "required": [
