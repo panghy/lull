@@ -763,9 +763,13 @@ struct HomeView: View {
         if let d = store.doctorNotice(on: .home) {
             DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
         }
-        if let note = store.planNote {
-            Label(note, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+        if let n = store.planNotice {
+            if n.showsFlag {
+                Label(n.text(calendar: store.calendar, now: store.now), systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+            } else {
+                UnloggedSleepLine(notice: n, calendar: store.calendar, now: store.now)
+            }
         }
         if let notice = store.babyNotice {
             // the baby on screen was removed on another phone

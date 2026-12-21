@@ -292,6 +292,57 @@ import XCTest
         XCTAssertTrue(window.contains(undo) && capsule.insetBy(dx: -0.5, dy: -0.5).contains(undo), "Undo in the window, in its capsule: \(undo) in \(capsule)")
     }
 
+    // MARK: LUL-110 (r2): the unlogged-sleep line
+
+    /// The line on its own, in Home's margins (20 pt), at the default and the largest text size, on the 17 Pro and the SE.
+    /// The whole line is the hit target: at least 44 pt tall and as wide as the page's content. The chevron is inside the line's text
+    /// (a Text with an image), so the harness cannot frame it: it sits on the line's last row exactly when the line is no taller than the
+    /// same sentence without the chevron plus nothing (the word joiner keeps "Log a nap" and the chevron together).
+    func testTheUnloggedSleepLineIsAFullWidthHitTargetOf44() async throws {
+        for size in [DynamicTypeSize?.none, .accessibility5] {
+            for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
+                let n = PlanNotice.unloggedSleep(since: Date(timeIntervalSince1970: 1_800_000_000))
+                let view = UnloggedSleepLine(notice: n, calendar: .current, now: Date(timeIntervalSince1970: 1_800_000_000 + 3600)).padding(.horizontal, 20)
+                let control = Text(n.text(calendar: .current, now: Date(timeIntervalSince1970: 1_800_000_000 + 3600))).font(Theme.ui(13)).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).layoutProbe("control")
+                let h = try LayoutHarness(VStack(spacing: 0) { view; control }, device: device, typeSize: size)
+                harness = h
+                let at = "\(device.name), \(size.map { "\($0)" } ?? "default size")"
+                let settled = await h.settle(["unloggedSleepLine", "unloggedSleepText", "control"])
+                XCTAssertTrue(settled, "\(at): measured: \(h.frames.keys.sorted())")
+                let line = h.frame("unloggedSleepLine"), plain = h.frame("control")
+                print("LUL-84 layout: testTheUnloggedSleepLineIsAFullWidthHitTargetOf44 \(at) line=\(line) withoutChevron=\(plain)")
+                XCTAssertGreaterThanOrEqual(line.height, 43.5, "\(at): 44 pt tall: \(line)")
+                XCTAssertEqual(line.width, device.size.width - 40, accuracy: 0.5, "\(at): the full width of the content: \(line)")
+                XCTAssertEqual(line.minX, 20, accuracy: 0.5, "\(at)")
+                let text = h.frame("unloggedSleepText")
+                XCTAssertLessThanOrEqual(text.height, plain.height + 0.5, "\(at): the chevron adds no row of its own: \(text) vs \(plain)")
+                XCTAssertGreaterThanOrEqual(text.height, plain.height - 0.5, "\(at)")
+                await h.close()
+                harness = nil
+            }
+        }
+    }
+
+    /// P&D r3: the label and hint sit on the Button itself; `.accessibilityElement(children: .ignore)` no longer stands in for it. (SwiftUI builds
+    /// its accessibility tree only while an assistive technology runs, so a unit test cannot walk it: the words are checked on the model
+    /// (Lul110UnloggedSleepTests), where they are attached on the view here, and the UI test reads the live button's label and traits.)
+    func testTheLabelAndHintAreOnTheButtonItself() throws {
+        let src = try String(contentsOfFile: Self.sourceRoot + "Lull/Home/PlanNotice.swift", encoding: .utf8)
+        let lo = try XCTUnwrap(src.range(of: "struct UnloggedSleepLine"))
+        let view = String(src[lo.lowerBound...])
+        XCTAssertFalse(view.contains(".accessibilityElement("), "no element wrapper replacing the button")
+        let button = try XCTUnwrap(view.range(of: "Button {")), end = try XCTUnwrap(view.range(of: ".layoutProbe(\"unloggedSleepLine\")"))
+        let chain = String(view[button.lowerBound..<end.upperBound])
+        for needle in [".accessibilityLabel(notice.accessibilityLabel(", ".accessibilityHint(notice.accessibilityHint", ".accessibilityIdentifier(\"unloggedSleepLine\")"] {
+            XCTAssertTrue(chain.contains(needle), needle)
+        }
+    }
+    private static let sourceRoot: String = {
+        var u = URL(fileURLWithPath: #filePath); u.deleteLastPathComponent(); u.deleteLastPathComponent()
+        return u.path + "/"
+    }()
+
     // MARK: HomeUITests (LUL-71)
 
     /// Was HomeUITests.testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth, on the real page: Home's feed page (HomeFeedPage, the

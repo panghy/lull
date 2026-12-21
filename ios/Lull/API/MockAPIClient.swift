@@ -81,6 +81,16 @@ final class MockAPIClient: APIClient {
     var fetchReplanAt: () -> Date? = { nil }
     /// A flagged plan with this note (the planner's `plan.status == "flagged"`).
     var planFlaggedNote: String?
+    /// LUL-110: the plan carries `likelyUnloggedSleep` with this wake time.
+    var planUnloggedSleepSince: Date?
+    /// LUL-110: the sleeps the unlogged-sleep switch says were never logged: those running or ended after `t` leave the seeded day.
+    func dropSleeps(endingAfter t: Date) {
+        for (id, v) in stored where v.event.type == EventKind.sleep && (v.event.endAt.map { $0 > t } ?? true) { stored[id] = nil }
+    }
+    /// LUL-110: the one sleep the switch's wake ends: the ring's "Awake for" counts from its end, as the plan's `lastWakeAt` says.
+    func logWake(at t: Date) {
+        put(EventDTO(id: "seed-unlogged-wake", type: EventKind.sleep, start: t.addingTimeInterval(-3600), end: t, payload: ["location": "crib"], updatedAt: t))
+    }
     func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
     /// The plan the server has is a shifted one (the model did not answer), until a re-plan works.
@@ -429,6 +439,7 @@ final class MockAPIClient: APIClient {
     private func update(line: String? = nil, replanAt: Date? = nil) -> PlanUpdate {
         var p: PlanDTO? = plan.rows.isEmpty ? nil : plan
         if let note = planFlaggedNote, p != nil { p?.status = "flagged"; p?.note = note }
+        if let t = planUnloggedSleepSince, p != nil { p?.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: t) }
         return PlanUpdate(plan: p, statusLine: demoActive ? demoStatusLine : line, decision: decisionDTO, question: questionDTO, activeStatuses: statuses,
                           replanAt: replanAt ?? self.replanAt)
     }
