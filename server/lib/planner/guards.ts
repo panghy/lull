@@ -1352,20 +1352,25 @@ const HAS_A_TEMPERATURE =
   /\b(?:has|have|had|got|running|runs|ran|developed|develops|develop)\s+(?:got\s+)?(?:a\s+)?(?:bit of a\s+|slight\s+|high\s+|little\s+)?(?:temperature|temp)\b/gi;
 /**
  * The subject right before "has a temperature" is a place: "the nursery has", "the bedroom's got",
- * "the room in here has". Only right before the verb: "after his bath he has a temperature" and
- * "he's off his milk has a temperature" are the baby's.
+ * "the room in here has", "the formula has". Only right before the verb: "after his bath he has a
+ * temperature" and "he's off his milk has a temperature" are the baby's.
  */
 const NOT_A_BODY_SUBJECT =
-  /\b(?:room|nursery|bedroom|bath|bathwater|water|house|flat|thermostat|heating|outside)(?:['’]s)?(?:\s+in\s+here)?\s*$/i;
+  /\b(?:room|nursery|bedroom|bath|bathwater|water|house|flat|thermostat|heating|outside|(?:the|this|that)\s+(?:milk|bottle|formula|feed))(?:['’]s)?(?:\s+in\s+here)?\s*$/i;
 /**
- * A real question, not a report: "if/whether he has a temperature" (if/whether right before the
- * subject), or "does/did he have a temperature?" (inverted, with the base verb "have"). Not "she
- * does have a temperature" or "what do I do he has a temperature". Case-sensitive so a
- * capitalised word can be a name.
+ * P&D: fire when the parent is unsure ("does he have a temperature?", "not sure if she has a
+ * temperature"). Silent only for a how-to question: "how do I know if he has a temperature",
+ * "should I check if she has a temperature". Case-sensitive so a capitalised word can be a name.
  */
 const SUBJECT_WORDS = "(?:he|she|they|He|She|They|[Bb]aby|[Tt]he baby|LO|[Mm]y \\w+|[A-Z][a-z]+)";
 const IF_SUBJECT = new RegExp(`\\b(?:[Ii]f|[Ww]hether)\\s+${SUBJECT_WORDS}\\s*$`);
-const INVERTED_SUBJECT = new RegExp(`(?:^|[^\\w'’])(?:[Dd]oes|[Dd]o|[Dd]id)\\s+${SUBJECT_WORDS}\\s*$`);
+const HOW_TO = /\b(?:how|check(?:ing)?)\b/i;
+/** "What counts as a fever?", "what's a high temperature?": a question about fevers, not a report. */
+const FEVER_DEFINITION_QUESTION =
+  /\bwhat(?:['’]s|\s+is|\s+counts\s+as|\s+is\s+(?:classed|counted)\s+as|\s+is\s+considered)\s+(?:a\s+)?(?:fever|high temperature)\b/i;
+/** A number about the room, the bath or the milk: "the bath has a temperature of 38". */
+const THING_TEMPERATURE =
+  /\b(?:(?:the|this|that)\s+(?:room|nursery|bedroom|bath|bathwater|water|house|flat|milk|bottle|formula|feed)|(?:room|nursery|bath|bathwater|water|milk|bottle|formula|feed)\s+temp\w*)\b[^.;,!?]*$/i;
 /** The parent's own temperature: "I have a temperature too", "I've got a temp". */
 const PARENT_SUBJECT = /(?:^|\s)(?:i|i['’]ve|i['’]m|we|we['’]ve|me)\s*$/i;
 /**
@@ -1381,7 +1386,13 @@ const NORMAL_NUMBER_AFTER = /^[^.;?!]{0,20}?(?<![\d.,])(?:[0-2]?\d|3[0-7])(?:[.,
 
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
-  if (/\b(?:fever|feverish|high temperature|burning up)\b/i.test(text) && !NO_FEVER.test(text)) return true;
+  if (
+    /\b(?:fever|feverish|high temperature|burning up)\b/i.test(text) &&
+    !NO_FEVER.test(text) &&
+    !FEVER_DEFINITION_QUESTION.test(text)
+  ) {
+    return true;
+  }
   // UK wording: "she has a temperature" is a fever ("has a temperature of 36.8" is not).
   for (const match of text.matchAll(HAS_A_TEMPERATURE)) {
     const end = match.index + match[0].length;
@@ -1389,8 +1400,8 @@ export function mentionsFever(text: string): boolean {
     // The subject: the words before the verb in the same clause.
     const subject = before.split(/[,;.!?]|\b(?:and|but|even though|although|while)\b/i).at(-1) ?? "";
     if (SYMPTOM_NEGATION_BEFORE.test(before) || NOT_A_BODY_SUBJECT.test(subject)) continue;
-    if (IF_SUBJECT.test(subject)) continue;
-    if (/^have\b/i.test(match[0]) && INVERTED_SUBJECT.test(subject)) continue;
+    // Fire when unsure (P&D): only a how-to question is silent.
+    if (IF_SUBJECT.test(subject) && HOW_TO.test(subject)) continue;
     if (PARENT_SUBJECT.test(subject) && !BABY_TOO.test(text.slice(end))) continue;
     if (/^had\b/i.test(match[0]) && !/(?:\bhas|\bhave|['’]s|['’]ve)\s*$/i.test(before)) {
       const soon = text.slice(end, end + 40).split(/[,;.!?]/)[0] ?? "";
@@ -1400,8 +1411,11 @@ export function mentionsFever(text: string): boolean {
     if (/^\s*(?:is|was)?\s*(?:normal|fine|ok)\b/i.test(text.slice(end, end + 20))) continue;
     return true;
   }
-  const notLower = (index: number) =>
-    !LOWER_THAN.test(text.slice(Math.max(0, index - NEGATION_WINDOW), index));
+  // Not "under 38", and not a number about the room, the bath or the milk.
+  const notLower = (index: number) => {
+    const before = text.slice(Math.max(0, index - NEGATION_WINDOW), index);
+    return !LOWER_THAN.test(before) && !THING_TEMPERATURE.test(before);
+  };
   for (const match of text.matchAll(FAHRENHEIT)) {
     if (notLower(match.index)) return true;
   }

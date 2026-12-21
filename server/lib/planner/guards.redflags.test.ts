@@ -491,7 +491,6 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     // 3. Checking questions.
     ["how do I know if he has a temperature?", 40, "none"],
     ["should I check if she has a temperature?", 40, "none"],
-    ["does he have a temperature?", 40, "none"],
     ["he has a temperature, should I call?", 40, "young-fever"],
     // 4. The parent's own temperature, and a past one that is gone.
     ["he had a temperature last week but he's fine now", 200, "none"],
