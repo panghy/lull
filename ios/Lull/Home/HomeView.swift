@@ -746,9 +746,8 @@ struct HomeView: View {
             DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
         }
         if let n = store.planNotice {
-            let line = n.text(calendar: store.calendar, now: store.now)
             if n.showsFlag {
-                Label(line, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                Label(n.text(calendar: store.calendar, now: store.now), systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
                     .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
             } else {
                 UnloggedSleepLine(notice: n, calendar: store.calendar, now: store.now)

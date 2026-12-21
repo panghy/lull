@@ -186,6 +186,8 @@ final class HomeUITests: LullUITestCase {
         let line = app.buttons["unloggedSleepLine"]
         XCTAssertTrue(line.waitForExistence(timeout: 8))
         XCTAssertEqual(line.label, "No sleep logged since 8:40 AM", "VoiceOver reads the time without the call to action")
+        XCTAssertEqual(app.buttons.matching(identifier: "unloggedSleepLine").count, 1, "one button, no second element beside it")
+        XCTAssertTrue(line.elementType == .button)
         XCTAssertGreaterThanOrEqual(line.frame.height, 43.5, "the whole line is at least 44 pt tall")
         XCTAssertFalse(exists(app, "planNote", timeout: 1), "no flag line next to it")
         line.tap()

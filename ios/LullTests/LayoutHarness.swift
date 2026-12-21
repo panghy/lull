@@ -94,6 +94,9 @@ import XCTest
         window.layoutIfNeeded()
     }
 
+    /// The rendered root view, to read its accessibility tree.
+    var rootView: UIView? { host?.view }
+
     /// The rendered view's size: the device's.
     var viewSize: CGSize { host?.view.bounds.size ?? .zero }
 

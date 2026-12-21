@@ -313,6 +313,25 @@ import XCTest
         }
     }
 
+    /// P&D r3: the label and hint sit on the Button itself; `.accessibilityElement(children: .ignore)` no longer stands in for it. (SwiftUI builds
+    /// its accessibility tree only while an assistive technology runs, so a unit test cannot walk it: the words are checked on the model
+    /// (Lul110UnloggedSleepTests), where they are attached on the view here, and the UI test reads the live button's label and traits.)
+    func testTheLabelAndHintAreOnTheButtonItself() throws {
+        let src = try String(contentsOfFile: Self.sourceRoot + "Lull/Home/PlanNotice.swift", encoding: .utf8)
+        let lo = try XCTUnwrap(src.range(of: "struct UnloggedSleepLine"))
+        let view = String(src[lo.lowerBound...])
+        XCTAssertFalse(view.contains(".accessibilityElement("), "no element wrapper replacing the button")
+        let button = try XCTUnwrap(view.range(of: "Button {")), end = try XCTUnwrap(view.range(of: ".layoutProbe(\"unloggedSleepLine\")"))
+        let chain = String(view[button.lowerBound..<end.upperBound])
+        for needle in [".accessibilityLabel(notice.accessibilityLabel(", ".accessibilityHint(notice.accessibilityHint", ".accessibilityIdentifier(\"unloggedSleepLine\")"] {
+            XCTAssertTrue(chain.contains(needle), needle)
+        }
+    }
+    private static let sourceRoot: String = {
+        var u = URL(fileURLWithPath: #filePath); u.deleteLastPathComponent(); u.deleteLastPathComponent()
+        return u.path + "/"
+    }()
+
     // MARK: HomeUITests (LUL-71)
 
     /// Was HomeUITests.testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth, on the real page: Home's feed page (HomeFeedPage, the

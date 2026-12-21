@@ -12,17 +12,18 @@ enum PlanNotice: Equatable {
 
     func text(calendar: Calendar, now: Date) -> String {
         switch self {
-        case .unloggedSleep: leadText(calendar: calendar, now: now) + Self.actionPhrase + trailText
+        case .unloggedSleep: leadText(calendar: calendar, now: now) + Self.actionPhrase + " ›"
         case .flagged: Self.flaggedText
         }
     }
-    /// The tappable tail of the unlogged-sleep line: "Log a nap", then a word joiner so the chevron after it never wraps alone.
+    /// The server's UNLOGGED_SLEEP_MAX_AGE_MS: a wake this old or older says nothing any more (a cached plan offline would show a stale time).
+    static let unloggedSleepMaxAge: TimeInterval = 24 * 3600
+    /// The tappable tail of the unlogged-sleep line, which ends on it: "Log a nap" and a chevron (joined by a word joiner so the chevron never wraps alone).
     static let actionPhrase = "Log a nap"
     func leadText(calendar: Calendar, now: Date) -> String {
         guard let label = accessibilityLabel(calendar: calendar, now: now) else { return "" }
         return label + ". "
     }
-    var trailText: String { " to keep the plan on track." }
     var showsFlag: Bool { self == .flagged }
     var accessibilityHint: String? { if case .unloggedSleep = self { "Opens the log on Sleep" } else { nil } }
     /// What VoiceOver reads for the unlogged-sleep line (nil for the flagged line, which is plain text).
@@ -51,14 +52,13 @@ struct UnloggedSleepLine: View {
         Button { Haptics.tap(); PlanNotice.openSleepLog() } label: {
             (Text(notice.leadText(calendar: calendar, now: now)).foregroundStyle(Theme.textDim)
                 + Text(PlanNotice.actionPhrase.replacingOccurrences(of: " ", with: "\u{00A0}") + "\u{2060}").foregroundStyle(Theme.accent)
-                + Text(Image(systemName: "chevron.right")).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.accent)
-                + Text(notice.trailText).foregroundStyle(Theme.textDim))
+                + Text(Image(systemName: "chevron.right")).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.accent))
                 .font(Theme.ui(13)).multilineTextAlignment(.leading).layoutProbe("unloggedSleepText")
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityElement(children: .ignore)
+        }.buttonStyle(.plain)
             .accessibilityLabel(notice.accessibilityLabel(calendar: calendar, now: now) ?? "")
-            .accessibilityHint(notice.accessibilityHint ?? "").accessibilityAddTraits(.isButton).accessibilityIdentifier("unloggedSleepLine")
+            .accessibilityHint(notice.accessibilityHint ?? "").accessibilityIdentifier("unloggedSleepLine")
             .layoutProbe("unloggedSleepLine")
     }
 }

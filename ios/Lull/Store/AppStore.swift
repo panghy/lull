@@ -782,7 +782,11 @@ final class AppStore {
     var planNotice: PlanNotice? {
         if plan?.status == "flagged" { return .flagged }
         guard let u = plan?.likelyUnloggedSleep else { return nil }
-        let logged = events.contains { $0.type == EventKind.sleep && !$0.deleted && ($0.end == nil || $0.end! > u.lastWakeAt) }
+        // Like the server, nothing for a wake 24 h old or older. The server cuts times to milliseconds, so the sleep the hint is measured
+        // from can end a hair after `lastWakeAt` here: a sleep counts as after the wake only by more than a millisecond.
+        guard now.timeIntervalSince(u.lastWakeAt) < PlanNotice.unloggedSleepMaxAge else { return nil }
+        let after = u.lastWakeAt.addingTimeInterval(0.001)
+        let logged = events.contains { $0.type == EventKind.sleep && !$0.deleted && ($0.end == nil || $0.end! > after) }
         return logged ? nil : .unloggedSleep(since: u.lastWakeAt)
     }
 
