@@ -210,7 +210,7 @@ struct RootView: View {
             // LullTests' layout harness (LUL-84): the page's data, and none of the launch's services, prompts or writes (in the unit-test
             // host the app is not the mock: they would reach the real ones and outlive the test)
             if let layoutProbe {
-                layoutProbe(Self.harnessLaunchProbe, .zero)
+                layoutProbe(Self.harnessLaunchProbe, .zero, UUID())
                 await store.refresh(showPlanning: true)
                 return
             }

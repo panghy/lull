@@ -382,4 +382,19 @@ import XCTest
         XCTAssertLessThanOrEqual(chip.minY, 20 + 40, "under the SE's status bar, not the host's island: \(chip)")
         XCTAssertLessThanOrEqual(ring.maxX, 375, "in the 375 pt window: \(ring)")
     }
+
+    /// A view laid out again under the same probe name is a new instance; SwiftUI may deliver the old one's "gone" after the new one's
+    /// first frame (NoMac, Dec 21: the SE's pinned zone bar and banner were forgotten that way). The new frame stays; a "gone" from the
+    /// instance that reported last forgets it.
+    func testAnOldInstancesGoneDoesNotForgetANewOnesFrame() throws {
+        let h = try LayoutHarness(EmptyView())
+        harness = h
+        let old = UUID(), new = UUID(), frame = CGRect(x: 20, y: 300, width: 335, height: 66)
+        h.record("zoneBar", CGRect(x: 20, y: 280, width: 335, height: 66), old)
+        h.record("zoneBar", frame, new)
+        h.record("zoneBar", .null, old)
+        XCTAssertEqual(h.frames["zoneBar"], frame, "the old instance's gone, after the new one's frame, forgets nothing")
+        h.record("zoneBar", .null, new)
+        XCTAssertNil(h.frames["zoneBar"], "the last reporter's gone forgets the frame")
+    }
 }

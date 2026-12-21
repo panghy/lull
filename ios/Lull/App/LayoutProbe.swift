@@ -5,11 +5,12 @@ import SwiftUI
 // environment; with none (the app itself) a probe adds nothing, and a release build has neither.
 
 #if DEBUG
-private struct LayoutProbeKey: EnvironmentKey { static let defaultValue: ((String, CGRect) -> Void)? = nil }
+private struct LayoutProbeKey: EnvironmentKey { static let defaultValue: ((String, CGRect, UUID) -> Void)? = nil }
 
 extension EnvironmentValues {
-    /// Where the probes report: (the view's name, its frame in the window). nil: no harness, the probes add nothing.
-    var layoutProbe: ((String, CGRect) -> Void)? {
+    /// Where the probes report: (the view's name, its frame in the window, which view instance reports). nil: no harness, the probes
+    /// add nothing.
+    var layoutProbe: ((String, CGRect, UUID) -> Void)? {
         get { self[LayoutProbeKey.self] }
         set { self[LayoutProbeKey.self] = newValue }
     }
@@ -35,15 +36,16 @@ extension EnvironmentValues {
 private struct LayoutProbeModifier: ViewModifier {
     let id: String
     @Environment(\.layoutProbe) private var sink
+    /// This view instance: a view rebuilt under the same name (a pinned section laid out again, an id swap) is a new instance.
+    @State private var instance = UUID()
 
     @ViewBuilder func body(content: Content) -> some View {
         if let sink {
-            // gone from the hierarchy: .null, so the harness forgets its last frame (an absent view never reads as present). Views that
-            // swap under one id (Home's capsule: .id("saved-…") and .id("toast-…"), both "undoCapsule"): SwiftUI does not order the old
-            // view's onDisappear before the new one's first report, so a swap while measuring could forget the new frame (a settle
-            // timeout, loudly). If a test ever swaps capsules while measuring, key the sink per instance.
-            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sink(id, $0) }
-                .onDisappear { sink(id, .null) }
+            // gone from the hierarchy: .null, with the instance, so the harness forgets the frame only if no newer instance has
+            // reported since (SwiftUI does not order the old instance's onDisappear before the new one's first frame: NoMac, Dec 21,
+            // the SE's pinned zone bar and banner, laid out again once measured, were forgotten that way)
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sink(id, $0, instance) }
+                .onDisappear { sink(id, .null, instance) }
         } else {
             content
         }

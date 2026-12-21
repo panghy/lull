@@ -40,6 +40,7 @@ import XCTest
     private var setSafeArea: UIEdgeInsets?
     /// The probe id under which the root reports the safe area SwiftUI sees (as a CGRect: x leading, y top, width trailing, height bottom).
     static let safeAreaProbe = "harness.safeArea"
+    private static let safeAreaInstance = UUID()
 
     /// `typeSize`: the Dynamic Type size, as the UI tests' -UIPreferredContentSizeCategoryName (nil: the simulator's own).
     init(_ view: some View, device: Device = .iPhone17Pro, typeSize: DynamicTypeSize? = nil) throws {
@@ -47,7 +48,7 @@ import XCTest
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "the test host's window scene")
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: device.size)
-        let sink: (String, CGRect) -> Void = { [weak self] id, frame in self?.record(id, frame) }
+        let sink: (String, CGRect, UUID) -> Void = { [weak self] id, frame, instance in self?.record(id, frame, instance) }
         let root: AnyView
         if let typeSize {
             root = AnyView(view.environment(\.dynamicTypeSize, typeSize).environment(\.layoutProbe, sink))
@@ -70,7 +71,7 @@ import XCTest
             setSafeArea = d
             host = UIHostingController(rootView: AnyView(root
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { e in
-                    sink(Self.safeAreaProbe, CGRect(x: e.leading, y: e.top, width: e.trailing, height: e.bottom))
+                    sink(Self.safeAreaProbe, CGRect(x: e.leading, y: e.top, width: e.trailing, height: e.bottom), Self.safeAreaInstance)
                 }
                 .safeAreaPadding(EdgeInsets(top: d.top, leading: d.left, bottom: d.bottom, trailing: d.right))))
             host.safeAreaRegions = []
@@ -102,12 +103,18 @@ import XCTest
         return host?.view.safeAreaInsets ?? .zero
     }
 
-    /// `.null`: the view left the hierarchy, so its frame is forgotten.
-    private func record(_ id: String, _ frame: CGRect) {
+    /// Which view instance last reported each frame.
+    private var reporters: [String: UUID] = [:]
+
+    /// `.null`: that view instance left the hierarchy; its frame is forgotten, unless a newer instance of the same name has reported
+    /// since (a section laid out again: the new instance's frame stays).
+    func record(_ id: String, _ frame: CGRect, _ instance: UUID) {
         if frame.isNull {
-            guard frames[id] != nil else { return }
+            guard frames[id] != nil, reporters[id] == instance else { return }
             frames[id] = nil
+            reporters[id] = nil
         } else {
+            reporters[id] = instance
             guard frames[id] != frame else { return }
             frames[id] = frame
         }
