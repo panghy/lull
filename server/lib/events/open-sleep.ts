@@ -181,17 +181,17 @@ export function openSleepInfo(
 }
 
 /**
- * A new sleep was refused because one is in progress. Not an `HttpError`: the body is
- * `{ "error": "open_sleep", "openSleep": {...} }`, as agreed with the app (LUL-112), not the
- * usual `{ "error": { code, message } }`.
+ * A new sleep was refused because one is in progress. The 409 has the server's usual error
+ * shape, `{ "error": { code: "open_sleep", message } }`, with `openSleep` next to it
+ * (LUL-112), so the app's generic error decoder reads it.
  */
 export class OpenSleepConflict extends Error {
   constructor(readonly openSleep: OpenSleepInfo) {
-    super("A sleep is already in progress.");
+    super("A sleep is already in progress. End it before starting a new one.");
     this.name = "OpenSleepConflict";
   }
 
-  body(): { error: "open_sleep"; openSleep: OpenSleepInfo } {
-    return { error: "open_sleep", openSleep: this.openSleep };
+  body(): { error: { code: "open_sleep"; message: string }; openSleep: OpenSleepInfo } {
+    return { error: { code: "open_sleep", message: this.message }, openSleep: this.openSleep };
   }
 }

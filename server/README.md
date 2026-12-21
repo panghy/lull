@@ -309,7 +309,7 @@ push it with `deletedAt: null` and a newer `updatedAt`.
 
 **A sleep while one is open (LUL-112).** A push that creates a `sleep` with no `endAt` while the
 baby has one in progress: with the request header `X-Lull-Caps: open-sleep-ask` the whole push
-is refused with `409 { "error": "open_sleep", "openSleep": … }` and nothing is stored; without
+is refused with `409 { "error": { "code": "open_sleep", … }, "openSleep": … }` and nothing is stored; without
 it the new sleep is stored and the server ends the earlier one in the same transaction (at the
 new start, capped by the age's nap length or the night's planned morning wake), marks it
 `endedBy: "auto"` (in `payload`, and as a top-level key of the event JSON) and returns it in

@@ -275,7 +275,10 @@ describe("LUL-112: a sleep starts while one is open", () => {
 
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
-        error: "open_sleep",
+        error: {
+          code: "open_sleep",
+          message: "A sleep is already in progress. End it before starting a new one.",
+        },
         openSleep: {
           id: nap.id,
           start: utc("14:10"),
@@ -301,7 +304,10 @@ describe("LUL-112: a sleep starts while one is open", () => {
 
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
-        error: "open_sleep",
+        error: {
+          code: "open_sleep",
+          message: "A sleep is already in progress. End it before starting a new one.",
+        },
         openSleep: {
           id: night.id,
           start: utc("19:30"),
@@ -342,7 +348,7 @@ describe("LUL-112: a sleep starts while one is open", () => {
       });
 
       expect(res.status).toBe(409);
-      expect(res.body.error).toBe("open_sleep");
+      expect(res.body.error.code).toBe("open_sleep");
     });
 
     it("refuses the whole push, and takes a push that ends the open sleep first", async () => {
@@ -450,7 +456,10 @@ describe("LUL-112: a sleep starts while one is open", () => {
       const rows = await sleeps();
       expect(rows).toHaveLength(1);
       const refused = answers.find((res) => res.status === 409)!;
-      expect(refused.body).toMatchObject({ error: "open_sleep", openSleep: { id: rows[0]!.id } });
+      expect(refused.body).toMatchObject({
+        error: { code: "open_sleep" },
+        openSleep: { id: rows[0]!.id },
+      });
     });
 
     it("a mixed burst on top of an open sleep still ends with one open sleep", async () => {
@@ -509,6 +518,36 @@ describe("LUL-112: a sleep starts while one is open", () => {
       expect(ended.body.event).toMatchObject({ endAt: utc("15:00"), payload: {} });
       expect(ended.body.event).not.toHaveProperty("endedBy");
       expect(await openCount()).toBe(0);
+    });
+  });
+
+  describe("a phone clock that runs a little ahead (older builds)", () => {
+    it("still ends a sleep with PATCH up to 10 minutes ahead of the server, and not beyond", async () => {
+      const session = await ready();
+      ctx.setNow(utc("14:10"));
+      const nap = sleepStart(at("14:10"));
+      await push(session.token, [nap]);
+      ctx.setNow(utc("15:00"));
+
+      // "Woke up" on a phone whose clock is 4 minutes fast, then exactly at the allowance.
+      const ahead = await patch(session.token, nap.id, {
+        endAt: at("15:04"),
+        updatedAt: utc("15:04"),
+      });
+      expect(ahead.status, JSON.stringify(ahead.body)).toBe(200);
+      expect(ahead.body.event.endAt).toBe(utc("15:04"));
+      const edge = await patch(session.token, nap.id, { endAt: at("15:10") });
+      expect(edge.status).toBe(200);
+      expect(edge.body.event.endAt).toBe(utc("15:10"));
+
+      const beyond = await patch(session.token, nap.id, { endAt: at("15:11") });
+      expect(beyond.status).toBe(400);
+      // An edit that leaves the end alone is not checked, and neither is another event type.
+      const noted = await patch(session.token, nap.id, { payload: { note: "in the car" } });
+      expect(noted.status).toBe(200);
+      const feed = { id: randomUUID(), type: "feed_breast", startAt: at("14:50"), payload: {} };
+      await push(session.token, [feed]);
+      expect((await patch(session.token, feed.id, { endAt: at("15:30") })).status).toBe(200);
     });
   });
 

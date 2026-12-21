@@ -83,11 +83,12 @@ A baby has at most one sleep in progress (a `sleep` with no `endAt`). What the s
   build that can show the "when did \<name\> wake?" question. The value is a comma-separated list of capability tokens,
   so later capabilities join it (`open-sleep-ask, other-cap`); the server matches a token whatever its letter case and
   ignores tokens it does not know. Widgets, App Intents and older builds do not send the header.
-- **With `open-sleep-ask`: `409` and nothing is stored.** The body is not the usual `{ "error": { code, message } }`:
+- **With `open-sleep-ask`: `409` and nothing is stored.** The body has the usual error shape, with `openSleep`
+  next to it; map `error.code == "open_sleep"` to the question and read the top-level `openSleep`:
 
   ```json
   {
-    "error": "open_sleep",
+    "error": { "code": "open_sleep", "message": "A sleep is already in progress. End it before starting a new one." },
     "openSleep": {
       "id": "<event id>",
       "start": "2026-12-08T19:10:00.000Z",
@@ -105,7 +106,8 @@ A baby has at most one sleep in progress (a `sleep` with no `endAt`). What the s
   `memberId` with your own to say "Sam started a nap at 2:10 PM". The whole push is refused, whatever else it holds.
   A push is judged in its order, so `[the open sleep with an endAt, the new sleep]` in one push is stored. A repeat
   of a sleep the server already has is `unchanged`, never a 409. Two phones that start a sleep at the same moment:
-  one is stored, the other gets this 409.
+  one is stored, the other gets this 409. So "woke earlier" can also be one push: the open sleep with its `endAt`,
+  then the new sleep.
 - **"Woke earlier".** `PATCH /events/:id` with the `endAt` the parent gives, then `POST /events` with the new sleep.
   An `endAt` equal to the new `startAt` is fine (back to back). The server answers `400` for an `endAt` before the
   `startAt`, and for an `endAt` of a sleep more than 10 minutes after the server's clock
@@ -118,8 +120,8 @@ A baby has at most one sleep in progress (a `sleep` with no `endAt`). What the s
   three-month-old, not to 6:00 PM. The answer to that push carries the closed sleep in `autoClosed: [Event]` (absent
   when nothing was closed); other devices get it with the next sync.
 - **`endedBy: "auto"`.** A sleep the server closed this way carries `"endedBy": "auto"` in its event JSON, for every
-  reader (`POST /events`, `PATCH /events/:id`, `GET /sync`, chat `events`): as a top-level key of the event and in
-  `payload.endedBy`, where it is stored. The key is absent on every other event. Its end is a guess: show it as
+  reader (`POST /events`, `PATCH /events/:id`, `GET /sync`, chat `events`): as a top-level key of the event, which is the one the app reads (it is
+  also in `payload.endedBy`, where the server stores it). The key is absent on every other event. Its end is a guess: show it as
   approximate. The key belongs to the server: an edit that changes `endAt` (the parent fixes the wake-up) removes
   it, an edit of anything else keeps it also when the app does not send it back, and a client cannot set it.
 - **Ask Lull.** With the cap on the `POST /chat` request, "he's asleep" while a sleep is open logs nothing: the model
