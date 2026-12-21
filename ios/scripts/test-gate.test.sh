@@ -48,6 +48,10 @@ echo "${rb%.xcresult} $*" >> "$FAKE_STATE/args"   # what each test job was asked
 [ "${FAKE_IGNORE_TERM:-0}" = 1 ] && trap '' TERM   # a test runner that does not stop on TERM
 sleep "${FAKE_TEST_SECONDS:-120}" &
 wait $! || wait $!
+rc=$?
+# swap that rises as the last suite ends, after the sampler's last regular sample (LUL-84: the end-of-run race)
+if [ -n "${FAKE_SWAP_AFTER_TEST:-}" ]; then echo "$FAKE_SWAP_AFTER_TEST" > "$FAKE_STATE/swap"; fi
+exit "$rc"
 FAKE
 cat > "$tmp/bin/memory_pressure" <<'FAKE'
 #!/usr/bin/env bash
@@ -57,7 +61,8 @@ FAKE
 cat > "$tmp/bin/sysctl" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
-  vm.swapusage) echo "total = 2048.00M  used = ${FAKE_SWAP_RAW:-${FAKE_SWAP_MB:-1000.00}M}  free = 1000.00M  (encrypted)" ;;
+  vm.swapusage) u="${FAKE_SWAP_RAW:-${FAKE_SWAP_MB:-1000.00}M}"; [ -f "$FAKE_STATE/swap" ] && u="$(cat "$FAKE_STATE/swap")"
+                echo "total = 2048.00M  used = $u  free = 1000.00M  (encrypted)" ;;
   vm.loadavg) l="${FAKE_LOAD:-1.00}"; [ -f "$FAKE_STATE/load" ] && l="$(cat "$FAKE_STATE/load")"; echo "{ $l 1.00 1.00 }" ;;
   hw.ncpu) echo 4 ;;
 esac
@@ -141,6 +146,8 @@ rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECO
 [ "$rc" -eq 0 ] || fail "a healthy run passes: $out"
 echo "$out" | grep -q "^RESULT: PASS" || fail "RESULT: PASS: $out"
 echo "$out" | grep -q "peak swap: 1.0 GB, lowest free memory: 70%" || fail "the summary reports peak swap: $out"
+echo "$out" | grep -q "^memory guard: limit 10 GB of swap, free memory 10% at least$" || fail "the summary gives the guard's limits: $out"
+grep -q "swap-limit=\[10\] min-free=\[10\]" "$tmp/ok/opts" || fail "the run records the guard's limits: $(cat "$tmp/ok/opts")"
 
 # 7-10. --resume (LUL-62: the Mac's daemon restarts). Each runs the gate from its own small git repo (ios/scripts holds the gate,
 # ios/Lull the "code"), so a code change is a real change of tree.
@@ -230,7 +237,8 @@ rc=0; out="$(gate_in "$tmp/r9b" "$tmp/o9b" --resume)" || rc=$?
 make_repo "$tmp/r10"
 rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --only HomeUITests)" || rc=$?
 [ "$rc" -eq 0 ] || fail "10: the --only run passes: $out"
-for flags in "" "--only BabiesUITests" "--only HomeUITests --repeat 2" "--only HomeUITests --os 26.5" "--only HomeUITests --suites phone"; do
+for flags in "" "--only BabiesUITests" "--only HomeUITests --repeat 2" "--only HomeUITests --os 26.5" "--only HomeUITests --suites phone" \
+  "--only HomeUITests --swap-limit-gb 14" "--only HomeUITests --min-free-pct 5"; do
   rc=0; out="$(gate_in "$tmp/r10" "$tmp/o10" --resume $flags)" || rc=$?
   [ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "10: a resume with [$flags] is refused: $out"
 done
@@ -566,5 +574,24 @@ rc=0; out="$(tier_run "$tmp/t21f" --suites "phone pad unit watch")" || rc=$?
 [ "$(starts_of "$tmp/t21f/run-1/26.5")" = "phone pad unit watch " ] && [ "$(starts_of "$tmp/t21f/run-1/27.3")" = "phone pad unit " ] \
   || fail "21f: the default order: $(starts_of "$tmp/t21f/run-1/26.5")/ $(starts_of "$tmp/t21f/run-1/27.3")"
 grep -q "watch-with=\[26.5\]" "$tmp/t21f/opts" || fail "21f: recorded: $(cat "$tmp/t21f/opts")"
+
+# 22. the memory guard's last word (LUL-84 Mac, Dec 21: a PASS with an 11.1 GB peak, the limit nowhere in the run): once the suites
+# end, the gate takes one more sample and checks it, so swap that passed the limit after the last regular sample still fails the run
+rm -f "$tmp/state/swap"; mkdir -p "$tmp/late/dd/Build/Products"
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=300 FAKE_TEST_SECONDS=1 FAKE_SWAP_AFTER_TEST=11366.00M \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/late" 2>&1)" || rc=$?
+rm -f "$tmp/state/swap"
+[ "$rc" -ne 0 ] || fail "22: swap over the limit at the end fails the run: $out"
+echo "$out" | grep -q "memory guard: swap 11366 MB over the 10240 MB limit (the run was stopped)" || fail "22: with the reason: $out"
+echo "$out" | grep -q "peak swap: 11.1 GB" || fail "22: the last sample is in the peak: $out"
+echo "$out" | grep -q "^RESULT: FAIL" || fail "22: RESULT FAIL: $out"
+[ "$(grep -c 'swap=' "$tmp/late/run-1/26.5/mem.log")" -ge 2 ] || fail "22: one sample at the start, one at the end: $(cat "$tmp/late/run-1/26.5/mem.log")"
+# the same end under a limit it fits: a PASS, and the summary says which limit
+mkdir -p "$tmp/late2/dd/Build/Products"
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=300 FAKE_TEST_SECONDS=1 FAKE_SWAP_AFTER_TEST=11366.00M \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit --swap-limit-gb 12.5 "$tmp/late2" 2>&1)" || rc=$?
+rm -f "$tmp/state/swap"
+[ "$rc" -eq 0 ] && echo "$out" | grep -q "^memory guard: limit 12.5 GB of swap, free memory 10% at least$" \
+  || fail "22: under a 12.5 GB limit it passes and says so: $out"
 
 echo "test-gate.test.sh: all passed"

@@ -40,7 +40,8 @@
 # each with its device and reason; --include-device-tier runs them, as does naming one in --only.
 #
 # Writes OUT_DIR/dd (DerivedData) and, per run and iOS version, OUT_DIR/run-K/<os>/: expected (the jobs), <suite>-<os>.xcresult,
-# .log and .time, mem.log (swap, free memory and load every 15 s; the memory guard stops the run past --swap-limit-gb or under --min-free-pct) and summary.txt: simulator boot time, wall time per suite, the test
+# .log and .time, mem.log (swap, free memory and load every 15 s, and once more after the suites end; the memory guard stops the run
+# past --swap-limit-gb or under --min-free-pct) and summary.txt: simulator boot time, the guard's limits, wall time per suite, the test
 # phase's wall time, the lowest free memory and every failing test. Exit status is 0 only if every expected suite reported, ran at
 # least one test and nothing failed (test_gate.py summary). Benchmarking aids: --repeat, the boot timing and the memory log.
 #
@@ -182,7 +183,7 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] swap-limit=[$SWAP_LIMIT_GB] min-free=[$MIN_FREE_PCT] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -369,20 +370,33 @@ sim_for() { # suite os -> udid (a fresh simulator)
 mem_sampler() { # RUN_DIR: swap and free memory every 15 s; the memory guard stops the run before the Mac's session gives way
   # (04:17 UTC 2026-12-20: ~20 GB of swap ended in a WindowServer restart that took every simulator and app with it).
   # Raw values go to mem.log and test_gate.py reads them: a value it cannot read counts against the run, it is never skipped.
-  local rd="$1" reason rc
+  local rd="$1"
   while true; do
-    printf "%s swap=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
-      "$(sysctl -n vm.swapusage 2>/dev/null | sed -n -E 's/.*used = ([^ ]*).*/\1/p')" \
-      "$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
-      "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')" >> "$rd/mem.log"
-    rc=0; reason="$(python3 "$GATE_PY" mem-guard "$rd/mem.log" "$SWAP_LIMIT_GB" "$MIN_FREE_PCT" 2>> "$rd/mem.err")" || rc=$?
-    [ "$rc" -eq 0 ] || reason="the memory guard could not run (exit $rc, see mem.err)"
-    if [ -n "$reason" ]; then
-      echo "$reason" > "$rd/memory-guard"   # the main loop sees it within a second and stops the jobs
-      return 0
-    fi
+    mem_sample "$rd"
+    mem_check "$rd" && return 0   # the main loop sees RD/memory-guard within a second and stops the jobs
     sleep "${LULL_GATE_SAMPLE_SECONDS:-15}"   # shorter only in test-gate.test.sh
   done
+}
+mem_sample() { # RUN_DIR: one line of mem.log
+  printf "%s swap=%s free_pct=%s load=%s\n" "$(date +%H:%M:%S)" \
+    "$(sysctl -n vm.swapusage 2>/dev/null | sed -n -E 's/.*used = ([^ ]*).*/\1/p')" \
+    "$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')" \
+    "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')" >> "$1/mem.log"
+}
+mem_check() { # RUN_DIR: the guard over the whole mem.log; true (and RD/memory-guard written) if the run must stop
+  local reason rc=0
+  reason="$(python3 "$GATE_PY" mem-guard "$1/mem.log" "$SWAP_LIMIT_GB" "$MIN_FREE_PCT" 2>> "$1/mem.err")" || rc=$?
+  [ "$rc" -eq 0 ] || reason="the memory guard could not run (exit $rc, see mem.err)"
+  [ -n "$reason" ] || return 1
+  echo "$reason" > "$1/memory-guard"
+}
+# The guard's last word, once the suites have ended and the sampler is stopped (LUL-84): one more sample, and the check over the whole
+# log. Swap that passed the limit after the last regular sample (up to 15 s), or a sample the sampler wrote but was stopped before it
+# checked, still fails the run.
+mem_last_word() { # RUN_DIR
+  [ ! -f "$1/memory-guard" ] || return 0
+  mem_sample "$1"
+  mem_check "$1" || true
 }
 
 GUARD_SINCE=""
@@ -523,14 +537,20 @@ for k in $(seq 1 "$REPEAT"); do
     for p in "${JOB_PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
     JOB_PIDS=()
     T1="$(now)"
+    # stop the sampler, then what it had started (its sleep would hold the output open), before the guard's last word
+    mem_kids="$(pgrep -P "$MEM_PID" 2>/dev/null || true)"
     kill "$MEM_PID" 2>/dev/null || true
+    wait "$MEM_PID" 2>/dev/null || true
+    for p in $mem_kids; do kill "$p" 2>/dev/null || true; done
     MEM_PID=""
+    mem_last_word "$RD"
     {
       echo "== run $k, iOS $os$(if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then echo " (tier full: unit and the smoke set)"; elif [ -n "$TIER" ]; then echo " (tier $TIER)"; fi)"
       [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
       python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$FIRST_SETTLE_LOAD"
       cat "$RD/starts.log"
+      echo "memory guard: limit $SWAP_LIMIT_GB GB of swap, free memory $MIN_FREE_PCT% at least"
       # the test phase's clock: the boot counts, the settle wait does not
       T0_PHASE="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) + float(sys.argv[3]) - float(sys.argv[2]):.1f}")' "$T0" "$T_BOOTED" "$T_SETTLED")"
       python3 "$GATE_PY" summary "$RD" "$T0_PHASE" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
