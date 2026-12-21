@@ -284,8 +284,8 @@ enum RingPopover {
     /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.
     static func anchor(center: CGPoint) -> CGRect { CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44) }
 
-    /// Where an iPad ring popup opens from its target: under it (preferred) or over it, or beside it (`leading`: to its left, `trailing`: to
-    /// its right) when under or over would cover the ring's centre; its arrow on the edge facing the target.
+    /// Where an iPad ring popup opens from its target: under it (preferred), over it, or beside it (`leading`: to its left, `trailing`: to
+    /// its right); its arrow on the edge facing the target.
     enum Placement: Equatable {
         case below, above, leading, trailing
         var arrowEdge: Edge {
@@ -295,12 +295,17 @@ enum RingPopover {
     /// Kept clear of the window's edges, and the arrow's length.
     static let margin: CGFloat = 12, arrow: CGFloat = 13
 
-    /// The popup is a popover only when its ideal size fits from the target (`anchor`) in the window's safe area (`container`), under it or
-    /// over it; nil: it opens as a card (the sheet the iPhone uses). Decided from the space, not the device, so Split View is covered too.
+    /// LUL-73, the rule (a P&D decision): **under → over → beside → card**. The popup is a popover only when its ideal size fits from the
+    /// target (`anchor`) in the window's safe area (`container`): under it if it fits, else over it, else beside it (the side away from the
+    /// ring's centre first); nil when none fits: it opens as a card (the sheet the iPhone uses). Decided from the space, not the device, so
+    /// Split View is covered too. Whatever it picks, the popover
+    /// 1. never covers its target (it opens past the target's edge, the arrow between them);
+    /// 2. is whole on the screen (inside `container`, `margin` from its edges);
+    /// 3. at the largest text sizes is sized for that text (`editorIdealSize`), so where beside does not fit either it falls back to the card.
     ///
-    /// `avoid` (the ring's centre, where the countdown is): a popover that fits under or over the target but would cover it opens beside the
-    /// target instead (on the side away from the centre first) when it fits there clear of it; when nothing is fully clear, the placement that
-    /// covers the least of the centre.
+    /// The one exception to that order (LUL-2): `avoid` (the ring's centre, where the countdown is): a popover that fits under or over the
+    /// target but would cover it opens beside the target instead (on the side away from the centre first) when it fits there clear of it;
+    /// when nothing is fully clear, the placement that covers the least of the centre.
     static func placement(ideal: CGSize, anchor: CGRect, container: CGRect, avoid: CGRect? = nil) -> Placement? {
         guard ideal.width <= container.width - 2 * margin else { return nil }
         let vertical = [Placement.below, .above].filter { fits($0, ideal: ideal, anchor: anchor, container: container) }

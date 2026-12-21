@@ -39,7 +39,7 @@ struct HomeView: View {
     /// The page's safe area and the ring's box, in the window: where a ring popup has room (RingPopover.placement).
     @State private var pageFrame: CGRect = .zero
     @State private var ringBoxFrame: CGRect = .zero
-    /// Where the open ring popup goes (under or over its target), or nil for the card: worked out when it is opened, with it (presentRing).
+    /// Where the open ring popup goes (under, over or beside its target), or nil for the card: worked out when it is opened, with it (presentRing).
     @State private var ringPlacement: RingPopover.Placement?
     /// An entry of the Today timeline opened (a form sheet).
     @State private var timelineSheet: RingSheet?
@@ -231,11 +231,11 @@ struct HomeView: View {
         es.contains { $0.type == EventKind.stir && (StirCard(stir: $0, events: store.events, now: store.now, calendar: store.calendar)?.offersBackAsleep ?? false) }
     }
 
-    /// A ring popup is a popover where it presents as one and, on the iPad, where its ideal size fits under or over the tapped target; else
-    /// the card.
+    /// A ring popup is a popover where it presents as one and, on the iPad, where its ideal size fits under, over or beside the tapped
+    /// target (LUL-73, in that order); else the card.
     private func asPopover(_ s: RingSheet) -> Bool { RingPopover.presentsAsPopover(s, mode: mode) && ringPlacement != nil }
 
-    /// Under or over the target, or nil for the card: from the popup's ideal size and the room in the window. The iPhone's small popovers
+    /// Under, over or beside the target, or nil for the card: from the popup's ideal size and the room in the window. The iPhone's small popovers
     /// (a group, a predicted feed, a stir) keep their place.
     private func placement(_ s: RingSheet) -> RingPopover.Placement? {
         guard RingPopover.usesPopover(mode) else { return .below }
