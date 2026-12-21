@@ -97,7 +97,7 @@ import {
   type ToolName,
 } from "../tools/schemas";
 
-import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { contextForModel, loadContext, newbornFeedPlanOf, type PlanningContext } from "./context";
 import { RECEIPT_CLOCK } from "../hour-cycle";
 import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
@@ -114,6 +114,7 @@ import {
   inspectBounds,
   internalLeakInTool,
   MISSING_FEEDS_DETAIL,
+  newbornFeedGapProblems,
   NAME_PLACEHOLDER,
   needsDoctor,
   needsParentSupport,
@@ -130,6 +131,15 @@ import {
 } from "./guards";
 import { coalescedBottleRepeats, pendingAfterAbsorb } from "./bottle-follow-up";
 import { emitPlanSaved } from "./hooks";
+import {
+  carryNewbornFeeds,
+  fillNewbornFeeds,
+  movedFeeds,
+  statusLineWithMovedFeeds,
+  withHungerCueLine,
+  type MovedFeed,
+  withoutNewTailFeeds,
+} from "./newborn-feeds";
 import {
   decideNight,
   sameNight,
@@ -1179,6 +1189,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   let planRows: PlanRow[] | null = null;
+  // LUL-114: the plan the model made in this turn is a newborn's, with the server's feeds.
+  let newbornPlan = false;
+  /** The model's feeds the server brought earlier, for the times in the status line. */
+  let movedFeedTimes: MovedFeed[] = [];
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
   const { openSleep } = dayOf(draft);
@@ -1207,8 +1221,27 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       else allDropped = true;
     }
     if (!allDropped) {
-      const synced = syncOverdueFeeds(keptRows, liveEvents, openSleep, now);
+      // LUL-114: up to 8 weeks the server plans the feeds the plan is still missing, day and
+      // night, whether or not the model planned any and whether or not a feed is logged yet.
+      const newborn = newbornFeedPlanOf(context, liveEvents, now);
+      // A gap of the model's plan that is longer than the age band allows is not sent back to
+      // the model and does not flag the plan: the fill below is the guarantee. It is logged.
+      const gaps = newborn ? newbornFeedGapProblems(keptRows, newborn, timeZone) : [];
+      if (gaps.length > 0) {
+        console.warn("planner filled newborn feed gaps", {
+          event: "feed_gap",
+          turnId,
+          gaps: gaps.map((gap) => gap.detail),
+        });
+        await appendCallValidation(db, lastCallId, `feed_gap: ${gaps.length} filled`);
+      }
+      const withFeeds = newborn
+        ? fillNewbornFeeds(carryNewbornFeeds(keptRows, inForce, newborn), newborn, inForce)
+        : keptRows;
+      const synced = syncOverdueFeeds(withFeeds, liveEvents, openSleep, now);
       if (synced.length > 0) {
+        newbornPlan = newborn !== null;
+        movedFeedTimes = newborn ? movedFeeds(keptRows, withFeeds) : [];
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
         // LUL-110: the parent reads a plain line, so the reasons are kept here and in the
@@ -1333,11 +1366,16 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     draft.planChanged &&
     planRows !== null &&
     planStatus !== "shifted" &&
-    planRowsDiffer(inForce, planRows);
+    planRowsDiffer(inForce, planRows) &&
+    // LUL-114: the same plan sent again, to which the server only added a newborn's feeds for
+    // the hours the 24 h moved on, is the same plan: the line stays.
+    (!newbornPlan || planRowsDiffer(inForce, withoutNewTailFeeds(planRows, inForce)));
   if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
     statusLine = statusLineFromReply(said);
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
+  // LUL-114: a newborn's first plan says once that the feed times are a guide.
+  const firstNewbornPlan = newbornPlan && !context.plan && planRows !== null && planStatus !== "shifted";
   // The last gate on the line about to be saved, whoever wrote it: no internal id, no plan
   // row id (LUL-82). It is then cleared as usual.
   if (statusLine && (findInternalLeak(statusLine) || PLAN_ROW_ID_RE.test(statusLine))) {
@@ -1346,6 +1384,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
   // So is the line of a plan this turn changed, when no new one could be made.
+  // A feed the server brought earlier does not leave its old time in the line.
+  if (statusLine && movedFeedTimes.length > 0) {
+    statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone, planRows ?? []);
+  }
+  if (firstNewbornPlan) statusLine = withHungerCueLine(statusLine, context.baby.pronoun);
   const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];

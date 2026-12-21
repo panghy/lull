@@ -24,6 +24,7 @@ import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age
 import { liveDecision } from "./decision-card";
 import { decisionPhrase, stirDetails } from "./guards";
 import { decideNight, publicNight, storedNightState, type Night } from "./night";
+import { newbornFeedPlan, newbornFeedsForModel, type NewbornFeedPlan } from "./newborn-feeds";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
@@ -292,11 +293,30 @@ export function dreamFeedContextLine(preference: DreamFeedPreference | null): st
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
  */
+/** LUL-114: what a newborn's feeds are planned from, or null from 57 days. */
+export function newbornFeedPlanOf(
+  context: PlanningContext,
+  events: EventRow[],
+  now: Date,
+): NewbornFeedPlan | null {
+  return newbornFeedPlan({
+    referenceAgeDays: context.age?.referenceAgeDays,
+    reference: context.reference?.row,
+    feedingTypes: context.baby.feedingTypes,
+    events,
+    now,
+    planMadeAt: context.plan?.createdAt ?? null,
+    babyName: context.baby.name,
+    timeZone: context.timeZone,
+  });
+}
+
 export function contextForModel(context: PlanningContext): Record<string, unknown> {
   const { timeZone, now, day } = context;
   const volumeUnit = context.volumeUnit ?? context.family?.volumeUnit ?? "ml";
   const local = localParts(now, timeZone);
   const dayAgo = now.getTime() - 24 * 3_600_000;
+  const newborn = newbornFeedPlanOf(context, context.events, now);
   const recent = context.events.filter(
     (row) => row.startAt.getTime() >= dayAgo || row.endAt === null || row.endAt.getTime() >= dayAgo,
   );
@@ -334,6 +354,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     ageReference: context.reference
       ? { today: context.reference.row, startsInTheNext4Weeks: context.reference.next4Weeks }
       : null,
+    // LUL-114: only for a baby of up to 8 weeks. Older babies' context is as it was.
+    ...(newborn ? { newbornFeeds: newbornFeedsForModel(newborn) } : {}),
     volumeUnit,
     profile: {
       facts: context.facts,

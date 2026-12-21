@@ -1,0 +1,87 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`LUL-114 acceptance 5: from 57 days it is as before > a 6-month-old's first plan is the model's plan 1`] = `
+{
+  "note": null,
+  "rows": [
+    {
+      "durationMin": 60,
+      "earliest": "2026-12-09T00:30:00.000Z",
+      "gradient": {
+        "cueFrom": "2026-12-09T00:30:00.000Z",
+        "idealDown": "2026-12-09T00:40:00.000Z",
+        "ladder": [],
+        "mustDownBy": "2026-12-09T00:55:00.000Z",
+      },
+      "id": "nap-5",
+      "kind": "nap",
+      "latest": "2026-12-09T00:55:00.000Z",
+      "likely": "2026-12-09T00:40:00.000Z",
+      "why": "A short evening nap.",
+    },
+    {
+      "durationMin": 45,
+      "earliest": "2026-12-09T02:00:00.000Z",
+      "id": "nap-6",
+      "kind": "nap",
+      "latest": "2026-12-09T02:25:00.000Z",
+      "likely": "2026-12-09T02:10:00.000Z",
+      "why": "A last catnap.",
+    },
+    {
+      "durationMin": 510,
+      "earliest": "2026-12-09T03:15:00.000Z",
+      "id": "bedtime",
+      "kind": "bedtime",
+      "latest": "2026-12-09T04:00:00.000Z",
+      "likely": "2026-12-09T03:30:00.000Z",
+      "why": "Usual for this age.",
+    },
+  ],
+  "status": "fresh",
+  "statusLine": "Next nap around 7:40 PM.",
+}
+`;
+
+exports[`LUL-114 acceptance 5: from 57 days it is as before > a 9-week-old's first plan is the model's plan 1`] = `
+{
+  "note": null,
+  "rows": [
+    {
+      "durationMin": 60,
+      "earliest": "2026-12-09T00:30:00.000Z",
+      "gradient": {
+        "cueFrom": "2026-12-09T00:30:00.000Z",
+        "idealDown": "2026-12-09T00:40:00.000Z",
+        "ladder": [],
+        "mustDownBy": "2026-12-09T00:55:00.000Z",
+      },
+      "id": "nap-5",
+      "kind": "nap",
+      "latest": "2026-12-09T00:55:00.000Z",
+      "likely": "2026-12-09T00:40:00.000Z",
+      "why": "A short evening nap.",
+    },
+    {
+      "durationMin": 45,
+      "earliest": "2026-12-09T02:00:00.000Z",
+      "id": "nap-6",
+      "kind": "nap",
+      "latest": "2026-12-09T02:25:00.000Z",
+      "likely": "2026-12-09T02:10:00.000Z",
+      "why": "A last catnap.",
+    },
+    {
+      "durationMin": 510,
+      "earliest": "2026-12-09T03:15:00.000Z",
+      "id": "bedtime",
+      "kind": "bedtime",
+      "latest": "2026-12-09T04:00:00.000Z",
+      "likely": "2026-12-09T03:30:00.000Z",
+      "why": "Usual for this age.",
+    },
+  ],
+  "status": "fresh",
+  "statusLine": "Next nap around 7:40 PM.",
+}
+`;
