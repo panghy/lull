@@ -258,6 +258,48 @@ import SwiftData
         await store.send("hello")
         XCTAssertEqual(seen, ["waiting:", "streaming:Let me", "waiting:", "streaming:Hi"])
         XCTAssertEqual(store.chat.filter { $0.kind == "model" }.count, 1)
+        // LUL-84 step 5 (from ChatStreamUITests.testAResetGoesBackToTheDots…): the withdrawn words are gone, the final reply arrives
+        XCTAssertFalse(store.chat.contains { $0.text.contains("Let me") }, "the withdrawn words are not in the thread")
+        XCTAssertNil(store.chatStream, "the streamed bubble is gone once the final reply is in")
+        XCTAssertFalse(store.chatBusy)
+    }
+
+    /// The first words after a moment only (a fast server): the bubble still starts as the dots, and the words follow.
+    /// LUL-84 step 5: replaces ChatStreamUITests.testBriefDotsAreStillRecorded (the page draws the dots while the text is empty:
+    /// the kept testDotsThenGrowingTextThenTheFinalMessage and testADroppedConnection… check that on screen).
+    func testAFastFirstWordStillStartsWithTheDots() async throws {
+        let (store, mock) = try make()
+        mock.streamFirstDelayMs = 150
+        mock.streamScript = [.delta("Today "), .delta("he is on track.")]
+        var seen: [String] = []
+        mock.onStreamStep = { _ in seen.append(store.chatStream.map { "\($0.phase):\($0.text)" } ?? "none") }
+        await store.send("how is the day going?")
+        XCTAssertEqual(seen.first, "waiting:", "the dots first, however brief: \(seen)")
+        XCTAssertEqual(seen.dropFirst().first, "streaming:Today ", "then the words: \(seen)")
+        XCTAssertEqual(store.chat.filter { $0.kind == "model" }.count, 1, "the final reply")
+    }
+
+    /// A slow server: the dots hold (and the store stays busy) for the whole wait before the first words, then the words come.
+    /// LUL-84 step 5: replaces ChatStreamUITests.testTheDotsStayWhileTheServerIsSlow.
+    func testTheDotsHoldWhileTheServerIsSlow() async throws {
+        let (store, mock) = try make()
+        mock.streamFirstDelayMs = 2000   // the samples below span ~0.4 s: room for a busy runner
+        mock.streamScript = [.delta("Today "), .delta("he is on track.")]
+        let watch = Task { @MainActor () -> [String] in
+            // look a few times inside the slow server's wait, before any word
+            var seen: [String] = []
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(100))
+                seen.append(store.chatStream.map { "\($0.phase):\($0.text):\(store.chatBusy)" } ?? "none")
+            }
+            return seen
+        }
+        var first: String?
+        mock.onStreamStep = { i in if i == 1 { first = store.chatStream.map { "\($0.phase):\($0.text)" } } }
+        await store.send("how is the day going?")
+        let during = await watch.value
+        XCTAssertEqual(during, Array(repeating: "waiting::true", count: 4), "the dots all through the wait")
+        XCTAssertEqual(first, "streaming:Today ", "then the words")
     }
 
     func testADroppedConnectionPullsTheSavedTurnAndNeverSendsAgain() async throws {
