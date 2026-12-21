@@ -17,8 +17,7 @@ import XCTest
     }
 
     func make(seed: Bool = true) throws -> (AppStore, MockAPIClient) {
-        let mock = MockAPIClient(clock: { self.clockNow }, seed: seed)
-        mock.calendar = cal
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: seed, calendar: cal)
         mock.baby = theo
         mock.addBaby(mia, awakeDay: true)
         let c = try LullSchema.container(inMemory: true); containers.append(c)

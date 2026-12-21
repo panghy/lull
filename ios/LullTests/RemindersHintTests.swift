@@ -153,7 +153,7 @@ import XCTest
         XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, events: []), .hidden, "no sleep at all: nothing to wake")
     }
     func testTheMocksDefaultPlanShowsNoFalseMissedCard() {
-        let mock = MockAPIClient(clock: { self.now })
+        let mock = MockAPIClient(clock: { self.now }, calendar: cal)
         let p = mock.plan
         let s = RemindersHint.State(notNowCount: 1, lastNotNow: now.addingTimeInterval(-30 * 3600))
         for row in p.rows where row.sleepEventId != nil { XCTAssertNotNil(row.sleepEventId) }
@@ -270,7 +270,7 @@ import XCTest
         let c = try LullSchema.container(inMemory: true)
         Self.containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "mock-token"
-        return AppStore(api: MockAPIClient(clock: { self.now }), context: c.mainContext, session: session, clock: { self.now })
+        return AppStore(api: MockAPIClient(clock: { self.now }, calendar: cal), context: c.mainContext, session: session, clock: { self.now }, calendar: cal)
     }
     static var containers: [ModelContainer] = []
 

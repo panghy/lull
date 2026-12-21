@@ -148,8 +148,9 @@ final class MockAPIClient: APIClient {
     }
 
     init(clock: @escaping () -> Date, seed: Bool = true, decision: Bool = false, question: Bool = false, offline: Bool = false,
-         hasKey: Bool = true, lastNight: Bool = false, planNight: String? = nil) {
+         hasKey: Bool = true, lastNight: Bool = false, planNight: String? = nil, calendar: Calendar = .current) {
         self.clock = clock
+        self.calendar = calendar   // before the seed: the seeded plan and events are built in it (LUL-108 r5)
         seedsLastNight = lastNight
         self.offline = offline
         if !hasKey { key = nil }
