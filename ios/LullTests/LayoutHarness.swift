@@ -33,10 +33,11 @@ import XCTest
     /// Weak: once the window lets go of it, the rendered view must go too (close() waits for it).
     private weak var host: UIViewController?
     let device: Device
-    /// Where the rendered view sits in the window: .zero, except for a device with less room at the top than the host's screen (below).
-    private var viewOrigin = CGPoint.zero
-
-    struct SafeAreaError: Error, CustomStringConvertible { let description: String }
+    /// The safe area SwiftUI is given instead of the window's, for a device with less room at the top than the host's screen (the SE);
+    /// nil: the window's own, topped up (the 17 Pro and the Pro Max).
+    private var setSafeArea: UIEdgeInsets?
+    /// The probe id under which the root reports the safe area SwiftUI sees (as a CGRect: x leading, y top, width trailing, height bottom).
+    static let safeAreaProbe = "harness.safeArea"
 
     /// `typeSize`: the Dynamic Type size, as the UI tests' -UIPreferredContentSizeCategoryName (nil: the simulator's own).
     init(_ view: some View, device: Device = .iPhone17Pro, typeSize: DynamicTypeSize? = nil) throws {
@@ -44,11 +45,7 @@ import XCTest
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "the test host's window scene")
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: device.size)
-        // the probes report in the window's space; the tests read the rendered view's (the same, unless it is offset: below)
-        let sink: (String, CGRect) -> Void = { [weak self] id, frame in
-            guard let self else { return }
-            record(id, frame.isNull ? .null : frame.offsetBy(dx: -viewOrigin.x, dy: -viewOrigin.y))
-        }
+        let sink: (String, CGRect) -> Void = { [weak self] id, frame in self?.record(id, frame) }
         let root: AnyView
         if let typeSize {
             root = AnyView(view.environment(\.dynamicTypeSize, typeSize).environment(\.layoutProbe, sink))
@@ -60,46 +57,41 @@ import XCTest
         window.rootViewController = host
         window.isHidden = false
         window.layoutIfNeeded()
-        let offset = window.safeAreaInsets.top - device.safeArea.top
-        if offset > 0 {
-            // A device with less room at the top than the host's screen (the SE's 20 pt status bar under the 17 Pro's 62 pt island). A
-            // safe area can be added to, not taken away, and a window keeps the screen's top inset wherever it sits (NoMac, Dec 21: an
-            // SE window moved 42 pt down still had 62). A view's safe area is its overlap with its window's: so the window stays at the
-            // top, `offset` taller, and the rendered view sits `offset` down in it, in a container, overlapping only the device's inset.
-            // Frames are reported in the rendered view's space.
-            let container = UIViewController()
-            window.rootViewController = container
-            window.frame = CGRect(x: 0, y: 0, width: device.size.width, height: offset + device.size.height)
-            container.addChild(host)
-            host.view.autoresizingMask = []
-            host.view.frame = CGRect(origin: CGPoint(x: 0, y: offset), size: device.size)
-            container.view.addSubview(host.view)
-            host.didMove(toParent: container)
-            viewOrigin = host.view.frame.origin
-            window.layoutIfNeeded()
+        if window.safeAreaInsets.top > device.safeArea.top {
+            // A device with less room at the top than the host's screen (the SE's 20 pt status bar under the 17 Pro's 62 pt island).
+            // UIKit's safe area can be added to, not taken away (NoMac, Dec 21: a window moved down, or a view offset in its window, both
+            // kept 62). So SwiftUI gets none of UIKit's (safeAreaRegions = []) and the device's own instead (safeAreaPadding). The app
+            // reads its safe area through SwiftUI's geometry (RootView's windowSafeInsets, HomeView's pages); the root reports what it
+            // sees under `safeAreaProbe`, measured as RootView measures it, and settle() checks it before any test reads a frame.
+            let d = device.safeArea
+            setSafeArea = d
+            host.safeAreaRegions = []
+            host.rootView = AnyView(root
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { e in
+                    sink(Self.safeAreaProbe, CGRect(x: e.leading, y: e.top, width: e.trailing, height: e.bottom))
+                }
+                .safeAreaPadding(EdgeInsets(top: d.top, leading: d.left, bottom: d.bottom, trailing: d.right)))
+        } else {
+            // the device's safe area: what the window does not already get from the screen it is on
+            let has = window.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, device.safeArea.top - has.top), left: max(0, device.safeArea.left - has.left),
+                                                         bottom: max(0, device.safeArea.bottom - has.bottom), right: max(0, device.safeArea.right - has.right))
         }
-        // the device's safe area: what the rendered view does not already get from the window it is in
-        let has = offset > 0 ? host.view.safeAreaInsets : window.safeAreaInsets
-        host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, device.safeArea.top - has.top), left: max(0, device.safeArea.left - has.left),
-                                                     bottom: max(0, device.safeArea.bottom - has.bottom), right: max(0, device.safeArea.right - has.right))
         window.layoutIfNeeded()
-        if offset > 0 {
-            // before any layout check: the device's own safe area, or no render at all
-            let got = host.view.safeAreaInsets
-            guard abs(got.top - device.safeArea.top) < 0.5, abs(got.bottom - device.safeArea.bottom) < 0.5 else {
-                window.isHidden = true
-                window.rootViewController = nil
-                throw SafeAreaError(description: "\(device.name): the rendered view's safe area is \(got), not the device's \(device.safeArea) (host screen top \(device.safeArea.top + offset))")
-            }
-        }
     }
 
     /// The rendered view's size: the device's.
     var viewSize: CGSize { host?.view.bounds.size ?? .zero }
 
-    /// The safe area the rendered view got: the device's, if the host's screen allowed it (the SE test checks it; a window taller than
-    /// the screen, the Pro Max's on the 17 Pro, may get another bottom inset: the tests that need it print or check it).
-    var safeArea: UIEdgeInsets { host?.view.safeAreaInsets ?? .zero }
+    /// The safe area the rendered view got: for the SE the one SwiftUI sees (as the root reported it), else the hosting view's (a window
+    /// taller than the screen, the Pro Max's on the 17 Pro, may get another bottom inset: the tests that need it print or check it).
+    var safeArea: UIEdgeInsets {
+        if setSafeArea != nil {
+            guard let r = frames[Self.safeAreaProbe] else { return .zero }
+            return UIEdgeInsets(top: r.origin.y, left: r.origin.x, bottom: r.size.height, right: r.size.width)
+        }
+        return host?.view.safeAreaInsets ?? .zero
+    }
 
     /// `.null`: the view left the hierarchy, so its frame is forgotten.
     private func record(_ id: String, _ frame: CGRect) {
@@ -116,7 +108,22 @@ import XCTest
     /// Waits (the main actor free meanwhile: SwiftUI lays out, the view's tasks run) until every one of `ids` has a frame and no frame
     /// has changed for `quiet` seconds (the layout, its measurements and its transitions have settled), or `timeout` passes. True if it
     /// settled.
+    /// For the SE it also waits for the safe area SwiftUI sees, and fails (false, with the numbers) unless it is the device's: no test
+    /// reads a frame laid out under the wrong one.
     @discardableResult func settle(_ ids: [String], quiet: TimeInterval = 0.6, timeout: TimeInterval = 10) async -> Bool {
+        let settled = await settleFrames(setSafeArea == nil ? ids : ids + [Self.safeAreaProbe], quiet: quiet, timeout: timeout)
+        if let want = setSafeArea {
+            let got = safeArea
+            guard abs(got.top - want.top) < 0.5, abs(got.bottom - want.bottom) < 0.5, abs(got.left - want.left) < 0.5,
+                  abs(got.right - want.right) < 0.5 else {
+                XCTFail("\(device.name): SwiftUI's safe area is \(got), not the device's \(want)\(frames[Self.safeAreaProbe] == nil ? " (never reported)" : "")")
+                return false
+            }
+        }
+        return settled
+    }
+
+    private func settleFrames(_ ids: [String], quiet: TimeInterval, timeout: TimeInterval) async -> Bool {
         let end = Date().addingTimeInterval(timeout)
         var seen = -1
         var quietSince = Date()

@@ -377,9 +377,9 @@ import XCTest
         XCTAssertEqual(h.viewSize, CGSize(width: 375, height: 667))
         let chip = h.frame("babyChip"), ring = h.frame("dayRing")
         print("LUL-84 layout: testHomeRendersOnTheSE window=\(h.window.frame) view=\(h.viewSize) safe=\(safe) babyChip=\(chip) dayRing=\(ring)")
-        // the chip starts a margin below the status bar; frames are in the rendered view's space, though it sits lower in its window
+        // the chip starts a margin below the SE's status bar (20 + 12), not the host's island (62 + 12 = 74, NoMac's first run)
         XCTAssertGreaterThanOrEqual(chip.minY, 20, "below the status bar: \(chip)")
-        XCTAssertLessThanOrEqual(chip.minY, 20 + 40, "in the rendered view's space, not the window's: \(chip)")
+        XCTAssertLessThanOrEqual(chip.minY, 20 + 40, "under the SE's status bar, not the host's island: \(chip)")
         XCTAssertLessThanOrEqual(ring.maxX, 375, "in the 375 pt window: \(ring)")
     }
 }
