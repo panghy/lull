@@ -392,6 +392,8 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["he had a temperature last night and he's not better now", 40, "young-fever"],
     ["he had a temperature 2 days ago and still has it", 200, "generic"],
     ["he had a temperature 2 days ago and still has it", 40, "young-fever"],
+    ["he has had a temperature for 3 days", 200, "generic"],
+    ["he has had a temperature for 3 days", 40, "young-fever"],
     ["he's had a temperature for days and he's no better now", 200, "generic"],
     ["he's had a temperature for days and he's no better now", 40, "young-fever"],
     ["she had a temperature all day, his sister was fine now", 200, "generic"],

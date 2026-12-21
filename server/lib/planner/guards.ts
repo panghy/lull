@@ -1357,15 +1357,27 @@ const HAS_A_TEMPERATURE =
  */
 const NOT_A_BODY_SUBJECT =
   /\b(?:room|nursery|bedroom|bath|bathwater|water|house|flat|thermostat|heating|outside)(?:['’]s)?(?:\s+in\s+here)?\s*$/i;
-/** "How do I know if he has a temperature?", "does he have a temp?": a question, not a report. */
-const CHECKING_QUESTION = /\b(?:if|whether|know|check(?:ing)?|does|do|did)\b/i;
+/**
+ * A real question, not a report: "if/whether he has a temperature" (if/whether right before the
+ * subject), or "does/did he have a temperature?" (inverted, with the base verb "have"). Not "she
+ * does have a temperature" or "what do I do he has a temperature". Case-sensitive so a
+ * capitalised word can be a name.
+ */
+const SUBJECT_WORDS = "(?:he|she|they|He|She|They|[Bb]aby|[Tt]he baby|LO|[Mm]y \\w+|[A-Z][a-z]+)";
+const IF_SUBJECT = new RegExp(`\\b(?:[Ii]f|[Ww]hether)\\s+${SUBJECT_WORDS}\\s*$`);
+const INVERTED_SUBJECT = new RegExp(`(?:^|[^\\w'’])(?:[Dd]oes|[Dd]o|[Dd]id)\\s+${SUBJECT_WORDS}\\s*$`);
 /** The parent's own temperature: "I have a temperature too", "I've got a temp". */
 const PARENT_SUBJECT = /(?:^|\s)(?:i|i['’]ve|i['’]m|we|we['’]ve|me)\s*$/i;
-/** A temperature that has passed: "he had a temperature last week but he's fine now". */
-const PAST_AND_GONE =
-  /\b(?:last (?:week|month)|(?:weeks?|months?|days?) ago|(?:fine|better|ok|okay|normal|well)(?: again)? now|gone now)\b/i;
-/** A normal number just after: "has a temperature of 36.8". */
-const NORMAL_NUMBER_AFTER = /^[^.;?!]{0,20}?(?<![\d.,])(?:[0-2]?\d|3[0-7])(?:[.,]\d+)?(?![\d.,]*\d)(?!\s*°?\s*f\b)/i;
+/**
+ * A temperature that is explicitly old: "he had a temperature last week". Only for a plain "had"
+ * (not "has had"), only an explicit time just after, and not with not/no/still/again/worse there.
+ */
+const LONG_AGO = /\b(?:last (?:week|month)|\d+ (?:days?|weeks?|months?) ago|(?:a|one|two|three|few|couple of) (?:days?|weeks?|months?) ago)\b/i;
+const STILL_UNWELL = /\b(?:not|no|isn['’]?t|still|again|worse)\b/i;
+/** The baby has it too: "I've got a temp and so does he", "we both have a temperature". */
+const BABY_TOO = /\b(?:so (?:does|do|has) (?:he|she|they|baby|the baby)|both)\b/i;
+/** A normal number just after: "has a temperature of 36.8" (not "for 2 days"). */
+const NORMAL_NUMBER_AFTER = /^[^.;?!]{0,20}?(?<![\d.,])(?:[0-2]?\d|3[0-7])(?:[.,]\d+)?(?![\d.,]*\d)(?!\s*°?\s*f\b)(?!\s*(?:days?|weeks?|months?|years?|hours?|hrs?|h|mins?|minutes?|nights?|times|x)\b)/i;
 
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
@@ -1377,8 +1389,13 @@ export function mentionsFever(text: string): boolean {
     // The subject: the words before the verb in the same clause.
     const subject = before.split(/[,;.!?]|\b(?:and|but|even though|although|while)\b/i).at(-1) ?? "";
     if (SYMPTOM_NEGATION_BEFORE.test(before) || NOT_A_BODY_SUBJECT.test(subject)) continue;
-    if (CHECKING_QUESTION.test(subject) || PARENT_SUBJECT.test(subject)) continue;
-    if (/^had\b/i.test(match[0]) && PAST_AND_GONE.test(text.slice(end))) continue;
+    if (IF_SUBJECT.test(subject)) continue;
+    if (/^have\b/i.test(match[0]) && INVERTED_SUBJECT.test(subject)) continue;
+    if (PARENT_SUBJECT.test(subject) && !BABY_TOO.test(text.slice(end))) continue;
+    if (/^had\b/i.test(match[0]) && !/(?:\bhas|\bhave|['’]s|['’]ve)\s*$/i.test(before)) {
+      const soon = text.slice(end, end + 40).split(/[,;.!?]/)[0] ?? "";
+      if (LONG_AGO.test(soon) && !STILL_UNWELL.test(soon)) continue;
+    }
     if (NORMAL_NUMBER_AFTER.test(text.slice(end, end + 40))) continue;
     if (/^\s*(?:is|was)?\s*(?:normal|fine|ok)\b/i.test(text.slice(end, end + 20))) continue;
     return true;
