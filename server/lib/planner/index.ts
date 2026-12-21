@@ -293,6 +293,16 @@ const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">
   manual: "The parent asked for a fresh plan. Plan the rest of the day and the night.",
 };
 
+/**
+ * LUL-121: the trigger of the onboarding plan when it is made while a night is in progress
+ * (the baby asleep for the night, or awake in it). It says what the guard of such a plan
+ * holds it to (night-plan.ts), so the first plan needs no correction round.
+ */
+export const ONBOARDING_NIGHT_TRIGGER =
+  "This is the first plan for this baby, and it is made in the night: the night is in progress. " +
+  "Keep the bedtime row tied to the night's sleep and give it its morning wake zone. Plan nothing " +
+  "before the morning wake: no bedtime and no nap. Then plan the day from the morning wake.";
+
 function profileTriggerText(reason: string): string {
   if (reason === "profile: dream feed on") {
     return (
@@ -381,7 +391,11 @@ async function forcedReplan(
         ? hardLimitText(reason, context.timeZone)
         : reason.kind === "event"
           ? "Events were logged. Update the plan if it changes."
-          : TRIGGER_TEXT[reason.kind]);
+          : reason.kind === "onboarding" &&
+              context.night !== null &&
+              context.night.endedAt === undefined
+            ? ONBOARDING_NIGHT_TRIGGER
+            : TRIGGER_TEXT[reason.kind]);
     return runTurn(prepared, {
       purpose: "plan",
       reason,

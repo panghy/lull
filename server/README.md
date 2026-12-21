@@ -713,11 +713,24 @@ it as `night` in its context. While that night is open, the plan made is a plan 
 4. `statusLine` of such a plan never names a bedtime, and a line written for rows the server
    removed or re-tied is not shown (`null`).
 
+5. When `POST /api/plan` with `reason: "onboarding"` makes the plan itself while a night is
+   open (the push's own call failed, or the step was restarted), its trigger says so: "This is
+   the first plan for this baby, and it is made in the night: …" (`ONBOARDING_NIGHT_TRIGGER`).
+   At 21:00 with nobody in bed, and by day, the trigger is the day's.
+
 This holds for a plan made with no plan in force, and for a plan made again with
 `reason: "onboarding"` (the step was restarted). Later re-plans of a night are as before. Two
 bounds apply to every plan made while a night is open: a waking in the night does not start the
 wake window of a sleep planned for after the morning, and a plan with no nap is not "no day
-sleep". The code is [`lib/planner/night-plan.ts`](lib/planner/night-plan.ts); the tests are
+sleep". And for every plan, outside onboarding too: "no day sleep" is not raised when the first
+bedtime row lies in the evening or the night (from 16:00, before 5:00) and is less than the top
+of the age's wake window away from now, because no nap could fit.
+
+Around 5:00 the clock rules decide, so the app offers "Awake in the night" only until 4:59.
+With no plan (no can-wake time), a wake-up at 5:10 closes the night and a sleep from 5:40 is a
+nap. A wake-up at 4:50 keeps the night open, and a sleep from 5:05 stays in that night
+(`plan.night`), but the daily summaries and the day's nap count go by the start of a sleep and
+count it as a nap. The code is [`lib/planner/night-plan.ts`](lib/planner/night-plan.ts); the tests are
 [`test/e2e/night-onboarding.test.ts`](test/e2e/night-onboarding.test.ts).
 
 ### When the model is called

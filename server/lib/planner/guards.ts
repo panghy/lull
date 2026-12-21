@@ -13,7 +13,7 @@ import {
   type BabyNaming,
   type Pronoun,
 } from "../pronoun";
-import { clock, duration, minutesBetween } from "../time";
+import { clock, duration, localParts, minutesBetween } from "../time";
 import {
   DECISION_CHOICES,
   GRADIENT_POINTS,
@@ -361,6 +361,18 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   }
 
   const plannedNaps = sleeps.filter((row) => row.kind === "nap");
+  // LUL-121: with less than the top of the age's wake window left before the planned bedtime,
+  // no nap could fit: an evening plan of the bedtime alone is not a day without naps. Counted
+  // from now (where the plan starts) to the likely time of the first bedtime row. Only for a
+  // bedtime in the evening or the night (from 16:00, before 5:00): a "bedtime" at 9:10 in the
+  // morning is still a day without naps.
+  const firstBedtime = sleeps.find((row) => row.kind === "bedtime");
+  const bedtimeHour = firstBedtime ? localParts(new Date(firstBedtime.likely), zone).hour : null;
+  const eveningBedtime = bedtimeHour !== null && (bedtimeHour >= 16 || bedtimeHour < 5);
+  const napCouldFit =
+    firstBedtime !== undefined &&
+    (!eveningBedtime ||
+      minutesBetween(input.now, new Date(firstBedtime.likely)) >= input.reference.wakeWindowMin[1]);
   if (
     input.ageDays < DAY_SLEEP_REQUIRED_UNTIL_DAYS &&
     plannedNaps.length === 0 &&
@@ -368,7 +380,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     // LUL-121: in a night that is in progress the day has not begun; its naps come with the
     // plan of the morning wake.
     input.nightMorningAt == null &&
-    input.rows.some((row) => row.kind === "bedtime")
+    napCouldFit
   ) {
     sleepProblems.push(
       `${NO_DAY_SLEEP_TEXT} Under 15 months a day needs naps.`,

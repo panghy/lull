@@ -1636,7 +1636,9 @@ describe("the bounds while a night is in progress (LUL-121)", () => {
 
   it("a plan of the night alone is not a plan without day sleep", () => {
     expect(inspectBounds(awake([night], ny("06:00"))).sleepProblems).toEqual([]);
-    expect(inspectBounds(awake([night], null)).details.map((d) => d.kind)).toEqual(["no_day_sleep"]);
+    // By day, a plan that holds only a bedtime hours ahead is one.
+    const evening = sleep("bedtime", "bedtime", ny("19:00"));
+    expect(inspectBounds(awake([evening], null)).details.map((d) => d.kind)).toContain("no_day_sleep");
   });
 
   it("has words for the two checks of a first plan in the night", () => {
@@ -1664,6 +1666,7 @@ describe("no day sleep is not raised when no nap could fit before bedtime (LUL-1
     lastWakeAt: null,
     openSleepId: null,
     napsLoggedToday: 0,
+    timeZone: "America/New_York",
   });
   const kinds = (now: string, rows: PlanRow[]) => inspectBounds(base(now, rows)).details.map((d) => d.kind);
 
@@ -1686,5 +1689,13 @@ describe("no day sleep is not raised when no nap could fit before bedtime (LUL-1
     expect(kinds("17:30", [bedtime("19:15")])).toEqual(["no_day_sleep"]);
     // A bedtime that is already past says nothing about a nap to come.
     expect(kinds("19:30", [bedtime("19:15")])).toEqual([]);
+  });
+
+  it("is only for a bedtime in the evening or the night: a bedtime at 9:10 in the morning is still flagged", () => {
+    expect(kinds("08:45", [bedtime("09:10")])).toEqual(["no_day_sleep"]);
+    expect(kinds("15:40", [bedtime("15:59")])).toEqual(["no_day_sleep"]);
+    expect(kinds("15:40", [bedtime("16:00")])).toEqual([]);
+    // After midnight is still the night: a very late first bedtime.
+    expect(kinds("00:10", [bedtime("00:30")])).toEqual([]);
   });
 });
