@@ -1618,12 +1618,14 @@ const HEAD_BUMP =
  */
 const ROUTINE_SLEEPY =
   "\\s+(?:at (?:bedtime|bed time|nap(?:time| time)?|night)|after (?:lunch|dinner|tea|(?:a|the|his|her|their) (?:feed|bottle|milk|lunch|bath))|before (?:bed|bedtime|(?:a|his|her|their) nap))";
-/** "Drowsy but awake": how a baby is put down to sleep. Removed before the clauses are split. */
-const DROWSY_BUT_AWAKE = /\bdrowsy[,]?\s+but\s+(?:still\s+)?awake\b/gi;
 /**
  * A head injury that is clearly old ("last week", "a month ago"). Not "yesterday" or "a few days
  * ago": NHS says signs in the days after a head injury still need help.
  */
+/** A time word that makes a head injury recent, overriding an old one ("last week and again today"). */
+const RECENT =
+  /\b(?:today|yesterday|this (?:morning|afternoon|evening)|tonight|last night|just now|again|(?:a few|a couple of|two|three|several|\d+) days ago)\b/i;
+const BUMP_CLAUSE_SPLIT = /[,;.!?]|\b(?:but|and)\b/i;
 const OLD_BUMP =
   /\b(?:last (?:week|month|year)|(?:weeks|months) ago|a (?:month|year) ago|(?:a couple of|a few|two|three|several|\d+) (?:weeks|months) ago)\b/i;
 
@@ -1769,13 +1771,18 @@ function namesMeningitisFear(said: string): boolean {
   return false;
 }
 
-/** A head injury in the answer that is not said to be weeks or more ago (the clause around it). */
+/**
+ * A head injury in the answer that is not clearly old (review of 5786dc4). Every injury counts:
+ * it is recent unless its own clause says weeks or more ago. A recent time word ("yesterday",
+ * "again today") in a clause of its own, one that names no sign, makes the injury recent too; a
+ * time word that dates a sign ("threw up today") does not.
+ */
 function recentHeadBump(said: string): boolean {
-  const match = HEAD_BUMP.exec(said);
-  if (!match) return false;
-  const before = said.slice(Math.max(0, match.index - 40), match.index).split(/[.;!?]/).at(-1) ?? "";
-  const after = said.slice(match.index + match[0].length, match.index + match[0].length + 40).split(/[,.;!?]|\b(?:and|but|now|today)\b/i)[0] ?? "";
-  return !OLD_BUMP.test(before) && !OLD_BUMP.test(after);
+  const clauses = said.split(BUMP_CLAUSE_SPLIT);
+  const bumps = clauses.filter((clause) => HEAD_BUMP.test(clause));
+  if (bumps.length === 0) return false;
+  if (bumps.some((clause) => !OLD_BUMP.test(clause))) return true;
+  return clauses.some((clause) => RECENT.test(clause) && clause.search(HEAD_RED_FLAG) < 0);
 }
 
 /** Emergency signs, a glass test that didn't fade, or tiny red dots that aren't heat rash. */
@@ -1783,7 +1790,7 @@ function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
     (matchesGuarded(said, [HARD_TO_WAKE]) && (mentionsFever(said) || matchesGuarded(said, [ILL]))) ||
-    (recentHeadBump(said) && matchesGuarded(said.replace(DROWSY_BUT_AWAKE, " "), [HEAD_RED_FLAG])) ||
+    (recentHeadBump(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
     (!HEAT_RASH.test(said) && matchesGuarded(said, [TINY_DOTS])) ||
     PARTIAL_FADE.test(said) ||
     (GLASS_STILL_VISIBLE.test(said) && !FADED.test(said.match(GLASS_STILL_VISIBLE)?.[0] ?? "")) ||
