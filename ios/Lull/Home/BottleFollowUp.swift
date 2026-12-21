@@ -97,6 +97,9 @@ struct TookLessDraft: Equatable {
         offered = ml; took = ml
     }
     var canSave: Bool { took < offered }
+    // stub (tests first): filled in by the fix commit
+    var answer: BottleFollowUp.Answer { .less }
+    var saveTitle: String { "Save" }
     mutating func stepOffered(by delta: Double, unit: VolumeUnit) {
         offered = BottleAmount.stepped(offered, by: delta, unit: unit)
         took = min(took, offered)

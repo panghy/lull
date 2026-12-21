@@ -53,8 +53,28 @@ import SwiftData
         XCTAssertNil(BottleFollowUp.bottle(events: [b], now: b.start.addingTimeInterval(m(10))), "still going")
         XCTAssertNotNil(BottleFollowUp.bottle(events: [b], now: b.start.addingTimeInterval(m(30))), "15 min after its end")
         XCTAssertNil(BottleFollowUp.bottle(events: [b], now: b.start.addingTimeInterval(m(35))))
-        var open = bottle(); open.end = nil
-        XCTAssertNil(BottleFollowUp.bottle(events: [open], now: now), "a running bottle is not finished yet")
+    }
+
+    /// Review nit (b): a bottle with no end (bottles are instant) counts from its start.
+    func testABottleWithNoEndCountsFromItsStart() {
+        var b = bottle(); b.end = nil
+        XCTAssertEqual(BottleFollowUp.bottle(events: [b], now: now)?.id, b.id)
+        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: b.start.addingTimeInterval(m(20))))
+    }
+
+    /// Review nit (c): a bottle logged late (back-filled) still gets its 20 minutes, from when it was logged.
+    func testABackFilledBottleGetsItsTwentyMinutesFromWhenItWasLogged() {
+        var b = bottle(at: now.addingTimeInterval(-m(45)))
+        b.updatedAt = now.addingTimeInterval(-m(1))
+        XCTAssertEqual(BottleFollowUp.bottle(events: [b], now: now)?.id, b.id, "logged a minute ago")
+        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: now.addingTimeInterval(m(19))), "20 min after it was logged")
+    }
+
+    /// Must-fix 3: a bottle with no positive amount has nothing to ask about.
+    func testABottleWithNoPositiveAmountIsNotAskedAbout() {
+        XCTAssertNil(BottleFollowUp.bottle(events: [bottle(offered: 0, taken: 0)], now: now))
+        var none = bottle(); none.payload = ["milk": "formula"]
+        XCTAssertNil(BottleFollowUp.bottle(events: [none], now: now))
     }
 
     func testNotShownWhenSavedWithDidntFinishOn() {
@@ -145,7 +165,31 @@ import SwiftData
         let d = TookLessDraft(event: bottle())
         XCTAssertEqual(d.offered, 120)
         XCTAssertEqual(d.took, 120)
-        XCTAssertFalse(d.canSave, "Save is off until Took is under Offered")
+        XCTAssertEqual(d.answer, .all, "Took = Offered: Save is Took it all")
+        XCTAssertEqual(d.saveTitle, "Took it all")
+    }
+
+    /// P&D (c): Took = 0 saves as Didn't take it; anything between is Took less.
+    func testTheEditorsAnswerFollowsTook() {
+        var d = TookLessDraft(event: bottle(offered: 10, taken: 10))
+        d.stepTook(by: -5, unit: .ml)
+        XCTAssertEqual(d.answer, .less)
+        XCTAssertEqual(d.saveTitle, "Save")
+        d.stepTook(by: -5, unit: .ml)
+        XCTAssertEqual(d.took, 0)
+        XCTAssertEqual(d.answer, .none)
+    }
+
+    func testSavingTheEditorAtFullOrZeroIsTheSameAsThoseAnswers() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(bottle())
+        await store.refresh()
+        var d = TookLessDraft(event: bottle())
+        d.stepTook(by: -200, unit: .ml)
+        store.answerBottle(bottle(), d.answer, offered: d.offered, took: d.took)
+        await store.flush()
+        XCTAssertEqual(mock.patchRequests.last?.payload["followUp"], "none")
+        XCTAssertEqual(mock.patchRequests.last?.payload["takenMl"], .number(0))
     }
 
     func testTookCannotGoAboveOffered() {
@@ -154,15 +198,15 @@ import SwiftData
         XCTAssertEqual(d.took, 120, "already at Offered")
         d.stepTook(by: -5, unit: .ml)
         XCTAssertEqual(d.took, 115)
-        XCTAssertTrue(d.canSave)
+        XCTAssertEqual(d.answer, .less)
         d.stepOffered(by: -10, unit: .ml)
         XCTAssertEqual(d.offered, 110)
         XCTAssertEqual(d.took, 110, "lowering Offered pulls Took down with it")
-        XCTAssertFalse(d.canSave)
+        XCTAssertEqual(d.answer, .all)
         d.stepOffered(by: 30, unit: .ml)
         XCTAssertEqual(d.offered, 140)
         XCTAssertEqual(d.took, 110)
-        XCTAssertTrue(d.canSave)
+        XCTAssertEqual(d.answer, .less)
     }
 
     func testTookStopsAtZero() {
@@ -189,7 +233,8 @@ import SwiftData
         XCTAssertEqual(store.bottleFollowUp(now: now)?.event.id, bottle().id)
     }
 
-    func testTookItAllSaysNotedThenFoldsAfterTwoSeconds() async throws {
+    /// P&D (d): the result line stays as long as the Undo (8 s), then the card goes.
+    func testTookItAllSaysNotedUntilUndoExpires() async throws {
         let (store, mock) = try makeStore()
         mock.serverUpsert(bottle())
         await store.refresh()
@@ -197,8 +242,52 @@ import SwiftData
         await store.flush()
         XCTAssertEqual(mock.patchRequests.last?.payload["followUp"], "all")
         XCTAssertEqual(store.bottleFollowUp(now: now)?.phase, .noted)
-        XCTAssertNil(store.bottleFollowUp(now: now.addingTimeInterval(2)), "folds away after 2 s")
         XCTAssertNotNil(store.visibleSaved(now: now)?.canUndo, "an Undo")
+        XCTAssertEqual(store.bottleFollowUp(now: now.addingTimeInterval(7.9))?.phase, .noted, "still there while Undo is")
+        XCTAssertNotNil(store.visibleSaved(now: now.addingTimeInterval(7.9)))
+        XCTAssertNil(store.visibleSaved(now: now.addingTimeInterval(8.1)))
+        XCTAssertNil(store.bottleFollowUp(now: now.addingTimeInterval(8.1)), "gone with the Undo")
+    }
+
+    func testTheMovedLineStaysUntilUndoExpires() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(bottle())
+        await store.refresh()
+        store.answerBottle(bottle(), .none)
+        await store.flush()
+        guard case .moved? = store.bottleFollowUp(now: now.addingTimeInterval(7.9))?.phase else {
+            return XCTFail("the moved line while Undo lasts")
+        }
+        XCTAssertNil(store.bottleFollowUp(now: now.addingTimeInterval(8.1)), "gone with the Undo")
+    }
+
+    /// Review nit (d): "Updating the plan…" ends when a plan that saw the answer arrives, even one whose rows did not change.
+    func testUpdatingEndsOnPlanArrivalNotOnRowsChanging() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(bottle())
+        await store.refresh()
+        store.answerBottle(bottle(), .none)
+        await store.flush()
+        store.undoLastSaved()
+        await store.flush()
+        // the mock keeps the moved feed row: the second re-plan brings a plan with the same rows
+        let rows = store.plan?.rows
+        store.answerBottle(bottle(), .none)
+        XCTAssertEqual(store.bottleFollowUp(now: now)?.phase, .updating)
+        await store.flush()
+        XCTAssertEqual(store.plan?.rows, rows, "the same rows")
+        guard case .moved? = store.bottleFollowUp(now: now)?.phase else {
+            return XCTFail("expected the moved line, got \(String(describing: store.bottleFollowUp(now: now)?.phase))")
+        }
+    }
+
+    /// Review nit (g): editing a bottle's amounts by hand clears its follow-up answer (it no longer says how that bottle went).
+    func testEditingTheAmountsByHandClearsTheAnswer() {
+        var f = EventDraft(event: BottleFollowUp.answered(bottle(), .all))
+        XCTAssertEqual(f.payload["followUp"], "all", "an edit that keeps the amounts keeps the answer")
+        f.ml = "90"
+        XCTAssertNil(f.payload["followUp"])
+        XCTAssertEqual(f.payload["takenMl"], .number(90))
     }
 
     func testFirstAnswerWinsOnThisPhone() async throws {
