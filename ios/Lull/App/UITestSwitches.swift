@@ -8,12 +8,14 @@ import Foundation
 /// - LULL_CHAT_STREAM_SPEED=N (2-10): the mock chat stream's waits divided by N. The slow server's 12 s of dots and a first wait the
 ///   test chose (LULL_CHAT_FIRST_TOKEN_MS) are left as they are.
 /// - LULL_ONBOARDING_STEP=today: onboarding opens on the today step, for a test of that step's own controls.
-enum UITestSwitches {
+///
+/// Pure functions of the environment, so nonisolated (the app target is MainActor by default): LullTests calls them synchronously.
+nonisolated enum UITestSwitches {
     static func animationsOff(_ env: [String: String], isMock: Bool) -> Bool {
         isMock && env["LULL_UITEST_NO_ANIM"] == "1"
     }
 
-    struct StreamTiming: Equatable {
+    nonisolated struct StreamTiming: Equatable {
         var delayMs: Int
         var firstDelayMs: Int
     }
@@ -32,9 +34,9 @@ enum UITestSwitches {
         return t
     }
 
-    static func onboardingStart(_ env: [String: String], isMock: Bool) -> OnboardingModel.Step? {
-        guard isMock, env["LULL_ONBOARDING_STEP"] == "today" else { return nil }
-        return .backfill
+    /// Whether onboarding opens on the today step (the caller sets OnboardingModel's step, on the main actor).
+    static func startsOnTodayStep(_ env: [String: String], isMock: Bool) -> Bool {
+        isMock && env["LULL_ONBOARDING_STEP"] == "today"
     }
 }
 #endif

@@ -14,7 +14,7 @@ struct OnboardingView: View {
         m.connector = env.connector
         #if DEBUG
         // LULL_ONBOARDING_STEP=today (LUL-84): a UI test of the today step's own controls starts there
-        if let start = UITestSwitches.onboardingStart(ProcessInfo.processInfo.environment, isMock: env.isMock) { m.step = start }
+        if UITestSwitches.startsOnTodayStep(ProcessInfo.processInfo.environment, isMock: env.isMock) { m.step = .backfill }
         #endif
         _model = State(initialValue: m)
     }

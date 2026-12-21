@@ -47,10 +47,10 @@ final class UITestSwitchesTests: XCTestCase {
     }
 
     func testOnboardingStartsOnTheTodayStepOnlyWhenATestAsksOnTheMockServer() {
-        XCTAssertEqual(UITestSwitches.onboardingStart(["LULL_ONBOARDING_STEP": "today"], isMock: true), .backfill)
-        XCTAssertNil(UITestSwitches.onboardingStart(["LULL_ONBOARDING_STEP": "today"], isMock: false))
-        XCTAssertNil(UITestSwitches.onboardingStart([:], isMock: true))
-        XCTAssertNil(UITestSwitches.onboardingStart(["LULL_ONBOARDING_STEP": "questions"], isMock: true), "only the step a test uses")
+        XCTAssertTrue(UITestSwitches.startsOnTodayStep(["LULL_ONBOARDING_STEP": "today"], isMock: true))
+        XCTAssertFalse(UITestSwitches.startsOnTodayStep(["LULL_ONBOARDING_STEP": "today"], isMock: false))
+        XCTAssertFalse(UITestSwitches.startsOnTodayStep([:], isMock: true))
+        XCTAssertFalse(UITestSwitches.startsOnTodayStep(["LULL_ONBOARDING_STEP": "questions"], isMock: true), "only the step a test uses")
     }
 }
 #endif
