@@ -29,7 +29,7 @@ const bodySchema = z.strictObject({
 /** The thread as the parent sees it: hidden work collapsed, receipts kept. */
 export const GET = authedRoute(async (_request, { db, session, now }) => {
   const baby = await resolveBaby(db, session.familyId, { babyHeader: session.babyHeader });
-  return json(await listChat(db, baby.id, now));
+  return json(await listChat(db, baby.id, now, session.hourCycle));
 });
 
 /**
@@ -53,6 +53,7 @@ export const POST = authedRoute(async (request, { db, session }) => {
           session.memberId,
           text,
           session.deviceHeader,
+          { hourCycle: session.hourCycle, openSleepAsk: session.openSleepAsk },
         ),
         session.hourCycle,
       ),
@@ -117,7 +118,11 @@ export const POST = authedRoute(async (request, { db, session }) => {
             session.memberId,
             text,
             session.deviceHeader,
-            { onStreamEvent: send },
+            {
+              onStreamEvent: send,
+              hourCycle: session.hourCycle,
+              openSleepAsk: session.openSleepAsk,
+            },
           );
           // LUL-75: the deltas are the reply only; the card and the status line come in `done`.
           send({ type: "done", turn: bodyInHourCycle(turn, session.hourCycle) });

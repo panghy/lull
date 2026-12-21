@@ -239,14 +239,21 @@ struct NavRailView: View {
                         Button { selection = item.tab } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
-                                Text(item.title).font(Theme.ui(11.5, weight: .medium))
+                                    .layoutProbe("rail.icon.\(item.tab.rawValue)")   // LUL-98: LullTests' layout harness (debug only)
+                                // LUL-98: one line that shrinks to fit the item, never "H…", and never down over the icon
+                                Text(item.title).font(Theme.ui(11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.6)
+                                    .layoutProbe("rail.label.\(item.tab.rawValue)")
                             }
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the labels stop growing at AX1
                             .foregroundStyle(on ? Theme.accent : Color.secondary)
                             .frame(width: 64, height: 62)
+                            .layoutProbe("rail.item.\(item.tab.rawValue)")
                             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
                         }
                         .hoverEffect(.highlight)
                         .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
+                        // LUL-98: the label stops growing at AX1; a long press shows it large, as the phone's tab bar does
+                        .accessibilityShowsLargeContentViewer { Image(systemName: TabBarView.icons(item.tab).off); Text(item.title) }
                         .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                     }
                 }

@@ -14,6 +14,7 @@ import {
   type ChatRow,
   type SafetyOrigin,
 } from "../chat/store";
+import type { HourCycle } from "../hour-cycle";
 import type { ChatStreamEvent } from "../chat/stream";
 import { DEFAULT_CHAT_SUGGESTION } from "../chat/suggestion";
 import { compactIfNeeded } from "../chat/compact";
@@ -87,6 +88,7 @@ import {
   type TurnResult,
   type UndoCheckpointCandidate,
 } from "./turn";
+import { settleBottleFollowUp } from "./bottle-follow-up";
 import { attemptUndoTipSnapOrInFlightCancel } from "./undo";
 import type {
   DecisionRecord,
@@ -1030,6 +1032,18 @@ export async function planAfterEvents(
     }
   }
 
+  // LUL-81: a bottle follow-up answer (or its Undo) that keeps taken >= half of offered, or a
+  // repeat of an answer already planned, is a quiet fact: stored and pushed by the route, with
+  // no model turn now. Decided inside the planner_state lock, where it also advances the plan's
+  // logRev past the answer; with a call running or a re-plan pending it takes the normal path.
+  if (
+    changes.length === 1 &&
+    changes[0]!.change === "updated" &&
+    (await settleBottleFollowUp(db, babyId, changes[0]!.beforeEvent, changes[0]!.event, now()))
+  ) {
+    return NO_IN_FLIGHT_CANCEL;
+  }
+
   // An Undo (deletion) of a newly logged event that is still pending or being planned right now
   // cancels that pending/in-flight turn and has no net change of its own.
   const deletedChanges = changes.filter((change) => change.change === "deleted");
@@ -1638,10 +1652,10 @@ async function chatTurnJson(
   familyId: string,
   babyId: string,
   turn: { rows: ChatRow[]; events: EventRow[] } | null,
-  options?: { suppressSuggestion?: boolean },
+  options?: { suppressSuggestion?: boolean; hourCycle?: HourCycle },
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
-  const messages = turn ? await toChatJson(db, turn.rows, now()) : [];
+  const messages = turn ? await toChatJson(db, turn.rows, now(), options?.hourCycle) : [];
   const suggestion = options?.suppressSuggestion
     ? null
     : ([...messages].reverse().find((message) => typeof message.suggestion === "string")
@@ -1689,7 +1703,13 @@ async function parentTurn(
   deviceId: string,
   input: Pick<
     TurnInput,
-    "purpose" | "reason" | "instruction" | "sourceDevice" | "onStreamEvent" | "safetyOrigin"
+    | "purpose"
+    | "reason"
+    | "instruction"
+    | "sourceDevice"
+    | "onStreamEvent"
+    | "safetyOrigin"
+    | "openSleepAsk"
   > & {
     text: string;
     memberId: string;
@@ -1725,6 +1745,7 @@ async function parentTurn(
       sourceDeviceId: deviceId,
       fallback: false,
       onStreamEvent: input.onStreamEvent,
+      openSleepAsk: input.openSleepAsk,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
@@ -1754,7 +1775,13 @@ export async function chatTurn(
   memberId: string,
   text: string,
   sourceDevice?: string,
-  options?: { onStreamEvent?: (event: ChatStreamEvent) => void },
+  /** `hourCycle`: the app's 12/24-hour setting, for the receipts of the turn (LUL-93). */
+  options?: {
+    onStreamEvent?: (event: ChatStreamEvent) => void;
+    hourCycle?: HourCycle;
+    /** `X-Lull-Caps: open-sleep-ask` came with the chat request (LUL-112). */
+    openSleepAsk?: boolean;
+  },
 ): Promise<ChatTurnJson> {
   const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: "chat",
@@ -1764,8 +1791,12 @@ export async function chatTurn(
     memberId,
     sourceDevice,
     onStreamEvent: options?.onStreamEvent,
+    openSleepAsk: options?.openSleepAsk,
   });
-  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: needsParentSupport(text) });
+  return chatTurnJson(familyId, babyId, turn, {
+    suppressSuggestion: needsParentSupport(text),
+    hourCycle: options?.hourCycle,
+  });
 }
 
 /* ---- Questions ---------------------------------------------------------------------------- */
@@ -1827,6 +1858,8 @@ export async function answerQuestion(
   sourceDevice?: string,
   /** Where the app shows the question this answers: `X-Lull-Surface` (LUL-86); an app that does not say is Home. */
   surface?: Exclude<SafetyOrigin, "onboarding">,
+  /** The app's 12/24-hour setting, for the receipts of the turn (LUL-93). */
+  hourCycle?: HourCycle,
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const prepared = await prepare(familyId, babyId, deviceId);
@@ -1843,7 +1876,7 @@ export async function answerQuestion(
     throw error;
   }
   // Nothing new: the items of this request were answered before.
-  if (outcome.lines.length === 0) return chatTurnJson(familyId, babyId, null);
+  if (outcome.lines.length === 0) return chatTurnJson(familyId, babyId, null, { hourCycle });
   const said = outcome.lines.join("\n");
   const parentSupport = needsParentSupport(said);
   const set: QuestionRow = outcome.set;
@@ -1900,7 +1933,7 @@ export async function answerQuestion(
         ...(outcome.dreamFeedUpdated !== undefined ? { babiesChanged: true } : {}),
       });
     }
-    return chatTurnJson(familyId, babyId, { rows, events: [] }, { suppressSuggestion: parentSupport });
+    return chatTurnJson(familyId, babyId, { rows, events: [] }, { suppressSuggestion: parentSupport, hourCycle });
   };
 
   const canCallModel =
@@ -1944,5 +1977,5 @@ export async function answerQuestion(
       babiesChanged: true,
     });
   }
-  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: parentSupport });
+  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: parentSupport, hourCycle });
 }

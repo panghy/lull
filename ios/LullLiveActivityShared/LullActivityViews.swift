@@ -1,5 +1,6 @@
 #if os(iOS)
 import AppIntents
+import WidgetKit
 #endif
 import SwiftUI
 
@@ -241,7 +242,7 @@ struct LullLockScreenCard: View {
             } else if let since = p.asleepSince {
                 Text("Asleep · ") + Text(timerInterval: since...since.addingTimeInterval(14 * 3600), countsDown: false)
             } else if let e = p.elapsed {
-                // LUL-70: "Awake 2 hr, 5 min · Ideal 3:35"
+                // LUL-70: "Awake 2 hr, 5 min · Ideal 3:35 PM"
                 LullElapsedText.text(e) + Text(p.targetLabel.map { " · " + $0 } ?? "")
             } else if let t = p.targetLabel {
                 Text(t)
@@ -269,6 +270,14 @@ nonisolated enum LullElapsedText {
     }
 }
 
+#if os(iOS)
+extension LullActivityPresentation.TimeStyle {
+    /// LUL-100 r4: the time style a Live Activity family draws in. The Smart Stack (`.small`) is the Watch's card: its own compact clock
+    /// ("3:00p"). Every other family (the Lock Screen card, the Island) is the phone's full style ("3:00 PM").
+    static func forFamily(_ family: ActivityFamily) -> Self { family == .small ? .compact : .full }
+}
+#endif
+
 /// The Apple Watch Smart Stack (`.small`): the baby, the phase and "Paused" or the one target on the left, a bold timer on the right half; no
 /// buttons.
 struct LullWatchCard: View {
@@ -278,7 +287,7 @@ struct LullWatchCard: View {
     /// The Smart Stack's widths: 41 mm, 45/46 mm and the 49 mm Ultra.
     static let smartStackWidths: [CGFloat] = [152, 170, 188]
     /// The left column's third line: "Paused" while a feed is paused, else the one target, without the feed's name when the phase already
-    /// says it ("Bottle ~120 ml · was due 2:40" → "~120 ml · was due 2:40").
+    /// says it ("Bottle ~120 ml · was due 2:40p" → "~120 ml · was due 2:40p").
     static func subline(_ p: LullActivityPresentation) -> String? {
         if let badge = p.badge { return badge }
         guard let t = p.targetLabel else { return nil }
@@ -300,7 +309,7 @@ struct LullWatchCard: View {
     static let phaseIconAllowance: CGFloat = 15
     /// The phase as set on the Watch: a "·" stays with the word before it, so "Feeding · Left" breaks as "Feeding ·" / "Left".
     static func phaseText(_ label: String) -> String { label.replacingOccurrences(of: " · ", with: "\u{00A0}· ") }
-    /// The third line ("Paused", "Ideal 2:30", "~120 ml · was due 2:40"): 10.5 pt on up to two lines (after its "·"), down to 60%.
+    /// The third line ("Paused", "Ideal 2:30p", "~120 ml · was due 2:40p"): 10.5 pt on up to two lines (after its "·"), down to 60%.
     static let sublineFont = LullActivityFont.ui(10.5, .medium)
     static let sublineMinScale: CGFloat = 0.6
     static let sublineLineLimit = 2

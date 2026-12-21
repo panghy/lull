@@ -2,12 +2,12 @@
  * The planner's rules (spec 5.3, 5.4): the manifest, age-first context, the debounce, the
  * step limit, the bounds check and the safety filter.
  */
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
 import { event as eventTable, llmCall, plan as planTable, productEvent } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
-import { parentSupportLine, safeReplacement } from "@/lib/planner/guards";
+import { FLAGGED_PLAN_NOTE, parentSupportLine, safeReplacement } from "@/lib/planner/guards";
 import { CHAT_FAILED_TEXT, DROPPED_STATUS, SHIFTED_STATUS } from "@/lib/planner/turn";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
@@ -167,7 +167,7 @@ describe("the planner call", () => {
     });
     expect(call.context.eventsLast24h).toHaveLength(2);
     expect(call.last.content).toContain(
-      "Trigger: Logged: night sleep 7:30–7:00. Sleep ended at 11:00 after 1 h 30 min",
+      "Trigger: Logged: night sleep 19:30–07:00. Sleep ended at 11:00 after 1 h 30 min",
     );
   });
 
@@ -492,7 +492,7 @@ describe("the events API with a planner", () => {
     const deleted = await request("DELETE", `/api/events/${nap!.id}`, { token });
     expect(deleted.body.update.statusLine).toBe("Without that nap he will be tired soon.");
     expect(ctx.openrouter.chats.at(-1)!.last.content).toContain(
-      "Removed from the log: nap 9:30–10:45.",
+      "Removed from the log: nap 09:30–10:45.",
     );
   });
 
@@ -600,10 +600,13 @@ describe("the bounds check", () => {
     expect(results.filter((m) => messageText(m.content).includes("Server check"))).toHaveLength(1);
     expect(res.body.update.plan).toMatchObject({
       status: "flagged",
-      note: expect.stringContaining("The wake window before a planned nap is 4 h."),
+      // LUL-110: the parent gets a plain line; the check's own words stay on the server.
+      note: FLAGGED_PLAN_NOTE,
       rows: [{ likely: utc("15:00") }],
     });
-    expect(res.body.update.plan.note).not.toContain("nap-2");
+    const [saved] = await ctx.db.select().from(planTable).orderBy(desc(planTable.seq)).limit(1);
+    expect(saved!.note).toContain("The wake window before a planned nap is 4 h.");
+    expect(saved!.note).not.toContain("nap-2");
   });
 
   it("flags a plan without any day sleep under 15 months", async () => {
@@ -617,9 +620,9 @@ describe("the bounds check", () => {
     const res = await push(session.token, [event("sleep", at("19:30", -1), {}, at("07:00"))]);
 
     expect(res.body.update.plan.status).toBe("flagged");
-    expect(res.body.update.plan.note).toContain(
-      "The plan has no day sleep, and none is logged today.",
-    );
+    expect(res.body.update.plan.note).toBe(FLAGGED_PLAN_NOTE);
+    const [saved] = await ctx.db.select().from(planTable).orderBy(desc(planTable.seq)).limit(1);
+    expect(saved!.note).toContain("The plan has no day sleep, and none is logged today.");
   });
 
   it("accepts one nap a day for a toddler of 20 months", async () => {
@@ -758,7 +761,8 @@ describe("the safety filter", () => {
     // No-prior-plan outage statusLine must also avoid "the model".
     const session = await ctx.signInReady();
     ctx.setNow(utc("11:00"));
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const res = await push(session.token, morningSleeps());
     expect(res.body.update.statusLine).toBe("Couldn't build the plan just now. Try again in a moment.");
     expect(res.body.update.statusLine.toLowerCase()).not.toContain("the model");

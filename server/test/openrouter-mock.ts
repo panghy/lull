@@ -36,7 +36,16 @@ export type Step =
       /** Runs while the model "thinks": lets a test do something during a slow call. */
       during?: () => Promise<void>;
     }
-  | { fail: number | "timeout" | "network"; message?: string };
+  | {
+      fail: number | "timeout" | "network";
+      message?: string;
+      /** Extra fields of the error object: a string `code`, `metadata` (LUL-119). */
+      error?: Record<string, unknown>;
+      /** Response headers of the failure, for example `retry-after`. */
+      headers?: Record<string, string>;
+      /** Sent as the body as is, for a failure that is not JSON (an HTML error page). */
+      rawBody?: string;
+    };
 
 export interface MockUsage {
   prompt_tokens: number;
@@ -249,9 +258,20 @@ export function createOpenRouterMock(): OpenRouterMock {
         if (step.fail === "timeout")
           throw new DOMException("The operation timed out.", "TimeoutError");
         if (step.fail === "network") throw new TypeError("fetch failed");
-        return jsonResponse(
-          { error: { code: step.fail, message: step.message ?? "upstream error" } },
-          step.fail,
+        if (step.rawBody !== undefined) {
+          return new Response(step.rawBody, {
+            status: step.fail,
+            headers: { "content-type": "text/html", ...step.headers },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            error: { code: step.fail, message: step.message ?? "upstream error", ...step.error },
+          }),
+          {
+            status: step.fail,
+            headers: { "content-type": "application/json", ...step.headers },
+          },
         );
       }
 

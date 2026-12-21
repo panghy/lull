@@ -185,9 +185,9 @@ import SwiftData
         let p = PlanDTO(rows: [row, bed], dayStart: t(7), createdAt: t(7))
         let sleep = EventDTO(id: "s", type: EventKind.sleep, start: t(11), end: t(12, 38), updatedAt: t(12, 38))
         let h = HomeModel.make(events: [sleep], plan: p, now: t(14, 50), calendar: cal)
-        XCTAssertEqual(h.headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .she)), "Put her down by 3:10pm.")
-        XCTAssertEqual(h.headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .they)), "Put them down by 3:10pm.")
-        XCTAssertEqual(h.headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: "Mika", pronoun: .she)), "Put Mika down by 3:10pm.")
+        XCTAssertEqual(h.headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .she)), "Put her down by 3:10\u{00A0}PM.")
+        XCTAssertEqual(h.headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .they)), "Put them down by 3:10\u{00A0}PM.")
+        XCTAssertEqual(h.headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: "Mika", pronoun: .she)), "Put Mika down by 3:10\u{00A0}PM.")
         XCTAssertEqual(HomeModel.firstLogLine(BabyRef(name: nil, pronoun: .she)), "Log her first sleep or feed")
         XCTAssertEqual(HomeModel.firstLogLine(BabyRef(name: "Mika", pronoun: .she)), "Log Mika's first sleep or feed")
     }

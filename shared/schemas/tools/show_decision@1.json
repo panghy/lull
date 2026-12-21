@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lull.family/schemas/tools/show_decision@1.json",
   "title": "show_decision",
-  "description": "Show one decision card with two or three buttons, when the parent has to act at a gradient point. The choice of an action, and recommended, is one of: waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip. point is one of: must_down_by, should_wake_by, must_wake_by, dream_feed. Button labels are set by the server from each choice; never include the baby's name in a button.",
+  "description": "Show one decision card with two or three buttons, when the parent has to act at a gradient point. The choice of an action, and recommended, is one of: waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip. point is one of: must_down_by, should_wake_by, must_wake_by, dream_feed. Button labels are set by the server from each choice; never include the baby's name in a button. Write clock times with AM/PM (\"4:00 PM\"), and set rowId and point when the card is about a time of a plan row.",
   "type": "object",
   "properties": {
     "text": {
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "The sentence on the card, with the baby's name: a wake-by time and what it protects"
+      "description": "The sentence on the card, with the baby's name: a wake-by time and what it protects. Clock times with AM/PM (\"4:00 PM\")"
     },
     "reason": {
       "type": "string",
@@ -35,7 +35,7 @@
       "description": "When the card goes away. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
     },
     "rowId": {
-      "description": "The plan row this decision is about",
+      "description": "The plan row this decision is about. Set it, with point, whenever the card states a time of that row",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,31}$"
     },

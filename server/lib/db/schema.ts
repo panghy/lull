@@ -37,6 +37,8 @@ export type MemberRole = "owner" | "caregiver";
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
 export type VolumeUnit = "ml" | "oz";
 export type DevicePlatform = "iphone" | "watch";
+/** How a device writes a clock (LUL-75): the same values as `HourCycle` in lib/hour-cycle.ts. */
+export type DeviceHourCycle = "h12" | "h23";
 export type ApnsEnvironment = "production" | "sandbox";
 export type BillingMode = "managed" | "byok";
 export type PaidTier = "byok" | "standard" | "pro";
@@ -148,6 +150,12 @@ export const device = pgTable(
      * Keychain, so one iPhone can pair several Watches. Null for legacy Watch clients.
      */
     watchKey: text("watch_key"),
+    /**
+     * LUL-93: the last `X-Lull-Hour-Cycle` this device sent ("h12" | "h23"), so a push to it
+     * writes its times the way the device does. Null: it never sent one (older apps, the
+     * Watch), and its pushes are 12-hour.
+     */
+    hourCycle: text("hour_cycle").$type<DeviceHourCycle>(),
     appBuild: text("app_build"),
     /** Tools this build supports, for example ["update_plan@1"] (spec 5.3). */
     toolManifest: jsonb("tool_manifest").$type<string[]>().notNull().default([]),
@@ -311,7 +319,10 @@ export const plan = pgTable(
     model: text("model"),
     reasoning: text("reasoning").$type<ReasoningLevel>(),
     status: text("status").$type<"fresh" | "shifted" | "flagged">().notNull(),
-    /** Why a flagged plan is out of bounds, in words for the parent. */
+    /**
+     * Why a flagged plan is out of bounds: the bounds check's own words. Server only since
+     * LUL-110: the app gets `FLAGGED_PLAN_NOTE` in its place (lib/planner/update.ts).
+     */
     note: text("note"),
     /** This morning's wake-up, when the log has one. */
     dayStart: timestamptz("day_start"),

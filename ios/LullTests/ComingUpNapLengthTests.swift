@@ -1,7 +1,7 @@
 import XCTest
 @testable import Lull
 
-/// Every upcoming nap in "Coming up" says when and how long ("~2:55 pm for ~50 min"), with the same planned length the ring draws for it
+/// Every upcoming nap in "Coming up" says when and how long ("~2:55 PM for ~50 min"), with the same planned length the ring draws for it
 /// (from the ideal put-down time, else the likely one, to the should-wake time, else 65 min later; at least 20 min), rounded to 5 min. The
 /// ring's nap card says the same. Bedtime stays time-only in the list.
 @MainActor final class ComingUpNapLengthTests: XCTestCase {
@@ -23,14 +23,14 @@ import XCTest
                           gradient: Gradient(idealDown: t(14, 55), shouldWakeBy: t(15, 45)))
         let up = comingUp(nap)
         XCTAssertEqual(up.map(\.title), ["Next nap", "Bedtime"])
-        XCTAssertEqual(up[0].detail, "~2:55 pm for ~50 min")
-        XCTAssertEqual(up[1].detail, "~7:00 pm", "bedtime stays time-only")
+        XCTAssertEqual(up[0].detail, "~2:55 PM for ~50 min")
+        XCTAssertEqual(up[1].detail, "~7:00 PM", "bedtime stays time-only")
     }
 
     /// No gradient: the ring draws 65 min from the likely time, and the list says so.
     func testANapWithoutAGradientSaysTheRingsLength() {
         let nap = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(15, 25), likely: t(15, 35), latest: t(15, 50))
-        XCTAssertEqual(comingUp(nap)[0].detail, "~3:35 pm for ~1 h 5 min")
+        XCTAssertEqual(comingUp(nap)[0].detail, "~3:35 PM for ~1 h 5 min")
         XCTAssertEqual(DayRingGeometry.plannedNapMinutes(nap), 65)
     }
 
@@ -38,17 +38,17 @@ import XCTest
     func testAShouldWakeTimeWithoutAnIdealTimeCountsFromTheLikelyOne() {
         let nap = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(15, 25), likely: t(15, 35), latest: t(15, 50),
                           gradient: Gradient(shouldWakeBy: t(16, 20)))
-        XCTAssertEqual(comingUp(nap)[0].detail, "~3:35 pm for ~45 min")
+        XCTAssertEqual(comingUp(nap)[0].detail, "~3:35 PM for ~45 min")
     }
 
     /// Short naps round to 5 min, and are never shorter than the ring's 20 min.
     func testAShortNapRoundsToFiveMinutes() {
         let n33 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 50), likely: t(14, 55), latest: t(15, 10),
                           gradient: Gradient(idealDown: t(14, 55), shouldWakeBy: t(15, 28)))
-        XCTAssertEqual(comingUp(n33)[0].detail, "~2:55 pm for ~35 min", "33 min rounds to 35")
+        XCTAssertEqual(comingUp(n33)[0].detail, "~2:55 PM for ~35 min", "33 min rounds to 35")
         let n12 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 50), likely: t(14, 55), latest: t(15, 10),
                           gradient: Gradient(idealDown: t(14, 55), shouldWakeBy: t(15, 7)))
-        XCTAssertEqual(comingUp(n12)[0].detail, "~2:55 pm for ~20 min", "as long as the ring draws it")
+        XCTAssertEqual(comingUp(n12)[0].detail, "~2:55 PM for ~20 min", "as long as the ring draws it")
     }
 
     /// The ring's nap card and the list agree, gradient or not.

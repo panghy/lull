@@ -223,7 +223,7 @@ describe("the live runner", () => {
     expect(timeline).toContain("# Live run: prd-day");
     expect(timeline).toContain("asleep at 15:10, with the morning's log");
     expect(timeline).toContain("| nap-now | nap | 15:10 |");
-    expect(timeline).toContain("Changed bottle 130 ml at 1:05 (was bottle 120 ml at 1:05)");
+    expect(timeline).toContain("Changed bottle 130 ml at 13:05 (was bottle 120 ml at 13:05)");
     expect(timeline).toContain("morning wake at 06:45");
   });
 
@@ -377,7 +377,8 @@ describe("the live runner", () => {
     const summary = await runLive(ctx, prdDay, options({ maxCalls: 5 }));
 
     expect(ctx.openrouter.chats).toHaveLength(5);
-    expect(summary.modelCalls).toMatchObject({ total: 5, refusedByCap: 1 });
+    // The server tries a call that failed in passing once more (LUL-119): the cap refuses both.
+    expect(summary.modelCalls).toMatchObject({ total: 5, refusedByCap: 2 });
     expect(summary.steps.run).toBe(1);
   });
 
@@ -485,8 +486,9 @@ describe("the live runner", () => {
     expect(transcript.calls[0].server.validation).toBe("update_plan: repair");
     expect(transcript.calls[4]).toMatchObject({
       response: { status: 503 },
+      // The summary counts by kind; the row keeps the HTTP status too (LUL-119).
       error: { kind: "unavailable" },
-      server: { outcome: "unavailable" },
+      server: { outcome: "unavailable:503" },
     });
     expect(transcript.steps.find((step: any) => step.what === "stirring at 15:45")).toMatchObject({
       modelCalls: 1,
@@ -523,23 +525,24 @@ describe("the live runner", () => {
   });
 
   it("stops after three failed model calls in a row, and says what OpenRouter answered", async () => {
-    // A request OpenRouter refuses, for example a tool schema the provider does not take.
+    // A request OpenRouter refuses, for example a tool schema the provider does not take. It
+    // names no model, so the server takes it for a passing failure (LUL-119): "unavailable".
     ctx.openrouter.respond = () => ({ fail: 400, message: "tools.0: unsupported schema keyword" });
 
     const summary = await runLive(ctx, prdDay, options());
 
     expect(ctx.openrouter.chats).toHaveLength(3);
     expect(summary.result).toBe("stopped: 3 model calls in a row failed");
-    expect(summary.modelCalls).toMatchObject({ total: 3, ok: 0, failed: { rejected: 3 } });
+    expect(summary.modelCalls).toMatchObject({ total: 3, ok: 0, failed: { unavailable: 3 } });
     expect(summary.errors[0]).toEqual({
       call: 1,
       step: 1,
       status: 400,
-      kind: "rejected",
+      kind: "unavailable",
       message: "tools.0: unsupported schema keyword",
     });
     expect(read("timeline.md")).toContain(
-      "- Call 1 (step 1): rejected. tools.0: unsupported schema keyword",
+      "- Call 1 (step 1): unavailable. tools.0: unsupported schema keyword",
     );
   });
 

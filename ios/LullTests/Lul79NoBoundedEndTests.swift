@@ -40,24 +40,24 @@ import SwiftUI
 
     func testANursingCardHasNoBarAndItsStartedLineTakesTheBarsPlace() {
         var s = base(.feedBreast); s.openEventId = "f1"; s.feedSide = "left"; s.startedAt = sec(t(16, 40))
-        let p = LullActivityPresentation(babyId: "b", state: s, now: t(16, 41), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(16, 41), calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Feeding · Left")
         XCTAssertFalse(p.track.showsBar, "37 seconds into a feed a full bar read as done")
         XCTAssertEqual(p.islandTrack, .halo)
-        XCTAssertEqual(p.targetLabel, "Started 4:40")
+        XCTAssertEqual(p.targetLabel, "Started 4:40 PM")
         // paused: still no bar
         s.localFeedPausedSec = 120
-        XCTAssertFalse(LullActivityPresentation(babyId: "b", state: s, calendar: cal).track.showsBar)
+        XCTAssertFalse(LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).track.showsBar)
     }
 
     func testEveryPhaseWithoutAWindowHasNoBarAndEveryPhaseWithOneKeepsIt() {
         for phase in [LullActivityPhase.feedBreast, .napMustWake, .putDownOverdue, .feedOverdue, .feedDue, .nap] {
-            let p = LullActivityPresentation(babyId: "b", state: base(phase), calendar: cal)
+            let p = LullActivityPresentation(babyId: "b", style: .full, state: base(phase), calendar: cal)
             XCTAssertFalse(p.track.showsBar, "\(phase)")
             XCTAssertEqual(p.islandTrack, .halo, "\(phase)")
         }
         var nap = base(.napWakeSoon); nap.windowStartAt = sec(t(14)); nap.windowEndAt = sec(t(14, 30))
-        let p = LullActivityPresentation(babyId: "b", state: nap, calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: nap, calendar: cal)
         XCTAssertEqual(p.track.bar, t(14)...t(14, 30))
         XCTAssertEqual(p.islandTrack, .progress(t(14)...t(14, 30), countsDown: false))
     }
@@ -111,10 +111,10 @@ import SwiftUI
     func testVoiceOverSaysNapInWithItsMinutes() {
         var s = base(.putDownSoon); s.inCueZone = true
         s.windowStartAt = sec(t(13)); s.windowEndAt = sec(t(14)); s.targetKind = "ideal_down"; s.targetTimeAt = sec(t(14))
-        let p = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 8), calendar: cal)
         XCTAssertTrue(p.accessibilityLabel.contains("Nap in 52 minutes"), p.accessibilityLabel)
         var f = base(.feedUpcoming); f.targetKind = "feed_at"; f.targetTimeAt = sec(t(14))
-        let fp = LullActivityPresentation(babyId: "b", state: f, now: t(13, 40), calendar: cal)
+        let fp = LullActivityPresentation(babyId: "b", style: .full, state: f, now: t(13, 40), calendar: cal)
         XCTAssertEqual(fp.phaseLabel, "Feed in")
         XCTAssertTrue(fp.accessibilityLabel.contains("Feed in 20 minutes"), fp.accessibilityLabel)
         XCTAssertFalse(fp.accessibilityLabel.contains("in in"), fp.accessibilityLabel)
@@ -128,7 +128,7 @@ import SwiftUI
         XCTAssertEqual(LullActivityPresentation.withoutNumber("Nap now"), "Nap now")
         XCTAssertEqual(LullActivityPresentation.withoutNumber("Asleep"), "Asleep")
         // a card whose countdown has no time to count to says "soon", never a bare "Feed in"
-        let p = LullActivityPresentation(babyId: "b", state: base(.feedUpcoming), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: base(.feedUpcoming), calendar: cal)
         XCTAssertEqual(p.clock, .none)
         XCTAssertEqual(p.phaseLabel, "Feed soon")
     }
@@ -138,12 +138,12 @@ import SwiftUI
     func testDurationsAndAmountsKeepTheirSpacesTogether() {
         let nb = "\u{00A0}"
         XCTAssertEqual(Fmt.keepingAmountsTogether("~1 h 45 min"), "~1\(nb)h\(nb)45\(nb)min")
-        XCTAssertEqual(Fmt.keepingAmountsTogether("Nap in 55 min · 3:35pm · ~1 h 45 min"), "Nap in 55\(nb)min · 3:35pm · ~1\(nb)h\(nb)45\(nb)min",
+        XCTAssertEqual(Fmt.keepingAmountsTogether("Nap in 55 min · 3:35 PM · ~1 h 45 min"), "Nap in 55\(nb)min · 3:35 PM · ~1\(nb)h\(nb)45\(nb)min",
                        "only the spaces inside an amount: the line still breaks between words")
-        XCTAssertEqual(Fmt.keepingAmountsTogether("~2:40 pm for ~120 ml"), "~2:40 pm for ~120\(nb)ml")
+        XCTAssertEqual(Fmt.keepingAmountsTogether("~2:40 PM for ~120 ml"), "~2:40 PM for ~120\(nb)ml")
         XCTAssertEqual(Fmt.keepingAmountsTogether("~4 oz"), "~4\(nb)oz")
         XCTAssertEqual(Fmt.keepingAmountsTogether("13 h 58"), "13\(nb)h\(nb)58")
-        XCTAssertEqual(Fmt.keepingAmountsTogether("~7:00 pm for ~11 h"), "~7:00 pm for ~11\(nb)h")
+        XCTAssertEqual(Fmt.keepingAmountsTogether("~7:00 PM for ~11 h"), "~7:00 PM for ~11\(nb)h")
         XCTAssertEqual(Fmt.keepingAmountsTogether("2 hr, 5 min"), "2\(nb)hr, 5\(nb)min")
         XCTAssertEqual(Fmt.keepingAmountsTogether("Push 10 minutes"), "Push 10 minutes", "not a unit Lull abbreviates")
         XCTAssertEqual(Fmt.keepingAmountsTogether("3 hungry babies"), "3 hungry babies")
@@ -177,26 +177,30 @@ import SwiftUI
     /// window plus one feed countdown ("Nap in", "Feed in"). Test data only: the baby is the fixture's "Theo".
     func testLul79ShotsAreAttached() async throws {
         let now = Date()
-        func s(_ phase: LullActivityPhase, _ edit: (inout State) -> Void) -> LullActivityPresentation {
+        // the Lock Screen draws the .full presentation, the Watch Smart Stack its own .compact one ("Started 2:00p")
+        func both(_ phase: LullActivityPhase, _ edit: (inout State) -> Void) -> (full: LullActivityPresentation, compact: LullActivityPresentation) {
             var st = base(phase); edit(&st)
-            return LullActivityPresentation(babyId: "b", state: st, now: now, calendar: .current)
+            return (LullActivityPresentation(babyId: "b", style: .full, state: st, now: now, calendar: .current),
+                    LullActivityPresentation(babyId: "b", style: .compact, state: st, now: now, calendar: .current))
         }
-        let feeding = s(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "left"; $0.startedAt = sec(now.addingTimeInterval(-37)) }
-        let paused = s(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "right"; $0.startedAt = sec(now.addingTimeInterval(-900)); $0.localFeedPausedSec = 754 }
+        let feedingBoth = both(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "left"; $0.startedAt = sec(now.addingTimeInterval(-37)) }
+        let feeding = feedingBoth.full
+        let paused = both(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "right"; $0.startedAt = sec(now.addingTimeInterval(-900)); $0.localFeedPausedSec = 754 }
         let ideal = now.addingTimeInterval(52 * 60)
-        func nap(cue: Bool) -> LullActivityPresentation {
-            s(.putDownSoon) { $0.inCueZone = cue; $0.windowStartAt = sec(now.addingTimeInterval(-20 * 60)); $0.windowEndAt = sec(ideal)
+        func nap(cue: Bool) -> (full: LullActivityPresentation, compact: LullActivityPresentation) {
+            both(.putDownSoon) { $0.inCueZone = cue; $0.windowStartAt = sec(now.addingTimeInterval(-20 * 60)); $0.windowEndAt = sec(ideal)
                 $0.targetKind = "ideal_down"; $0.targetTimeAt = sec(ideal); $0.planRowId = "n1" }
         }
-        let feedIn = s(.feedUpcoming) { $0.feedMethod = "bottle"; $0.feedAmountMl = 120; $0.planRowId = "f2"
+        let feedIn = both(.feedUpcoming) { $0.feedMethod = "bottle"; $0.feedAmountMl = 120; $0.planRowId = "f2"
             $0.windowStartAt = sec(now.addingTimeInterval(-40 * 60)); $0.windowEndAt = sec(now.addingTimeInterval(20 * 60))
             $0.targetKind = "feed_at"; $0.targetTimeAt = sec(now.addingTimeInterval(20 * 60)) }
-        let cards: [(String, LullActivityPresentation)] = [("nursing", feeding), ("nursing-paused", paused), ("nap-before-cue", nap(cue: false)),
+        let cards: [(String, (full: LullActivityPresentation, compact: LullActivityPresentation))] = [("nursing", feedingBoth), ("nursing-paused", paused), ("nap-before-cue", nap(cue: false)),
                                                            ("nap-in-cue", nap(cue: true)), ("feed-in", feedIn)]
-        for (name, p) in cards {
+        for (name, pair) in cards {
+            let p = pair.full
             let lock = LullLockScreenCard(p: p).frame(width: 370).background(LullPalette.bg).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             attach(try await render(lock, width: 370), "LUL-79 lock \(name)")
-            attach(try await render(LullWatchCard(p: p).frame(width: 170).background(Color.black), width: 170), "LUL-79 smart-stack \(name)")
+            attach(try await render(LullWatchCard(p: pair.compact).frame(width: 170).background(Color.black), width: 170), "LUL-79 smart-stack \(name)")
         }
         let island = HStack(spacing: 16) {
             HStack(spacing: 0) {

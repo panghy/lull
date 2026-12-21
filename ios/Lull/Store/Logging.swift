@@ -56,9 +56,11 @@ struct SavedLine: Equatable {
     var eventIDs: [String]
     var at: Date
     /// A line that only says what happened (no Undo).
-    var canUndo: Bool { !eventIDs.isEmpty || reopen != nil }
+    var canUndo: Bool { !eventIDs.isEmpty || reopen != nil || revert != nil }
     /// Undo puts this feed back to running (a feed that was stopped) instead of deleting `eventIDs`, with its pause as it was.
     var reopen: ReopenFeed? = nil
+    /// Undo puts this event back as it was (LUL-81: a bottle follow-up answer).
+    var revert: EventDTO? = nil
 }
 
 struct ReopenFeed: Equatable {
@@ -323,7 +325,7 @@ extension AppStore {
         let endedFeed: Bool = end == nil && (feed.map { $0.startedAt <= start } ?? false)
         if endedFeed { finishFeed(at: start) }
         let e = log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
-        if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(Fmt.clock(start, calendar: calendar), ref), eventIDs: [], at: now) }
+        if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(at: start, calendar: calendar, ref), eventIDs: [], at: now) }
         if end == nil { sleepStateChanged(); ratingPrompt?.logged(.bedtimePutDown) }
         return e
     }
@@ -423,6 +425,10 @@ extension AppStore {
             if p.pausedAt == nil { p.sideSince = now }
             feedPauses[r.eventID] = p
             saveBlob("feedPauses", feedPauses)
+        }
+        if let r = s.revert, event(id: r.id) != nil {
+            clearBottleAnswer(eventID: r.id)
+            update(r)
         }
         for id in s.eventIDs { delete(id: id) }
     }

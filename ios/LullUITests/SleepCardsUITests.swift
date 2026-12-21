@@ -17,7 +17,7 @@ final class SleepCardsUITests: LullUITestCase {
 
     /// Stirring opens the same modal as Feeding, Awake and Asleep, with the time control: −5 then Log records a stir 5 minutes ago.
     @MainActor func testStirringCanBeLoggedAtAPastTime() {
-        let app = launch()   // 2:10 pm
+        let app = launch()   // 2:10 PM
         tap(app, "btn.asleep")
         tap(app, "start.minus5"); tap(app, "start.minus5")   // asleep since 2:00
         tap(app, "confirm.asleep")
@@ -29,7 +29,7 @@ final class SleepCardsUITests: LullUITestCase {
         tap(app, "tab.history")
         let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.contains("2:05 pm"), row.label)
+        XCTAssertTrue(row.label.contains("2:05 PM"), row.label)
     }
 
     /// Stirring opens a card first: details, then Log stirring. Cancel logs nothing; the Log row says the details in plain words.
@@ -78,7 +78,7 @@ final class SleepCardsUITests: LullUITestCase {
     /// Asleep, Awake and Stirring open the same card: the eyebrow with the time, the title, Cancel and the main action side by side.
     /// Cancel logs nothing; the main button logs at the time picked.
     @MainActor func testTheSleepCardsAreOneCardAndLogAtThePickedTime() {
-        let app = launch()   // 2:10 pm
+        let app = launch()   // 2:10 PM
         tap(app, "btn.asleep")
         XCTAssertTrue(app.otherElements["card.asleep"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("ASLEEP · "), app.staticTexts["card.eyebrow"].label)
@@ -119,7 +119,7 @@ final class SleepCardsUITests: LullUITestCase {
         tap(app, "tab.history")
         let sleep = app.buttons.matching(identifier: "logRow.sleep").firstMatch
         XCTAssertTrue(sleep.waitForExistence(timeout: 5))
-        XCTAssertTrue(sleep.label.contains("2:00 pm – 2:05 pm"), sleep.label)
+        XCTAssertTrue(sleep.label.contains("2:00 PM – 2:05 PM"), sleep.label)
         XCTAssertFalse(app.buttons["logRow.stir"].exists, "the cancelled stir was not logged")
     }
 

@@ -176,6 +176,168 @@ describe("StreamTextGate (leak-safe release)", () => {
     expect(events).toEqual([{ type: "delta", text: "Soon " }, { type: "reset" }]);
   });
 
+  it("releases a name the model wrapped in <name>…</name> clean, split across chunks (LUL-115)", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["<na", "me>Milo</na", "me> is", " stirring at 35 minutes"]);
+
+    expect(events.every((e) => e.type === "delta")).toBe(true);
+    expect(gate.emittedText).toBe("Milo is stirring at 35 minutes");
+  });
+
+  it.each([
+    [["<name>Milo</name> is stirring at 35 minutes"], "Milo is stirring at 35 minutes"],
+    [["Soon <name> Mi", "lo </name> will nap."], "Soon Milo will nap."],
+    [["Soon Milo</na", "me> will nap."], "Soon Milo will nap."],
+    [["<NAME>Milo</NAME> is up."], "Milo is up."],
+    [["<b>Nap</", "b> at 3, ", "<stat", "us>bed at 7</status>."], "Nap at 3, bed at 7."],
+    [["Naps of < 3 hours, feeds <3h apart, a -> b, 2<3."], "Naps of < 3 hours, feeds <3h apart, a -> b, 2<3."],
+  ])("streams %j as clean text (LUL-115)", (chunks, text) => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, chunks);
+
+    expect(events.every((e) => e.type === "delta")).toBe(true);
+    expect(events.map((e) => (e.type === "delta" ? e.text : "")).join("")).toBe(text);
+    expect(gate.emittedText).toBe(text);
+  });
+
+  it("never streams a part of a tag: no '<', 'name>' or '</na' leaves the gate (LUL-115)", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const text = "Soon <name>Milo</name> will nap. <b>Bed</b> at 7.";
+    const streamed: string[] = [];
+    for (const ch of text) {
+      for (const e of gate.push(ch)) if (e.type === "delta") streamed.push(e.text);
+      expect(streamed.join("")).not.toMatch(/[<>]|name/);
+    }
+    for (const e of gate.flush()) if (e.type === "delta") streamed.push(e.text);
+    expect(streamed.join("")).toBe("Soon Milo will nap. Bed at 7.");
+  });
+
+  it.each([
+    'Long <a href="https://example.com/some/long/path?with=query&and=more-stuff-here-to-exceed-eighty-characters-total-yes">link</a> end',
+    "Nap soon. <function=reply>{...}</function>",
+    "Nap soon. <x:y>hello</x:y>",
+    "Nap soon. <!-- note --> Bed at 7.",
+    "Nap soon. <|im_end|>",
+    "Nap <input disabled value='x'> soon.",
+  ])("never streams a part of a tag of any shape, one character at a time: %s", (text) => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const streamed: string[] = [];
+    const take = (events: ReturnType<typeof gate.push>) => {
+      for (const e of events) if (e.type === "delta") streamed.push(e.text);
+    };
+    for (const ch of text) take(gate.push(ch));
+    take(gate.flush());
+
+    expect(streamed.join("")).not.toMatch(/[<>]/);
+    expect(gate.isBlocked).toBe(true);
+    expect(gate.emittedText).toBe("");
+  });
+
+  it.each([
+    "If she sleeps <an hour, the next window is >2h.",
+    "Weight is <p10 and >p3 here",
+    "if a<b and c>d then ok",
+    "Feeds <every 3 hours> are normal",
+    "She's had <an hour, so it's >2h to the next one.",
+  ])("streams words between < and > as they are, with no reset: %s", (text) => {
+    for (const size of [1, 3, 7, text.length]) {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const chunks = text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!;
+      const events = collect(gate, chunks);
+
+      expect(events.every((e) => e.type === "delta")).toBe(true);
+      expect(events.map((e) => (e.type === "delta" ? e.text : "")).join("")).toBe(text);
+    }
+  });
+
+  it.each([
+    ["Line one<br>line two<br/>three<br />four", "Line one line two three four"],
+    ["Nap at 3 <br /> then a feed, <hr /> then bed <br / > at 7.", "Nap at 3 then a feed, then bed at 7."],
+    ["Bed<hr />at 7 and <b >up</b > at 6.", "Bed at 7 and up at 6."],
+  ])("never streams a part of a self-closing tag, split at every position (review r3): %s", (text, shown) => {
+    const run = (chunks: string[]) => {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const streamed: string[] = [];
+      const take = (events: ReturnType<typeof gate.push>) => {
+        for (const e of events) {
+          expect(e.type).toBe("delta");
+          if (e.type === "delta") streamed.push(e.text);
+          expect(streamed.join("")).not.toMatch(/[<>]|<br|<hr|\/\s*$/);
+        }
+      };
+      for (const chunk of chunks) take(gate.push(chunk));
+      take(gate.flush());
+      expect(streamed.join("")).toBe(shown);
+    };
+    for (let cut = 1; cut < text.length; cut += 1) run([text.slice(0, cut), text.slice(cut)]);
+    run([...text]);
+  });
+
+  it("stops a tag that never closes, and stays fast on it (review r3)", () => {
+    for (const text of [
+      `Nap soon. <a${" b=".repeat(1333)}`,
+      `Nap soon. <!--${" note".repeat(800)}`,
+      `Nap soon. </b${" c".repeat(2000)}`,
+    ]) {
+      for (const chunks of [[text], [...text]]) {
+        // The best of three: the other test files run at the same time.
+        const times = [0, 1, 2].map(() => {
+          const gate = createStreamTextGate({ babyName: "Milo" });
+          const streamed: string[] = [];
+          const started = performance.now();
+          for (const chunk of chunks) {
+            for (const e of gate.push(chunk)) if (e.type === "delta") streamed.push(e.text);
+          }
+          for (const e of gate.flush()) if (e.type === "delta") streamed.push(e.text);
+          const took = performance.now() - started;
+          expect(streamed.join("")).not.toMatch(/[<>]/);
+          expect(gate.isBlocked).toBe(true);
+          return took;
+        });
+        expect(Math.min(...times)).toBeLessThan(500);
+      }
+    }
+  });
+
+  it("stays fast on many starts of a tag with no > (review r3)", () => {
+    // In one piece: a gate that gets it character by character reads what it has sent again
+    // at each word, as for any text of 4,000 characters.
+    const text = `Nap soon. ${"<a b= ".repeat(660)}`;
+    const timed = () => {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const started = performance.now();
+      gate.push(text);
+      gate.flush();
+      return performance.now() - started;
+    };
+    expect(Math.min(timed(), timed(), timed())).toBeLessThan(500);
+  });
+
+  it("stays fast on tags with no space between them, one character at a time (review r4)", () => {
+    const text = "x<a b=1 c>y".repeat(364);
+    const timed = () => {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const streamed: string[] = [];
+      const started = performance.now();
+      for (const ch of text) {
+        for (const e of gate.push(ch)) if (e.type === "delta") streamed.push(e.text);
+      }
+      for (const e of gate.flush()) if (e.type === "delta") streamed.push(e.text);
+      const took = performance.now() - started;
+      expect(streamed.join("")).not.toMatch(/[<>]/);
+      expect(gate.isBlocked).toBe(true);
+      return took;
+    };
+    expect(Math.min(timed(), timed(), timed())).toBeLessThan(500);
+  });
+
+  it("blocks a tag it cannot clean, as any leak (LUL-115)", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["See ", '<a href="x">this</a>', " now."]);
+
+    expect(events).toEqual([{ type: "delta", text: "See " }, { type: "reset" }]);
+  });
+
   it("blocks unsafe advice and resets any prefix", () => {
     const gate = createStreamTextGate({ babyName: "Milo" });
     const events = collect(gate, ["Try putting ", "Milo ", "on his ", "tummy ", "to sleep."]);

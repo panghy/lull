@@ -304,6 +304,22 @@ describe("tool arguments", () => {
     }
   });
 
+  it("LUL-99: asks for AM/PM in the card text and the status line, and for the card's row and point", () => {
+    const card = jsonSchemaOf("show_decision") as any;
+    expect(card.properties.text.description).toContain('Clock times with AM/PM ("4:00 PM")');
+    expect(card.properties.rowId.description).toContain(
+      "Set it, with point, whenever the card states a time of that row",
+    );
+    expect(TOOL_DESCRIPTIONS.show_decision).toContain(
+      'Write clock times with AM/PM ("4:00 PM"), and set rowId and point when the card is ' +
+        "about a time of a plan row.",
+    );
+    for (const name of ["update_plan", "edit_plan_rows"] as const) {
+      const schema = jsonSchemaOf(name) as any;
+      expect(schema.properties.statusLine.description).toContain('Clock times with AM/PM ("7:00 PM")');
+    }
+  });
+
   it("says that the three times of a plan row are when the sleep starts", () => {
     const row = (jsonSchemaOf("update_plan") as any).properties.rows.items.properties;
 

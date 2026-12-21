@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The Today feed (the iPhone's second page, the iPad's right column): "Coming up" (predicted feeds, the next nap, bedtime), soonest
 /// first, then "Earlier today" (or "Earlier tonight"), newest first, with a quiet summary. LUL-70: the view asks for a Now row pinned
-/// first in Coming up ("Awake now · since 12:38 pm · 42m", `nowRow`); the model's sections have none unless asked.
+/// first in Coming up ("Awake now · since 12:38 PM · 42m", `nowRow`); the model's sections have none unless asked.
 @MainActor final class TodayTimelineTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     let baby = BabyRef(name: "Arden", pronoun: .he)
@@ -42,16 +42,16 @@ import SwiftUI
         XCTAssertEqual(s.map(\.title), ["Coming up", "Earlier today"])
         XCTAssertNil(s[0].summary, "Coming up has no summary")
         XCTAssertEqual(s[0].entries.map(\.title), ["Next nap", "Bedtime"])
-        XCTAssertEqual(s[0].entries.map(\.detail), ["~2:55 pm for ~50 min", "~7:00 pm"])
+        XCTAssertEqual(s[0].entries.map(\.detail), ["~2:55 PM for ~50 min", "~7:00 PM"])
         XCTAssertTrue(s[0].entries.allSatisfy(\.isFuture))
         let earlier = s[1].entries
         XCTAssertEqual(earlier.map(\.kind), [.diaper, .sleep, .sleep, .feed, .wake])
         XCTAssertEqual(earlier.map(\.time), [t(13), t(11, 4), t(8, 56), t(7, 40), t(7, 5)], "newest first, the wake-up last")
         XCTAssertFalse(s.flatMap(\.entries).contains { $0.title == "Now" || $0.id == "now" }, "no Now row")
-        XCTAssertEqual(earlier[1].title, "Nap 2"); XCTAssertEqual(earlier[1].detail, "11:04 am – 12:38 pm · crib"); XCTAssertEqual(earlier[1].trailing, "1 h 34")
-        XCTAssertEqual(earlier[2].title, "Nap 1"); XCTAssertEqual(earlier[2].detail, "8:56 am – 9:50 am"); XCTAssertEqual(earlier[2].trailing, "54 min")
-        XCTAssertEqual(earlier[0].title, "Diaper"); XCTAssertEqual(earlier[0].detail, "1:00 pm · wet")
-        XCTAssertEqual(earlier[4].title, "Woke up"); XCTAssertEqual(earlier[4].detail, "7:05 am")
+        XCTAssertEqual(earlier[1].title, "Nap 2"); XCTAssertEqual(earlier[1].detail, "11:04 AM – 12:38 PM · crib"); XCTAssertEqual(earlier[1].trailing, "1 h 34")
+        XCTAssertEqual(earlier[2].title, "Nap 1"); XCTAssertEqual(earlier[2].detail, "8:56 AM – 9:50 AM"); XCTAssertEqual(earlier[2].trailing, "54 min")
+        XCTAssertEqual(earlier[0].title, "Diaper"); XCTAssertEqual(earlier[0].detail, "1:00 PM · wet")
+        XCTAssertEqual(earlier[4].title, "Woke up"); XCTAssertEqual(earlier[4].detail, "7:05 AM")
     }
 
     func testTheSummaryAddsUpTheBottlesAndCountsTheDiapers() {
@@ -109,7 +109,7 @@ import SwiftUI
         let feeds = build(ev, now: t(13)).last!.entries.filter { $0.kind == .feed }
         XCTAssertEqual(feeds.map(\.eventIDs), [["a"], ["b"], ["c"]], "close feeds are not merged")
         XCTAssertEqual(feeds[0].title, "Bottle")
-        XCTAssertEqual(feeds[0].detail, "12:50 pm · 90 ml formula")
+        XCTAssertEqual(feeds[0].detail, "12:50 PM · 90 ml formula")
         XCTAssertEqual(feeds[0].footnote, "Sam · “He pushed the last bit away.”")
         XCTAssertNil(feeds[1].footnote, "your own entry: no name")
         XCTAssertNil(feeds[2].footnote, "no member, no note: no third line")
@@ -120,13 +120,13 @@ import SwiftUI
                          updatedAt: t(12, 30), memberId: "m-me")
         let e = build([d], now: t(13)).last!.entries.first { $0.kind == .decision }
         XCTAssertEqual(e?.title, "Wake Arden?")
-        XCTAssertEqual(e?.detail, "12:30 pm → 10 more minutes")
+        XCTAssertEqual(e?.detail, "12:30 PM → 10 more minutes")
         XCTAssertNil(e?.footnote, "your own answer: no name")
         XCTAssertEqual(e?.eventIDs, ["d"])
     }
 
     func testAtNightTheHeadingIsEarlierTonightAndAnEmptyComingUpIsHidden() {
-        // the evening of the 10th into the 11th: put down 7:10 pm, awake 11:40 pm, back down at 12:05 am, now 2:14 am
+        // the evening of the 10th into the 11th: put down 7:10 PM, awake 11:40 PM, back down at 12:05 AM, now 2:14 AM
         let ev = [bottle("day", t(15, day: 10), ml: 90), sleep("night", t(19, 10, day: 10), t(23, 40, day: 10), location: "crib"),
                   bottle("dream", t(22, 30, day: 10)), diaper("d", t(23, 42, day: 10)), sleep("again", t(0, 5), nil)]
         let s = build(ev, now: t(2, 14), usePlan: false)
@@ -135,14 +135,14 @@ import SwiftUI
         XCTAssertEqual(s[0].summary, "120 ml taken · 1 diaper", "the afternoon's bottle is in the day's section")
         let e = s[0].entries
         XCTAssertEqual(e.map(\.id), ["sleep-again", "diaper-d", "sleep-night", "feed-dream"])
-        XCTAssertEqual(e[0].title, "Asleep"); XCTAssertEqual(e[0].detail, "since 12:05 am"); XCTAssertEqual(e[0].trailing, "2 h 9 so far")
-        XCTAssertEqual(e[2].title, "Night sleep"); XCTAssertEqual(e[2].detail, "7:10 pm – 11:40 pm · crib"); XCTAssertEqual(e[2].trailing, "4 h 30")
+        XCTAssertEqual(e[0].title, "Asleep"); XCTAssertEqual(e[0].detail, "since 12:05 AM"); XCTAssertEqual(e[0].trailing, "2 h 9 so far")
+        XCTAssertEqual(e[2].title, "Night sleep"); XCTAssertEqual(e[2].detail, "7:10 PM – 11:40 PM · crib"); XCTAssertEqual(e[2].trailing, "4 h 30")
         XCTAssertFalse(e.contains { $0.kind == .wake }, "no wake-up in the night's section")
         XCTAssertEqual(s[1].title, "Yesterday", "after midnight the evening's day is yesterday")
         XCTAssertEqual(s[1].entries.map(\.id), ["feed-day"]); XCTAssertEqual(s[1].summary, "90 ml taken")
     }
 
-    /// A full day, then the night: 6:50 am wake, naps at 9:10 and 12:05, feeds and diapers, down at 7:10 pm, a dream feed at 8:30 pm.
+    /// A full day, then the night: 6:50 AM wake, naps at 9:10 and 12:05, feeds and diapers, down at 7:10 PM, a dream feed at 8:30 PM.
     func dayThenNight(nightDay d: Int = 11) -> [EventDTO] {
         [sleep("lastNight", t(19, 30, day: d - 1), t(6, 50, day: d)), sleep("nap1", t(9, 10, day: d), t(10, 20, day: d)), bottle("b1", t(10, 40, day: d)),
          diaper("d1", t(11, 5, day: d)), sleep("nap2", t(12, 5, day: d), t(13, 25, day: d)), bottle("b2", t(15, day: d)), diaper("d2", t(17, day: d)),
@@ -158,7 +158,7 @@ import SwiftUI
         XCTAssertEqual(s[0].summary, "120 ml taken")
         XCTAssertEqual(s[1].entries.map(\.id), dayIDs, "the day, newest first, the wake-up last")
         XCTAssertEqual(s[1].summary, "240 ml taken · 2 diapers")
-        XCTAssertEqual(s[1].entries.last?.detail, "6:50 am")
+        XCTAssertEqual(s[1].entries.last?.detail, "6:50 AM")
         XCTAssertEqual(s[1].entries.first { $0.id == "sleep-nap2" }?.title, "Nap 2")
         // the day's range: from its midnight to the night's start; last night's sleep is in neither
         XCTAssertTrue(s[1].entries.allSatisfy { $0.time >= t(0) && $0.time < t(19, 10) })
@@ -170,7 +170,7 @@ import SwiftUI
 
     func testAt214amTheNightThenYesterday() {
         var ev = dayThenNight()
-        ev[7] = sleep("night", t(19, 10), t(23, 40))   // up at 11:40 pm, then back down at 12:05 am
+        ev[7] = sleep("night", t(19, 10), t(23, 40))   // up at 11:40 PM, then back down at 12:05 AM
         ev += [diaper("d3", t(23, 45)), sleep("again", t(0, 5, day: 12), nil)]
         let s = build(ev, now: t(2, 14, day: 12), usePlan: false)
         XCTAssertEqual(s.map(\.id), [.earlier, .day])
@@ -184,7 +184,7 @@ import SwiftUI
     }
 
     func testByDayNothingChanges() {
-        let ev = Array(dayThenNight().prefix(7))   // the day only, at 5:30 pm
+        let ev = Array(dayThenNight().prefix(7))   // the day only, at 5:30 PM
         XCTAssertEqual(build(ev, now: t(17, 30)).map(\.id), [.comingUp, .earlier])
         XCTAssertEqual(build(ev, now: t(17, 30)).last?.title, "Earlier today")
     }
@@ -195,13 +195,13 @@ import SwiftUI
         XCTAssertEqual(s.map(\.id), [.earlier])
     }
 
-    /// A night that began after midnight (down at 12:30 am): the day section is still the evening's day, from its midnight, with its
+    /// A night that began after midnight (down at 12:30 AM): the day section is still the evening's day, from its midnight, with its
     /// evening, not the half hour since midnight.
     func testANightThatBeganAfterMidnightKeepsTheWholeDayBefore() {
         var ev = Array(dayThenNight(nightDay: 10).prefix(7))            // the 10th: up at 6:50, naps, feeds, diapers
         ev += [bottle("late", t(21, day: 10)), diaper("d9", t(23, day: 10)), sleep("night", t(0, 30), nil)]
         let ids = ["diaper-d9", "feed-late"] + dayIDs
-        // no plan: the night's day is the day before 12:30 am
+        // no plan: the night's day is the day before 12:30 AM
         let s = build(ev, now: t(2, 14), usePlan: false)
         XCTAssertEqual(s.map(\.id), [.earlier, .day])
         XCTAssertEqual(s[0].entries.map(\.id), ["sleep-night"])
@@ -247,7 +247,7 @@ import SwiftUI
         var ams = Calendar(identifier: .gregorian); ams.timeZone = TimeZone(identifier: "Europe/Amsterdam")!
         func a(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { ams.date(from: DateComponents(year: 2027, month: 3, day: d, hour: h, minute: m))! }
         func sec(_ ev: [EventDTO], _ now: Date) -> [TodayTimeline.Section] { TodayTimeline.sections(events: ev, plan: nil, now: now, calendar: ams, baby: baby) }
-        // the day of the change: a diaper at a quarter past every hour there is, then down at 7:10 pm; now 9 pm
+        // the day of the change: a diaper at a quarter past every hour there is, then down at 7:10 PM; now 9 pm
         let hours = [0, 1, 3] + Array(4...18)
         var ev = hours.map { diaper("h\($0)", a(28, $0, 15)) } + [sleep("night", a(28, 19, 10), nil)]
         var s = sec(ev, a(28, 21))
@@ -256,7 +256,7 @@ import SwiftUI
         XCTAssertEqual(Set(dayIDs), Set(hours.map { "diaper-h\($0)" }), "every hour of the short day, none lost")
         XCTAssertEqual(dayIDs.count, hours.count, "none repeated")
         XCTAssertEqual(s[1].summary, "\(hours.count) diapers")
-        // the night across the change: down 7:10 pm on the 27th, diapers at 11:30 pm, 1:30 am and 3:15 am; now 3:30 am
+        // the night across the change: down 7:10 PM on the 27th, diapers at 11:30 PM, 1:30 AM and 3:15 AM; now 3:30 AM
         ev = [diaper("day", a(27, 15)), sleep("night", a(27, 19, 10), nil), diaper("n1", a(27, 23, 30)), diaper("n2", a(28, 1, 30)), diaper("n3", a(28, 3, 15))]
         s = sec(ev, a(28, 3, 30))
         XCTAssertEqual(s.map(\.id), [.earlier, .day])
@@ -267,7 +267,7 @@ import SwiftUI
     }
 
     func testAtNightComingUpHasOnlyWhatIsBeforeTheMorning() {
-        // 2:14 am in the night: tomorrow's nap and bedtime are not "coming up" yet
+        // 2:14 AM in the night: tomorrow's nap and bedtime are not "coming up" yet
         let tomorrowNap = PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(9), likely: t(9, 10), latest: t(9, 30))
         let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))
         let p = PlanDTO(rows: [tomorrowNap, bed], dayStart: nil, createdAt: t(19, 0, day: 10))
@@ -284,7 +284,7 @@ import SwiftUI
     func testAnOpenNapIsStillGoingAndNothingShowsIdsOrKeys() {
         let s = build([sleep("s", t(11, 4), nil)], now: t(11, 50))
         let nap = s.last!.entries.first { $0.kind == .sleep }
-        XCTAssertEqual(nap?.title, "Asleep"); XCTAssertEqual(nap?.detail, "since 11:04 am"); XCTAssertEqual(nap?.trailing, "46 min so far")
+        XCTAssertEqual(nap?.title, "Asleep"); XCTAssertEqual(nap?.detail, "since 11:04 AM"); XCTAssertEqual(nap?.trailing, "46 min so far")
         for entry in s.flatMap(\.entries) { XCTAssertFalse(DecisionText.looksLikeAnId(entry.title + entry.detail), "\(entry)") }
     }
 
@@ -329,7 +329,7 @@ import SwiftUI
             return try XCTUnwrap(s.flatMap(\.entries).first { $0.id == "predicted-pf" })
         }
         XCTAssertEqual(try row(t(14, 5)).spoken, "Bottle, now, about 120 ml", "due: now")
-        XCTAssertEqual(try row(t(14, 20)).spoken, "Bottle, overdue, was due 2:00 pm, about 120 ml")
+        XCTAssertEqual(try row(t(14, 20)).spoken, "Bottle, overdue, was due 2:00 PM, about 120 ml")
     }
 
     func testActionLoggedDecisionsAreHiddenButOtherAnswersStay() {
@@ -417,14 +417,14 @@ extension TodayTimelineTests {
         // awake since the nap ended at 12:38
         let awake = try XCTUnwrap(up([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).first)
         XCTAssertEqual(awake.id, "now"); XCTAssertEqual(awake.kind, .now)
-        XCTAssertEqual(awake.title, "Awake now"); XCTAssertEqual(awake.detail, "since 12:38 pm"); XCTAssertEqual(awake.trailing, "42m")
-        XCTAssertEqual(awake.spoken, "Awake now, since 12:38 pm, 42 minutes")
+        XCTAssertEqual(awake.title, "Awake now"); XCTAssertEqual(awake.detail, "since 12:38 PM"); XCTAssertEqual(awake.trailing, "42m")
+        XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
         XCTAssertTrue(awake.eventIDs.isEmpty, "not tappable"); XCTAssertFalse(awake.isFuture); XCTAssertNil(awake.role)
         XCTAssertEqual(up([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).dropFirst().map(\.title), ["Next nap", "Bedtime"], "then the rest")
         // a nap: "Napping now"
         let nap = try XCTUnwrap(up([sleep("s1", t(12, 5), nil)], now: t(12, 47)).first)
-        XCTAssertEqual(nap.title, "Napping now"); XCTAssertEqual(nap.detail, "since 12:05 pm"); XCTAssertEqual(nap.trailing, "42m")
-        XCTAssertEqual(nap.spoken, "Napping now, since 12:05 pm, 42 minutes")
+        XCTAssertEqual(nap.title, "Napping now"); XCTAssertEqual(nap.detail, "since 12:05 PM"); XCTAssertEqual(nap.trailing, "42m")
+        XCTAssertEqual(nap.spoken, "Napping now, since 12:05 PM, 42 minutes")
         // the night's sleep: "Asleep now", and Coming up shows for it alone (nothing else before the morning)
         let night = up([sleep("n", t(19, 10), nil)], now: t(21, 15))
         XCTAssertEqual(night.map(\.id), ["now"])

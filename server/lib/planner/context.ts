@@ -24,6 +24,7 @@ import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age
 import { liveDecision } from "./decision-card";
 import { decisionPhrase, stirDetails } from "./guards";
 import { decideNight, publicNight, storedNightState, type Night } from "./night";
+import { newbornFeedPlan, newbornFeedsForModel, type NewbornFeedPlan } from "./newborn-feeds";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
@@ -182,11 +183,25 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
         : {}),
     };
   }
+  // LUL-112: the server closed this sleep when a new one started. Its end is a guess, and the
+  // model reads that in words of its own, not as the stored key.
+  const endAtApproximate = row.type === "sleep" && row.endAt !== null && payload.endedBy === "auto";
+  if (endAtApproximate) {
+    const { endedBy: _mark, endedByAt: _at, ...rest } = payload;
+    payload = rest;
+  }
   return {
     id: row.id,
     type: row.type,
     startAt: toLocalIso(row.startAt, timeZone),
     ...(row.endAt ? { endAt: toLocalIso(row.endAt, timeZone) } : {}),
+    ...(endAtApproximate
+      ? {
+          endAtApproximate: true,
+          endNote:
+            "The wake-up was not logged. The server closed this sleep when the next one started; its end is a guess.",
+        }
+      : {}),
     ...(Object.keys(payload).length > 0 ? { payload } : {}),
     ...(row.source === "tap" ? {} : { source: row.source }),
   };
@@ -278,11 +293,30 @@ export function dreamFeedContextLine(preference: DreamFeedPreference | null): st
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
  */
+/** LUL-114: what a newborn's feeds are planned from, or null from 57 days. */
+export function newbornFeedPlanOf(
+  context: PlanningContext,
+  events: EventRow[],
+  now: Date,
+): NewbornFeedPlan | null {
+  return newbornFeedPlan({
+    referenceAgeDays: context.age?.referenceAgeDays,
+    reference: context.reference?.row,
+    feedingTypes: context.baby.feedingTypes,
+    events,
+    now,
+    planMadeAt: context.plan?.createdAt ?? null,
+    babyName: context.baby.name,
+    timeZone: context.timeZone,
+  });
+}
+
 export function contextForModel(context: PlanningContext): Record<string, unknown> {
   const { timeZone, now, day } = context;
   const volumeUnit = context.volumeUnit ?? context.family?.volumeUnit ?? "ml";
   const local = localParts(now, timeZone);
   const dayAgo = now.getTime() - 24 * 3_600_000;
+  const newborn = newbornFeedPlanOf(context, context.events, now);
   const recent = context.events.filter(
     (row) => row.startAt.getTime() >= dayAgo || row.endAt === null || row.endAt.getTime() >= dayAgo,
   );
@@ -320,6 +354,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     ageReference: context.reference
       ? { today: context.reference.row, startsInTheNext4Weeks: context.reference.next4Weeks }
       : null,
+    // LUL-114: only for a baby of up to 8 weeks. Older babies' context is as it was.
+    ...(newborn ? { newbornFeeds: newbornFeedsForModel(newborn) } : {}),
     volumeUnit,
     profile: {
       facts: context.facts,

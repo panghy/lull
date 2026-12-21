@@ -33,12 +33,16 @@ struct DayRingModel: Equatable {
     struct Label: Equatable {
         enum Style: Equatable { case past, open, planned }
         var time: Date; var text: String; var style: Style
+        /// How long the sleep (or planned nap) is: when two labels would overprint, the longer one stays (LUL-105).
+        var length: TimeInterval = 0
     }
     struct Anchor: Equatable {
         enum Kind: Equatable { case sun, sunset }
         var kind: Kind; var time: Date; var isEstimate: Bool
         /// "7:05 AM", "~7:00 PM": the time as the phone shows it (an estimate has a ~).
         var text: String
+        /// LUL-104 r2: past the planned bedtime the caption is that bedtime, drawn in the overdue tint.
+        var isOverdue = false
     }
 
     var start: Date
@@ -60,6 +64,12 @@ struct DayRingModel: Equatable {
     var planIsStale: Bool
     /// By day, the plan's bedtime row while it is still to come: the end badge then opens its card.
     var bedtimeRowID: String? = nil
+    /// LUL-104: by day, when the ring runs on past the planned bedtime: the plan's bedtime. The ring then ends at the later of now and the
+    /// last logged event (so also before bedtime, when something logged ends after it) and this time keeps its own place on it; nil
+    /// when the ring ends at bedtime, and at night.
+    var bedtime: Date? = nil
+    /// The stretch of the ring past the planned bedtime, drawn in the overdue tint.
+    var pastBedtime: ClosedRange<Date>? { bedtime.flatMap { $0 < end ? $0...end : nil } }
     /// The day's (or night's) diaper changes.
     var diapers: [Diaper] = []
     /// The stirs, a sand badge each (a lavender outline with a check once settled).
@@ -80,9 +90,9 @@ struct DayRingModel: Equatable {
     /// A label and where it is drawn, in degrees.
     struct PlacedLabel: Equatable { var label: Label; var degrees: Double }
     /// The labels where they are drawn. A planned time within one badge width of a badge (or a ghost) moves aside, or is left out.
-    func placedLabels(layout l: DayRingLayout) -> [PlacedLabel] {
+    func placedLabels(layout l: DayRingLayout, typeSize: DynamicTypeSize = .large) -> [PlacedLabel] {
         let badges = markers(layout: l).map(\.degrees) + predictedFeeds.map { ghostDegrees($0, layout: l) }
-        return labels.compactMap { lab in
+        let placed: [PlacedLabel] = labels.compactMap { lab in
             switch lab.style {
             case .open: return PlacedLabel(label: lab, degrees: DayRingLayout.openLabelDegrees(timeAtDegrees: degrees(at: lab.time), night: isNight))
             case .past: return PlacedLabel(label: lab, degrees: degrees(at: lab.time) + DayRingLayout.labelOffset(.past))
@@ -91,6 +101,12 @@ struct DayRingModel: Equatable {
                     .map { PlacedLabel(label: lab, degrees: $0) }
             }
         }
+        // two that would overprint at this text size: the longer sleep's label stays (`RingLabels`)
+        let fonts = l.labelFonts(typeSize: typeSize)
+        let stay = RingLabels.kept(placed.map {
+            .init(length: $0.label.length, time: $0.label.time, box: l.labelBox(text: $0.label.text, style: $0.label.style, degrees: $0.degrees, fonts: fonts))
+        })
+        return placed.indices.filter(stay.contains).map { placed[$0] }
     }
     /// Where a ghost goes: its likely time, or, due now, just after the now knob; kept clear of both ends like the logged badges
     /// (`DayRingLayout.markers`), so a feed near sunrise sits above the dawn's glow, never on the sun or under the water.
@@ -150,18 +166,17 @@ struct DayRingModel: Equatable {
             .map { e in Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue),
                              settledAt: StirSettle.at(e, events: events, now: now)) }
 
-        // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
+        // labels: a start time near each sleep and planned nap (two that would overprint are settled when drawn, `placedLabels`), a past one not near the ring's start
         var labels: [Label] = []
-        for p in planned { labels.append(Label(time: p.at, text: "~" + Fmt.clock(p.at, calendar: calendar), style: .planned)) }
+        for p in planned { labels.append(Label(time: p.at, text: "~" + Fmt.clock(p.at, calendar: calendar), style: .planned, length: p.end.timeIntervalSince(p.start))) }
         for e in sleepEvents {
             if e.end == nil {
                 // by night an open sleep that began within minutes of the ring's start has the anchor's time already
                 if DayRingLayout.dropsOpenLabel(minutesAfterStart: e.start.timeIntervalSince(g.start) / 60, night: g.isNight) { continue }
-                labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open))
-            } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
+                labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open, length: max(0, now.timeIntervalSince(e.start))))
+            } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past, length: max(0, (e.end ?? e.start).timeIntervalSince(e.start)))) }
         }
-        let shown = Set(RingLabels.visible(labels.map(\.time)))
-        labels = labels.filter { shown.contains($0.time) }.sorted { $0.time < $1.time }
+        labels.sort { $0.time < $1.time }
 
         // a time that has not happened yet is a plan, not a log: the end of the ring (bedtime by day, the morning by night) is an estimate
         // until it comes; a start is an estimate only when it was guessed
@@ -174,12 +189,17 @@ struct DayRingModel: Equatable {
             let lo = max(from, g.start), hi = min(now, g.end)
             return lo < hi ? lo...hi : nil
         }
+        // LUL-104: past the planned bedtime (the ring has run on to now) bedtime keeps its own place: a tick, and the stretch after it in the
+        // overdue tint; the right caption then says the planned bedtime, not the ring's end. The geometry's bedtime is the only one.
+        let bedtime = g.isNight ? nil : g.plannedEnd.flatMap { $0 < g.end ? $0 : nil }
         let startAnchor = anchor(g.isNight ? .sunset : .sun, g.start, estimate: g.startIsGuess)
-        let endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
+        var endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
+        if let bedtime { endAnchor = anchor(.sunset, bedtime, estimate: true); endAnchor.isOverdue = true }
         return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,
                             openSleepExpectedEnd: wakeBy.flatMap { $0 > now ? $0 : nil }, plannedNaps: planned, windows: windows, feeds: feeds,
                             runningFeed: running, labels: labels, planIsStale: planIsStale,
                             bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
+                            bedtime: bedtime,
                             diapers: diapers, stirs: stirs,
                             predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge, dreamFeedOn: dreamFeedOn, unit: unit)
                                 .filter { $0.at >= g.start && $0.at <= g.end && !$0.isPastWindow },   // past its window: listed only
@@ -210,11 +230,16 @@ struct DayRing: View {
     var highlight: [String]? = nil
     /// Increase Contrast: the badges' outlines and glyphs at 2.2 u instead of 1.6 u.
     @Environment(\.colorSchemeContrast) private var contrast
+    /// The text size the labels are drawn at (the Home page stops it at xxxLarge): what decides which labels would overprint.
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
         let increased = contrast == .increased
-        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight) }
+        // the ring stops growing at xxxLarge whatever its host does (the iPad chat's did not cap it): what is drawn is what was measured
+        let size = min(typeSize, Theme.ringTypeLimit)
+        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight, typeSize: size) }
+            .dynamicTypeSize(...Theme.ringTypeLimit)
             .frame(width: l.boxSize.width, height: l.boxSize.height)
             .accessibilityHidden(true)
     }
@@ -256,30 +281,63 @@ struct DayRing: View {
 
     /// Both ends dissolve into the horizon glow: clear within 13 u of the sun and the moon, fading in by 34 u (28 u with Increase Contrast).
     /// Erases (`destinationOut`) what `layer` holds there: the arc and sleeps, and, in their own layer, the ghosts and badges.
-    static func applyEndpointDissolve(_ layer: inout GraphicsContext, layout l: DayRingLayout, increasedContrast: Bool) {
+    static func applyEndpointDissolve(_ layer: inout GraphicsContext, layout l: DayRingLayout, increasedContrast: Bool, end: Bool = true) {
         let u = l.u
         let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
         let dissolve = SwiftUI.Gradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.92), location: 0.38),
                                                 .init(color: .black.opacity(0.38), location: 0.68), .init(color: .clear, location: 1)])
         let rOuter = (increasedContrast ? 28 : 34) * u
         layer.blendMode = .destinationOut
-        for c in [l.point(startA, radius: l.radius), l.point(endA, radius: l.radius)] {
+        for c in end ? [l.point(startA, radius: l.radius), l.point(endA, radius: l.radius)] : [l.point(startA, radius: l.radius)] {
             layer.fill(Path(ellipseIn: CGRect(x: c.x - rOuter, y: c.y - rOuter, width: 2 * rOuter, height: 2 * rOuter)),
                        with: .radialGradient(dissolve, center: c, startRadius: 13 * u, endRadius: rOuter))
         }
     }
 
+    /// A sleep's neon tube: where it is drawn (`DayRingLayout.TubeSpan`) and its outline on the track.
+    struct SleepTube { var id: String; var isOpen: Bool; var span: DayRingLayout.TubeSpan; var path: Path }
+    /// Every sleep's tube, as the Canvas draws them: from its start (never before the ring's) to its end (never after the ring's), the open
+    /// one to now; a short one at least `DayRingLayout.minSleepTubeLength` long (`DayRingLayout.sleepTubeSpans`).
+    static func sleepTubes(model m: DayRingModel, layout l: DayRingLayout) -> [SleepTube] {
+        let now = m.degrees(at: m.now)
+        let raw = m.sleeps.map { s -> (from: Double, to: Double, isOpen: Bool) in
+            let from = m.degrees(at: max(s.start, m.start))
+            return (from, s.end.map { m.degrees(at: min($0, m.end)) } ?? l.arcEndAtNow(start: from, now: now), s.end == nil)
+        }
+        return zip(m.sleeps, l.sleepTubeSpans(raw, ring: DayRingGeometry.startDegrees...(DayRingGeometry.startDegrees + DayRingGeometry.sweep))).map { s, span in SleepTube(id: s.id, isOpen: s.end == nil, span: span, path: l.tubePath(span)) }
+    }
+
+    /// The running feed's arc, as the Canvas draws it: its outline (the capped arc stroked at the feed's width), its round tip at the
+    /// shading's edge (now). A feed younger than its two caps is a dot as wide as the feed, ending at now (like an open sleep): never
+    /// drawn into the future. Nil when there is no running feed, or it starts after now.
+    static func runningFeedPath(model m: DayRingModel, layout l: DayRingLayout) -> Path? {
+        guard let rf = m.runningFeed, rf.start <= m.now else { return nil }
+        let now = m.degrees(at: m.now)
+        let from = min(m.degrees(at: rf.start), now - 2 * l.capDegrees(l.runningFeedWidth))
+        return l.cappedArc(from: .degrees(from), to: .degrees(now), width: l.runningFeedWidth)
+            .strokedPath(StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
+    }
+
     /// An endpoint time is drawn only when it has text: the landing screen's empty ring (`DayRingModel.landing`) has none, so its ends
     /// dissolve straight into the sunrise and the moon.
+    /// The sunrise dissolve at the start stays; the end dissolves into the sunset and the moon except past the planned bedtime, where the
+    /// end is "now" and the newest data is never faded (LUL-104).
+    static func dissolvesStart(_ m: DayRingModel) -> Bool { true }
+    static func dissolvesEnd(_ m: DayRingModel) -> Bool { m.bedtime == nil }
+    /// A caption's colour: the overdue tint for the planned bedtime past it, else the sun's ink or the moon's lavender (the text colour
+    /// with Increase Contrast, which also keeps the overdue one readable).
+    static func anchorColor(_ a: DayRingModel.Anchor, palette p: RingPalette, increasedContrast: Bool) -> Color {
+        if a.isOverdue { return p.overdue }
+        return increasedContrast ? p.text : (a.kind == .sun ? p.sunInk : p.lavender)
+    }
     static func drawsAnchorText(_ a: DayRingModel.Anchor) -> Bool { !a.text.isEmpty }
 
     static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false,
-                     highlight: [String]? = nil) {
+                     highlight: [String]? = nil, typeSize: DynamicTypeSize = .large) {
         let u = l.u
         let style = Style(model: m, increasedContrast: increasedContrast)
         func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
         let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
-        let nowA = ang(m.now)
         let plannedOpacity = m.planIsStale ? 0.45 : 1.0
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
         let markers = m.markers(layout: l)
@@ -331,24 +389,23 @@ struct DayRing: View {
                 }
                 L.stroke(line, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
             }
-            // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
-            let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
-            let tubes: [(pill: Path, color: Color)] = m.sleeps.map { s in
-                let from = ang(max(s.start, m.start))
-                let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
-                return (l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke), s.end == nil ? p.napNow : p.nap)
+            // LUL-104: the stretch past the planned bedtime in the overdue tint, a tick across the track where bedtime was planned
+            if let pb = m.pastBedtime {
+                L.stroke(l.arc(from: ang(pb.lowerBound), to: ang(pb.upperBound), radius: l.radius), with: .color(p.overdue.opacity(increasedContrast ? 0.5 : 0.3)),
+                         style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
+                var tick = Path(), a = ang(pb.lowerBound), half = l.trackWidth / 2
+                tick.move(to: l.point(a, radius: l.radius - half)); tick.addLine(to: l.point(a, radius: l.radius + half))
+                L.stroke(tick, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 2.6 : 2) * u, lineCap: .round))
             }
+            // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
+            let tubes: [(pill: Path, color: Color)] = Self.sleepTubes(model: m, layout: l).map { ($0.path, $0.isOpen ? p.napNow : p.nap) }
             Self.neonTubes(&L, tubes, backdrop: p.bg, glow: style.glow, u: u)
             // the running feed's arc, its round end at the shading's edge
-            if let rf = m.runningFeed, rf.start <= m.now {
-                let from = ang(rf.start)
-                L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
-                         with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
-            }
+            if let feed = Self.runningFeedPath(model: m, layout: l) { L.fill(feed, with: .color(p.mint.opacity(mintOpacity))) }
             // the badges are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
             for (c, r) in markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
-            Self.applyEndpointDissolve(&L, layout: l, increasedContrast: increasedContrast)
+            Self.applyEndpointDissolve(&L, layout: l, increasedContrast: increasedContrast, end: Self.dissolvesEnd(m))
         }
 
         // 10: a glyph badge for every feed and diaper, on top of the sleeps (mint feeds, peach diapers); badges that would touch are one "…"
@@ -415,18 +472,19 @@ struct DayRing: View {
                     B.stroke(s == nil ? RingGlyphs.stir(at: c, u: u) : RingGlyphs.check(at: c, u: u), with: .color(color), style: line)
                 }
             }
-            Self.applyEndpointDissolve(&B, layout: l, increasedContrast: increasedContrast)
+            Self.applyEndpointDissolve(&B, layout: l, increasedContrast: increasedContrast, end: Self.dissolvesEnd(m))
         }
 
         // labels follow the ring: turned to the tangent, flipped on the lower half; a planned time near a badge moves aside or is left out
-        for placed in m.placedLabels(layout: l) {
+        let fonts = l.labelFonts(typeSize: typeSize)
+        for placed in m.placedLabels(layout: l, typeSize: typeSize) {
             let lab = placed.label
             let place = l.labelPlacement(at: .degrees(placed.degrees))
             var c2 = ctx
             if lab.style == .planned { c2.opacity = plannedOpacity }
             c2.translateBy(x: place.point.x, y: place.point.y)
             c2.rotate(by: place.rotation)
-            let font = lab.style == .planned ? Theme.ui(12.5 * u, weight: .semibold) : Theme.ui(12 * u, weight: .medium)
+            let font = fonts.text(lab.style)
             let color = lab.style == .past ? p.faint : (lab.style == .open ? p.dim : p.lavender)
             c2.draw(Text(lab.text).font(font).monospacedDigit().foregroundColor(color), at: .zero, anchor: .center)
         }
@@ -435,7 +493,7 @@ struct DayRing: View {
         for (a, at) in [(m.startAnchor, startA), (m.endAnchor, endA)] where drawsAnchorText(a) {
             let c = l.point(at, radius: l.radius)
             let x = at == startA ? max(c.x, 38 * u) : min(c.x, l.boxSize.width - 38 * u)
-            let color = increasedContrast ? p.text : (a.kind == .sun ? p.sunInk : p.lavender)
+            let color = anchorColor(a, palette: p, increasedContrast: increasedContrast)
             ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: x, y: l.timestampY), anchor: .top)
         }
 

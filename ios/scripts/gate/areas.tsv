@@ -2,7 +2,7 @@
 # test-gate.sh --tier change --areas "<areas>" runs the unit and watch suites and only these areas' UI classes, on one iOS version.
 # One area per line: area<TAB>its classes, separated by spaces.
 chat	ChatComposerUITests ChatRetryUITests ChatStreamUITests ChatSuggestionUITests ChatUITests ComposerProbeVerdictTests
-home	HomeUITests HomeFitUITests HomeRetapUITests PlanAndRingUITests IdealTimeCardsUITests SleepCardsUITests NightUITests StatusFullTextUITests UndoCapsuleUITests ComingUpUITests
+home	HomeUITests HomeFitUITests HomeRetapUITests PlanAndRingUITests IdealTimeCardsUITests SleepCardsUITests NightUITests StatusFullTextUITests UndoCapsuleUITests ComingUpUITests BabyChipAXUITests Lul81BottleFollowUpUITests
 log	FeedUITests LogGlassUITests LogPanelUITests LogTileContrastUITests TimeSelectorUITests Lul78EndCardUITests
 history	HistoryUITests HistoryEditUITests
 settings	SettingsUITests SettingsKeyUITests BabiesUITests CaregiverUITests DreamFeedUITests

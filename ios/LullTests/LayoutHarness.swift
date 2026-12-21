@@ -25,6 +25,10 @@ import XCTest
         static var iPhone17ProMax: Device {
             Device(name: "iPhone 17 Pro Max", size: CGSize(width: 440, height: 956), safeArea: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
         }
+        /// The 13" iPad Pro in portrait (LUL-98's sidebar): 1032 × 1376, the status bar and the home indicator's insets.
+        static var iPadPro13: Device {
+            Device(name: "iPad Pro 13-inch", size: CGSize(width: 1032, height: 1376), safeArea: UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0))
+        }
     }
 
     /// The probes' frames, by name, as last reported.

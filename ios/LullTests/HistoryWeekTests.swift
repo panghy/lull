@@ -144,7 +144,7 @@ import XCTest
         XCTAssertNil(HistoryDay.ongoing(on: today, in: [over], now: now, calendar: c), "over: it stays on the evening it began")
         var started = ev(EventKind.sleep, day(2026, 12, 8, 1, 30, c)); started.end = nil
         XCTAssertNil(HistoryDay.ongoing(on: today, in: [started], now: now, calendar: c), "began today: already in today's list")
-        XCTAssertEqual(HistoryRowText.ongoingTitle(night, calendar: c), "Asleep since 7:10 pm")
+        XCTAssertEqual(HistoryRowText.ongoingTitle(night, calendar: c), "Asleep since 7:10 PM")
         night.payload["location"] = "crib"
         XCTAssertEqual(HistoryRowText.ongoingDetail(night, baby: .they, now: now, calendar: c), "Started yesterday · Crib")
     }
@@ -155,8 +155,8 @@ import XCTest
         let c = cal(firstWeekday: 1)
         let now = day(2026, 12, 8, 14, 10, c)
         var nap = ev(EventKind.sleep, day(2026, 12, 8, 11, 4, c), end: day(2026, 12, 8, 12, 38, c)); nap.payload["location"] = "crib"
-        XCTAssertEqual(HistoryRowText.time(nap, calendar: c), "11:04 am")
-        XCTAssertEqual(HistoryRowText.detail(nap, baby: .they, calendar: c), "11:04 am – 12:38 pm · Crib")
+        XCTAssertEqual(HistoryRowText.time(nap, calendar: c), "11:04 AM")
+        XCTAssertEqual(HistoryRowText.detail(nap, baby: .they, calendar: c), "11:04 AM – 12:38 PM · Crib")
         XCTAssertEqual(HistoryRowText.duration(nap, now: now), "1 h 34")
         var open = nap; open.end = nil
         XCTAssertEqual(HistoryRowText.duration(open, now: now), "3 h 06", "still going: until now")

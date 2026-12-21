@@ -71,7 +71,7 @@ final class PlanAndRingUITests: LullUITestCase {
         // the ring cards' one look: the time and the length, no put-down window, the reason, Ask as a quiet link, no Done
         XCTAssertTrue(app.descendants(matching: .any)["card.planned"].firstMatch.waitForExistence(timeout: 5))
         let summary = app.staticTexts["ringCard.summary"]
-        XCTAssertTrue(summary.label.hasPrefix("~3:35 pm for ~"), summary.label)
+        XCTAssertTrue(summary.label.hasPrefix("~3:35 PM for ~"), summary.label)
         XCTAssertFalse(summary.label.contains("–"), "no window: \(summary.label)")
         XCTAssertTrue(app.staticTexts["ringCard.why"].exists)
         XCTAssertFalse(app.buttons["ringCard.wakeUp"].exists, "a plan has no sleep actions")

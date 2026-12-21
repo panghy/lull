@@ -68,7 +68,7 @@ describe("chat", () => {
     const [work, receipt, model] = res.body.messages;
     expect(res.body.messages.map((m: any) => m.kind)).toEqual(["work", "receipt", "model"]);
     expect(work.text).toBe("Lull updated the plan");
-    expect(receipt.text).toBe("Logged nap 2:10–3:05");
+    expect(receipt.text).toBe("Logged nap 2:10–3:05 PM");
     expect(model.text).toBe("Logged. Next nap around 4:55.");
     // The event the model wrote: stored, marked as the model's, and sent with the turn.
     const [stored] = await ctx.db.select().from(eventTable).where(eq(eventTable.type, "sleep"));
@@ -102,7 +102,7 @@ describe("chat", () => {
     });
     expect(undone.body.event.deletedAt).not.toBeNull();
     expect(ctx.openrouter.chats.at(-1)!.last.content).toContain(
-      "Removed from the log: nap 2:10–3:05.",
+      "Removed from the log: nap 14:10–15:05.",
     );
     rec.finish();
   });
@@ -151,8 +151,8 @@ describe("chat", () => {
     const res = await chat(token, "the nap ended 3:05, and delete the diaper");
 
     expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      "Changed nap 2:10–3:05 (was nap 2:10–2:50)",
-      "Deleted wet diaper at 3:00",
+      "Changed nap 2:10–3:05 PM (was nap 2:10–2:50 PM)",
+      "Deleted wet diaper at 3:00 PM",
       "Done.",
     ]);
     expect(res.body.messages[0].undo).toMatchObject({
@@ -228,7 +228,7 @@ describe("chat", () => {
     expect(thread.body.map((m: any) => [m.kind, m.text, m.createdAt])).toEqual([
       ["work", "Lull updated the plan", utc("09:30")],
       ["parent", "dirty diaper at 9:50", utc("10:00")],
-      ["receipt", "Logged dirty diaper at 9:50", utc("10:00")],
+      ["receipt", "Logged dirty diaper at 9:50 AM", utc("10:00")],
       ["model", "Logged.", utc("10:00")],
       ["work", "Lull updated the plan", utc("10:30")],
     ]);
@@ -307,7 +307,8 @@ describe("chat", () => {
   it("answers with a short line when the model cannot be reached, and keeps the message", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("10:00"));
-    ctx.openrouter.script({ fail: 502 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 502 }, { fail: 502 });
 
     const res = await chat(session.token, "how was his night?");
 
@@ -316,7 +317,7 @@ describe("chat", () => {
     // The line the server wrote is not replayed to the model as its own words.
     ctx.openrouter.script(say("He slept well."));
     await chat(session.token, "and now?");
-    const replayed = ctx.openrouter.chats[1]!.body.messages.map((m) => messageText(m.content));
+    const replayed = ctx.openrouter.chats.at(-1)!.body.messages.map((m) => messageText(m.content));
     expect(replayed).toContain("Parent (10:00): how was his night?");
     expect(replayed).not.toContain(CHAT_FAILED_TEXT);
   });
@@ -808,7 +809,7 @@ describe("model questions", () => {
 
     expect(done.body.messages.map((m: any) => [m.kind, m.text])).toEqual([
       ["work", "Lull updated the plan"],
-      ["receipt", "Logged teething status from 10:02"],
+      ["receipt", "Logged teething status from 10:02 AM"],
       ["model", "Logged. I widened the nap windows for today."],
     ]);
     expect(done.body.update).toMatchObject({
@@ -894,7 +895,8 @@ describe("onboarding questions", () => {
 
   it("answers 503 when the model fails, so the app skips the questions", async () => {
     const session = await ctx.signInReady();
-    ctx.openrouter.script({ fail: 500 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 500 }, { fail: 500 });
 
     const res = await first(session.token);
 

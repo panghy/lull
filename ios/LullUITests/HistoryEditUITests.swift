@@ -174,13 +174,13 @@ final class HistoryEditUITests: LullUITestCase {
         row.tap()
         for _ in 0..<12 { tap(app, "start.minus5") } // an hour back
         tap(app, "saveEvent")
-        // it is now on Monday, 11:30 pm, with the night sleep that began that evening
+        // it is now on Monday, 11:30 PM, with the night sleep that began that evening
         XCTAssertTrue(app.buttons["logRow.diaper"].waitForNonExistence(timeout: 2), "no longer today")
         XCTAssertFalse(app.buttons["logRow.diaper"].waitForExistence(timeout: 1), "and it does not come back")
         tap(app, "dayChip.2026-12-07")
         let moved = app.buttons.matching(identifier: "logRow.diaper").firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 5))
-        XCTAssertTrue(moved.label.contains("11:30 pm"), moved.label)
+        XCTAssertTrue(moved.label.contains("11:30 PM"), moved.label)
         XCTAssertTrue(app.buttons["logRow.sleep"].exists)
     }
 }

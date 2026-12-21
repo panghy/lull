@@ -164,7 +164,7 @@ enum HistoryDay {
 enum HistoryRowText {
     static func time(_ e: EventDTO, calendar: Calendar) -> String { Fmt.clockAmPm(e.start, calendar: calendar) }
 
-    /// A sleep's span and place ("11:04 am – 12:38 pm · Crib"); the others as everywhere in the app.
+    /// A sleep's span and place ("11:04 AM – 12:38 PM · Crib"); the others as everywhere in the app.
     static func detail(_ e: EventDTO, baby: BabyRef, calendar: Calendar, unit: VolumeUnit = .ml) -> String {
         let base = EventText.detail(e, baby: baby, unit: unit)
         guard e.type == EventKind.sleep else { return base }
