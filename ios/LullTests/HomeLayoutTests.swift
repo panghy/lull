@@ -120,25 +120,43 @@ import XCTest
     /// widths).
     /// The page is 20 pt in from each side, the header 6 pt more (HomeView, TodayTimelineView). A short summary too: it is under the
     /// heading even where it would fit beside it (a long one fits beside it only on the widest phones).
+    /// And at the largest text size (P&D, when the UI test's design shot went): the summary whole (as tall as its text needs at that
+    /// width, so no line is cut) and clear of the heading.
     func testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth() async throws {
-        for summary in ["230 ml taken · breast 16 min · 3 diapers", "3 diapers"] {
-            let section = TodayTimeline.Section(id: .earlier, title: "Earlier today", summary: summary, entries: [])
-            for device in [LayoutHarness.Device.iPhone17ProMax, .iPhone17Pro] {
-                let header = TimelineSectionHeader(section: section) { EmptyView() }
-                    .padding(.horizontal, 6).padding(.horizontal, 20)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                let h = try LayoutHarness(header, device: device)
-                harness = h
-                let settled = await h.settle(["timeline.heading.earlier", "timeline.summary"])
-                let at = "\(device.name), \"\(summary)\""
-                XCTAssertTrue(settled, "\(at): settled \(h.frames)")
-                let heading = h.frame("timeline.heading.earlier"), line = h.frame("timeline.summary")
-                print("LUL-84 layout: testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth \(at) heading=\(heading) summary=\(line)")
-                XCTAssertGreaterThanOrEqual(line.minY, heading.maxY - 1, "\(at): under the heading: \(heading) \(line)")
-                XCTAssertEqual(line.minX, heading.minX, accuracy: 2, "\(at): at the heading's left: \(heading) \(line)")
-                await h.close()
-                harness = nil
+        for size in [DynamicTypeSize?.none, .accessibility5] {
+            for summary in ["230 ml taken · breast 16 min · 3 diapers", "3 diapers"] {
+                let section = TodayTimeline.Section(id: .earlier, title: "Earlier today", summary: summary, entries: [])
+                for device in [LayoutHarness.Device.iPhone17ProMax, .iPhone17Pro] {
+                    let width = device.size.width - 52
+                    let header = TimelineSectionHeader(section: section) { EmptyView() }
+                        .padding(.horizontal, 6).padding(.horizontal, 20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    let h = try LayoutHarness(header, device: device, typeSize: size)
+                    harness = h
+                    let settled = await h.settle(["timeline.heading.earlier", "timeline.summary"])
+                    let at = "\(device.name), \(size.map { "\($0)" } ?? "default size"), \"\(summary)\""
+                    XCTAssertTrue(settled, "\(at): settled \(h.frames)")
+                    let heading = h.frame("timeline.heading.earlier"), line = h.frame("timeline.summary")
+                    print("LUL-84 layout: testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth \(at) heading=\(heading) summary=\(line)")
+                    XCTAssertGreaterThanOrEqual(line.minY, heading.maxY - 1, "\(at): under the heading: \(heading) \(line)")
+                    XCTAssertEqual(line.minX, heading.minX, accuracy: 2, "\(at): at the heading's left: \(heading) \(line)")
+                    XCTAssertLessThan(line.intersection(heading).height, 0.5, "\(at): clear of the heading: \(heading) \(line)")
+                    if let size {
+                        let needs = summaryHeight(summary, width: width, size: size)
+                        XCTAssertGreaterThanOrEqual(line.height, needs - 1, "\(at): the whole summary, \(needs) pt of text: \(line)")
+                        XCTAssertLessThanOrEqual(line.width, width + 0.5, "\(at): inside the page: \(line)")
+                    }
+                    await h.close()
+                    harness = nil
+                }
             }
         }
+    }
+
+    /// The height the summary's text needs, uncut, at `width` and `size` (the header's own text and font, laid out on its own).
+    func summaryHeight(_ summary: String, width: CGFloat, size: DynamicTypeSize) -> CGFloat {
+        let text = Text(TimelineSectionHeader<EmptyView>.summaryLine(summary, accessibilitySize: size.isAccessibilitySize)).font(Theme.ui(13))
+            .environment(\.dynamicTypeSize, size)
+        return UIHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
     }
 }
