@@ -173,9 +173,17 @@ struct TimeSelector: View {
         }
         if timeBelow {
             VStack(alignment: .leading, spacing: 2) {
-                (Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text) + Text(" · ").font(Theme.ui(15)).foregroundStyle(Theme.sheetDim)
-                    + Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim))
-                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("\(id).hint")
+                // One line "label · hint"; when it would wrap (the largest text sizes) two lines "label" / "hint", so no "·" dangles at a line end.
+                ViewThatFits(in: .horizontal) {
+                    (Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text) + Text(" · ").font(Theme.ui(15)).foregroundStyle(Theme.sheetDim)
+                        + Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text)
+                        Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim)
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine).accessibilityIdentifier("\(id).hint")
                 timeButton(s)
             }.frame(maxWidth: .infinity, alignment: .leading)
         } else if Self.stacksTime(typeSize) {

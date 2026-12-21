@@ -136,6 +136,7 @@ final class NightOnboardingUITests: LullUITestCase {
         tap(app, "night.awake")
         tap(app, "backfillContinue")
         XCTAssertTrue(exists(app, "planReady", timeout: 20) || exists(app, "planContinue", timeout: 20))
+        shot("plan ready awake")
     }
 
     @MainActor func testNotInBedOpensTheNapsByItself() {

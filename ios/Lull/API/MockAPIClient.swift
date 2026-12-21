@@ -940,7 +940,11 @@ final class MockAPIClient: APIClient {
         let open = plan.nightKnown && plan.night?.endedAt == nil ? plan.night : nil
         // LUL-121: a night that onboarding just opened (an open sleep that began in the evening or before 5:00). The server's plan then holds
         // a bedtime row that IS this night (sleepEventId set, likely = the start, the morning wake in its gradient).
-        if reason == "onboarding", let o = stored.values.map(\.event).filter({ $0.type == EventKind.sleep && $0.end == nil && !$0.deleted }).max(by: { $0.start < $1.start }),
+        // The server also holds the night open while the baby is awake in it (an ended sleep and no day start after it).
+        let evs = stored.values.map(\.event).filter { !$0.deleted }
+        let nightSleep = evs.filter({ $0.type == EventKind.sleep && $0.end == nil }).max(by: { $0.start < $1.start })
+            ?? evs.filter({ e in (calendar.component(.hour, from: t) >= 18 || calendar.component(.hour, from: t) < 6) && e.type == EventKind.sleep && e.end != nil && !evs.contains(where: { $0.type == EventKind.dayStart && $0.start >= (e.end ?? e.start) }) }).max(by: { $0.start < $1.start })
+        if reason == "onboarding", let o = nightSleep,
            calendar.component(.hour, from: o.start) >= 18 || calendar.component(.hour, from: o.start) < 5 {
             let h = calendar.component(.hour, from: o.start)
             let morning = calendar.date(byAdding: .day, value: h < 5 ? 0 : 1, to: calendar.startOfDay(for: o.start)) ?? o.start

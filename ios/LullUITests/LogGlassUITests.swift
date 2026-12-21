@@ -37,7 +37,7 @@ final class LogGlassUITests: LullUITestCase {
 
     @MainActor func testTheTimeOpensTheWheelInAPopoverOverTheCard() {
         let app = launch()
-        tap(app, "btn.asleep"); tap(app, "start.minus5")
+        tap(app, "btn.asleep"); keepLayoutShot("log sheet default size"); tap(app, "start.minus5")
         tap(app, "start.open")
         XCTAssertTrue(app.datePickers["start.wheel"].waitForExistence(timeout: 5) || app.pickerWheels.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Only up to now (2:10 PM)"].exists)
