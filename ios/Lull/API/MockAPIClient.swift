@@ -233,7 +233,7 @@ final class MockAPIClient: APIClient {
                 let offered = 120.0, taken = Double(90 + v(k, 10 + i, 31))
                 let milk = i == 2 ? "breast_milk" : "formula"
                 let a = at(h, m, dayOffset: -k)
-                put(EventDTO(type: EventKind.bottle, start: a, end: a, payload: ["milk": .string(milk), "offeredMl": .number(offered), "takenMl": .number(taken)], updatedAt: now))
+                put(EventDTO(type: EventKind.bottle, start: a, end: a, payload: ["milk": .string(milk), "offeredMl": .number(offered), "takenMl": .number(taken)], updatedAt: a))
             }
             // breast feeds: one side in the morning, both at night
             let b1 = at(5, 0, dayOffset: -k + 1), b2 = at(17, 0, dayOffset: -k)
@@ -302,8 +302,9 @@ final class MockAPIClient: APIClient {
             e.plannedRow = napRow(id: "p-n\(i + 1)", likely: at(a.0, a.1).addingTimeInterval(10 * 60))
             if e.start < now { put(e) }
         }
+        // a past bottle was last written when it was logged, not now: BottleFollowUp reads a recent write as a late log (LUL-81)
         put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
-                     payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: now))
+                     payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: at(13, 40)))
         // LULL_BOTTLE_FOLLOWUP=1: a 120 ml formula bottle logged 4 minutes ago, finished (Home's follow-up card asks about it, LUL-81)
         if ProcessInfo.processInfo.environment["LULL_BOTTLE_FOLLOWUP"] == "1" {
             let t = now.addingTimeInterval(-4 * 60)
@@ -313,14 +314,14 @@ final class MockAPIClient: APIClient {
         // LULL_EARLY_FEED=1: a bottle at 7:20, just after waking: a badge low on the left of the ring
         if ProcessInfo.processInfo.environment["LULL_EARLY_FEED"] == "1" {
             put(EventDTO(id: "seed-early-bottle", type: EventKind.bottle, start: at(7, 20), end: at(7, 20),
-                         payload: ["milk": "formula", "offeredMl": 90, "takenMl": 90], updatedAt: now))
+                         payload: ["milk": "formula", "offeredMl": 90, "takenMl": 90], updatedAt: at(7, 20)))
         }
         // LULL_RING_FEEDS=1: three feeds and a diaper within 25 minutes (one mixed "…" marker on the ring); the first is a bottle as chat
         // logs it, with no end
         if ProcessInfo.processInfo.environment["LULL_RING_FEEDS"] == "1" {
-            put(EventDTO(id: "seed-feed-a", type: EventKind.bottle, start: at(10, 40), end: nil, payload: ["milk": "formula", "takenMl": 90], source: "chat", updatedAt: now))
+            put(EventDTO(id: "seed-feed-a", type: EventKind.bottle, start: at(10, 40), end: nil, payload: ["milk": "formula", "takenMl": 90], source: "chat", updatedAt: at(10, 40)))
             put(EventDTO(id: "seed-feed-b", type: EventKind.breast, start: at(10, 48), end: at(11, 3), payload: ["sides": ["left"]], updatedAt: now))
-            put(EventDTO(id: "seed-feed-c", type: EventKind.bottle, start: at(10, 58), end: at(10, 58), payload: ["milk": "formula", "takenMl": 60], updatedAt: now))
+            put(EventDTO(id: "seed-feed-c", type: EventKind.bottle, start: at(10, 58), end: at(10, 58), payload: ["milk": "formula", "takenMl": 60], updatedAt: at(10, 58)))
             put(EventDTO(id: "seed-diaper-d", type: EventKind.diaper, start: at(11, 5), end: at(11, 5), payload: ["kind": "both"], updatedAt: now))
         }
         // LULL_IDEAL=down: the next nap's ideal put-down time was 2 minutes ago (Home's own put-down card); =wake: a short nap since 1:42 PM
@@ -353,7 +354,8 @@ final class MockAPIClient: APIClient {
         let d = calendar.component(.hour, from: now) < 6 ? -1 : 0
         func t(_ h: Int, _ m: Int, _ next: Bool = false) -> Date { at(h, m, dayOffset: d + (next ? 1 : 0)) }
         func put(_ id: String, _ type: String, _ start: Date, _ end: Date?, _ p: [String: JSONValue]) {
-            self.put(EventDTO(id: id, type: type, start: start, end: end, payload: p, updatedAt: now))
+            // a bottle was last written when it was logged (its end, else start), not now: BottleFollowUp reads a recent write as a late log
+            self.put(EventDTO(id: id, type: type, start: start, end: end, payload: p, updatedAt: type == EventKind.bottle ? min(now, end ?? start) : now))
         }
         put("seed-last-night", EventKind.sleep, at(19, 30, dayOffset: d - 1), t(6, 50), ["location": "crib"])
         put("seed-nap0", EventKind.sleep, t(9, 10), t(10, 20), ["location": "crib"])
@@ -1163,7 +1165,9 @@ final class MockAPIClient: APIClient {
         for id in stored.keys where id.hasPrefix("seed-") || id == Self.seedNightID || id == Self.seedOpenNapID { stored.removeValue(forKey: id) }
         func e(_ id: String, _ type: String, _ start: Date, _ end: Date?, _ p: [String: JSONValue], by member: String = "m-me",
                source: String = "tap", planned: PlanRow? = nil) {
-            var ev = EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: now, memberId: member)
+            // a bottle was last written when it was logged, not now (BottleFollowUp reads a recent write as a late log, LUL-81)
+            let written = type == EventKind.bottle ? min(now, end ?? start) : now
+            var ev = EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: written, memberId: member)
             ev.plannedRow = planned
             if start < now { put(ev) }
         }
