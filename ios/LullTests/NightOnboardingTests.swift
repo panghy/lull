@@ -55,7 +55,9 @@ import SwiftData
         XCTAssertEqual(opts(0, 0), [.asleep, .awake])
         XCTAssertEqual(opts(3, 59), [.asleep, .awake])
         XCTAssertEqual(opts(4, 0), [.asleep, .awake, .upForDay])
-        XCTAssertEqual(opts(5, 59), [.asleep, .awake, .upForDay])
+        XCTAssertEqual(opts(4, 59), [.asleep, .awake, .upForDay], "04:59: Awake still shown")
+        XCTAssertEqual(opts(5, 0), [.asleep, .upForDay], "05:00: a wake at 5:00 closes the night, so no Awake in the night")
+        XCTAssertEqual(opts(5, 59), [.asleep, .upForDay])
         XCTAssertNil(opts(6, 0), "06:00: today's flow")
     }
 

@@ -196,7 +196,8 @@ struct BackfillDraft: Equatable {
     }
     var nightMode: Bool { false }
     var nightChoice: NightChoice?
-    var downAt = Date(), wokeAt = Date()
+    var downAt = Date()
+    var wokeAt = Date()
     var lastFeed: Date?
     var feedRowOpen = false
     var feedRowOpenByDefault: Bool { false }
