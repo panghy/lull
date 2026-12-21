@@ -187,11 +187,17 @@ struct TimeSelector: View {
 
     private func timeButton(_ s: TimeSelection) -> some View {
         Button { wheelValue = min(date, now()); wheelOpen = true } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let day = s.dayLabel { Text(day).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun) }
-                Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
-                Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sheetDim)
+            // at the accessibility sizes of the night card the day sits above the time ("Yester / day" would wrap beside it)
+            let dayAbove = timeBelow && Self.stacksTime(typeSize)
+            let dayText = s.dayLabel.map { Text($0).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun) }
+            VStack(alignment: .leading, spacing: 0) {
+                if dayAbove, let dayText { dayText }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if !dayAbove, let dayText { dayText }
+                    Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sheetDim)
+                }
             }
             .frame(minHeight: 44).contentShape(Rectangle())
         }
