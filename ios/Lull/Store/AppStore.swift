@@ -643,7 +643,8 @@ final class AppStore {
             let local = plan != basePlan || (plan.map { p.createdAt < $0.createdAt } ?? false)
             if !(interim && local) { plan = p; basePlan = p; saveBlob("plan", p); saveBlob("basePlan", p) }
         }
-        statusLine = u.statusLine ?? statusLine
+        // LUL-83: a missing key keeps the line, `"statusLine": null` clears it (also for a chat turn, which comes through here)
+        statusLine = u.statusLineChange.applied(to: statusLine)
         // a response without a decision/question clears them: the server owns that state
         decision = notAnswered(u.decision)
         question = u.question
