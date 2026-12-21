@@ -1,5 +1,6 @@
 /**
- * LUL-93: migration 0029 adds one nullable column, `device.hour_cycle`, and nothing else. A
+ * LUL-93: migration 0029 adds one nullable column, `device.hour_cycle`, and nothing else (no
+ * grant: the read-only ops role `lull_ro` cannot read it). A
  * device row that was there before reads NULL (12-hour pushes, as before) and is otherwise
  * unchanged; the rollback (`DROP COLUMN`) gives the table back as it was.
  */
@@ -17,8 +18,12 @@ const FILE = path.join(MIGRATIONS_FOLDER, `${TAG}.sql`);
 /** The rollback in the PR body. */
 const ROLLBACK = `ALTER TABLE "device" DROP COLUMN "hour_cycle";`;
 
+/** The file's SQL statements, without its "--" comment lines. */
 const statements = () =>
   readFileSync(FILE, "utf8")
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n")
     .split("--> statement-breakpoint")
     .map((statement) => statement.trim())
     .filter(Boolean);
@@ -71,11 +76,13 @@ describe("migration 0029: device.hour_cycle", () => {
       await testDb.db.execute(sql`SELECT to_jsonb(device) AS row FROM device`),
     ).map(({ row }) => row);
 
-  it("is one ADD COLUMN, nullable with no default, plus the guarded lull_ro grant", () => {
-    expect(statements()).toEqual([
-      `ALTER TABLE "device" ADD COLUMN "hour_cycle" text;`,
-      `DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lull_ro') THEN GRANT SELECT (hour_cycle) ON public.device TO lull_ro; END IF; END $$;`,
-    ]);
+  it("is one statement: ADD COLUMN, nullable with no default; lull_ro is declined in a comment", () => {
+    expect(statements()).toEqual([`ALTER TABLE "device" ADD COLUMN "hour_cycle" text;`]);
+    const file = readFileSync(FILE, "utf8");
+    expect(file).toContain(
+      "-- lull_ro: no (ops does not need it; Clement approved one field only)",
+    );
+    expect(file).not.toMatch(/GRANT/i);
   });
 
   it("adds the column, leaves the existing row as it was, and rolls back cleanly", async () => {
@@ -104,7 +111,7 @@ describe("migration 0029: device.hour_cycle", () => {
     expect(await deviceRows()).toEqual(rowsBefore);
   });
 
-  it("lets lull_ro read hour_cycle, and still not the tokens or the whole table", async () => {
+  it("gives lull_ro nothing: not hour_cycle, not the tokens, not the whole table", async () => {
     const { PGlite } = await import("@electric-sql/pglite");
     const { drizzle } = await import("drizzle-orm/pglite");
     const { migrate } = await import("drizzle-orm/pglite/migrator");
@@ -127,7 +134,7 @@ describe("migration 0029: device.hour_cycle", () => {
       );
       expect(privileges).toEqual([
         {
-          hour_cycle: true,
+          hour_cycle: false,
           hour_cycle_write: false,
           token_hash: false,
           apns_token: false,
