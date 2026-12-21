@@ -7,9 +7,13 @@ final class ChatComposerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"]
         if trace { app.launchEnvironment["LULL_CHAT_TRACE"] = "1" }
+        // the LUL-62 focus steps in the trace: only in a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1), LUL-80
+        if trace && Self.foldDiag { app.launchEnvironment["LULL_FOLD_DIAG"] = "1" }
         app.launch()
         return app
     }
+    /// A fold diagnosis run (TEST_RUNNER_LULL_FOLD_DIAG=1): the iPad-on-27 tests run, and the app records the focus steps.
+    static var foldDiag: Bool { ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] == "1" }
     @MainActor func input(_ app: XCUIApplication) -> XCUIElement {
         let f = app.textFields["chatInput"]
         return f.exists ? f : app.textViews["chatInput"]
@@ -122,7 +126,7 @@ final class ChatComposerUITests: XCTestCase {
         // typeText's key events count as a hardware keyboard on the iPad on iOS 27 and fold its keyboard mid-test (system UI), as in
         // testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway
         let fold = UIDevice.current.userInterfaceIdiom == .pad && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-        if fold && ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] != "1" {
+        if fold && !Self.foldDiag {
             throw XCTSkip("typeText's hardware-keyboard events fold the iPad keyboard (system UI), see TF42 real-iPad check")
         }
         let app = launch(trace: true)
@@ -191,14 +195,14 @@ final class ChatComposerUITests: XCTestCase {
 
     /// The same with typeText, whose key events count as a hardware keyboard: the path a person with a keyboard attached takes. On the
     /// iPad on iOS 27 they fold the on-screen keyboard to its small bar and back mid-test (system UI): skipped there, see the TF42
-    /// real-iPad check. It records the focus trace (ChatTrace.mark) and prints it, for the LUL-62 diagnosis
-    /// (TEST_RUNNER_LULL_FOLD_DIAG=1 runs it on the 27.3 iPad too).
+    /// real-iPad check. In a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1, which runs it on the 27.3 iPad too) it records the focus
+    /// trace (ChatTrace.mark) and prints it, for LUL-62; otherwise it traces nothing (LUL-80).
     @MainActor func testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway() throws {
         let fold = UIDevice.current.userInterfaceIdiom == .pad && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-        if fold && ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] != "1" {
+        if fold && !Self.foldDiag {
             throw XCTSkip("typeText's hardware-keyboard events fold the iPad keyboard (system UI), see TF42 real-iPad check")
         }
-        let app = launch(trace: true)
+        let app = launch(trace: Self.foldDiag)
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap(); field.typeText("first")
@@ -207,6 +211,7 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(focusSoon(app))
         tapTheMessagesAndCheckTheKeyboardStaysAway(app)
         // failures above do not stop the test (continueAfterFailure), so the trace is printed either way
+        guard Self.foldDiag else { return }
         print("LUL62-FOCUS-TRACE: \((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "none")")
     }
 

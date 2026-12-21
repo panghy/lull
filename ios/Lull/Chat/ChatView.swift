@@ -153,7 +153,7 @@ struct ChatView: View {
         }
         // the hold after a send ends with the page: it must not bring the keyboard back on another tab or over another sheet
         .onDisappear { hold.end() }
-        // the focus trace's keyboard steps (LULL_CHAT_TRACE=1 only; ChatTrace.mark does nothing otherwise)
+        // the focus trace's keyboard steps (LULL_CHAT_TRACE=1 and LULL_FOLD_DIAG=1 only; ChatTrace.mark does nothing otherwise)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in ChatTrace.shared.mark("kb-show") }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in ChatTrace.shared.mark("kb-hide") }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
@@ -553,7 +553,7 @@ extension UIResponder {
 
 #if DEBUG
 /// UI tests only (LULL_CHAT_TRACE=1; debug builds only): after a send, reads the text the field's text view really holds on every frame
-/// for a second and marks in the focus trace (`ChatTrace.mark`, not the bubble's steps, which tests compare exactly) how many frames
+/// for a second and records in the focus trace (`ChatTrace.probe`, not the bubble's steps, which tests compare exactly) how many frames
 /// still held the sent text, and whether the send's work (the new bubble) had already run when the first frame came ("early 1": that
 /// work held the screen with the sent text still showing). "composer1:0/60 early 0 first 20ms gap 40ms skip 1@3.21": the first send, a
 /// box empty from the first frame on, drawn before the bubble's work; the times and skips are for reading, not asserted (LUL-60).
@@ -623,7 +623,7 @@ extension UIResponder {
         l.invalidate(); link = nil
         Self.count += 1
         let c = counted
-        ChatTrace.shared.mark("composer\(Self.count):\(c.stale)/\(c.frames) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms skip \(c.skipped)")
+        ChatTrace.shared.probe("composer\(Self.count):\(c.stale)/\(c.frames) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms skip \(c.skipped)")
         if Self.running === self { Self.running = nil }
     }
 }

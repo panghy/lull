@@ -53,7 +53,7 @@ struct StreamingBubble: View {
 /// The demo mode only, for UI tests: what the reply bubble showed, in order ("dots,words", or "dots,words,dots,words" after a reset).
 /// A test reads it after the reply, instead of catching a phase that may last under a second on a busy machine.
 @MainActor @Observable final class ChatTrace {
-    static let shared = ChatTrace()
+    static let shared = ChatTrace(enabled: ChatTrace.enabled, foldDiag: ChatTrace.foldDiag)
     /// On only when a UI test asks for it (LULL_CHAT_TRACE=1), never in release or a plain demo.
     nonisolated static let enabled: Bool = {
         #if DEBUG
@@ -62,13 +62,26 @@ struct StreamingBubble: View {
         false
         #endif
     }()
+    /// The LUL-62 fold diagnosis (LULL_FOLD_DIAG=1 as well): only then are the composer's focus steps recorded (LUL-80).
+    nonisolated static let foldDiag: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] == "1"
+        #else
+        false
+        #endif
+    }()
+    private let on: Bool, focusOn: Bool
+    init(enabled: Bool, foldDiag: Bool) { on = enabled; focusOn = enabled && foldDiag }
     private(set) var steps: [String] = []
-    func note(_ s: String) { guard Self.enabled else { return }; if steps.last != s { steps.append(s) } }
+    func note(_ s: String) { guard on else { return }; if steps.last != s { steps.append(s) } }
     /// The composer's focus trace (LUL-62), apart from the bubble's steps (tests compare those exactly): a step with its time in
-    /// seconds since launch, "focus=false@12.34", every time.
+    /// seconds since launch, "focus=false@12.34". The focus steps (`mark`) only in a fold diagnosis (LULL_FOLD_DIAG=1); the LUL-60
+    /// composer probe's result (`probe`) whenever the trace is on, as its test reads it every run.
     private let started = Date()
     private(set) var focusSteps: [String] = []
-    func mark(_ s: String) { guard Self.enabled else { return }; focusSteps.append("\(s)@\(String(format: "%.2f", Date().timeIntervalSince(started)))") }
+    func mark(_ s: String) { guard focusOn else { return }; record(s) }
+    func probe(_ s: String) { guard on else { return }; record(s) }
+    private func record(_ s: String) { focusSteps.append("\(s)@\(String(format: "%.2f", Date().timeIntervalSince(started)))") }
     var focusText: String { focusSteps.joined(separator: ",") }
     var text: String { steps.joined(separator: ",") }
 }
