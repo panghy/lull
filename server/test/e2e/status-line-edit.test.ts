@@ -1,0 +1,223 @@
+/**
+ * LUL-82: the Home status line never goes stale when a chat edit changes the plan.
+ *
+ * edit_plan_rows takes an optional statusLine (the same rules as update_plan's). When the rows
+ * change in a turn and no new statusLine is sent, the line comes from the reply; when none can
+ * be made from it, the stored line is cleared, so the old one is never shown again.
+ */
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { plannerState } from "@/lib/db/schema";
+
+import { request, setupApi } from "../harness";
+import { calls, say, tool } from "../openrouter-mock";
+import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
+
+const feedRow = (id: string, earliest: string, likely: string, latest: string, why: string) =>
+  row(id, "feed", earliest, likely, latest, why, { method: "bottle" });
+
+/** 9:00: Milo is napping since 8:57; the plan is good. */
+function scenario() {
+  const night = event("sleep", at("19:30", -1), { location: "crib" }, at("07:00"));
+  const bottle = event("feed_bottle", at("07:15"), { milk: "formula", takenMl: 120 });
+  const nap = event("sleep", at("08:57"), { location: "crib" });
+  const rows = [
+    row("nap-1", "nap", at("08:45"), at("08:57"), at("09:15"), "Morning nap.", {
+      sleepEventId: nap.id,
+    }),
+    feedRow("feed-2", at("09:40"), at("09:45"), at("10:00"), "Feed when he wakes."),
+    feedRow("feed-3", at("11:15"), at("11:30"), at("11:45"), "Before the midday nap."),
+    row("nap-2", "nap", at("11:50"), at("12:15"), at("12:30"), "Midday nap."),
+    feedRow("feed-4", at("14:15"), at("14:30"), at("14:45"), "After the midday nap."),
+    row("nap-3", "nap", at("15:15"), at("15:30"), at("15:45"), "Afternoon nap."),
+    row("bedtime", "bedtime", at("18:45"), at("19:00"), at("19:15"), "Bedtime."),
+    feedRow("feed-n1", at("23:15"), at("23:30"), at("23:59"), "Night feed."),
+  ];
+  const zones = gradient("nap-1", {
+    sleepEventId: nap.id,
+    canWakeFrom: at("09:40"),
+    mustWakeBy: at("10:30"),
+  });
+  return { events: [night, bottle, nap], rows, zones };
+}
+
+const OLD_LINE = "Milo is napping. Feed at 9:45.";
+/** Pushes the feed of 11:30 to 12:00 (before the midday nap moves). */
+const pushFeed3 = {
+  rowId: "feed-3",
+  earliest: at("11:45"),
+  likely: at("12:00"),
+  latest: at("12:10"),
+};
+
+describe("LUL-82: the status line follows a chat edit of the plan", () => {
+  const ctx = setupApi();
+
+  async function planned() {
+    const s = scenario();
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("09:00"));
+    ctx.openrouter.script(calls(plan(s.rows), s.zones, reply(OLD_LINE)));
+    const first = await push(session.token, s.events);
+    expect(first.body.update.statusLine).toBe(OLD_LINE);
+    ctx.setNow(utc("09:05"));
+    return session;
+  }
+
+  const chat = (token: string, text: string) =>
+    request("POST", "/api/chat", { token, body: { text } });
+
+  async function storedLine(babyId: string) {
+    const [state] = await ctx.db
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, babyId));
+    return state?.statusLine ?? null;
+  }
+
+  it("1. a chat edit with a statusLine stores and returns the new line", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(
+        tool("edit_plan_rows", {
+          edits: [pushFeed3],
+          statusLine: "Milo is napping. Next bottle around 12:00.",
+        }),
+      ),
+      say("Done, the bottle is now around 12:00.\nSuggest: When is the next nap?"),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.status).toBe(200);
+    const feed3 = res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-3");
+    expect(feed3.likely).toBe(utc("12:00"));
+    expect(res.body.update.statusLine).toBe("Milo is napping. Next bottle around 12:00.");
+    expect(await storedLine(session.baby.id)).toBe("Milo is napping. Next bottle around 12:00.");
+  });
+
+  it("2a. a chat edit without a statusLine takes the line from the reply, without Suggest:", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say("Done, the next bottle is now around 12:00.\nSuggest: When is the next nap?"),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update.statusLine).toBe("Done, the next bottle is now around 12:00.");
+    expect(await storedLine(session.baby.id)).toBe("Done, the next bottle is now around 12:00.");
+  });
+
+  it("2b. a long reply gives its first sentence as the line", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say(
+        "The next bottle is now around 12:00. " +
+          "That keeps him fed before the midday nap and still leaves a calm gap after it, so " +
+          "the afternoon and bedtime can stay where they were planned this morning.",
+      ),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update.statusLine).toBe("The next bottle is now around 12:00.");
+  });
+
+  it("2c. a chat edit with no line to take from the reply clears the old line", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say(
+        "I moved the next bottle to around 12:00 so that he is fed before the midday nap and " +
+          "there is still a calm gap after it and the afternoon and bedtime can stay just " +
+          "where they were planned this morning",
+      ),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.status).toBe(200);
+    expect(res.body.update.statusLine ?? null).toBeNull();
+    expect(await storedLine(session.baby.id)).toBeNull();
+  });
+
+  it("3. a chat turn that does not change the plan keeps the line", async () => {
+    const session = await planned();
+    ctx.openrouter.script(say("He is doing well.\nSuggest: When is the next nap?"));
+
+    const res = await chat(session.token, "How is he doing?");
+
+    expect(res.body.update.statusLine).toBe(OLD_LINE);
+    expect(await storedLine(session.baby.id)).toBe(OLD_LINE);
+  });
+
+  it("4. a chat edit the bounds check sends back drops the line written with it", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(
+        tool("edit_plan_rows", {
+          // Into the nap that started at 8:57: the check sends it back.
+          edits: [{ rowId: "feed-3", earliest: at("09:10"), likely: at("09:15"), latest: at("09:20") }],
+          statusLine: "Next bottle at 9:15.",
+        }),
+      ),
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say(
+        "I moved the next bottle to around 12:00 so that he is fed before the midday nap and " +
+          "there is still a calm gap after it and the afternoon and bedtime can stay just " +
+          "where they were planned this morning",
+      ),
+    );
+
+    const res = await chat(session.token, "Give the next bottle earlier.");
+
+    expect(res.body.update.statusLine ?? null).toBeNull();
+    expect(await storedLine(session.baby.id)).toBeNull();
+  });
+
+  it("5. unsafe advice in the reply never becomes the line", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say("Try putting Milo on his tummy to sleep."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    const line: string | null = res.body.update.statusLine ?? null;
+    expect(line ?? "").not.toContain("tummy");
+    expect(line).not.toBe(OLD_LINE);
+    expect(await storedLine(session.baby.id)).toBeNull();
+  });
+
+  it("6. edit_plan_rows refuses a statusLine that is too long", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "x".repeat(161) })),
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "Next bottle around 12:00." })),
+      say("Done."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(ctx.openrouter.chats.length).toBeGreaterThanOrEqual(3);
+    expect(res.body.update.statusLine).toBe("Next bottle around 12:00.");
+  });
+
+  it("7. an internal id in the statusLine is not shown to the parent", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "Moved feed-3 to 12:00." })),
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "Next bottle around 12:00." })),
+      say("Done."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update.statusLine).not.toContain("feed-3");
+    expect(res.body.update.statusLine).toBe("Next bottle around 12:00.");
+  });
+});
