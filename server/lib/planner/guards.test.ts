@@ -1766,12 +1766,21 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
     why: "Dream feed before the parents' bedtime.",
   };
   const WEEKS_17 = 17 * 7;
-  const kept = (rows: PlanRow[], ageDays: number | null = WEEKS_17) =>
-    dropPostBedtimeFeeds(rows, ageDays, TIME_ZONE).rows.map((row) => row.id);
+  // Half an hour before the fixture's bedtime, unless a test says when it is.
+  const BEFORE_BEDTIME = new Date(BEDTIME - 30 * MIN);
+  const kept = (rows: PlanRow[], ageDays: number | null = WEEKS_17, now: Date = BEFORE_BEDTIME) =>
+    dropPostBedtimeFeeds(rows, ageDays, { now, timeZone: TIME_ZONE }).rows.map((row) => row.id);
+  /** A bedtime row at a time of the 8th; `started` ties it to a logged sleep. */
+  const bedtimeAt = (hhmm: string, started = false): PlanRow => ({
+    ...bedtime,
+    ...around(hhmm),
+    gradient: { idealDown: iso(hhmm), canWakeFrom: iso("06:30", 9), ladder: [] },
+    ...(started ? { sleepEventId: "sleep-1" } : {}),
+  });
 
   it("a 17-week-old, bedtime 19:15: a feed the model planned for 20:15 is not kept, and is logged", () => {
     const rows = [feed("feed-3", "18:50"), bedtime, feed("feed-4", "20:15"), dreamFeed, feed("feed-n1", "03:30", 9)];
-    const result = dropPostBedtimeFeeds(rows, WEEKS_17, TIME_ZONE);
+    const result = dropPostBedtimeFeeds(rows, WEEKS_17, { now: BEFORE_BEDTIME, timeZone: TIME_ZONE });
     expect(result.rows.map((row) => row.id)).toEqual(["feed-3", "bedtime", "dream-feed", "feed-n1"]);
     expect(result.dropped).toEqual([
       { rowId: "feed-4", detail: expect.stringMatching(/feed-4 at 20:15.*bedtime at 19:15/) },
@@ -1786,7 +1795,7 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
 
   it("keeps the dream feed at 22:30 and the night feed at 3:30", () => {
     const rows = [bedtime, dreamFeed, feed("feed-n1", "03:30", 9)];
-    const result = dropPostBedtimeFeeds(rows, WEEKS_17, TIME_ZONE);
+    const result = dropPostBedtimeFeeds(rows, WEEKS_17, { now: BEFORE_BEDTIME, timeZone: TIME_ZONE });
     expect(result.dropped).toEqual([]);
     // Nothing to do: the same rows, not a copy.
     expect(result.rows).toBe(rows);
@@ -1821,8 +1830,102 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
     ]);
   });
 
-  it("a feed that is due now is dropped like any other", () => {
-    expect(kept([bedtime, { ...feed("feed-4", "20:15"), dueNow: true }])).toEqual(["bedtime"]);
+  it("a feed that is due now is dropped like any other after a bedtime that has started", () => {
+    const started = bedtimeAt("19:15", true);
+    const now = new Date(iso("20:15"));
+    expect(kept([started, { ...feed("feed-4", "20:15"), dueNow: true }], WEEKS_17, now)).toEqual(["bedtime"]);
+  });
+
+  describe("a bedtime that has not started (no sleep is tied to its row)", () => {
+    // Bedtime was planned for 19:00 and it is 19:25: he is still awake.
+    const now = new Date(iso("19:25"));
+
+    it("keeps the bedtime feed that is due now: he is awake, and this is the feed before he goes down", () => {
+      const rows = [bedtimeAt("19:00"), { ...feed("feed-4", "19:25"), dueNow: true }];
+      const result = dropPostBedtimeFeeds(rows, WEEKS_17, { now, timeZone: TIME_ZONE });
+      expect(result.dropped).toEqual([]);
+      expect(result.rows).toBe(rows);
+    });
+
+    it("drops the same feed once the bedtime has started", () => {
+      const rows = [bedtimeAt("19:00", true), { ...feed("feed-4", "19:25"), dueNow: true }];
+      expect(kept(rows, WEEKS_17, now)).toEqual(["bedtime"]);
+    });
+
+    it("still drops a feed an hour from now (20:30)", () => {
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "20:30")], WEEKS_17, now)).toEqual(["bedtime"]);
+    });
+
+    it("the 15 min run from now: a feed at now + 15 min is kept, one a minute later is dropped", () => {
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "19:40")], WEEKS_17, now)).toEqual(["bedtime", "feed-4"]);
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "19:41")], WEEKS_17, now)).toEqual(["bedtime"]);
+    });
+
+    it("a bedtime still ahead is measured from its own time, not from now", () => {
+      const early = new Date(iso("18:00"));
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "19:15")], WEEKS_17, early)).toEqual(["bedtime", "feed-4"]);
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "19:16")], WEEKS_17, early)).toEqual(["bedtime"]);
+    });
+  });
+
+  describe("a dream feed ends the span only within 5 h of bedtime", () => {
+    const dreamFeedAt = (hhmm: string, day = 8): PlanRow => ({ ...dreamFeed, ...around(hhmm, day) });
+
+    it("bedtime 19:00, a dream_feed row at 05:00: the night feed at 01:00 is kept", () => {
+      const rows = [bedtimeAt("19:00"), feed("feed-n1", "01:00", 9), dreamFeedAt("05:00", 9)];
+      expect(kept(rows)).toEqual(["bedtime", "feed-n1", "dream-feed"]);
+    });
+
+    it("a past bedtime and a dream feed the next evening, no second bedtime row: the day's feeds are kept", () => {
+      const rows = [
+        bedtimeAt("19:00", true),
+        feed("feed-1", "07:00", 9),
+        feed("feed-2", "11:00", 9),
+        dreamFeedAt("22:30", 9),
+      ];
+      expect(kept(rows, WEEKS_17, new Date(iso("06:30", 9)))).toEqual(["bedtime", "feed-1", "feed-2", "dream-feed"]);
+    });
+
+    it("a dream feed at bedtime + 5 h still ends the span; a minute later the span ends at bedtime + 2 h", () => {
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "21:30"), dreamFeedAt("00:00", 9)])).toEqual([
+        "bedtime",
+        "dream-feed",
+      ]);
+      expect(kept([bedtimeAt("19:00"), feed("feed-4", "21:30"), dreamFeedAt("00:01", 9)])).toEqual([
+        "bedtime",
+        "feed-4",
+        "dream-feed",
+      ]);
+    });
+  });
+
+  describe("a bedtime that has started is measured from the sleep's logged start, when it is known", () => {
+    // Planned for 19:00, asleep at 19:40.
+    const now = new Date(iso("20:00"));
+    const sleepStarts = new Map([["sleep-1", new Date(iso("19:40"))]]);
+    const keptFromStart = (rows: PlanRow[]) =>
+      dropPostBedtimeFeeds(rows, WEEKS_17, { now, timeZone: TIME_ZONE, sleepStarts }).rows.map((row) => row.id);
+
+    it("the 15 min and the 2 h run from when he fell asleep", () => {
+      expect(keptFromStart([bedtimeAt("19:00", true), feed("feed-4", "19:55")])).toEqual(["bedtime", "feed-4"]);
+      expect(keptFromStart([bedtimeAt("19:00", true), feed("feed-4", "21:20")])).toEqual(["bedtime"]);
+      expect(keptFromStart([bedtimeAt("19:00", true), feed("feed-4", "21:40")])).toEqual(["bedtime", "feed-4"]);
+    });
+
+    it("a sleep whose start is not known falls back to the row's likely time", () => {
+      expect(kept([bedtimeAt("19:00", true), feed("feed-4", "21:20")], WEEKS_17, now)).toEqual(["bedtime", "feed-4"]);
+    });
+
+    it("the log names the time he fell asleep", () => {
+      const result = dropPostBedtimeFeeds([bedtimeAt("19:00", true), feed("feed-4", "21:20")], WEEKS_17, {
+        now,
+        timeZone: TIME_ZONE,
+        sleepStarts,
+      });
+      expect(result.dropped).toEqual([
+        { rowId: "feed-4", detail: expect.stringMatching(/feed-4 at 21:20.*bedtime at 19:40/) },
+      ]);
+    });
   });
 
   it("drops nothing from a plan with no bedtime row, and leaves naps and the bedtime alone", () => {
@@ -1878,9 +1981,9 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
     ).toHaveLength(1);
     expect(newbornFeedGaps(filled, plan)).toEqual([]);
     // The same rows for a baby past the bands would lose that feed.
-    expect(dropPostBedtimeFeeds(filled, 57, TIME_ZONE).dropped).toHaveLength(1);
+    expect(dropPostBedtimeFeeds(filled, 57, { now, timeZone: TIME_ZONE }).dropped).toHaveLength(1);
 
-    const result = dropPostBedtimeFeeds(filled, ageDays, TIME_ZONE);
+    const result = dropPostBedtimeFeeds(filled, ageDays, { now, timeZone: TIME_ZONE });
     expect(result.dropped).toEqual([]);
     expect(result.rows).toBe(filled);
     expect(newbornFeedGaps(result.rows, plan)).toEqual([]);
