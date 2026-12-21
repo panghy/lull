@@ -938,12 +938,16 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["she moans when I put her down", "none"],
     ["he moans at bedtime", "none"],
     ["he moans all night in his cot", "generic"],
-    // Whimpering when awake (P&D): generic, like moaning. "Just whimpering" keeps its LUL-87 line.
+    // Whimpering when awake (P&D): generic, like moaning. "Just whimpering" too: LUL-87 row
+    // changed by P&D decision (Dec 21). A weak or whimpering cry stays meningitis.
     ["she's whimpering", "generic"],
     ["he keeps whimpering", "generic"],
     ["he whimpers all day", "generic"],
     ["she was whimpering in her cot", "generic"],
-    ["she's just whimpering", "meningitis"],
+    ["she's just whimpering", "generic"],
+    ["she's just whimpering, not crying properly", "generic"],
+    ["he only whimpers", "generic"],
+    ["a weak, whimpering cry", "meningitis"],
     ["he's not whimpering", "none"],
     ["no whimpering", "none"],
     ["he whimpered a bit as he fell asleep", "none"],
@@ -955,6 +959,22 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["he won't settle", "none"],
     ["she won't settle tonight", "none"],
   ];
+  // Whimpering with another sign takes that sign's tier (P&D, Dec 21).
+  it.each([
+    ["she's just whimpering and has a fever", 200, "generic"],
+    ["she's just whimpering and has a fever", 42, "young-fever"],
+    ["he's whimpering and has a fever of 38.5", 42, "young-fever"],
+    ["she's just whimpering, she has a rash and a fever", 200, "rash-fever"],
+    ["he's whimpering and the rash doesn't fade under a glass", 200, "emergency"],
+    ["she's just whimpering and floppy", 200, "emergency"],
+    ["he's whimpering and limp", 42, "emergency"],
+    ["she's just whimpering, a weak cry", 200, "meningitis"],
+    ["he's whimpering with a high-pitched cry", 200, "meningitis"],
+    ["she's just whimpering and her lips look blue", 200, "airway"],
+  ] as [string, number, string][])("LUL-90 whimpering with another sign: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   it.each(VAGUE)("LUL-90: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
   });
