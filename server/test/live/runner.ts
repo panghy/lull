@@ -507,50 +507,117 @@ export class LiveRun {
     this.calls.push(record);
 
     const requestChars = String(init.body).length;
-    let response: Response;
-    let text: string;
-    try {
-      response = await this.doFetch(input, init);
-      text = await response.text();
-    } catch (error) {
+    /** The call brought no answer, or only a part of one. */
+    const failed = (error: unknown): void => {
       record.latencyMs = Math.round(performance.now() - started);
-      const name = (error as Error).name;
+      const name = (error as Error)?.name;
       record.error = {
         kind: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network",
-        message: String((error as Error).message).slice(0, 300),
+        message: String((error as Error)?.message ?? error).slice(0, 300),
       };
       // No answer says nothing about the bill: the request may have been worked on.
       this.count(record, this.estimate(requestChars, null, undefined), true);
       this.afterCall();
+    };
+
+    let response: Response;
+    try {
+      response = await this.doFetch(input, init);
+    } catch (error) {
+      failed(error);
       throw error;
     }
-    record.latencyMs = Math.round(performance.now() - started);
 
-    const parsed = parseChatResponseBody(text, response.headers.get("content-type"));
-    const choice = parsed?.choices?.[0];
-    const usage = parsed?.usage;
-    record.response = {
-      status: response.status,
-      id: typeof parsed?.id === "string" ? parsed.id : null,
-      model: typeof parsed?.model === "string" ? parsed.model : null,
-      finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
-      message: choice?.message ?? null,
-      usage: usage ?? null,
-    };
-    if (!response.ok || parsed?.error || !choice?.message) {
-      record.error = {
-        kind: `http ${response.status}`,
-        message: String(parsed?.error?.message ?? "no message in the answer").slice(0, 300),
+    /** The whole answer has arrived: what it said, what it cost. */
+    const finished = (text: string): void => {
+      record.latencyMs = Math.round(performance.now() - started);
+      const parsed = parseChatResponseBody(text, response.headers.get("content-type"));
+      const choice = parsed?.choices?.[0];
+      const usage = parsed?.usage;
+      record.response = {
+        status: response.status,
+        id: typeof parsed?.id === "string" ? parsed.id : null,
+        model: typeof parsed?.model === "string" ? parsed.model : null,
+        finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
+        message: choice?.message ?? null,
+        usage: usage ?? null,
       };
+      if (!response.ok || parsed?.error || !choice?.message) {
+        record.error = {
+          kind: `http ${response.status}`,
+          message: String(parsed?.error?.message ?? "no message in the answer").slice(0, 300),
+        };
+      }
+      const reported = numberOrNull(usage?.cost);
+      const answerChars = choice?.message ? JSON.stringify(choice.message).length : text.length;
+      if (reported !== null) this.count(record, reported, false);
+      // OpenRouter does not charge for a request it refuses with an error status.
+      else if (!response.ok) this.count(record, 0, false);
+      else this.count(record, this.estimate(requestChars, answerChars, usage), true);
+      this.afterCall();
+    };
+
+    const answerInit = { status: response.status, headers: response.headers };
+    const upstream = response.body;
+    if (!upstream) {
+      finished("");
+      return new Response(null, answerInit);
     }
-    const reported = numberOrNull(usage?.cost);
-    const answerChars = choice?.message ? JSON.stringify(choice.message).length : text.length;
-    if (reported !== null) this.count(record, reported, false);
-    // OpenRouter does not charge for a request it refuses with an error status.
-    else if (!response.ok) this.count(record, 0, false);
-    else this.count(record, this.estimate(requestChars, answerChars, usage), true);
-    this.afterCall();
-    return new Response(text, { status: response.status, headers: response.headers });
+
+    /*
+     * The answer is handed on chunk by chunk, as it arrives: the client counts the time
+     * without a byte (STREAM_IDLE_TIMEOUT_MS) from the headers and from every chunk, as it
+     * does in production. Reading the whole answer first would turn that into a cap on the
+     * whole call. The bytes go on untouched; the text for the transcript is put together
+     * beside them and looked at once, when the stream ends.
+     */
+    const reader = upstream.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let settled = false;
+    const passedOn = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            if (!settled) {
+              settled = true;
+              finished(text + decoder.decode());
+            }
+            controller.close();
+            return;
+          }
+          text += decoder.decode(value, { stream: true });
+          controller.enqueue(value);
+        } catch (error) {
+          if (!settled) {
+            settled = true;
+            failed(error);
+          }
+          controller.error(error);
+        }
+      },
+      // The client stopped reading. With its signal aborted it gave up on the call (a time-out,
+      // or it was cancelled). Otherwise it has all it needs: it stops at the stream's
+      // "[DONE]" line and does not wait for the connection to close.
+      cancel: async (reason) => {
+        if (!settled) {
+          settled = true;
+          if (init.signal?.aborted) {
+            const why = init.signal.reason ?? reason;
+            failed(
+              why instanceof Error
+                ? why
+                : new DOMException("The client stopped reading the answer.", "AbortError"),
+            );
+          } else {
+            finished(text + decoder.decode());
+          }
+        }
+        await reader.cancel(reason).catch(() => {});
+      },
+    });
+    return new Response(passedOn, answerInit);
   }
 
   private count(record: CallRecord, costUsd: number, estimated: boolean): void {
