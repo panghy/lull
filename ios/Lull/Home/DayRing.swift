@@ -94,8 +94,9 @@ struct DayRingModel: Equatable {
             }
         }
         // two that would overprint at this text size: the longer sleep's label stays (`RingLabels`)
+        let fonts = l.labelFonts(typeSize: typeSize)
         let stay = RingLabels.kept(placed.map {
-            .init(length: $0.label.length, time: $0.label.time, box: l.labelBox(text: $0.label.text, style: $0.label.style, degrees: $0.degrees, typeSize: typeSize))
+            .init(length: $0.label.length, time: $0.label.time, box: l.labelBox(text: $0.label.text, style: $0.label.style, degrees: $0.degrees, fonts: fonts))
         })
         return placed.indices.filter(stay.contains).map { placed[$0] }
     }

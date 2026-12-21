@@ -143,4 +143,58 @@ import SwiftUI
         let s = m.placedLabels(layout: l, typeSize: .xxxLarge).map(\.label.text)
         XCTAssertEqual(s, ["11:10"], "\(s)")
     }
+
+    // MARK: Review round 1
+
+    /// The ring caps its own text size (a host that forgets the cap, as the iPad chat's did, still draws at xxxLarge at most): rendered in an
+    /// accessibility size without the cap the ring is the same image as at xxxLarge, so what is drawn is what was measured.
+    func testTheRingCapsItsOwnTextSizeWhateverItsHost() throws {
+        let m = ring(lul103())
+        func image(_ size: DynamicTypeSize) throws -> Data {
+            let r = ImageRenderer(content: DayRing(model: m, palette: .day, boxWidth: 362).environment(\.dynamicTypeSize, size)); r.scale = 2
+            return try XCTUnwrap(r.uiImage?.pngData())
+        }
+        let cap = try image(.xxxLarge)
+        for size in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] {
+            XCTAssertTrue(try image(size) == cap, "\(size) draws as xxxLarge: the ring's labels stop growing there")
+        }
+        XCTAssertFalse(try image(.large) == cap, "the check can tell sizes apart")
+    }
+
+    /// Touching is overlapping: two labels need a clear gap of at least one space (at their own font size) along the ring.
+    func testTouchingLabelsOverlapAndOneSpaceOfGapIsClear() throws {
+        let l = DayRingLayout(boxWidth: 362)
+        let fonts = l.labelFonts(typeSize: .large)
+        let space = ("0 0" as NSString).size(withAttributes: [.font: fonts.regular]).width - 2 * ("0" as NSString).size(withAttributes: [.font: fonts.regular]).width
+        let w = ("00:00" as NSString).size(withAttributes: [.font: fonts.regular]).width
+        func kept(centresApart d: CGFloat) -> Set<Int> {
+            let a0 = 250.0, a1 = a0 + Double(d / l.labelRadius) * 180 / .pi
+            return RingLabels.kept([
+                .init(length: 10, time: t(9), box: l.labelBox(text: "10:30", style: .past, degrees: a0, typeSize: .large)),
+                .init(length: 20, time: t(10), box: l.labelBox(text: "10:30", style: .past, degrees: a1, typeSize: .large))])
+        }
+        XCTAssertGreaterThan(space, 1)
+        XCTAssertEqual(kept(centresApart: w), [1], "the boxes just touch: one hides")
+        XCTAssertEqual(kept(centresApart: w + space * 0.8), [1], "less than a space of gap: one hides")
+        XCTAssertEqual(kept(centresApart: w + space * 1.05), [0, 1], "a space of gap: both show")
+    }
+
+    /// Ties are in whole displayed minutes: 38 min 20 s against 38 min 00 s is a tie, and the later sleep's label wins.
+    func testTiesAreInWholeMinutesTheLaterWins() {
+        let m = ring(lul103(t(11, 8)).map { e in
+            var e = e
+            if e.id == "s1050" { e.end = t(11, 8).addingTimeInterval(20) }   // 38 min 20 s against 11:10's 38 min 00 s
+            return e
+        })
+        for w in widths { XCTAssertEqual(shown(m, w, .xxxLarge).filter { ["10:30", "11:10"].contains($0) }, ["11:10"], "\(w) pt") }
+    }
+
+    /// Length order and time order disagree, at the default text size: 10:30 (45 min) against 10:50 (10 min), 20 minutes apart.
+    func testTheLongerSleepWinsAtTheDefaultSizeToo() {
+        let m = chainDay([("a", t(10, 30), t(11, 15)), ("b", t(10, 50), t(11, 0))])
+        for w in widths {
+            let s = shown(m, w, .large).filter { ["10:30", "10:50"].contains($0) }
+            XCTAssertEqual(s, ["10:30"], "the earlier but longer sleep keeps its label (\(w) pt)")
+        }
+    }
 }

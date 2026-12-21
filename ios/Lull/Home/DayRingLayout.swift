@@ -176,19 +176,28 @@ struct DayRingLayout: Equatable {
         @unknown default: .large
         }
     }
-    /// The label's text size and weight as `DayRing.draw` sets them (a planned time is 12.5 u semibold, the rest 12 u medium), scaled to the
-    /// text size the ring is drawn at (the ring stops growing at `Theme.ringTypeLimit`).
-    func labelFont(_ style: DayRingModel.Label.Style, typeSize: DynamicTypeSize) -> UIFont {
-        let design = (style == .planned ? 12.5 : 12) * u
-        let size = Theme.scaledSize(design, category: Self.uiCategory(min(typeSize, Theme.ringTypeLimit)))
-        let w: UIFont.Weight = style == .planned ? .semibold : .medium
-        let d = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: w]])
-        let f = UIFont(descriptor: d, size: size)
-        return f.familyName == "Inter" ? f : .systemFont(ofSize: size, weight: w)
+    /// The two fonts a ring's labels are set in, built once for a drawing or a measuring pass: one (size, weight) source for both, so what is
+    /// measured is what is drawn. A planned time is 12.5 u semibold, the rest 12 u medium, scaled to the text size (the ring stops growing at
+    /// `Theme.ringTypeLimit`); Inter, else the system font at the same size and weight.
+    struct LabelFonts {
+        var planned: UIFont, regular: UIFont
+        func uiFont(_ style: DayRingModel.Label.Style) -> UIFont { style == .planned ? planned : regular }
+    }
+    func labelFonts(typeSize: DynamicTypeSize) -> LabelFonts {
+        let category = Self.uiCategory(min(typeSize, Theme.ringTypeLimit))
+        func font(_ design: CGFloat, _ w: UIFont.Weight) -> UIFont {
+            let size = Theme.scaledSize(design * u, category: category)
+            let f = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: w]]), size: size)
+            return f.familyName == "Inter" ? f : .systemFont(ofSize: size, weight: w)
+        }
+        return LabelFonts(planned: font(12.5, .semibold), regular: font(12, .medium))
     }
     /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures).
     func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, typeSize: DynamicTypeSize = .large) -> LabelBox {
-        let font = labelFont(style, typeSize: typeSize)
+        labelBox(text: text, style: style, degrees: degrees, fonts: labelFonts(typeSize: typeSize))
+    }
+    func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, fonts: LabelFonts) -> LabelBox {
+        let font = fonts.uiFont(style)
         let measured = String(text.map { $0.isNumber ? "0" : $0 })
         let size = (measured as NSString).size(withAttributes: [.font: font])
         let place = labelPlacement(at: .degrees(degrees))
