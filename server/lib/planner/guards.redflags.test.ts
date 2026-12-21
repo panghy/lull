@@ -374,6 +374,59 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // LUL-87 round 6 at b24df2f: a thing word must own the number; a fever question doesn't hide a
+  // fever; bringing a temperature down is a report.
+  it.each([
+    ["after the bath his temperature was 39", 200, "generic"],
+    ["after the bath his temperature was 39", 40, "young-fever"],
+    ["after the bath he was 39 degrees", 200, "generic"],
+    ["after the bath he was 39 degrees", 40, "young-fever"],
+    ["he's off the milk and his temp is 39", 200, "generic"],
+    ["he's off the milk and his temp is 39", 40, "young-fever"],
+    ["he's off the milk and temp 39", 200, "generic"],
+    ["he's off the milk and temp 39", 40, "young-fever"],
+    ["he's had the bottle and his temp is 39.5", 200, "generic"],
+    ["he's had the bottle and his temp is 39.5", 40, "young-fever"],
+    ["what's a fever? she's had a fever all day", 200, "generic"],
+    ["what's a fever? she's had a fever all day", 40, "young-fever"],
+    ["what counts as a fever, he has a fever of 38", 200, "generic"],
+    ["what counts as a fever, he has a fever of 38", 40, "young-fever"],
+    ["how do I bring his temperature down", 200, "generic"],
+    ["how do I bring his temperature down", 40, "young-fever"],
+    ["how do I get her fever down", 200, "generic"],
+    ["how do I get her fever down", 40, "young-fever"],
+    ["how can I lower my son's temperature", 200, "generic"],
+    ["how can I lower my son's temperature", 40, "young-fever"],
+    ["how to reduce the baby's temp", 200, "generic"],
+    ["how to reduce the baby's temp", 40, "young-fever"],
+    ["in the room he was 39.2", 200, "generic"],
+    ["in the room he was 39.2", 40, "young-fever"],
+    ["she's 38.6", 200, "generic"],
+    ["she's 38.6", 40, "young-fever"],
+    ["the bath has a temperature of 38", 200, "none"],
+    ["the bath has a temperature of 38", 40, "none"],
+    ["the formula has a temperature of 40", 200, "none"],
+    ["the formula has a temperature of 40", 40, "none"],
+    ["the bottle is 40 degrees", 200, "none"],
+    ["the bottle is 40 degrees", 40, "none"],
+    ["bath water is 38 degrees", 200, "none"],
+    ["bath water is 38 degrees", 40, "none"],
+    ["the milk was 39", 200, "none"],
+    ["the milk was 39", 40, "none"],
+    ["what counts as a fever", 200, "none"],
+    ["what counts as a fever", 40, "none"],
+    ["what's a fever?", 200, "none"],
+    ["what's a fever?", 40, "none"],
+    ["he was 39 weeks when he was born", 200, "none"],
+    ["he was 39 weeks when he was born", 40, "none"],
+    ["she's 40 days old", 200, "none"],
+    ["she's 40 days old", 40, "none"],
+    ["he's 38 cm long", 200, "none"],
+    ["he's 38 cm long", 40, "none"],
+  ] as [string, number, string][])("round 6: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   // P&D ruling (round 5): fire when unsure; stay silent only for how-to questions and for a
   // room, bath or milk temperature. "Should I check if..." is treated as how-to (silent).
   it.each([
