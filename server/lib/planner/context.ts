@@ -292,6 +292,8 @@ export function newbornFeedPlanOf(
     events,
     now,
     planMadeAt: context.plan?.createdAt ?? null,
+    babyName: context.baby.name,
+    timeZone: context.timeZone,
   });
 }
 

@@ -619,6 +619,26 @@ describe("review: a last logged feed that is older than the longest gap", () => 
       expect(minutesFromNow(after)[0]).toBe(200);
     });
 
+    it("stays the feed that is due when the model then plans its own feed a few minutes on", () => {
+      const own = [...SOME, feed("feed-9", 35)];
+      const again = syncOverdueFeeds(fillNewbornFeeds(own, planAt(5, ["formula"], events, 25, 0), first), events, null, at(25));
+      expect(feeds(again)[0]).toEqual(feeds(first)[0]);
+      expect(alerts(again)).toHaveLength(1);
+    });
+
+    it("the next planned feed that comes due with still none logged says the same, at its own time", () => {
+      // 3 h 05 later: the feed planned 3 h after it is due. One feed is shown as due.
+      const later = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 185, 0), first), events, null, at(185));
+      const dueRows = later.filter((row) => row.dueNow);
+      expect(dueRows).toHaveLength(1);
+      expect(dueRows[0]).toMatchObject({ dueAt: t(180), why: why("2:59 PM", "3 hours") });
+      // 4 h 30 later its hour is over too: nothing is due, nothing is said anew, and the next
+      // feed is 3 h after it.
+      const quiet = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 270, 185), later), events, null, at(270));
+      expect(quiet.filter((row) => row.dueNow)).toEqual([]);
+      expect(feeds(quiet).filter((row) => Date.parse(row.likely) > NOW.getTime() + 270 * MIN)[0]!.likely).toBe(t(360));
+    });
+
     it("with no plan in force to keep, a later plan says it from its own now", () => {
       expect(minutesFromNow(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 10)))[0]).toBe(10);
     });
@@ -820,8 +840,8 @@ describe("review: found by fuzzing the fixes", () => {
     })!;
 
   it("a feed that is due is shown even with the model's feed close after it, when that one is far past the longest gap", () => {
-    // Fed 4 h 30 ago on 2 h: due 30 min ago. The model's feed in 60 min would make it 5 h 30.
-    const rows = fillNewbornFeeds([sleep("nap-5", "nap", 300), feed("feed-1", 60)], planFor(5, { events: bottles(-270) }));
+    // Fed 2 h 30 ago on 2 h: due 30 min ago. The model's feed in 60 min would make it 3 h 30.
+    const rows = fillNewbornFeeds([sleep("nap-5", "nap", 300), feed("feed-1", 60)], planFor(5, { events: bottles(-150) }));
     expect(minutesFromNow(rows).slice(0, 2)).toEqual([-30, 60]);
   });
 
@@ -849,5 +869,21 @@ describe("review: found by fuzzing the fixes", () => {
       planFor(21, { events: bottles(-20) }),
     );
     expect(minutesFromNow(rows).slice(0, 2)).toEqual([100, 280]);
+  });
+});
+
+describe("review: a past feed row that the last logged feed answers", () => {
+  it("is not counted from: the next feed is a spacing after the logged feed", () => {
+    // Fed 66 min ago; the model's row is at 7 min ago, and its window is within the hour
+    // after that feed. It is that feed (syncOverdueFeeds takes the row out), not another.
+    const events = bottles(-66);
+    const own = feed("feed-1", -7);
+    const rows = syncOverdueFeeds(
+      fillNewbornFeeds([sleep("nap-5", "nap", 300), own], planFor(10, { types: ["formula"], events })),
+      events,
+      null,
+      NOW,
+    );
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([114, 294]);
   });
 });

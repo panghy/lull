@@ -71,12 +71,16 @@ const CARRY_BACK_MS = 3 * HOUR;
 const SAME_FEED_MS = 30 * MINUTE;
 /** From this many logged feeds in 24 h the spacing follows the baby. */
 const HANDOVER_FEEDS = 3;
-/** A baby last fed longer ago than the longest gap, with nothing due: the next feed is this soon. */
+/** A feed the model plans within this of now is the feed for a baby who is due. */
 const SOON_MS = 15 * MINUTE;
+/** A logged feed up to this long before a past feed row's window is that feed (plans.ts). */
+const ANSWERED_SLACK_MS = 60 * MINUTE;
 /** Two times this close are the same planned feed. */
 const SAME_SLOT_MS = MINUTE;
 
 export const NEWBORN_FEED_WHY = "Newborns feed often, day and night. The time is a guide.";
+/** How the reason of a feed for a baby with no feed logged for too long begins (`overdueFeedWhy`). */
+const OVERDUE_FEED_WHY_START = "No feed logged since ";
 
 /** The band of an age, or null from 57 days (and when the age is not known). */
 export function newbornFeedBand(referenceAgeDays: number | null | undefined): NewbornFeedBand | null {
@@ -104,6 +108,9 @@ export interface NewbornFeedPlan {
    * planned in it keep their times (`fillNewbornFeeds`).
    */
   keepTimes: boolean;
+  /** The baby's name, or null when none is given, and the family's time zone: for a reason a parent reads. */
+  babyName: string | null;
+  timeZone: string;
 }
 
 const isMilkFeed = (ev: EventRow) =>
@@ -146,6 +153,8 @@ export function newbornFeedPlan(input: {
   now: Date;
   /** When the plan in force was made. Null or left out: no plan is in force. */
   planMadeAt?: Date | null;
+  babyName?: string | null;
+  timeZone?: string;
 }): NewbornFeedPlan | null {
   const band = newbornFeedBand(input.referenceAgeDays);
   if (!band || !input.reference) return null;
@@ -178,6 +187,8 @@ export function newbornFeedPlan(input: {
     lastFedAt: last === undefined ? null : new Date(last),
     reference: input.reference,
     keepTimes: madeMs !== null && !input.events.some((ev) => isMilkFeed(ev) && loggedAfter(ev, madeMs)),
+    babyName: input.babyName?.trim() || null,
+    timeZone: input.timeZone ?? "UTC",
   };
 }
 
@@ -231,6 +242,10 @@ export function withHungerCueLine(line: string | undefined, pronoun: Pronoun | n
 }
 
 const isFeed = (row: PlanRow) => row.kind === "feed";
+/** The feed for a baby with no feed logged for too long (`overdueFeedWhy`). */
+const isOverdueFeed = (row: PlanRow) => isFeed(row) && row.why?.startsWith(OVERDUE_FEED_WHY_START) === true;
+/** A feed the server planned, by its reason. */
+const isServerFeed = (row: PlanRow) => isFeed(row) && (row.why === NEWBORN_FEED_WHY || isOverdueFeed(row));
 const isAnyFeed = (row: PlanRow) => row.kind === "feed" || row.kind === "dream_feed";
 /** When a feed row is (or was first) due. */
 const dueMs = (row: PlanRow) => Date.parse(row.dueAt ?? row.likely);
@@ -344,7 +359,7 @@ export function carryNewbornFeeds(
   // go first, the server's own before a feed the model once planned.
   byLikely(kept);
   while (kept.length > 0 && rows.length + kept.length > MAX_PLAN_ROWS) {
-    const server = kept.findLastIndex((row) => row.why === NEWBORN_FEED_WHY);
+    const server = kept.findLastIndex(isServerFeed);
     kept.splice(server >= 0 ? server : kept.length - 1, 1);
   }
   return kept.length === 0 ? rows : byLikely([...rows, ...kept]);
@@ -387,8 +402,9 @@ const clamp = (value: number, low: number, high: number) => Math.min(Math.max(va
  * - A feed that came due in the last hour with none logged is planned at its time, so it is
  *   shown as due (`syncOverdueFeeds`); one that came due before that is over.
  * - A row of `previous` (the plan before) at the same time is kept as it is, with its id.
- * - A baby last fed longer ago than the longest gap, with no feed shown as due any more, is
- *   fed in 15 min: the plan never counts from a time that had no feed.
+ * - A baby last fed longer ago than the longest gap, with no feed shown as due any more, has
+ *   a feed now, shown as due once (`overdueFeedWhy`): the plan never counts from a time that
+ *   had no feed.
  * - While no feed is logged since the plan in force was made (`keepTimes`), the feeds the
  *   server planned in it keep their times: still to come, and for the hour they are due.
  * - No server feed is planned under the band's shortest spacing from a feed of the model,
@@ -409,7 +425,16 @@ export function fillNewbornFeeds(
   const dayMax = band.maxGapDayMin * MINUTE;
   const night = nightOf(rows, plan);
   const spans = napSpans(rows, plan);
-  const planned = plannedFeedTimes(rows, nowMs);
+  const loggedMs = plan.lastFedAt ? plan.lastFedAt.getTime() : null;
+  // A feed row that is past and that the last logged feed answers (it is within an hour of
+  // the row's window, plans.ts `syncOverdueFeeds`) is taken out of the plan there: it is the
+  // logged feed, and no feed is counted from its time.
+  const answered = (row: PlanRow) =>
+    isFeed(row) &&
+    loggedMs !== null &&
+    (row.dueNow === true || Date.parse(row.likely) <= nowMs) &&
+    loggedMs >= Date.parse(row.earliest) - ANSWERED_SLACK_MS;
+  const planned = plannedFeedTimes(rows.filter((row) => !answered(row)), nowMs);
   /**
    * When the feed after a feed at `base` is planned: one day spacing later, or, when that is
    * in the night, one night spacing later (and then not past the day's longest gap, should
@@ -454,7 +479,7 @@ export function fillNewbornFeeds(
    */
   const keptTimes = plan.keepTimes
     ? (previous ?? [])
-        .filter((row) => isFeed(row) && row.why === NEWBORN_FEED_WHY && !ids.has(row.id))
+        .filter((row) => isServerFeed(row) && !ids.has(row.id))
         .map(dueMs)
         .filter((at) => Number.isFinite(at) && at > nowMs - REMINDER_MS && at <= end)
         .sort((a, b) => a - b)
@@ -506,22 +531,90 @@ export function fillNewbornFeeds(
     return at;
   };
 
-  const fedMs = plan.lastFedAt ? plan.lastFedAt.getTime() : null;
-  /** The latest time a feed came due after the last logged feed, or null when none has yet. */
-  const dueSlot = (): number | null => {
-    if (fedMs === null || nextAfter(fedMs) > nowMs) return null;
-    let slot = nextAfter(fedMs);
-    while (nextAfter(slot) <= nowMs) slot = nextAfter(slot);
-    return slot;
-  };
-  const cameDue = dueSlot();
+  const added: PlanRow[] = [];
+  // The feeds that were shown as due now for a baby with no feed logged for too long, in the
+  // plan in force, with still no feed logged.
+  const saidTimes =
+    plan.keepTimes && loggedMs !== null
+      ? (previous ?? [])
+          .filter(isOverdueFeed)
+          .map(dueMs)
+          .filter((at) => at > loggedMs)
+          .sort((a, b) => a - b)
+      : [];
+  // The last of them, or of the server's feeds after the first of them, whose hour is over:
+  // the reminder was said and is not said anew. It stays in the plan as a missed feed
+  // (hidden, LUL-64) until the feed after it has had its hour, and the feeds after it are
+  // counted from it.
+  const heldFor = Math.max(CARRY_BACK_MS, band.maxGapNightMin * MINUTE + REMINDER_MS);
+  const said =
+    saidTimes.length === 0
+      ? undefined
+      : [...(previous ?? []), ...rows]
+          .filter((row) => isFeed(row) && !answered(row) && dueMs(row) >= saidTimes[0]! - SAME_SLOT_MS)
+          .map(dueMs)
+          .filter((at) => at <= nowMs - REMINDER_MS && at >= nowMs - heldFor)
+          .sort((a, b) => a - b)
+          .at(-1);
+  const sameSlot = (row: PlanRow, at: number) => isFeed(row) && Math.abs(dueMs(row) - at) < SAME_SLOT_MS;
+  if (said !== undefined && !rows.some((row) => sameSlot(row, said))) {
+    const row = rowAt(said);
+    added.push(isOverdueFeed(row) ? row : { ...row, why: overdueFeedWhy(plan, inNight(said)) });
+  }
+  // A feed of the model that has come due after one of them, with still no feed logged, says
+  // the same and is counted from in the same way: the reminder is not said anew after it.
+  if (saidTimes.length > 0) {
+    for (const row of rows) {
+      const at = dueMs(row);
+      if (!isFeed(row) || isOverdueFeed(row) || answered(row)) continue;
+      if (!(row.dueNow === true || at <= nowMs) || at < saidTimes[0]! - SAME_SLOT_MS) continue;
+      moved.set(row.id, { ...row, why: overdueFeedWhy(plan, inNight(at)) });
+    }
+  }
+  /** What the feeds are counted from: the last logged feed, or the feed said once since. */
+  const fedMs = said ?? loggedMs;
+  /**
+   * When the feed after it came due, or null when it has not yet. One feed only: the times a
+   * spacing and more after it never had a feed and are not counted from.
+   */
+  const dueAfter = (from: number): number | null => (nextAfter(from) <= nowMs ? nextAfter(from) : null);
+  // After a feed that was said, the next feed is the one the plan in force has after it.
+  const nextInForce =
+    said === undefined
+      ? undefined
+      : (previous ?? [])
+          .filter(isAnyFeed)
+          .map(dueMs)
+          .filter((at) => at > said + SAME_SLOT_MS)
+          .sort((a, b) => a - b)[0];
+  const cameDue =
+    fedMs === null ? null : nextInForce !== undefined ? (nextInForce <= nowMs ? nextInForce : null) : dueAfter(fedMs);
   // The baby was last fed longer ago than the longest gap, and the feed that came due since
   // is no longer shown (its hour is over): nothing in the plan says to feed. The next feed is
-  // in 15 min, and no time that never had a feed is counted from.
+  // now, shown as due, and no time that never had a feed is counted from.
   const staleFed = cameDue !== null && nowMs - cameDue >= REMINDER_MS;
   const soon = nowMs + SOON_MS;
+  /** That feed: at now, so it is shown as due (`syncOverdueFeeds`), with its own reason. */
+  const overdueFeedRow = (): PlanRow => ({
+    id: nextId(nowMs),
+    kind: "feed",
+    earliest: new Date(nowMs).toISOString(),
+    likely: new Date(nowMs).toISOString(),
+    latest: new Date(nowMs + WINDOW_MS).toISOString(),
+    why: overdueFeedWhy(plan, inNight(nowMs)),
+    confidence: "medium",
+  });
 
-  const added: PlanRow[] = [];
+  /**
+   * The row of a planned feed that has come due. After a feed for a baby with no feed logged
+   * for too long, with still none logged, it says the same: one reminder a spacing, as LUL-64
+   * has it, each at its planned time.
+   */
+  const dueRowAt = (at: number): PlanRow => {
+    const row = rowAt(at);
+    return saidTimes.length === 0 || isOverdueFeed(row) ? row : { ...row, why: overdueFeedWhy(plan, inNight(at)) };
+  };
+
   // `last`: the feed before the gap looked at. Null: no feed is known, the gap starts now.
   let last: number | null = fedMs;
   let index = 0;
@@ -533,6 +626,21 @@ export function fillNewbornFeeds(
     const overdue = last !== null && last === fedMs && cameDue !== null;
     // The same for a baby who is past the longest gap with nothing shown as due: see `staleFed`.
     const stale = staleFed && overdue;
+    // A feed the server planned in the plan in force keeps its time while no feed is logged:
+    // while it is still to come, and for the hour it is shown as due.
+    const floor: number = last ?? -Infinity;
+    const keep = keptTimes.find((at) => at > floor + SAME_SLOT_MS);
+    if (keep !== undefined && (next === null || keep < next)) {
+      const inReach = keep <= nowMs || keep - base <= maxGapBefore(keep, night, band);
+      // A feed that is already due stays whatever the model plans after it.
+      const clear =
+        (last === null || keep - last >= minGap) && (keep <= nowMs || next === null || next - keep >= minGap);
+      if (inReach && clear) {
+        added.push(keep <= nowMs ? dueRowAt(keep) : rowAt(keep));
+        last = keep;
+        continue;
+      }
+    }
     // A feed of the model stands when it is within the longest gap, and when it is the feed
     // for a baby who is due: one planned for now, give or take.
     if (next !== null && (next - base <= maxGapBefore(next, night, band) || (overdue && next <= soon))) {
@@ -540,29 +648,9 @@ export function fillNewbornFeeds(
       index += 1;
       continue;
     }
-    // A feed the server planned in the plan in force keeps its time while no feed is logged:
-    // while it is still to come, and for the hour it is shown as due.
-    const floor: number = last ?? -Infinity;
-    const keep = keptTimes.find((at) => at > floor + SAME_SLOT_MS);
-    if (keep !== undefined && (next === null || keep < next)) {
-      const inReach = keep <= nowMs || keep - base <= maxGapBefore(keep, night, band) || (stale && keep <= soon);
-      const clear = (last === null || keep - last >= minGap) && (next === null || next - keep >= minGap);
-      if (inReach && clear) {
-        added.push(rowAt(keep));
-        last = keep;
-        continue;
-      }
-    }
     if (stale) {
-      const late = next !== null && next - soon < minGap ? movable.get(next) : undefined;
-      if (late && canMoveTo(late, soon)) {
-        // The model's own feed is a little after that: it is the one that comes earlier.
-        moveEarlier(late, soon);
-        index += 1;
-      } else {
-        added.push(rowAt(soon));
-      }
-      last = soon;
+      added.push(overdueFeedRow());
+      last = nowMs;
       continue;
     }
     if (overdue && cameDue !== null && fedMs !== null) {
@@ -575,7 +663,7 @@ export function fillNewbornFeeds(
         next !== null &&
         next - cameDue < minGap &&
         next - fedMs <= maxGapBefore(next, night, band) + SOON_MS;
-      if (!ownSoon) added.push(rowAt(cameDue));
+      if (!ownSoon) added.push(dueRowAt(cameDue));
       last = cameDue;
       continue;
     }
@@ -618,6 +706,26 @@ export function fillNewbornFeeds(
   }
   if (added.length === 0 && moved.size === 0) return rows;
   return byLikely([...rows.map((row) => moved.get(row.id) ?? row), ...added]);
+}
+
+/**
+ * The reason on the feed for a baby with no feed logged for longer than the longest gap:
+ * "No feed logged since 2:10 PM. If Milo hasn't fed, offer a feed now; newborns need a feed at
+ * least every 3 hours." The time is the last logged feed's, written as a stored line writes a
+ * time (12-hour with AM/PM). The hours are the longest gap the baby is past: the night's when
+ * it is night and the baby is past that one, the day's otherwise.
+ */
+export function overdueFeedWhy(plan: NewbornFeedPlan, night: boolean): string {
+  const fed = plan.lastFedAt ?? plan.now;
+  const sinceMin = (plan.now.getTime() - fed.getTime()) / MINUTE;
+  const max =
+    night && sinceMin > plan.band.maxGapNightMin ? plan.band.maxGapNightMin : plan.band.maxGapDayMin;
+  const parts = localParts(fed, plan.timeZone);
+  const time = `${parts.hour % 12 === 0 ? 12 : parts.hour % 12}:${String(parts.minute).padStart(2, "0")} ${parts.hour < 12 ? "AM" : "PM"}`;
+  return (
+    `${OVERDUE_FEED_WHY_START}${time}. If ${plan.babyName ?? "your baby"} hasn't fed, offer a feed now; ` +
+    `newborns need a feed at least every ${hoursInWords(max)}.`
+  );
 }
 
 /** "3 hours", "3½ hours", "4 hours": a number of minutes as the app's lines write it. */
