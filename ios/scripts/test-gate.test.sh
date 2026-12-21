@@ -441,7 +441,7 @@ want="ChatComposerUITests ChatRetryUITests ChatStreamUITests ChatSuggestionUITes
 [ "$(only_of phone-27.3)" = "$want" ] || fail "19: the phone runs the areas' classes: $(only_of phone-27.3)"
 [ "$(only_of pad-27.3)" = "ChatComposerUITests StatsUITests/testOnTheIPadStatsIsARailItem " ] || fail "19: the iPad runs the areas' iPad tests: $(only_of pad-27.3)"
 args_of unit-27.3 | grep -q -- "-only-testing:LullTests" || fail "19: and the unit suite: $(args_of unit-27.3)"
-args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests/" || fail "19: the device tier stays out: $(args_of phone-27.3)"
+args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/BabiesUITests/testOnAShortPhone" || fail "19: the device tier stays out: $(args_of phone-27.3)"
 echo "$out" | grep -q "^== run 1, iOS 27.3 (tier change)" || fail "19: the summary names the tier: $out"
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t19b" --tier change --areas history --primary-os 26.5)" || rc=$?

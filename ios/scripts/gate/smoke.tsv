@@ -1,4 +1,5 @@
-# The smoke set (LUL-84): what test-gate.sh --tier full runs on each iOS version after the primary one (the primary runs everything).
+# The smoke set (LUL-84): the UI tests test-gate.sh --tier full runs on each iOS version after the primary one, beside the unit
+# suite (the primary runs everything; the watch suite runs once, with the primary).
 # It holds the guards of bugs that showed on one iOS version only (LUL-60: the field kept the sent text; LUL-63: the chat stopped
 # following and froze, on 26.5) and one quick check per main screen. One test per line: suite (phone or pad)<TAB>Class/testName.
 phone	ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty
