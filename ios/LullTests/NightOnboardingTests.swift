@@ -151,7 +151,7 @@ import SwiftData
         clockNow = at(9, 4, 27)
         let later = store.log(EventKind.sleep, start: at(9, 4, 27), payload: ["location": "crib"])
         XCTAssertTrue(HomeModel.isNightSleep(later, plan: nil, calendar: cal), "04:27 is before 5:00: the night")
-        let counts = HistoryWeek.counts(store.events.filter { cal.isDate($0.start, inSameDayAs: at(9, 12)) }, day: at(9, 12),
+        let counts = HistoryDay.counts(store.events.filter { cal.isDate($0.start, inSameDayAs: at(9, 12)) }, day: at(9, 12),
                                         allEvents: store.events, plan: nil, calendar: cal)
         XCTAssertFalse(counts.contains("nap"), "History does not count it as a nap: \(counts)")
     }
@@ -186,6 +186,40 @@ import SwiftData
         XCTAssertEqual(s[0].end, at(9, 5, 20))
     }
 
+    func testUpForTheDayAt0430AlsoWritesADayStartAtTheWakeTime() async throws {
+        let (m, store, _) = try await make(now: at(9, 4, 30))
+        m.chooseNight(.upForDay)
+        m.setBedtime(at(8, 19, 30)); m.setWakeTime(at(9, 4, 20))
+        _ = await m.writeBackfill()
+        XCTAssertEqual(sleeps(store).count, 1)
+        XCTAssertEqual(sleeps(store)[0].end, at(9, 4, 20))
+        let d = store.events.filter { $0.type == EventKind.dayStart }
+        XCTAssertEqual(d.count, 1, "the server needs it to close the night")
+        XCTAssertEqual(d[0].start, at(9, 4, 20))
+        XCTAssertTrue(d[0].payload.isEmpty)
+    }
+
+    func testTheDayFlowWritesNoDayStart() async throws {
+        let (m, store, _) = try await make(now: at(9, 7, 0))
+        _ = await m.writeBackfill()
+        XCTAssertTrue(store.events.filter { $0.type == EventKind.dayStart }.isEmpty, "unchanged from today")
+    }
+
+    // MARK: The plan-ready summary
+
+    func testSummarySkipsTheNightInProgressRowAndShowsTheMorningWake() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        let night = PlanRow(id: "b0", kind: PlanKind.bedtime, earliest: at(8, 20), likely: at(8, 20), latest: at(8, 20),
+                            gradient: Gradient(canWakeFrom: at(9, 6, 0), shouldWakeBy: at(9, 6, 45), mustWakeBy: at(9, 7, 30)), sleepEventId: "s1")
+        let nap = PlanRow(id: "n1", kind: PlanKind.nap, earliest: at(9, 9), likely: at(9, 9, 30), latest: at(9, 10))
+        let tonight = PlanRow(id: "b1", kind: PlanKind.bedtime, earliest: at(9, 19), likely: at(9, 19, 30), latest: at(9, 20))
+        let sum = try XCTUnwrap(m.planSummaryText(PlanDTO(rows: [night, nap, tonight], createdAt: at(9, 3))))
+        XCTAssertFalse(sum.contains("Bedtime about 8:00"), sum)
+        XCTAssertTrue(sum.contains("Wake about 6:45 AM"), sum)
+        XCTAssertTrue(sum.contains("Next nap about 9:30 AM"), sum)
+        XCTAssertTrue(sum.contains("Bedtime about 7:30 PM"), "tonight's own bedtime still reads as before: \(sum)")
+    }
+
     // MARK: 6–7. The last feed
 
     func testANewbornsFeedRowIsOpenAndAGivenFeedIsWrittenPlain() async throws {
@@ -200,6 +234,7 @@ import SwiftData
         XCTAssertEqual(f.count, 1)
         XCTAssertEqual(f[0].start, at(9, 1, 10))
         XCTAssertTrue(f[0].payload.isEmpty, "a plain feed, no details")
+        XCTAssertEqual(f[0].type, "feed_breast", "the type the quick feed log writes")
         XCTAssertNotNil(f[0].end, "finished: it must not start a running feed timer")
         XCTAssertNil(store.runningFeedEvent)
     }

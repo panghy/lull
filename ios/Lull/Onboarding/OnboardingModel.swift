@@ -875,6 +875,7 @@ struct BackfillDraft: Equatable {
     }
 
     /// "Next nap about 3:45 PM · Bedtime about 7:10 PM"
+    func planSummaryText(_ plan: PlanDTO?) -> String? { nil }  // STUB
     private func summary(_ plan: PlanDTO?) -> String? {
         guard let rows = plan?.rows.sorted(by: { $0.likely < $1.likely }) else { return nil }
         let t = now()
