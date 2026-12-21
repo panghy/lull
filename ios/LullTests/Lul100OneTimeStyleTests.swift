@@ -128,7 +128,7 @@ import XCTest
 
     func testTheWakeByNudgeUsesTheOneTimeStyle() {
         Fmt.use24hOverride = false
-        XCTAssertEqual(wakeTitle(), "Wake him by " + Fmt.time(t(16, 0)))
+        XCTAssertEqual(wakeTitle(), "Wake them by " + Fmt.time(t(16, 0)))
         XCTAssertNotNil(wakeTitle().range(of: #"by \d{1,2}:\d\d [AP]M$"#, options: .regularExpression), wakeTitle())
         Fmt.use24hOverride = true
         XCTAssertNotNil(wakeTitle().range(of: #"by \d\d:\d\d$"#, options: .regularExpression), wakeTitle())
