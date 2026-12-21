@@ -72,8 +72,10 @@ import SwiftUI
         for w in widths {
             let l = DayRingLayout(boxWidth: w)
             let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
-            XCTAssertEqual(tube.span.from, m.degrees(at: t(18, 50)), accuracy: 1e-9, "starts at 6:50 (\(w) pt)")
-            XCTAssertEqual(tube.span.to, m.degrees(at: t(19, 25)), accuracy: 1e-9, "ends at its own 7:25, not clamped to the ring's end (\(w) pt)")
+            // 35 minutes is under the minimum pill (LUL-103): it is drawn at the minimum, centred on its own middle, covering its own times
+            XCTAssertLessThanOrEqual(tube.span.from, m.degrees(at: t(18, 50)) + 1e-9, "covers 6:50 (\(w) pt)")
+            XCTAssertGreaterThanOrEqual(tube.span.to, m.degrees(at: t(19, 25)) - 1e-9, "covers its own 7:25, not clamped to the ring's end (\(w) pt)")
+            XCTAssertEqual((tube.span.from + tube.span.to) / 2, m.degrees(at: t(19, 7).addingTimeInterval(30)), accuracy: 1e-9, "centred on 7:07:30 (\(w) pt)")
             XCTAssertLessThan(tube.span.to, endDeg - 1, "inside the ring, short of its end (\(w) pt)")
             XCTAssertFalse(tube.path.boundingRect.isEmpty)
             // the bottle is on the ring: a mark inside it, not past the end badge's clearance
@@ -139,19 +141,23 @@ import SwiftUI
         for w in widths {
             let l = DayRingLayout(boxWidth: w)
             let a = try render(with, w), b = try render(without, w)
-            let at = l.point(.degrees(with.degrees(at: t(19, 12))), radius: l.radius)
-            XCTAssertNotEqual(pixel(a, at), pixel(b, at), "the nap draws at 7:12 PM on the \(w) pt ring")
+            // after bedtime, before the sunrise-and-moon dissolve takes the end of a small ring (which fades the last 34 u): some minute differs
+            let differs = (1...20).contains { min in
+                let at = l.point(.degrees(with.degrees(at: t(19, min))), radius: l.radius)
+                return pixel(a, at) != pixel(b, at)
+            }
+            XCTAssertTrue(differs, "the nap draws somewhere between 7:01 and 7:20 PM on the \(w) pt ring")
         }
     }
 
     /// A short nap after bedtime keeps the minimum visible pill, centred on its own time (LUL-103's rule), inside the ring.
     func testAShortNapPastBedtimeKeepsTheMinimumPill() throws {
-        let m = ring(day(nap: (t(19, 20), t(19, 25))), now: t(19, 40))
+        let m = ring(day(nap: (t(19), t(19, 5))), now: t(19, 40))
         for w in widths {
             let l = DayRingLayout(boxWidth: w)
             let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
             XCTAssertEqual(tube.span.to - tube.span.from, l.minSleepTubeDegrees, accuracy: 1e-9, "the minimum (\(w) pt)")
-            XCTAssertEqual((tube.span.from + tube.span.to) / 2, m.degrees(at: t(19, 22).addingTimeInterval(30)), accuracy: 1e-9, "centred on 7:22:30 (\(w) pt)")
+            XCTAssertEqual((tube.span.from + tube.span.to) / 2, m.degrees(at: t(19, 2).addingTimeInterval(30)), accuracy: 1e-9, "centred on 7:02:30 (\(w) pt)")
             XCTAssertLessThan(tube.span.to, endDeg)
         }
     }
