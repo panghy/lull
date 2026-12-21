@@ -1169,7 +1169,9 @@ final class MockAPIClient: APIClient {
             for id in [Self.seedOpenNapID, Self.seedNightID] { if var e = stored[id]?.event, e.end == nil { e.memberId = "m-sam"; put(e) } }
         }
         if env["LULL_OPEN_SLEEP_RACE"] == "1" {
-            let t = clock().addingTimeInterval(-30 * 60)
+            // LULL_OPEN_SLEEP_AGE=<seconds>: how long ago the other phone started it (default 30 minutes)
+            let age = TimeInterval(env["LULL_OPEN_SLEEP_AGE"] ?? "") ?? 30 * 60
+            let t = clock().addingTimeInterval(-age)
             openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t, isNight: false, expectedWakeAt: nil,
                                               startedBy: .init(memberId: "m-sam", name: "Sam"))
         }

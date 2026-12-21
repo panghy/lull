@@ -34,4 +34,15 @@ final class OpenSleepShotsUITests: LullUITestCase {
         let app = launch(extra: ["LULL_AUTO_ENDED": "1"])
         tap(app, "tab.history"); XCTAssertTrue(app.staticTexts["history.autoEnded"].waitForExistence(timeout: 8)); shot(app, "history-auto-note")
     }
+
+    /// The double-tap notice: Sam started this sleep a minute ago; this phone's start is dropped and Home says so.
+    @MainActor func testShotDoubleTapNotice() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1", "LULL_OPEN_SLEEP_RACE": "1", "LULL_OPEN_SLEEP_AGE": "60"]
+        app.launch()
+        tap(app, "logButton"); tap(app, "tile.sleep"); tap(app, "sleep.save")
+        XCTAssertTrue(app.buttons["openSleepNotice"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["open.title"].exists, "no question")
+        shot(app, "notice-double-tap")
+    }
 }
