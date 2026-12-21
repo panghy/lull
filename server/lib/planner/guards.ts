@@ -1403,6 +1403,8 @@ export function mentionsFever(text: string): boolean {
   if (/\b(?:fever|feverish|high temperature|burning up)\b/i.test(withoutQuestion) && !NO_FEVER.test(text)) {
     return true;
   }
+  // "Rash and temperature": a rash with a fever.
+  if (/\brash(?:es)?\s+and\s+(?:a\s+)?(?:temperature|temp)\b/i.test(text)) return true;
   // "How do I bring his temperature down": a report of a temperature.
   if (TEMPERATURE_DOWN.test(text)) return true;
   // "In the room he was 39.2", "she's 38.6": a reading for the baby.
@@ -1518,11 +1520,14 @@ const EMERGENCY_SIGNS = anyOf([
   // "Won't go away" needs a glass or a press: "nappy rash won't go away" is not this.
   `(?:rash|spots?|dots?|marks?|blotch(?:es)?)[^.;?!]{0,30}?\\b${NOT_FADE}`,
   `${NOT_FADING}[^.;?!]{0,30}?\\b(?:glass|tumbler|press(?:ed|ing)?|push(?:ed|ing)?)`,
+  // A bare "didn't go" only with a glass or a press: "nappy rash won't go" is not this.
+  "(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not)\\s+go\\b[^.;?!]{0,30}?\\b(?:glass|tumbler|press(?:ed|ing)?|push(?:ed|ing)?)",
+  // "I pressed a glass on it and it's still visible" (not when it faded: see GLASS_STILL_VISIBLE).
   "not fading|non[- ]?blanching",
   "purp(?:le|lish) (?:spots?|dots?|marks?|blotch(?:es)?|rash|bruis(?:es|ing)|patch(?:es)?)",
   "purpur(?:a|ic)|petechia[el]?",
   "pin[- ]?(?:prick|point) (?:\\w+ )?(?:spots?|dots?|rash|marks?)",
-  "bruise[- ]like|look(?:s|ing)? like (?:a )?bruis(?:e|es|ing)|unexplained bruis(?:e|es|ing)",
+  "bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing)|unexplained bruis(?:e|es|ing)",
   "blister(?:s|ing|ed)? (?:skin|rash)|blistering|skin (?:is |was )?(?:coming|came) (?:off|away)",
   // Anaphylaxis: a swollen tongue or throat, or swelling with trouble breathing. Swollen lips or
   // face on their own, and hives, stay generic (mild first-food reactions are common).
@@ -1536,8 +1541,11 @@ const EMERGENCY_SIGNS = anyOf([
 const GLASS_TEST = /\b(?:glass|tumbler) test\b/gi;
 const FADED = /\b(?:fade[sd]|fading away|went away|goes away|turn(?:s|ed) (?:white|pale)|disappear(?:s|ed))\b/i;
 /** Some spots faded and some didn't: "most faded but a few didn't", "faded except a few dots". */
+/** "I pressed a glass on it and it's still visible", "pressed the glass and can still see the spots". */
+const GLASS_STILL_VISIBLE =
+  /\b(?:glass|tumbler|press(?:ed|ing)?)\b[^.;?!]{0,40}?\b(?:still (?:visible|there|showing|see (?:it|them))|can still see)\b/i;
 const PARTIAL_FADE =
-  /\b(?:fade[sd]|went away|disappeared)\b[^.;?!]{0,60}?\b(?:except|stayed|still there|but\b[^.;?!]{0,40}?\b(?:didn['’]?t|don['’]?t|doesn['’]?t|did not|do not|does not|won['’]?t|stayed|still))\b|\bnot all\b[^.;?!]{0,30}?\bfade[sd]?\b/i;
+  /\b(?:fade[sd]|went away|disappeared)\b[^.;?!]{0,60}?\b(?:except|stayed|still (?:there|visible|showing)|but\b[^.;?!]{0,40}?\b(?:didn['’]?t|don['’]?t|doesn['’]?t|did not|do not|does not|won['’]?t|stayed|still))\b|\bnot all\b[^.;?!]{0,30}?\bfade[sd]?\b/i;
 /** "Tiny red dots" counts unless the parent's answer says heat rash, acne or milia ("tiny purple dots" always counts). */
 const TINY_DOTS = /\btiny (?:dark red|red|purple|purplish) (?:dots?|pin[- ]?pricks?)\b/gi;
 const HEAT_RASH = /\b(?:heat rash|prickly heat|miliaria|(?:baby )?acne|milia)\b/i;
@@ -1548,6 +1556,7 @@ const HEAT_RASH = /\b(?:heat rash|prickly heat|miliaria|(?:baby )?acne|milia)\b/
  * light. Negation-guarded.
  */
 const MENINGITIS_SIGNS = anyOf([
+  "(?:can['’]?t|cannot|won['’]?t|doesn['’]?t want to|does not want to) (?:move|bend|turn) (?:his|her|their) neck|cries when (?:i|we) (?:move|bend|turn) (?:his|her|their) neck",
   "stiff neck|neck stiffness|neck\\s+(?:(?:is|seems|looks|feels|was|went|got|very|really|so|quite|bit|a)\\s+){0,3}stiff",
   "(?:bulging|swollen|raised|tense|tight) (?:soft spot|fontanel(?:le)?)",
   "(?:soft spot|fontanel(?:le)?)[^.;?!]{0,25}?\\b(?:bulg(?:ing|es|ed)|swollen|raised|tense|tight|sticking out|pushing out)",
@@ -1662,6 +1671,7 @@ function hasEmergencySign(said: string): boolean {
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
     (!HEAT_RASH.test(said) && matchesGuarded(said, [TINY_DOTS])) ||
     PARTIAL_FADE.test(said) ||
+    (GLASS_STILL_VISIBLE.test(said) && !FADED.test(said.match(GLASS_STILL_VISIBLE)?.[0] ?? "")) ||
     (!FADED.test(said) && matchesGuarded(said, [GLASS_TEST]))
   );
 }
