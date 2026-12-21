@@ -680,6 +680,69 @@ All times are local to the family's time zone. Three things for the app:
 The code is [`lib/planner/night.ts`](lib/planner/night.ts) (the rules) and
 [`lib/planner/settle.ts`](lib/planner/settle.ts) (the read).
 
+#### A first plan made in the night (LUL-121)
+
+Onboarding in the night (18:00 to 05:59 on the phone) uses no new API. The app pushes ordinary
+events and then calls `POST /api/plan` with `reason: "onboarding"`, as by day:
+
+| The parent says | The app pushes |
+|---|---|
+| Asleep for the night | One open sleep from the bedtime given. |
+| Awake in the night | One ended sleep from the bedtime to the wake-up. Nothing is open. |
+| Not in bed yet | Nothing for the night; today's naps as by day. |
+| Up for the day | Last night as an ended sleep. For a wake-up before 5:00 also a `day_start` at the wake-up: without it the night is still open (see "Does not close" above). |
+| Last feed (optional) | A `feed_breast` or `feed_bottle` event, with or without details. |
+
+With no plan in force the night is decided from the log by the same table, and the model reads
+it as `night` in its context. While that night is open, the plan made is a plan of the night:
+
+1. The night has its own row: a `bedtime` row with `sleepEventId` of a sleep of this night,
+   `likely` at the time that sleep began, and the morning wake in `gradient.canWakeFrom`,
+   `shouldWakeBy` and `mustWakeBy`. It is the first sleep row of the plan. An app that sums up
+   the plan must not print this row as a bedtime to come.
+2. No `nap` and no `bedtime` that has not started is planned between the start of the night
+   and that morning wake (`shouldWakeBy`, else `canWakeFrom`, else `mustWakeBy`, else 5:00).
+3. The model is asked once to fix a plan that breaks 1 or 2 (`night_row`,
+   `sleep_before_morning` in the bounds check). What is still wrong is put right by the
+   server and logged as `night_rows_fixed`: a bedtime planned inside the night becomes the
+   night's row, a missing row is added (`bedtime`, or `bedtime-night` when that id is taken),
+   and the early rows are removed. A night's row without any morning marker gets the server's
+   estimate as `canWakeFrom` only: the shortest usual night of the age counted from the start
+   of the night, never before 5:00 and never after 6:00 of that morning (a night that began at
+   23:00 or 1:00 would otherwise stay open until 9:00 or 11:00). The server never guesses
+   `shouldWakeBy` or `mustWakeBy`, because those send wake prompts. A morning the server
+   estimated is no cut-off for removing rows: then only what is planned before 5:00 is removed.
+   The plan is not flagged.
+4. `statusLine` of such a plan never names a bedtime, and a line written for rows the server
+   removed or re-tied is not shown (`null`).
+
+5. When `POST /api/plan` with `reason: "onboarding"` makes the plan itself while a night is
+   open (the push's own call failed, or the step was restarted), its trigger says so: "This is
+   the first plan for this baby, and it is made in the night: …" (`ONBOARDING_NIGHT_TRIGGER`).
+   At 21:00 with nobody in bed, and by day, the trigger is the day's.
+
+This holds for a plan made with no plan in force, and for a plan made again with
+`reason: "onboarding"` (the step was restarted). Every other plan of a night is as before: a
+false start in the evening still gets its new bedtime. Under the same condition, and only then,
+two bounds are relaxed: a waking in the night does not start the wake window of a sleep planned
+for after the morning, and a plan with no nap is not "no day sleep".
+
+The onboarding step may push its events twice before it asks for the plan (the parent went
+back and changed the answer). The second push plans for reason "events" and is not held to
+these rules, so `POST /api/plan` with `reason: "onboarding"` answers with the plan just made
+only when that plan keeps rules 1 and 2. Otherwise it plans again, under the rules.
+
+For every plan, outside onboarding too: "no day sleep" is not raised when the first bedtime row
+that has not started lies in the evening or the night (from 16:00, before 5:00) and is less
+than the top of the age's wake window away from now, because no nap could fit.
+
+Around 5:00 the clock rules decide, so the app offers "Awake in the night" only until 4:59.
+With no plan (no can-wake time), a wake-up at 5:10 closes the night and a sleep from 5:40 is a
+nap. A wake-up at 4:50 keeps the night open, and a sleep from 5:05 stays in that night
+(`plan.night`), but the daily summaries and the day's nap count go by the start of a sleep and
+count it as a nap. The code is [`lib/planner/night-plan.ts`](lib/planner/night-plan.ts); the tests are
+[`test/e2e/night-onboarding.test.ts`](test/e2e/night-onboarding.test.ts).
+
 ### When the model is called
 
 | Trigger | What happens |
