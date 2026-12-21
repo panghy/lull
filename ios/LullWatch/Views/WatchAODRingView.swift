@@ -11,6 +11,10 @@ struct WatchAODRingView: View {
     static func lineWidth(compact: Bool) -> CGFloat { compact ? 7 : 8 }
     /// The text block inside the ring: the square inscribed in the ring's inner circle, a little smaller.
     static let textInset: CGFloat = 0.68
+    /// The side of that text block for a ring `d` across.
+    static func textBlockSide(diameter d: CGFloat, compact: Bool) -> CGFloat { (d - 2 * lineWidth(compact: compact)) * textInset }
+    /// How far the label, the timer and the subline may shrink before anything truncates.
+    static let minimumTextScale: CGFloat = 0.5
 
     var body: some View {
         GeometryReader { g in
@@ -21,18 +25,20 @@ struct WatchAODRingView: View {
                 VStack(spacing: 1) {
                     Text(model.label)
                         .font(LullActivityFont.ui(compact ? 14 : 15, .semibold)).foregroundStyle(model.tint.color)
-                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.5)
+                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(Self.minimumTextScale)
+                        // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
+                        .layoutPriority(1)
                     Text(model.timer)
                         .font(.system(size: compact ? 30 : 34, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(model.overdue ? LullPalette.overdue : LullPalette.text)
-                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .lineLimit(1).minimumScaleFactor(Self.minimumTextScale)
                     if let sub = model.subline {
                         Text(sub)
                             .font(LullActivityFont.ui(compact ? 12 : 13, .medium)).foregroundStyle(LullPalette.dim)
-                            .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.5)
+                            .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(Self.minimumTextScale)
                     }
                 }
-                .frame(width: (d - 2 * w) * Self.textInset, height: (d - 2 * w) * Self.textInset)
+                .frame(width: Self.textBlockSide(diameter: d, compact: compact), height: Self.textBlockSide(diameter: d, compact: compact))
             }
             .frame(width: d, height: d)
             .position(x: g.size.width / 2, y: g.size.height / 2)

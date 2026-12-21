@@ -23,22 +23,30 @@ struct BreastSheet: View {
 
     var body: some View {
         ZStack {
+            // TF45: wrist down the AOD screen sits in no scroll view of ours, so it keeps Now's full size and place (TF44 put it in one and
+            // the ring came out small and low). P&D: if hiding the scroll bar ever costs ring geometry, the bar stays.
             if dimmed {
                 TimelineView(.everyMinute) { context in WatchAODScreen(store: store, date: context.date) }
+                    // the UI tests measure the sheet's own ring, never Now's behind the sheet
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("breastAOD")
                     .transition(.opacity)
             } else {
-                Group {
-                    if let feed = openFeed { nursing(feed) } else { idle }
+                // wrist up only the card scrolls, in its own ScrollView
+                ScrollView {
+                    Group {
+                        if let feed = openFeed { nursing(feed) } else { idle }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("breastCard")
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("breastCard")
                 .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: WatchAODRing.crossFade), value: dimmed)
         .navigationTitle(dimmed ? "" : "Breast")
-        // P&D should-fix: wrist down the sheet's close ✕ (in its navigation bar) stayed bright over the baby header, and so did the scroll
-        // indicator; both go. The ✕ was already no hit target wrist down.
+        // P&D should-fix: wrist down the sheet's close ✕ (in its navigation bar) stayed bright over the baby header; it goes. It was already
+        // no hit target wrist down.
         .toolbar(dimmed ? .hidden : .automatic, for: .navigationBar)
         .scrollIndicators(dimmed ? .hidden : .automatic)
     }
