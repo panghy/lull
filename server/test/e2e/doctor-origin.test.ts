@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { chatMessage } from "@/lib/db/schema";
 
-import { request, setupApi } from "../harness";
+import { request, setupApi, TEST_MANAGED_CONFIG } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, push, reply, utc } from "../planner-helpers";
 
@@ -116,6 +116,67 @@ describe("LUL-86: where a doctor line came from", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.messages.map((m: any) => [m.safety, m.safetyOrigin])).toEqual([["doctor", "home"]]);
+  });
+
+  it.each([
+    [
+      429,
+      () => ({
+        managedConfig: {
+          ...TEST_MANAGED_CONFIG,
+          thresholds: { ...TEST_MANAGED_CONFIG.thresholds, chatBurstHourlyCap: 1 },
+        },
+      }),
+    ],
+    [
+      503,
+      () => ({ managedConfig: { ...TEST_MANAGED_CONFIG, openrouterKey: undefined } }),
+      "standard" as const,
+    ],
+  ])(
+    "marks a line from a complete Home answer as home when the model turn is refused (%i)",
+    async (_status, deps, tier?: "standard") => {
+      const session = await ctx.signInReady({ birthDate: "2026-10-20", ...(tier ? { tier } : {}) });
+      ctx.setNow(utc("10:00"));
+      ctx.openrouter.script(
+        calls(tool("ask_question", { questions: unwell, expiresInMin: 5 })),
+        say("Two quick questions."),
+      );
+      const set = (await chat(session.token, "I think he is unwell")).body.update.question;
+      ctx.useDeps(deps() as any);
+      const before = ctx.openrouter.chats.length;
+      ctx.setNow(utc("10:01"));
+
+      const res = await answer(session.token, set.id, all(set), "home");
+
+      expect(res.status).toBe(200);
+      expect(ctx.openrouter.chats).toHaveLength(before);
+      expect(res.body.messages.map((m: any) => [m.safety, m.safetyOrigin])).toEqual([["doctor", "home"]]);
+    },
+  );
+
+  it("marks the parent-support line from a Home answer as home", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-10-20" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How are you doing?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "rough night")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("I am here with you."));
+
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "I want to hurt myself", skipped: false }],
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    const lines = doctorLines(res.body.messages);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.map((m: any) => m.safetyOrigin)).toEqual(lines.map(() => "home"));
   });
 
   it("marks a line from a question answered in the chat as chat", async () => {
