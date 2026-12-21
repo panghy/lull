@@ -21,7 +21,12 @@ import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { chatMessage, question } from "../db/schema";
-import { RECEIPT_CLOCK, receiptInHourCycle, type HourCycle } from "../hour-cycle";
+import {
+  RECEIPT_CLOCK,
+  receiptInHourCycle,
+  replyInHourCycle,
+  type HourCycle,
+} from "../hour-cycle";
 import type { ChatMessage as ModelMessage } from "../llm/openrouter";
 import { questionJson } from "../questions";
 import { clock } from "../time";
@@ -140,10 +145,11 @@ function rowJson(
       return { ...base, kind: "question", text, ...(open ? { question: open } : {}) };
     }
     default:
+      // LUL-120: the reply's times in the reading app's hour cycle, whichever it was saved in.
       return {
         ...base,
         kind: "model",
-        text,
+        text: replyInHourCycle(text, hourCycle),
         ...(content.safety === "doctor" ? { safety: "doctor" as const } : {}),
         ...(content.safety === "doctor" && isSafetyOrigin(content.origin)
           ? { safetyOrigin: content.origin }
@@ -158,7 +164,8 @@ function rowJson(
 /**
  * Turns stored rows into what the app shows. Hidden rows are left out. "Lull updated the
  * plan" rows with no parent message between them collapse into the last one; receipts stay,
- * with their times in `hourCycle` (12-hour when the app did not say: older builds; LUL-93).
+ * with their times in `hourCycle` (12-hour when the app did not say: older builds; LUL-93),
+ * and so do the model's replies (LUL-120).
  */
 export async function toChatJson(
   db: Db | Tx,
