@@ -242,7 +242,10 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertNil(WatchNowState.validatedSide(nil))
         let src = (try? source("LullWatch/Model/WatchNowState.swift")) ?? ""
         let nursing = (try? section(src, from: "if let f = openFeed {", to: "let elapsed:")) ?? ""
-        XCTAssertTrue(nursing.contains("validatedSide(WatchQuickLog.currentSide(of: f))"), "never the raw payload string")
+        // the same lookup as WatchQuickLog.currentSide, inlined (this file is also built into the iPhone app, where WatchQuickLog is not)
+        XCTAssertTrue(nursing.contains("let side = validatedSide("), "the side only through the allowlist")
+        XCTAssertTrue(nursing.contains("side.map { \"Feeding · \" + $0.capitalized } ?? \"Feeding\""), "the label only from the validated side")
+        XCTAssertFalse(nursing.contains("WatchQuickLog.currentSide(of:"), "Watch-only code stays out of a file the iPhone app builds too")
     }
 
     /// Sentinel names, notes and payload text never reach the ring: the label and subline are fixed strings and formatted times only.
