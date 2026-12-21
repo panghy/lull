@@ -385,6 +385,8 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["blue sleepsuit", 200, "none"],
     ["the sky went grey", 200, "none"],
     ["his hair has gone grey", 200, "none"],
+    ["the wetness line on his nappy turned blue", 200, "none"],
+    ["the bruise went purple", 200, "none"],
     // 2. "Looks grey".
     ["he looks grey", 200, "airway"],
     ["she's looking a bit blue", 200, "airway"],
@@ -409,6 +411,8 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["we keep the room with a temperature between 16 and 20", 40, "none"],
     ["we keep the room with a temperature between 16 and 20", 200, "none"],
     ["he has a temperature", 40, "young-fever"],
+    ["has a temperature", 40, "young-fever"],
+    ["Has a temp since lunch", 200, "generic"],
     ["Milo has a temperature", 200, "generic"],
     ["she's got a temperature and a rash", 200, "rash-fever"],
     // 6. Reassurance about breathing is not an airway emergency.
