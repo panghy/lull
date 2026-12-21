@@ -6,8 +6,10 @@
  *   15-28 days  2 to 3 h      longest gap 3 h by day, 3 h 30 at night
  *   29-56 days  2 h 30 to 3 h 30   longest gap 3 h 30 by day, 4 h at night
  *
- * Breast or mixed: the lower end. Formula only: the upper end. From three logged feeds on, the
- * baby's own median interval, kept inside the band. From 57 days: as before.
+ * By day, breast or mixed: the lower end; formula only: the upper end. At night every baby
+ * is planned at the upper end, so a sleeping newborn is not woken more than needed. From three
+ * logged feeds on, the baby's own median interval, kept inside the band by day and up to the
+ * night's longest gap at night. From 57 days: as before.
  *
  * The model is the scripted stub. Unless a test says otherwise it plans sleeps only: every
  * feed asserted is the server's. A plan that misses feeds is not sent back to the model.
@@ -255,8 +257,17 @@ describe("LUL-114 acceptance 1: a 5-day-old, no logs, first plan at 7 PM", () =>
     expect(Math.max(...gaps.map((gap) => gap.min))).toBeLessThanOrEqual(180);
     // Mixed feeding: the lower end, 2 h, counted from now.
     expect(feedsOf(made.rows)[0]!.likely).toBe(utc("21:00"));
-    // The night (22:30 to 07:00) has its feeds.
-    expect(feedsOf(made.rows).filter((feed) => inNight(feed.likely)).length).toBeGreaterThanOrEqual(3);
+    // The night (from 22:30) is planned at the upper end, 3 h, whatever the feeding type: three
+    // feeds, not one every 2 h. The day goes on at 2 h.
+    expect(feedsOf(made.rows).map((feed) => local(feed.likely)).slice(0, 6)).toEqual([
+      "Tue 21:00",
+      "Wed 00:00",
+      "Wed 03:00",
+      "Wed 06:00",
+      "Wed 08:00",
+      "Wed 10:00",
+    ]);
+    expect(feedsOf(made.rows).filter((feed) => inNight(feed.likely))).toHaveLength(3);
     expect(made.rows.some((r) => r.dueNow)).toBe(false);
 
     // The model was told the spacing and the rule in its context, and its system prompt is
@@ -306,12 +317,19 @@ describe("LUL-114 acceptance 1: a 5-day-old, no logs, first plan at 7 PM", () =>
     expectFeeds(pushed.body.update.plan.rows, BAND_0_14, utc("19:45"), utc("19:00"));
   });
 
-  it("uses the baby's pronoun in the hunger-cue line", async () => {
-    const session = await ctx.signInReady({ birthDate: bornDaysAgo(5), pronoun: null });
+  it.each([
+    ["they", "Feed whenever they show hunger cues; these times are a guide."],
+    ["she", "Feed whenever she shows hunger cues; these times are a guide."],
+    [null, "Feed whenever they show hunger cues; these times are a guide."],
+  ] as const)("writes the hunger-cue line with the baby's pronoun (%s)", async (pronoun, line) => {
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(5), pronoun });
     ctx.setNow(utc("19:00"));
     ctx.openrouter.script(...sleepsOnly());
     const first = await request("POST", "/api/plan", { token: session.token, body: { reason: "onboarding" } });
-    expect(first.body.statusLine).toContain("Feed whenever they show hunger cues; these times are a guide.");
+    expect(first.body.statusLine).toBe(`Next nap around 7:40 PM. ${line}`);
+    // No other pronoun for the baby, and no placeholder, anywhere in the line.
+    expect(first.body.statusLine).not.toMatch(pronoun === "she" ? /\b(he|they)\b/ : /\b(he|she)\b/);
+    expect(first.body.statusLine).not.toContain("<name>");
   });
 });
 
@@ -331,8 +349,15 @@ describe("LUL-114 acceptance 2: the bands and the feeding type", () => {
     const { plan: made } = await firstPlanAt7pm(ctx, { days: 42, feedingTypes: ["breast"] });
     dumpShape("2b-six-weeks-breast", "Fixture 2b: 6 weeks old, breastfed, no logs, first plan at 19:00", made.rows);
     const gaps = expectFeeds(made.rows, BAND_29_56, utc("19:00"));
-    // Breastfed: the lower end of 2 h 30 to 3 h 30.
-    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 150));
+    // Breastfed: the lower end, 2 h 30, by day. At night the upper end, 3 h 30.
+    expect(gaps.map((gap) => gap.min)).toEqual([150, 210, 210, 210, 150, 150, 150]);
+    expect(feedsOf(made.rows).map((feed) => local(feed.likely)).slice(0, 5)).toEqual([
+      "Tue 21:30",
+      "Wed 01:00",
+      "Wed 04:30",
+      "Wed 08:00",
+      "Wed 10:30",
+    ]);
   });
 
   it("a 6-week-old on formula only: 3 h 30 apart", async () => {
@@ -341,10 +366,10 @@ describe("LUL-114 acceptance 2: the bands and the feeding type", () => {
     expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 210));
   });
 
-  it("mixed feeding counts as breast: the lower end", async () => {
+  it("mixed feeding counts as breast: the lower end by day, the upper end at night", async () => {
     const { plan: made } = await firstPlanAt7pm(ctx, { days: 21, feedingTypes: ["breast", "formula"] });
     const gaps = expectFeeds(made.rows, BAND_15_28, utc("19:00"));
-    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 120));
+    expect(gaps.map((gap) => gap.min).slice(0, 6)).toEqual([120, 180, 180, 180, 120, 120]);
   });
 });
 
@@ -407,7 +432,8 @@ describe("LUL-114 acceptance 4: handover to the baby's own rhythm", () => {
     const made = await afterThreeFeeds(["06:40", "11:40", "16:40"]);
     dumpShape("4b-handover-5h", "Fixture 4b: 3 weeks old, feeds logged at 06:40, 11:40 and 16:40, plan at 17:00", made.rows);
     const gaps = expectFeeds(made.rows, BAND_15_28, utc("17:00"), utc("16:40"));
-    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 180));
+    // 5 h is held to 3 h by day, and to the night's longest gap, 3 h 30, at night.
+    expect(gaps.map((gap) => gap.min)).toEqual([180, 210, 210, 210, 180, 180, 180]);
     expect(feedsOf(made.rows)[0]!.likely).toBe(utc("19:40"));
   });
 
@@ -420,7 +446,7 @@ describe("LUL-114 acceptance 4: handover to the baby's own rhythm", () => {
   it("two logged feeds are not a rhythm yet: the band's spacing, from the last one", async () => {
     const made = await afterThreeFeeds(["13:40", "16:40"]);
     const gaps = expectFeeds(made.rows, BAND_15_28, utc("17:00"), utc("16:40"));
-    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 120));
+    expect(gaps.map((gap) => gap.min).slice(0, 6)).toEqual([120, 120, 180, 180, 180, 120]);
   });
 });
 
@@ -570,8 +596,9 @@ describe("LUL-114: logged feeds anchor the next planned feed", () => {
     expect(pushed.status).toBe(200);
     const due = feedsOf(pushed.body.update.plan.rows)[0] as Row & { dueAt?: string };
     expect(due).toMatchObject({ dueNow: true, dueAt: utc("22:10") });
-    // The feeds after it keep their places, 2 h apart from the feed that is due.
-    expect(feedsOf(pushed.body.update.plan.rows)[1]!.likely).toBe(utc("00:10", 1));
+    // The feeds after it keep their places: the next is in the night, 3 h after the feed that
+    // is due.
+    expect(feedsOf(pushed.body.update.plan.rows)[1]!.likely).toBe(utc("01:10", 1));
   });
 });
 
@@ -720,7 +747,7 @@ describe("LUL-114: example timelines", () => {
       [
         "## (a) A 2-week-old, nothing logged yet, first plan at 7:00 PM",
         "",
-        "Mixed feeding (breast and formula). No feed and no sleep is logged. The model planned the two evening naps and bedtime and no feed. At this age (0–14 days) feeds are 2 to 3 hours apart and never more than 3 hours, day or night; breast or mixed feeding uses the short end, so the server planned a feed every 2 hours, counted from the moment the plan was made.",
+        "Mixed feeding (breast and formula). No feed and no sleep is logged. The model planned the two evening naps and bedtime and no feed. At this age (0–14 days) feeds are 2 to 3 hours apart and never more than 3 hours, day or night; by day, breast or mixed feeding uses the short end, so the server planned a feed every 2 hours, counted from the moment the plan was made. At night every baby is planned at the long end, every 3 hours, so a sleeping newborn is not woken more than needed.",
       ],
       utc("19:00"),
       made.rows,
@@ -761,7 +788,7 @@ describe("LUL-114: example timelines", () => {
       [
         "## (b) A breastfed 5-week-old with three feeds logged, plan made at 4:00 PM",
         "",
-        "Feeds were logged at 10:10 AM, 12:45 PM and 3:20 PM, which is 2 hours 35 minutes apart. The model planned the sleeps and the next two feeds. At this age (29–56 days) feeds are 2 hours 30 to 3 hours 30 apart, with at most 3 hours 30 between feeds by day and 4 hours at night. Three feeds are logged, so the server follows the baby's own rhythm (2 hours 35) for the feeds it adds after the model's.",
+        "Feeds were logged at 10:10 AM, 12:45 PM and 3:20 PM, which is 2 hours 35 minutes apart. The model planned the sleeps and the next two feeds. At this age (29–56 days) feeds are 2 hours 30 to 3 hours 30 apart, with at most 3 hours 30 between feeds by day and 4 hours at night. Three feeds are logged, so the server follows the baby's own rhythm (2 hours 35), day and night, for the feeds it adds after the model's.",
       ],
       utc("16:00"),
       made.rows,
@@ -785,8 +812,23 @@ describe("LUL-114: example timelines", () => {
     expect(made.status).toBe("fresh");
     // The model planned 3 h 45 after the last bottle: over the 3 h 30 of this age by day, and
     // too close to it for a feed before. Its bottle is brought to 3 h 30, with its method.
-    expect(made.rows.find((r) => r.id === "feed-1")).toMatchObject({ likely: utc("19:30"), method: "bottle" });
-    expect(feedsOf(made.rows)[1]!.likely).toBe(utc("23:00"));
+    expect(made.rows.find((r) => r.id === "feed-1")).toMatchObject({
+      likely: utc("19:30"),
+      method: "bottle",
+      // The row says why it is not where the model put it, with the longest gap of this age.
+      why: "A little earlier: at this age feeds are no more than 3½ hours apart.",
+    });
+    // The status line names the new time, not the one the model wrote.
+    expect(pushed.body.update.statusLine).toBe(
+      "Next nap around 5:15 PM, next bottle around 7:30 PM. Feed whenever he shows hunger cues; these times are a guide.",
+    );
+    expect(pushed.body.update.statusLine).not.toContain("7:45");
+    // The night: the baby's own 4 h, which is the night's longest gap.
+    expect(feedsOf(made.rows).map((feed) => local(feed.likely)).slice(1, 4)).toEqual([
+      "Tue 23:30",
+      "Wed 03:30",
+      "Wed 07:00",
+    ]);
     const gaps = gapsOf(made.rows, utc("16:00"));
     for (const gap of gaps) expect(gap.min, `gap before ${local(gap.to)}`).toBeLessThanOrEqual(240);
     expect(gaps[0]!.min).toBeLessThanOrEqual(210);
@@ -795,12 +837,60 @@ describe("LUL-114: example timelines", () => {
       [
         "## (c) A 7-week-old on formula with three feeds logged, plan made at 4:30 PM",
         "",
-        "Bottles were logged at 8:00 AM, 12:00 PM and 4:00 PM, which is 4 hours apart. The model planned one nap, bedtime and one bottle at 7:45 PM, 3 hours 45 after the last one. At this age (29–56 days) the longest gap is 3 hours 30 by day and 4 hours at night, and the baby's own 4-hour rhythm is held to 3 hours 30. So the server brought the model's bottle 15 minutes earlier, to 7:30 PM, and added the feeds after it, 3 hours 30 apart.",
+        "Bottles were logged at 8:00 AM, 12:00 PM and 4:00 PM, which is 4 hours apart. The model planned one nap, bedtime and one bottle at 7:45 PM, 3 hours 45 after the last one. At this age (29–56 days) the longest gap is 3 hours 30 by day and 4 hours at night, and the baby's own 4-hour rhythm is held to 3 hours 30. So the server brought the model's bottle 15 minutes earlier, to 7:30 PM (the line on the Home screen and the reason on the item say so), and added the feeds after it: 4 hours apart in the night, 3 hours 30 by day.",
       ],
       utc("16:30"),
       made.rows,
       pushed.body.update.statusLine,
       ["feed-1"],
     );
+  });
+});
+
+describe("LUL-114: a feed of the model that the server brings earlier", () => {
+  const ctx = setupApi();
+
+  async function movedBottle(statusLine: string) {
+    const { token } = await signIn(ctx, { days: 49, feedingTypes: ["formula"] });
+    ctx.setNow(utc("16:30"));
+    const bottle = row("feed-1", "feed", at("19:25"), at("19:45"), at("20:05"), "The bottles have been about four hours apart.", {
+      method: "bottle",
+      volumeMl: { min: 100, max: 120 },
+    });
+    const bedtime = row("bedtime", "bedtime", at("20:45"), at("21:00"), at("21:30"), "Usual bedtime.", { durationMin: 570 });
+    ctx.openrouter.script(calls(plan([row("nap-4", "nap", at("17:05"), at("17:15"), at("17:30"), "Nap."), bedtime, bottle], statusLine), reply("Planned.")));
+    const pushed = await push(token, ["08:00", "12:00", "16:00"].map((time) => event("feed_bottle", at(time), { volumeMl: 110 })));
+    expect(pushed.status).toBe(200);
+    return pushed.body.update as { statusLine: string; plan: { status: string; rows: (Row & { why?: string; volumeMl?: unknown })[] } };
+  }
+  const CUE = ` ${CUE_LINE}`;
+
+  it("keeps the row's amount and window, and gives it a reason of its own", async () => {
+    const update = await movedBottle("Next bottle around 7:45 PM.");
+    expect(update.plan.status).toBe("fresh");
+    expect(update.plan.rows.find((r) => r.id === "feed-1")).toMatchObject({
+      earliest: utc("19:10"),
+      likely: utc("19:30"),
+      latest: utc("19:50"),
+      volumeMl: { min: 100, max: 120 },
+      why: "A little earlier: at this age feeds are no more than 3½ hours apart.",
+    });
+    expect(update.statusLine).toBe(`Next bottle around 7:30 PM.${CUE}`);
+  });
+
+  it("replaces the old time as it is written: 24-hour (the app's answer is then put in AM/PM, as every line)", async () => {
+    expect((await movedBottle("Next bottle around 19:45, nap at 17:15.")).statusLine).toBe(
+      `Next bottle around 7:30 PM, nap at 5:15 PM.${CUE}`,
+    );
+  });
+
+  it("leaves a line that does not hold the old time verbatim", async () => {
+    expect((await movedBottle("Next bottle at a quarter to eight; nap at 5:15 PM.")).statusLine).toBe(
+      `Next bottle at a quarter to eight; nap at 5:15 PM.${CUE}`,
+    );
+  });
+
+  it("does not take another time for the old one: 17:45 is not 7:45", async () => {
+    expect((await movedBottle("Wake by 17:45.")).statusLine).toBe(`Wake by 5:45 PM.${CUE}`);
   });
 });

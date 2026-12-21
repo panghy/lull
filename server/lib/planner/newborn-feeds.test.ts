@@ -10,12 +10,14 @@ import {
   fillNewbornFeeds,
   hungerCueLine,
   medianFeedIntervalMs,
+  movedFeedWhy,
   NEWBORN_FEED_WHY,
   NEWBORN_FEEDS_RULE,
   newbornFeedBand,
   newbornFeedGaps,
   newbornFeedPlan,
   newbornFeedsForModel,
+  statusLineWithMovedFeeds,
   withHungerCueLine,
   withoutNewTailFeeds,
   type NewbornFeedPlan,
@@ -138,16 +140,79 @@ describe("newbornFeedsForModel: what the model's context says", () => {
   it("gives the spacing, the longest gaps and the rule", () => {
     expect(newbornFeedsForModel(planFor(21, { types: ["formula"] }))).toEqual({
       spacingMin: 180,
+      nightSpacingMin: 180,
       spacingFrom: "age and feeding type",
       maxGapDayMin: 180,
       maxGapNightMin: 210,
       rule: NEWBORN_FEEDS_RULE,
     });
+    expect(newbornFeedsForModel(planFor(21, { types: ["breast"] }))).toMatchObject({ spacingMin: 120, nightSpacingMin: 180 });
     expect(newbornFeedsForModel(planFor(21, { events: bottles(-300, -160, -20) }))).toMatchObject({
       spacingMin: 140,
       spacingFrom: "the feeds logged in the last 24 h",
     });
     expect(NEWBORN_FEEDS_RULE).toContain('baby.dreamFeed "off" does not remove them');
+  });
+});
+
+describe("newbornFeedPlan: the night's spacing", () => {
+  it("is the upper end of the band for every feeding type", () => {
+    for (const types of [["breast"], ["breast", "formula"], ["formula"], []] as const) {
+      expect(planFor(5, { types: [...types] }).nightSpacingMs).toBe(180 * MIN);
+      expect(planFor(20, { types: [...types] }).nightSpacingMs).toBe(180 * MIN);
+      expect(planFor(40, { types: [...types] }).nightSpacingMs).toBe(210 * MIN);
+    }
+  });
+
+  it("follows the baby's median from three logged feeds, up to the night's longest gap", () => {
+    // 2 h 20: the same by day and at night.
+    expect(planFor(20, { events: bottles(-300, -160, -20) })).toMatchObject({
+      spacingMs: 140 * MIN,
+      nightSpacingMs: 140 * MIN,
+    });
+    // Every 5 h at 3 weeks: 3 h by day, 3 h 30 at night. At 6 weeks: 3 h 30 and 4 h.
+    expect(planFor(20, { events: bottles(-620, -320, -20) })).toMatchObject({
+      spacingMs: 180 * MIN,
+      nightSpacingMs: 210 * MIN,
+    });
+    expect(planFor(40, { events: bottles(-620, -320, -20) })).toMatchObject({
+      spacingMs: 210 * MIN,
+      nightSpacingMs: 240 * MIN,
+    });
+    // Every hour: held to the band's shortest, also at night.
+    expect(planFor(20, { events: bottles(-140, -80, -20) }).nightSpacingMs).toBe(120 * MIN);
+  });
+});
+
+describe("statusLineWithMovedFeeds and movedFeedWhy", () => {
+  const move = { from: new Date("2026-12-09T00:45:00.000Z"), to: new Date("2026-12-09T00:30:00.000Z") };
+  const zone = "America/New_York";
+
+  it("replaces the old time where it is written, in the way it is written", () => {
+    expect(statusLineWithMovedFeeds("Next bottle around 7:45 PM.", [move], zone)).toBe("Next bottle around 7:30 PM.");
+    expect(statusLineWithMovedFeeds("Next bottle around 7:45pm, then bed.", [move], zone)).toBe(
+      "Next bottle around 7:30pm, then bed.",
+    );
+    expect(statusLineWithMovedFeeds("Bottle 19:45, bed 21:00.", [move], zone)).toBe("Bottle 19:30, bed 21:00.");
+  });
+
+  it("leaves the line when the old time is not in it verbatim", () => {
+    for (const line of ["Wake by 17:45.", "Nap at 7:45 AM.", "Bottle at quarter to eight.", "Nap 17:45 PM."]) {
+      expect(statusLineWithMovedFeeds(line, [move], zone)).toBe(line);
+    }
+    expect(statusLineWithMovedFeeds("Next bottle around 7:45 PM.", [], zone)).toBe("Next bottle around 7:45 PM.");
+  });
+
+  it("moves across noon and midnight with the right AM or PM", () => {
+    const noon = { from: new Date("2026-12-08T17:10:00.000Z"), to: new Date("2026-12-08T16:50:00.000Z") };
+    expect(statusLineWithMovedFeeds("Feed around 12:10 PM.", [noon], zone)).toBe("Feed around 11:50 AM.");
+  });
+
+  it("says the band's longest gap by day in the row's reason", () => {
+    expect(movedFeedWhy(newbornFeedBand(5)!)).toBe("A little earlier: at this age feeds are no more than 3 hours apart.");
+    expect(movedFeedWhy(newbornFeedBand(20)!)).toBe("A little earlier: at this age feeds are no more than 3 hours apart.");
+    expect(movedFeedWhy(newbornFeedBand(40)!)).toBe("A little earlier: at this age feeds are no more than 3½ hours apart.");
+    expect(unsafeAdvice(movedFeedWhy(newbornFeedBand(40)!), "Milo", 40)).toBeFalsy();
   });
 });
 
@@ -174,8 +239,8 @@ describe("fillNewbornFeeds", () => {
     const plan = planFor(5);
     const rows = fillNewbornFeeds(EVENING, plan);
     const at = minutesFromNow(rows);
-    expect(at[0]).toBe(120);
-    expect(gaps(at).every((gap) => gap === 120)).toBe(true);
+    // 2 h by day; in the night (210 to 690) 3 h; 2 h again from the morning.
+    expect(at.slice(0, 7)).toEqual([120, 300, 480, 660, 780, 900, 1020]);
     expect(24 * 60 - at.at(-1)!).toBeLessThanOrEqual(180);
     expect(at.at(-1)!).toBeLessThanOrEqual(24 * 60);
     expect(rows.filter((row) => row.kind !== "feed")).toEqual(EVENING);
@@ -193,14 +258,7 @@ describe("fillNewbornFeeds", () => {
 
   it("names the feeds of the night feed-n1, feed-n2 and the day's feed-1, feed-2", () => {
     const rows = fillNewbornFeeds(EVENING, planFor(5));
-    expect(feeds(rows).map((row) => row.id).slice(0, 6)).toEqual([
-      "feed-1",
-      "feed-n1",
-      "feed-n2",
-      "feed-n3",
-      "feed-n4",
-      "feed-2",
-    ]);
+    expect(feeds(rows).map((row) => row.id).slice(0, 5)).toEqual(["feed-1", "feed-n1", "feed-n2", "feed-n3", "feed-2"]);
   });
 
   it("leaves no gap for the bounds check, passes the other checks, and adds nothing when run again", () => {
@@ -222,7 +280,7 @@ describe("fillNewbornFeeds", () => {
 
   it("plans from the last logged feed", () => {
     const rows = fillNewbornFeeds(EVENING, planFor(5, { events: bottles(-50) }));
-    expect(minutesFromNow(rows).slice(0, 3)).toEqual([70, 190, 310]);
+    expect(minutesFromNow(rows).slice(0, 3)).toEqual([70, 190, 370]);
   });
 
   it("keeps the feeds the model planned, and fills the gap between two", () => {
