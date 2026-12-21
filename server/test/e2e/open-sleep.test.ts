@@ -802,6 +802,22 @@ describe("LUL-112: a sleep starts while one is open", () => {
       expect((await stored(nap.id)).deletedAt).not.toBeNull();
     });
 
+    it("(a) not even when the delete carries the very time of the server's close", async () => {
+      const { session, nap } = await offlineStory();
+      // The same server instant as the auto-close, so `updatedAt` does not move.
+      ctx.setNow(utc("15:30"));
+      await request("DELETE", `/api/events/${nap.id}`, { token: session.token });
+      const row = await stored(nap.id);
+      expect(row.payload.endedByAt).toBe(row.updatedAt.toISOString());
+
+      const res = await push(session.token, [
+        { ...nap, endAt: at("15:00"), updatedAt: utc("15:00") },
+      ]);
+
+      expect(res.body.results[0].status).toBe("stale");
+      expect((await stored(nap.id)).deletedAt).not.toBeNull();
+    });
+
     it("(b) is only for a write that brings a new end, and only while nobody has edited the sleep since", async () => {
       const { session, nap } = await offlineStory();
 

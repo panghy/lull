@@ -447,7 +447,12 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       body: { text: "He fell asleep at 11:30." },
     });
     expect(chatSleep.status).toBe(200);
-    expect(chatSleep.body.events[0].rev).toBe(5);
+    // LUL-112: the 11:11 sleep was still open, so the server closed it in the same write.
+    const loggedSleep = chatSleep.body.events.find((ev: any) => ev.startAt === utc("11:30"));
+    expect(loggedSleep.rev).toBe(5);
+    expect(
+      chatSleep.body.events.find((ev: any) => ev.startAt === utc("11:11")),
+    ).toMatchObject({ endedBy: "auto", rev: 6 });
     expect(chatSleep.body.update.plan.logRev).toBe(4);
     expect(chatSleep.body.update.replanAt).toBeDefined();
 
