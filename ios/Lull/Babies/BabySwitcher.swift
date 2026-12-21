@@ -33,6 +33,10 @@ enum BabySwitcher {
 }
 
 /// Home's name chip, top left: the baby's initial and name with a ▾. It opens the switcher.
+///
+/// LUL-98, at large text: the chip's text stops growing at accessibility1 (`.dynamicTypeSize(...DynamicTypeSize.accessibility1)`), so
+/// from there up it is the size it is at AX1, never taller. The avatar and the name never overlap: the avatar keeps its size and the
+/// name takes what is left of the row. The name is one line and truncates at its tail ("Maximilia…"); VoiceOver still reads it whole.
 struct BabyChip: View {
     @Bindable var store: AppStore
     var onSwitch: (BabySwitcher.Toast) -> Void
