@@ -67,7 +67,8 @@ const half = (h: string) => (Number(h) < 12 ? "AM" : "PM");
  * LUL-93: the text of a chat receipt stored 24-hour ("Logged nap 14:10–15:05") in `cycle`.
  * 24-hour: as stored. 12-hour (the default: what an app that sends no header gets) has AM/PM:
  * "Logged sleep from 2:10 PM"; once for a range in one half of the day ("Logged nap 2:10–3:05
- * PM"), on both ends for one across noon or midnight ("11:40 AM–12:20 PM", "7:30 PM–7:00 AM").
+ * PM"), on both ends for one across noon or midnight ("11:40 AM–12:20 PM", "7:30 PM–7:00 AM",
+ * and "11:00 PM–1:00 PM" for a sleep that runs overnight into the next afternoon).
  * Each value of an edit is written on its own ("Changed nap 2:10–3:05 PM (was nap 2:10–2:50
  * PM)"). Only for a receipt marked as stored 24-hour (`RECEIPT_CLOCK`): see `rowJson`.
  */
@@ -75,7 +76,11 @@ export function receiptInHourCycle(text: string, cycle: HourCycle | undefined): 
   if (cycle === "h23") return text;
   return text.replace(STORED_TIME, (_match, h: string, m: string, endH?: string, endM?: string) => {
     if (endH === undefined || endM === undefined) return `${twelve(h, m)} ${half(h)}`;
-    const start = half(h) === half(endH) ? twelve(h, m) : `${twelve(h, m)} ${half(h)}`;
+    // One AM/PM reads for both ends only when the end is later on the same half-day's clock.
+    // "23:00–13:00" (overnight, to 1 PM) is PM twice, and each end says so.
+    const forward = Number(endH) * 60 + Number(endM) > Number(h) * 60 + Number(m);
+    const start =
+      half(h) === half(endH) && forward ? twelve(h, m) : `${twelve(h, m)} ${half(h)}`;
     return `${start}–${twelve(endH, endM)} ${half(endH)}`;
   });
 }
