@@ -778,8 +778,12 @@ final class AppStore {
     /// Why the plan is flagged, while it is.
     var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
 
-    /// LUL-110: the one line Home shows in the plan-note spot (stub).
-    var planNotice: PlanNotice? { nil }
+    /// LUL-110: the one line Home shows in the plan-note spot. The unlogged-sleep line wins; any other flagged plan gets the plain line,
+    /// never the server's note (that stays in `planNote`).
+    var planNotice: PlanNotice? {
+        if let u = plan?.likelyUnloggedSleep { return .unloggedSleep(since: u.lastWakeAt) }
+        return planNote != nil || plan?.status == "flagged" ? .flagged : nil
+    }
 
     /// The decision banner to show: none once its deadline has passed.
     /// The planner's own status line, hidden while a newer plan is awaited.

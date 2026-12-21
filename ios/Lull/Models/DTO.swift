@@ -312,7 +312,7 @@ struct PlanDTO: Codable, Hashable {
         night = try? c.decodeIfPresent(NightDTO.self, forKey: .night)
         let nullNight = c.contains(.night) && ((try? c.decodeNil(forKey: .night)) ?? false)   // an unreadable object is not a statement
         logRev = try? c.decodeIfPresent(Int.self, forKey: .logRev)
-        // (LUL-110 stub: not decoded yet)
+        likelyUnloggedSleep = try? c.decodeIfPresent(LikelyUnloggedSleepDTO.self, forKey: .likelyUnloggedSleep)   // unreadable = absent
         nightKnown = night != nil || nullNight || ((try? c.decodeIfPresent(Bool.self, forKey: .nightKnown)) ?? false)
     }
 }

@@ -745,9 +745,19 @@ struct HomeView: View {
         if let d = store.doctorNotice(on: .home) {
             DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
         }
-        if let note = store.planNote {
-            Label(note, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+        if let n = store.planNotice {
+            let line = n.text(calendar: store.calendar)
+            switch n {
+            case .flagged:
+                Label(line, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+            case .unloggedSleep:
+                Button { Haptics.tap(); PlanNotice.openSleepLog() } label: {
+                    Text(line).font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(line)
+                    .accessibilityHint(n.accessibilityHint ?? "").accessibilityAddTraits(.isButton).accessibilityIdentifier("unloggedSleepLine")
+            }
         }
         if let notice = store.babyNotice {
             // the baby on screen was removed on another phone

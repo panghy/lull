@@ -89,6 +89,8 @@ final class AppEnvironment {
             mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
             // LULL_PLAN_NOTE=text: the plan is flagged with that note (the planner's `plan.status == "flagged"`).
             mock.planFlaggedNote = env["LULL_PLAN_NOTE"]
+            // LULL_UNLOGGED_SLEEP=1: the plan carries `likelyUnloggedSleep`, the last wake 5 h 30 min before the mock clock (LUL-110).
+            if env["LULL_UNLOGGED_SLEEP"] == "1" { mock.planUnloggedSleepSince = mock.clock().addingTimeInterval(-5.5 * 3600) }
             // LULL_FAIL_MODEL_SAVE=1: the first PATCH /settings fails (no connection), the second works.
             if env["LULL_FAIL_MODEL_SAVE"] == "1" { mock.failOnce["settingsUpdate"] = .offline }
             // LULL_BABY=1: an account with a baby that has no pronoun yet (Home asks once).

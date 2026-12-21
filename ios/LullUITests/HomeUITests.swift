@@ -172,6 +172,43 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(exists(app, "planNote", timeout: 8))
     }
 
+    /// LUL-110: a flagged plan shows the app's own plain line, never the server's text.
+    @MainActor func testFlaggedPlanShowsThePlainLineNotTheServersText() {
+        let app = launch(extra: ["LULL_PLAN_NOTE": "That is more than twice the top of the usual range at this age (1 h)."])
+        XCTAssertTrue(exists(app, "planNote", timeout: 8))
+        XCTAssertEqual(app.staticTexts["planNote"].label, "Some of today's times may be off. Check that recent sleeps and feeds are logged.")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'twice the top'")).firstMatch.exists)
+    }
+
+    /// LUL-110: the plan says a sleep was likely not logged: one dim line; a tap opens the log on Sleep.
+    @MainActor func testUnloggedSleepLineShowsAndOpensTheSleepLog() {
+        let app = launch(extra: ["LULL_UNLOGGED_SLEEP": "1"])
+        let line = app.buttons["unloggedSleepLine"]
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        XCTAssertTrue(line.label.hasPrefix("No sleep logged since "), line.label)
+        XCTAssertTrue(line.label.hasSuffix("Log a nap to keep the plan on track."), line.label)
+        XCTAssertFalse(exists(app, "planNote", timeout: 1), "no flag line next to it")
+        line.tap()
+        XCTAssertTrue(app.buttons["sleep.save"].waitForExistence(timeout: 8), "the Sleep log is open")
+    }
+
+    /// LUL-110 shots for P&D (set LULL_SHOTS_DIR); does nothing otherwise. The mock baby only.
+    @MainActor func testScreenshotsOfThePlanNotices() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        let raw = "The wake window before a planned nap is 6 h. That is more than twice the top of the usual range at this age (1 h)."
+        var app = launch(extra: ["LULL_UNLOGGED_SLEEP": "1"])
+        XCTAssertTrue(exists(app, "unloggedSleepLine")); shot(app, "unlogged-default"); app.terminate()
+        app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UNLOGGED_SLEEP": "1"]
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(exists(app, "unloggedSleepLine")); shot(app, "unlogged-ax5"); app.terminate()
+        app = launch(extra: ["LULL_PLAN_NOTE": raw])
+        XCTAssertTrue(exists(app, "planNote")); shot(app, "flagged-after")
+    }
+
     /// The header (the baby chip) stays put, there is no "Today" heading, and the ring sits under the chip.
     @MainActor func testHomeHeaderIsPinnedWithNoTodayHeadingAndTheRingIsHigh() {
         let app = launch(extra: ["LULL_BABIES": "2"])

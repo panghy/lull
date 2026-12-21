@@ -81,6 +81,8 @@ final class MockAPIClient: APIClient {
     var fetchReplanAt: () -> Date? = { nil }
     /// A flagged plan with this note (the planner's `plan.status == "flagged"`).
     var planFlaggedNote: String?
+    /// LUL-110: the plan carries `likelyUnloggedSleep` with this wake time.
+    var planUnloggedSleepSince: Date?
     func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
     /// The plan the server has is a shifted one (the model did not answer), until a re-plan works.
@@ -412,6 +414,7 @@ final class MockAPIClient: APIClient {
     private func update(line: String? = nil, replanAt: Date? = nil) -> PlanUpdate {
         var p: PlanDTO? = plan.rows.isEmpty ? nil : plan
         if let note = planFlaggedNote, p != nil { p?.status = "flagged"; p?.note = note }
+        if let t = planUnloggedSleepSince, p != nil { p?.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: t) }
         return PlanUpdate(plan: p, statusLine: demoActive ? demoStatusLine : line, decision: decisionDTO, question: questionDTO, activeStatuses: statuses,
                           replanAt: replanAt ?? self.replanAt)
     }
