@@ -308,7 +308,7 @@ final class AppStore {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
         ratingPrompt?.noteActivity()
-        context.insert(CachedEvent(e, localOnly: true, babyId: id.lowercased()))
+        context.insert(Self.loggedHere(CachedEvent(e, localOnly: true, babyId: id.lowercased()), at: now))
         withWidgetAction(widgetAction) { enqueue("put", e.id) }
         flushSoon()
         return e
@@ -855,7 +855,7 @@ final class AppStore {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
         ratingPrompt?.noteActivity()
-        context.insert(CachedEvent(e, localOnly: true, babyId: currentKey))
+        context.insert(Self.loggedHere(CachedEvent(e, localOnly: true, babyId: currentKey), at: now))
         enqueue("put", e.id)
         localShift(for: e)
         reloadEvents()
@@ -875,8 +875,9 @@ final class AppStore {
         var kind = "put"
         if let c = cached(e.id) {
             if !c.localOnly && !c.tombstone { kind = "patch" }
+            markEditedHere(c, as: e)
             c.apply(e)
-        } else { context.insert(CachedEvent(e, localOnly: true, babyId: currentKey)) }
+        } else { context.insert(Self.loggedHere(CachedEvent(e, localOnly: true, babyId: currentKey), at: now)) }
         enqueue(kind, e.id)
         updating = true
         reloadEvents(); flushSoon()
@@ -918,6 +919,20 @@ final class AppStore {
         // At least a millisecond later: the wire has milliseconds, and a tie loses.
         guard let previous else { return now }
         return max(now, previous.addingTimeInterval(0.001))
+    }
+
+    /// LUL-81: when bottle `id` was logged, or its amounts or time edited, on this phone (nil: never, or not a bottle).
+    func bottleLoggedHere(_ id: String) -> Date? { cached(id)?.loggedHereAt }
+
+    /// A bottle logged on this phone: the follow-up card's window may run from now.
+    private static func loggedHere(_ c: CachedEvent, at now: Date) -> CachedEvent {
+        if c.type == EventKind.bottle { c.loggedHereAt = now }
+        return c
+    }
+
+    /// An explicit edit of a bottle's time or amounts on this phone restarts the card's window; a note, the milk, an answer do not.
+    private func markEditedHere(_ c: CachedEvent, as e: EventDTO) {
+        if BottleFollowUp.restartsWindow(old: c.dto, new: e) { c.loggedHereAt = now }
     }
 
     private func cached(_ id: String) -> CachedEvent? {
@@ -2104,8 +2119,9 @@ extension AppStore {
         var kind = "put"
         if let c = cached(e.id) {
             if !c.localOnly && !c.tombstone { kind = "patch" }
+            markEditedHere(c, as: e)
             c.apply(e)
-        } else { context.insert(CachedEvent(e, localOnly: true, babyId: baby)) }
+        } else { context.insert(Self.loggedHere(CachedEvent(e, localOnly: true, babyId: baby), at: now)) }
         withWidgetAction(widgetAction) { enqueue(kind, e.id) }
         flushSoon()
     }

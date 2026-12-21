@@ -10,7 +10,7 @@ import SwiftUI
 enum BottleFollowUp {
     /// How long the card asks after the bottle ended.
     static let window: TimeInterval = 20 * 60
-    /// A bottle's last write counts as when it was logged (a late back-fill) only this long after the bottle.
+    /// This phone's log or amount/time edit of a bottle (a late back-fill, a correction) restarts the window only this long after the bottle.
     static let loggedLateAtMost: TimeInterval = 60 * 60
     /// The line after an answer ("Noted", the new time) stays as long as its Undo (8 s), then the card goes.
     static var lineFor: TimeInterval { AppStore.savedLineSeconds }
@@ -33,15 +33,17 @@ enum BottleFollowUp {
     }
 
     /// The bottle the card asks about now, if any: the latest feed is a bottle that ended (its start, for one with no end) in the last 20
-    /// minutes, or was logged in the last 20 (a bottle back-filled up to an hour late still gets its 20 minutes), with an amount, not
-    /// answered, not saved as unfinished. A feed started since (a bottle, or a breast feed running or done) takes its place.
+    /// minutes, or was logged or had its amounts or time edited on this phone in the last 20 (`loggedHere`; a bottle back-filled up to an
+    /// hour late still gets its 20 minutes), with an amount, not answered, not saved as unfinished. A feed started since (a bottle, or a
+    /// breast feed running or done) takes its place.
     static func bottle(events: [EventDTO], now: Date, loggedHere: (String) -> Date? = { _ in nil }) -> EventDTO? {
         let feeds = events.filter { !$0.deleted && ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now }
         guard let last = feeds.max(by: { ($0.start, $0.id) < ($1.start, $1.id) }), last.type == EventKind.bottle else { return nil }
         let end = last.end ?? last.start
-        // the app has no created time for an event: its last write is when it was logged (a bottle not edited since). Only within an
-        // hour of the bottle: a later write is an edit (a note at 11:00 on a 9:00 bottle), not the logging, and does not ask again.
-        let from = max(end, min(last.updatedAt, end.addingTimeInterval(loggedLateAtMost)))
+        // Not its last write (`updatedAt`): a sync, a server re-save, a note edit or another phone's edit moves that (round 4). Only this
+        // phone's own log or amount/time edit, and only within an hour of the bottle (later, an edit is a correction, not the logging).
+        let here = loggedHere(last.id).flatMap { $0 <= end.addingTimeInterval(loggedLateAtMost) ? $0 : nil }
+        let from = max(end, here ?? end)
         guard end <= now, now.timeIntervalSince(from) < window, loggedMl(last) > 0 || (offered(last) ?? 0) > 0,
               last.payload["followUp"] == nil, !didntFinish(last) else { return nil }
         return last
@@ -49,6 +51,13 @@ enum BottleFollowUp {
 
     /// Re-plan when under half of what was offered was taken; at half or more it is a quiet fact (the server's rule, LUL-81).
     static func replans(offered: Double, taken: Double) -> Bool { taken * 2 < offered }
+
+    /// An edit of a bottle that counts as logging it again on this phone: its time or amounts changed, neither side answered (an answer
+    /// and its Undo are not; a note, the milk, or any other field is not).
+    static func restartsWindow(old: EventDTO, new: EventDTO) -> Bool {
+        guard new.type == EventKind.bottle, old.payload["followUp"] == nil, new.payload["followUp"] == nil else { return false }
+        return old.start != new.start || old.end != new.end || offered(old) != offered(new) || taken(old) != taken(new)
+    }
     static func replans(_ e: EventDTO) -> Bool {
         guard let o = offered(e) else { return false }
         return replans(offered: o, taken: taken(e) ?? o)
@@ -146,7 +155,7 @@ extension AppStore {
                 return BottleFollowUpCard(event: e, phase: .updating)
             }
         }
-        return BottleFollowUp.bottle(events: events, now: now).map { BottleFollowUpCard(event: $0, phase: .asking) }
+        return BottleFollowUp.bottle(events: events, now: now, loggedHere: bottleLoggedHere).map { BottleFollowUpCard(event: $0, phase: .asking) }
     }
 
     /// Answers the card. The first answer wins: a bottle already answered (here or on another phone) is left as it is. Undo puts the bottle
