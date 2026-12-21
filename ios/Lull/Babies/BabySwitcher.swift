@@ -33,27 +33,44 @@ enum BabySwitcher {
 }
 
 /// Home's name chip, top left: the baby's initial and name with a ▾. It opens the switcher.
+///
+/// LUL-98, at large text: the chip's text stops growing at accessibility1 (`.dynamicTypeSize(...DynamicTypeSize.accessibility1)`), so
+/// from there up it is the size it is at AX1, never taller. The avatar and the name never overlap: the avatar keeps its size and the
+/// name takes what is left of the row. The name is one line and truncates at its tail ("Maximilia…"); VoiceOver still reads it whole,
+/// and a long press shows it whole and large (the Large Content Viewer).
 struct BabyChip: View {
     @Bindable var store: AppStore
     var onSwitch: (BabySwitcher.Toast) -> Void
     var openSettings: () -> Void
+    /// The name its probes report under (LUL-98: History's chip is "historyChip", as Home's stays alive behind the other tabs).
+    var probe = "babyChip"
     @State private var open = false
 
     var body: some View {
         if let b = store.babies.first(where: { $0.id == store.currentBabyID }) {
             Button { open = true } label: {
                 HStack(spacing: 6) {
-                    BabyAvatar(baby: b, babies: store.babies, size: 24)
-                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).oneLine()
+                    // the initial shrinks to stay inside its circle (BabyAvatar's own rule, LUL-98)
+                    BabyAvatar(baby: b, babies: store.babies, size: 24, probe: "\(probe).initial")
+                        .fixedSize()
+                        .layoutProbe("\(probe).avatar")   // LUL-98: LullTests' layout harness (debug only)
+                    // one line, cut at its tail: the name takes what is left of the row, never the avatar's room
+                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).truncationMode(.tail)
+                        .layoutProbe("\(probe).name")
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+                        .fixedSize()
                 }
-                .padding(.leading, 4).padding(.trailing, 10).frame(height: 32)
+                .padding(.leading, 4).padding(.trailing, 10).frame(minHeight: 32)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the chip stops growing at AX1
                 .background(Capsule().fill(Theme.card.opacity(0.85))).overlay(Capsule().stroke(Theme.line))
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(BabyLook.label(b.name)).accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
-            .layoutProbe("babyChip")   // LUL-84: LullTests' layout harness (debug only)
+            // LUL-98: the name stops growing at AX1 and truncates; a long press shows it whole and large
+            .accessibilityShowsLargeContentViewer { Text(BabyLook.label(b.name)) }
+            .layoutProbe(probe)   // LUL-84: LullTests' layout harness (debug only)
             .popover(isPresented: $open, arrowEdge: .top) {
                 BabyMenu(store: store, onPick: { id in
                     open = false
@@ -94,7 +111,8 @@ struct BabyMenu: View {
         let h = store.homeModel(forBaby: b.id)
         let state = BabySwitcher.stateText(h, now: store.now)
         return HStack(spacing: 12) {
-            BabyAvatar(baby: b, babies: store.babies, size: 36)
+            BabyAvatar(baby: b, babies: store.babies, size: 36, probe: "babyMenu.initial.\(b.id)")
+                .layoutProbe("babyMenu.avatar.\(b.id)")   // LUL-98: LullTests' layout harness (debug only)
             VStack(alignment: .leading, spacing: 2) {
                 Text(BabyLook.label(b.name)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
                 if let state {
@@ -150,5 +168,30 @@ struct BabyToastSlot: View {
                     .padding(.horizontal, 16)
             }
         }
+    }
+}
+
+/// LUL-98: the baby chip in a navigation bar (History's), beside the inline title. Its ideal width up to `max`, and that width offered
+/// to the chip, so a long name truncates at its tail as on Home. `.fixedSize()` gave the bar the chip's ideal width whatever the name:
+/// for a long name at AX1 on the SE (400 pt) the bar pushed the chip off the screen, folded it into an overflow button and dropped the
+/// title. The bar's own offer is ignored, as it was: it would squeeze the name away.
+struct BabyChipBarWidth: Layout {
+    let max: CGFloat
+
+    /// The widest a bar chip can be on a `paneWidth`-wide page and stay clear of an inline title of about 70 pt, centred, at AX1 (the
+    /// bar's own 16 pt margin and an 8 pt gap): 123 pt on the SE, enough for "Theo" (110). Never under 88 pt (the avatar, a few
+    /// letters and the ▾), as before the page is measured.
+    static func max(paneWidth: CGFloat) -> CGFloat { Swift.max(88, paneWidth / 2 - 64) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let chip = subviews.first else { return .zero }
+        let w = Swift.min(chip.sizeThatFits(.unspecified).width, max)
+        return chip.sizeThatFits(ProposedViewSize(width: w, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let chip = subviews.first else { return }
+        let w = Swift.min(chip.sizeThatFits(.unspecified).width, max)
+        chip.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: w, height: bounds.height))
     }
 }

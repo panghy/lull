@@ -126,6 +126,12 @@ struct LogListView: View {
         }
     }
 
+    /// The list's page width: its column in the split, else the page.
+    private var listPaneWidth: CGFloat {
+        LogDetail.usesSplit(mode, contentWidth: contentWidth)
+            ? CGFloat(LayoutMode.secondaryPaneWidth) - LogDetail.splitDividerGutter : CGFloat(contentWidth)
+    }
+
     private var listPane: some View {
         NavigationStack {
             List {
@@ -197,8 +203,11 @@ struct LogListView: View {
             .toolbar {
                 // whose log this is: the same chip and switcher as Home
                 ToolbarItem(placement: .topBarLeading) {
-                    BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings)
-                        .fixedSize()   // the bar would squeeze the name away
+                    // its ideal width, capped to stay clear of the title: a long name truncates as on Home (LUL-98); the bar's own
+                    // offer would squeeze the name away
+                    BabyChipBarWidth(max: BabyChipBarWidth.max(paneWidth: listPaneWidth)) {
+                        BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings, probe: "historyChip")
+                    }
                 }.sharedBackgroundVisibility(.hidden)
                 if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } }
             }
