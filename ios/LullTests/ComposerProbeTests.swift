@@ -13,16 +13,20 @@ import XCTest
         XCTAssertEqual(count.frames, 0)
         XCTAssertEqual(count.stale, 0)
         XCTAssertEqual(count.skipped, 1)
-        count.committed(text: "")
+        count.committed(text: "", ran: false)
         XCTAssertTrue(count.tick(text: ""))
         XCTAssertEqual(count.frames, 2, "the commit's own frame and one tick")
-        XCTAssertEqual(count.stale, 0, "every drawn frame was empty")
+        XCTAssertEqual(count.stale, 0, "the skipped tick is never a frame showing the sent text")
+        // but a tick came before the commit observer: frame 0 was not seen at the commit, so the probe cannot judge (LUL-80, TF43)
+        XCTAssertTrue(count.missedCommit)
+        XCTAssertTrue(count.failed)
+        XCTAssertNil(count.early, "never judged at a later frame")
     }
 
     /// After the commit a frame that still shows the sent text counts, as before (the LUL-60 bug stays caught).
     func testATickAfterTheCommitStillShowingTheSentTextCounts() {
         var count = ComposerProbe.Count(sent: "q1 is the teh")
-        count.committed(text: "")
+        count.committed(text: "", ran: false)
         XCTAssertTrue(count.tick(text: "q1 is the teh"))
         XCTAssertTrue(count.tick(text: ""))
         XCTAssertEqual(count.frames, 3)
@@ -33,7 +37,7 @@ import XCTest
     /// An empty send never counts as stale (every text "contains" the empty string).
     func testAnEmptySentTextIsNeverStale() {
         var count = ComposerProbe.Count(sent: "  ")
-        count.committed(text: "")
+        count.committed(text: "", ran: false)
         XCTAssertTrue(count.tick(text: "anything"))
         XCTAssertEqual(count.stale, 0)
     }
@@ -41,7 +45,7 @@ import XCTest
     /// The commit's own frame (C0, what the send's turn drew) counts as frame 0: a C0 still showing the sent text is caught.
     func testTheCommitsOwnFrameIsFrameZero() {
         var count = ComposerProbe.Count(sent: "q2 is the feedin")
-        count.committed(text: "q2 is the feedin")
+        count.committed(text: "q2 is the feedin", ran: false)
         XCTAssertEqual(count.frames, 1)
         XCTAssertEqual(count.stale, 1, "the commit drew the sent text")
         XCTAssertEqual(count.result, "1/1")
@@ -58,9 +62,14 @@ import XCTest
         XCTAssertTrue(count.failed)
         XCTAssertEqual(count.result, "failed 0/0")
         XCTAssertNil(ComposerProbe.Count.parse(count.result), "a test reading it fails")
-        count.committed(text: "")
-        XCTAssertFalse(count.failed)
-        XCTAssertEqual(count.result, "0/1")
+        // a commit after those ticks still fails: its frame came after frames the probe did not judge
+        count.committed(text: "", ran: false)
+        XCTAssertTrue(count.failed)
+        XCTAssertEqual(count.result, "failed missed-commit 0/1")
+        var clean = ComposerProbe.Count(sent: "q3 is the wakign")
+        clean.committed(text: "", ran: false)
+        XCTAssertFalse(clean.failed)
+        XCTAssertEqual(clean.result, "0/1")
     }
 
     /// What ChatComposerUITests reads from the mark: frames with the sent text and frames, only with at least one frame.
@@ -71,6 +80,41 @@ import XCTest
         XCTAssertNil(ComposerProbe.Count.parse("0/0 early 0"))
         XCTAssertNil(ComposerProbe.Count.parse("failed 0/0 early 0"))
         XCTAssertNil(ComposerProbe.Count.parse("x/3"))
+    }
+
+    /// TF43 (iPad, 26.5, load 142): "composer4:0/20 early 1 first 244ms gap 169ms skip 1". A display-link tick came before the
+    /// commit observer, which ran 244 ms in, after the send's work (which waits for one display-link tick) had run: "early" was judged
+    /// at a late point, not at the commit's frame. Now "early" is judged only at the commit, and only when no tick came before it; a
+    /// missed commit frame reports "failed missed-commit ..." with early "-", never "early 1".
+    func testAMissedCommitFrameFailsAndNeverJudgesEarly() {
+        var count = ComposerProbe.Count(sent: "q3 is the wakign")
+        count.tick(text: "", ran: false)
+        count.committed(text: "", ran: true)
+        for _ in 0..<19 { count.tick(text: "", ran: true) }
+        XCTAssertEqual(count.frames, 20)
+        XCTAssertEqual(count.stale, 0)
+        XCTAssertNil(count.early)
+        XCTAssertEqual(count.earlyText, "-")
+        XCTAssertTrue(count.failed)
+        XCTAssertEqual(count.result, "failed missed-commit 0/20")
+        XCTAssertNil(ComposerProbe.Count.parse(count.result), "a test reading it fails, with the reason in the mark")
+        // what the skipped tick saw, for the diagnosis: the sent text in the view (1/0) and whether the send's work had run (1/0)
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0)")
+    }
+
+    /// Judged at the commit's frame, when no tick came first: the send's work had run or not by then.
+    func testEarlyIsJudgedAtTheCommitFrame() {
+        var on = ComposerProbe.Count(sent: "q0 is the napp")
+        on.committed(text: "", ran: false)
+        on.tick(text: "", ran: true)
+        XCTAssertEqual(on.early, false, "judged at the commit, not at the later tick where the work had run")
+        XCTAssertEqual(on.earlyText, "0")
+        XCTAssertEqual(on.result, "0/2")
+        XCTAssertEqual(on.skipText, "skip 0")
+        var late = ComposerProbe.Count(sent: "q0 is the napp")
+        late.committed(text: "", ran: true)
+        XCTAssertEqual(late.early, true, "the send's work ran before the commit: a real LUL-60 early")
+        XCTAssertEqual(late.result, "0/1")
     }
 
     /// The probe arms after the send's turn: not in the same turn, but once the main run loop has gone round (past its commit).
