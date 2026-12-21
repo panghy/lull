@@ -446,7 +446,7 @@ import SwiftUI
     func testA409InsideABatchKeepsTheFeedsAndDropsOnlyTheSleep() async throws {
         let (store, mock) = try makeStore()
         mock.openSleepConflict = info(start: at(14, 30), by: .init(memberId: "m-sam", name: "Sam"), id: "7a7a7a7a-0000-4000-8000-000000000002")
-        let feed = store.log(EventKind.feed, start: clockNow, payload: ["kind": "bottle", "takenMl": 120])
+        let feed = store.log(EventKind.bottle, start: clockNow, payload: ["takenMl": 120])
         _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
         let diaper = store.log(EventKind.diaper, start: clockNow, payload: ["kind": "wet"])
         await store.flush()
