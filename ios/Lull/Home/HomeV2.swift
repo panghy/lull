@@ -767,6 +767,9 @@ struct DayRingGeometry: Equatable {
     var isNight = false
     var startIsGuess = false
     var endIsGuess = false
+    /// LUL-104: by day, the planned bedtime the ring's end was taken from (nil when the day fell back to 13 hours, and at night). The ring
+    /// itself may run on past it; this is the one place the bedtime is derived.
+    var plannedEnd: Date? = nil
     /// An anchor that is a guess, not the plan's: shown with a "~".
     var isGuess: Bool { startIsGuess || endIsGuess }
     /// The dome's sweep (230 recommended; 250 for comparison): everything else follows from it.
@@ -813,8 +816,14 @@ struct DayRingGeometry: Equatable {
         // the ring ends at bedtime's ideal put-down time (else its likely time): the time the chip and the bedtime card say
         let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }).map { $0.gradient?.idealDown ?? $0.likely }
         var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
-        if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }
-        return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil)
+        var plannedEnd = bed
+        if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600); plannedEnd = nil }
+        // LUL-104: while it is still a day ring the ring does not end before now, nor before the last thing logged today: past bedtime it
+        // runs on (the bedtime marker keeps its own time), so what happens then draws at its own angle instead of piling up at the end
+        let lastLogged = events.filter { !$0.deleted && $0.start >= d0 && $0.start <= now }.map { $0.end ?? $0.start }.max()
+        // only while the day is today's: yesterday's plan the next morning (its day start and bedtime both yesterday) must not stretch the ring
+        if now.timeIntervalSince(d0) < 18 * 3600 { d1 = max(d1, now, lastLogged ?? d1) }
+        return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil, plannedEnd: plannedEnd)
     }
 
     /// `at`: the nap's time (its ideal put-down time, else likely), what its label says. `start`: where the pill begins, never before now.
