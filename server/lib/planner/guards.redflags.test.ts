@@ -1243,6 +1243,10 @@ describe("doctor line for a bump to the face (LUL-96)", () => {
     ["hitting at his ear and drowsy", "generic"],
     ["she plays with her ears and is drowsy", "generic"],
     ["tugging at her ears", "none"],
+    // A temperature named, not denied or a "temper" (review of 0a77a2d).
+    ["keeps pulling his ears, no temperature", "none"],
+    ["pulling his ears, he has a bad temper", "none"],
+    ["pulling his ears, temp 38.4", "generic"],
     ["playing with her ears", "none"],
     ["keeps hitting his ears", "none"],
     ["he's not pulling his ears, just drowsy", "none"],
