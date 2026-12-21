@@ -26,6 +26,7 @@ import {
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
 import { newbornFeedBand, newbornFeedGaps, type NewbornFeedPlan } from "./newborn-feeds";
+import { MIN_NAP_MS } from "./plans";
 import type { PlanRow } from "./types";
 
 export interface BoundsInput {
@@ -563,6 +564,128 @@ export function newbornFeedGapProblems(
       `longest gap between two feeds is ${duration(gap.maxMin)} ` +
       `${gap.night ? "at night" : "by day"}. The server plans the missing feeds.`,
   }));
+}
+
+/** LUL-117: a feed up to this long after bedtime is the bedtime feed running a little late. */
+const BEDTIME_FEED_SLACK_MS = 15 * MINUTE_MS;
+/** LUL-117: with no dream feed planned, the first feed of the night is not before this. */
+const FIRST_NIGHT_FEED_AFTER_MS = 2 * HOUR_MS;
+/**
+ * LUL-117: a dream feed is this night's only up to this long after bedtime. A later row of the
+ * kind (one near morning, or tomorrow evening's) does not stretch the span to it.
+ */
+const DREAM_FEED_WITHIN_MS = 5 * HOUR_MS;
+
+/** What `dropPostBedtimeFeeds` did with a plan. */
+export interface PostBedtimeFeedDrop {
+  /** The plan without the feeds that were dropped: `rows` itself when none was. */
+  rows: PlanRow[];
+  /** One entry per dropped row, for the log. Never shown to the parent or sent to the model. */
+  dropped: { rowId: string; detail: string }[];
+}
+
+export interface PostBedtimeFeedOptions {
+  /** The time of the turn: a bedtime that has not started has not put him to sleep before it. */
+  now: Date;
+  /** The parent's time zone, for the local times in the log. UTC if unset. */
+  timeZone?: string;
+  /**
+   * When each logged sleep (not deleted) started, by event id: a started bedtime is measured
+   * from it. A row tied to a sleep that is not here has not started.
+   */
+  sleepStarts?: ReadonlyMap<string, Date>;
+  /** When each of those sleeps ended, by event id. A sleep that is not here is still open. */
+  sleepEnds?: ReadonlyMap<string, Date>;
+}
+
+/**
+ * LUL-117: a baby past the newborn feeds, down for the night, is not woken for a regular feed
+ * an hour after bedtime. Whatever the model planned, a regular feed (kind "feed") whose likely
+ * time is in this span is taken out of the plan before it is saved:
+ *
+ * - from bedtime + 15 min (a feed up to there is the bedtime feed running late),
+ * - to the dream feed planned for that night (one within 5 h of bedtime), or, with no dream
+ *   feed, to bedtime + 2 h: a regular feed from there on is the first feed of the night and is
+ *   kept.
+ *
+ * Bedtime is the row's likely time, or, for a row that has started, when he really fell
+ * asleep. A row has started when the sleep it is tied to (`sleepEventId`, in `sleepStarts`) is
+ * still open, or ended after 20 min or more. A shorter sleep that has ended is a failed attempt
+ * (the line of plans.ts, `MIN_NAP_MS`): he is up again and bedtime is still to come, so the
+ * row counts as not started. So does a row tied to a sleep that is deleted or not known.
+ *
+ * A bedtime that has not started has not put him to sleep yet, so, as with an overdue nap in
+ * `outOfBounds`, its span does not start in the past: the 15 min run from now when now is
+ * after the likely time. The feed that is due now, while he is still awake after a late
+ * bedtime, is the bedtime feed and is kept. Only the start moves: the end stays where the plan
+ * put the night (the row's likely time), so a late bedtime drops fewer feeds, never more.
+ *
+ * A dream feed is never dropped, and neither is a feed before bedtime. Each bedtime row has its
+ * own span, up to the next bedtime row.
+ *
+ * Dropped, not moved: there is no right time to move it to. The feed before bedtime and the
+ * dream feed or night feed after it are already in the plan, and a second feed beside one of
+ * them is wrong in another way. No model call is added, and the plan is not flagged.
+ *
+ * Only past the newborn bands (LUL-114, newborn-feeds.ts): while `newbornFeedBand` has a band
+ * for the age (up to 56 days, by the corrected age for a baby born early) nothing is dropped,
+ * and neither is it when the age is not known. A newborn's night feeds, the model's and the
+ * server's, are never touched here, so this can never open a gap past the band's longest gap.
+ */
+export function dropPostBedtimeFeeds(
+  rows: PlanRow[],
+  referenceAgeDays: number | null | undefined,
+  options: PostBedtimeFeedOptions,
+): PostBedtimeFeedDrop {
+  if (typeof referenceAgeDays !== "number" || newbornFeedBand(referenceAgeDays) !== null) {
+    return { rows, dropped: [] };
+  }
+  const timeZone = options.timeZone ?? "UTC";
+  const nowMs = options.now.getTime();
+  const local = (at: number) => clock(new Date(at), timeZone);
+  const bedtimes = rows
+    .filter((row) => row.kind === "bedtime")
+    .map((row) => {
+      const sleepId = row.sleepEventId;
+      const startMs = sleepId === undefined ? undefined : options.sleepStarts?.get(sleepId)?.getTime();
+      const endMs = sleepId === undefined ? undefined : options.sleepEnds?.get(sleepId)?.getTime();
+      // Open, or ended after long enough to be the night and not a failed attempt.
+      const started = startMs !== undefined && (endMs === undefined || endMs - startMs >= MIN_NAP_MS);
+      return { id: row.id, started, at: started ? startMs : Date.parse(row.likely) };
+    })
+    .filter((bedtime) => Number.isFinite(bedtime.at))
+    .sort((a, b) => a.at - b.at);
+  const dropped: PostBedtimeFeedDrop["dropped"] = [];
+  for (const [index, bedtime] of bedtimes.entries()) {
+    const nextBedtime = bedtimes[index + 1]?.at ?? Infinity;
+    const dreamFeed = rows
+      .filter((row) => row.kind === "dream_feed")
+      .map((row) => Date.parse(row.likely))
+      .filter(
+        (at) => at > bedtime.at && at <= bedtime.at + DREAM_FEED_WITHIN_MS && at < nextBedtime,
+      )
+      .sort((a, b) => a - b)[0];
+    // He is asleep from a started bedtime's time; before an unstarted one, and until now when
+    // it is overdue, he is awake.
+    const asleepFrom = bedtime.started ? bedtime.at : Math.max(bedtime.at, nowMs);
+    const from = asleepFrom + BEDTIME_FEED_SLACK_MS;
+    const to = Math.min(dreamFeed ?? bedtime.at + FIRST_NIGHT_FEED_AFTER_MS, nextBedtime);
+    for (const row of rows) {
+      const likely = Date.parse(row.likely);
+      if (row.kind !== "feed" || !(likely > from && likely < to)) continue;
+      dropped.push({
+        rowId: row.id,
+        detail:
+          `${row.id} at ${local(likely)} is a regular feed after ${bedtime.id} at ` +
+          `${local(bedtime.at)} and before ` +
+          `${dreamFeed !== undefined ? "the dream feed" : "the first feed of the night could be due"} ` +
+          `(${local(to)})`,
+      });
+    }
+  }
+  if (dropped.length === 0) return { rows, dropped };
+  const ids = new Set(dropped.map((entry) => entry.rowId));
+  return { rows: rows.filter((row) => !ids.has(row.id)), dropped };
 }
 
 /**

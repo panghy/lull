@@ -110,6 +110,7 @@ import {
   canonicalizeDecisionActions,
   checkedCallIndex,
   droppedCardNotice,
+  dropPostBedtimeFeeds,
   flaggedRowIds,
   doctorAgeDays,
   doctorLine,
@@ -1355,6 +1356,36 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         // The plan that is saved is judged as it is now: a wake window measured from a row
         // that is gone, or to it, is no longer a problem of this plan.
         boundsReport = { ...boundsReport, sleepProblems: outOfBounds(keptRows).sleepProblems };
+      }
+    }
+    if (!allDropped) {
+      // LUL-117: past the newborn feeds, a regular feed the model planned shortly after bedtime
+      // is taken out here, whatever the model: it is not asked again and the plan is not
+      // flagged. A newborn's plan is left as it is (the fill below governs its feeds).
+      // A bedtime that has not started is not held against the feed he is awake for, and one
+      // that has is measured from when he fell asleep. The guard reads the starts and the ends:
+      // a short sleep that has ended is a failed attempt, not the bedtime having started.
+      const loggedSleeps = liveEvents.filter((row) => row.type === "sleep" && !row.deletedAt);
+      const afterBedtime = dropPostBedtimeFeeds(keptRows, context.age?.referenceAgeDays ?? null, {
+        now,
+        timeZone,
+        sleepStarts: new Map(loggedSleeps.map((row) => [row.id, row.startAt])),
+        sleepEnds: new Map(
+          loggedSleeps.flatMap((row) => (row.endAt ? [[row.id, row.endAt] as const] : [])),
+        ),
+      });
+      if (afterBedtime.dropped.length > 0) {
+        console.warn("planner dropped regular feeds planned shortly after bedtime", {
+          event: "post_bedtime_feed_dropped",
+          turnId,
+          dropped: afterBedtime.dropped,
+        });
+        await appendCallValidation(
+          db,
+          lastCallId,
+          `post_bedtime_feed_dropped: ${afterBedtime.dropped.map((entry) => entry.detail).join("; ")}`,
+        );
+        keptRows = afterBedtime.rows;
       }
     }
     if (!allDropped) {
