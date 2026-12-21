@@ -38,7 +38,15 @@ struct OpenSleepSheet: View {
 
     var body: some View {
         // At the accessibility sizes the stale question (title, subline, picker, Save, Cancel) is taller than the screen: it scrolls
-        if Theme.stacksRows(typeSize) { ScrollView { content } } else { content }
+        // The lifecycle handlers sit on a container that stays when the layout changes (crossing the accessibility-size boundary swaps the
+        // branch): on the branches themselves, onDisappear would fire and clear the store's ask under the open sheet. (A ZStack, not a
+        // Group: a Group hands its modifiers to each branch.)
+        ZStack {
+            if Theme.stacksRows(typeSize) { ScrollView { content } } else { content }
+        }
+        .presentationDetents(Theme.stacksRows(typeSize) ? [.large] : [.height(min(max(fitted + 24, 260), 600)), .large])
+        .onAppear { store.openSleepSheetAppeared(askID: ask.id, token: token) }
+        .onDisappear { store.openSleepSheetDisappeared(askID: ask.id, token: token) }
     }
 
     private var content: some View {
@@ -49,7 +57,7 @@ struct OpenSleepSheet: View {
                 Text(ask.staleSubline).font(Theme.ui(17)).foregroundStyle(Theme.text).accessibilityIdentifier("open.subline")
             }
             if picking {
-                TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.earliestWake, id: "wake")
+                TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.earliestWake, reference: { ask.now }, id: "wake")
                 if let failure { Text(failure).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("open.failure") }
                 Button {
                     guard !saving else { return }
@@ -75,8 +83,12 @@ struct OpenSleepSheet: View {
         }
         .padding(20)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fitted = $0 }
-        .presentationDetents(Theme.stacksRows(typeSize) ? [.large] : [.height(min(max(fitted + 24, 260), 600)), .large])
-        .onAppear { store.openSleepSheetAppeared(askID: ask.id, token: token) }
-        .onDisappear { store.openSleepSheetDisappeared(askID: ask.id, token: token) }
+    }
+}
+
+extension OpenSleepAsk {
+    /// The picker's rules: capped at the new sleep's start, counting the day and the "ago" line from now.
+    func wakeSelection(_ value: Date, calendar: Calendar = .current, locale: Locale = .current) -> TimeSelection {
+        TimeSelection(value: value, now: latestAllowedWake, earliest: earliestWake, calendar: calendar, locale: locale, reference: now)
     }
 }

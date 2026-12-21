@@ -8,11 +8,14 @@ struct TimeSelection: Equatable {
     var earliest: Date?
     var calendar: Calendar = .current
     var locale: Locale = .current
+    /// The date the day label and the "ago" line count from, when that is not the cap. nil: the cap (`now`), as everywhere else.
+    /// The forgotten-sleep picker (LUL-112) is capped at the new sleep's start but counts from the real now.
+    var reference: Date?
     /// Set when a + press or a wheel pick would have passed now and stopped there. Cleared by the next change.
     private(set) var limitHit = false
 
-    init(value: Date, now: Date, earliest: Date? = nil, calendar: Calendar = .current, locale: Locale = .current, limitHit: Bool = false) {
-        self.limitHit = limitHit; self.value = value; self.now = now; self.earliest = earliest; self.calendar = calendar; self.locale = locale
+    init(value: Date, now: Date, earliest: Date? = nil, calendar: Calendar = .current, locale: Locale = .current, reference: Date? = nil, limitHit: Bool = false) {
+        self.reference = reference; self.limitHit = limitHit; self.value = value; self.now = now; self.earliest = earliest; self.calendar = calendar; self.locale = locale
     }
 
     private var shown: Date { min(value, now) }
@@ -22,23 +25,21 @@ struct TimeSelection: Equatable {
     /// "07:25" with no AM/PM on a 24-hour phone.
     var readout: String { Fmt.time(shown, calendar: calendar) }
 
-    /// nil for today, "Yesterday", or the weekday for older days.
+    /// What the day label and the "ago" line count from: the reference when there is one, else the cap.
+    private var clock: Date { reference ?? now }
+
+    /// nil for today, else the shared ladder (`Fmt.dayWord`) with a capital: "Yesterday", the weekday for 2-6 days, "Dec 14" for 7 or more.
     var dayLabel: String? {
-        let d = shown
-        if calendar.isDate(d, inSameDayAs: now) { return nil }
-        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return "Yesterday" }
-        let f = DateFormatter()
-        f.locale = locale; f.calendar = calendar; f.timeZone = calendar.timeZone; f.setLocalizedDateFormatFromTemplate("EEE")
-        return f.string(from: d)
+        Fmt.dayWord(shown, now: clock, calendar: calendar, locale: locale).map { $0.prefix(1).uppercased() + $0.dropFirst() }
     }
 
     /// "now", "12 min ago", "1 h 50 min ago", "2 h ago", "2 days ago"; "now · can't be later" right after the cap stopped a change.
     var hint: String {
         if limitHit { return "now · can't be later" }
-        let minutes = Int(now.timeIntervalSince(shown) / 60)
+        let minutes = Int(clock.timeIntervalSince(shown) / 60)
         if minutes < 1 { return "now" }
         if minutes < 60 { return "\(minutes) min ago" }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: shown), to: calendar.startOfDay(for: now)).day ?? 0
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: shown), to: calendar.startOfDay(for: clock)).day ?? 0
         if days >= 2 { return "\(days) days ago" }
         let h = minutes / 60, m = minutes % 60
         return m == 0 ? "\(h) h ago" : "\(h) h \(m) min ago"
@@ -100,6 +101,8 @@ struct TimeSelector: View {
     /// The clock to count from (the store's), read when the view draws.
     let now: () -> Date
     var earliest: Date?
+    /// Where the day and the "ago" line count from, when that is not `now` (the cap). nil: `now`.
+    var reference: (() -> Date)?
     /// Accessibility id prefix: `<id>.open`, `<id>.readout`, `<id>.hint`, `<id>.minus5`, `<id>.minus1`, `<id>.now`, `<id>.plus1`, `<id>.plus5`.
     var id: String = "time"
     /// The card's colour, for Now's stroke: lavender for sleep, mint for feeds.
@@ -129,7 +132,7 @@ struct TimeSelector: View {
     }
 
     private func selection(at t: Date) -> TimeSelection {
-        TimeSelection(value: date, now: t, earliest: earliest, limitHit: TimeSelection.limitNoteVisible(hitAt: limitAt, now: t))
+        TimeSelection(value: date, now: t, earliest: earliest, reference: reference?(), limitHit: TimeSelection.limitNoteVisible(hitAt: limitAt, now: t))
     }
 
     var body: some View {

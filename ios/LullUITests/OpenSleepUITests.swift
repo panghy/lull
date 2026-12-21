@@ -116,4 +116,35 @@ final class OpenSleepUITests: LullUITestCase {
         XCTAssertFalse(app.staticTexts["open.title"].waitForExistence(timeout: 3), "no question for a double tap")
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
     }
+
+    /// LUL-112 r7: in History's +, the stale sheet's picker counts from now (as Home does), not from the new sleep's start.
+    @MainActor func testTheStalePickerCountsFromNow() {
+        let app = launch(extra: ["LULL_OPEN_SLEEP_OLD": "1"])
+        tap(app, "tab.history"); tap(app, "dayChip.2026-12-07"); tap(app, "addForDay"); tap(app, "tile.sleep")
+        let still = app.switches["stillAsleep"]
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
+        if (still.value as? String) != "1" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        tap(app, "sleep.save")
+        let hint = app.staticTexts["wake.hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+        // now is Tue 8 Dec 14:10; the new sleep is on the 7th: every wake time the picker can show is 1 or more days back from NOW
+        // the default wake is Sun 6 Dec 7:10 PM (an hour after the nap began): two days back, as Home would say for that time
+        XCTAssertEqual(hint.label, "2 days ago")
+    }
+
+    /// LUL-112 r7: at the largest text size the stale question scrolls, and Cancel can be reached.
+    @MainActor func testCancelCanBeReachedByScrollingAtAX5() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1",
+                                 "LULL_OPEN_SLEEP_RACE": "1", "LULL_OPEN_SLEEP_AGE": "158400"]
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        tap(app, "logButton"); tap(app, "tile.sleep"); tap(app, "sleep.save")
+        XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 8))
+        let cancel = app.buttons["open.cancel"].firstMatch
+        for _ in 0..<8 where !(cancel.exists && cancel.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(cancel.exists && cancel.isHittable, "Cancel is reachable by scrolling at AX5")
+        cancel.tap()
+        XCTAssertTrue(app.staticTexts["open.title"].waitForNonExistence(timeout: 5))
+    }
 }

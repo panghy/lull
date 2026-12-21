@@ -22,7 +22,7 @@ enum PlanNotice: Equatable {
     /// "Log a nap" for a wake today; before today what is missing is probably a night, so "Log a sleep". Both open the Sleep log.
     func actionPhrase(calendar: Calendar, now: Date) -> String {
         guard case .unloggedSleep(let t) = self else { return "" }
-        return Self.daysBack(t, calendar: calendar, now: now) >= 1 ? "Log a sleep" : "Log a nap"
+        return Fmt.daysBack(t, now: now, calendar: calendar) >= 1 ? "Log a sleep" : "Log a nap"
     }
     func leadText(calendar: Calendar, now: Date) -> String {
         guard let label = accessibilityLabel(calendar: calendar, now: now) else { return "" }
@@ -35,27 +35,8 @@ enum PlanNotice: Equatable {
         guard case .unloggedSleep(let t) = self else { return nil }
         return "No sleep logged since \(Self.since(t, calendar: calendar, now: now))"
     }
-    /// The wake's words, by calendar days back in the store's time zone: "8:40 AM" (today), "yesterday at 8:40 PM", "Sat at 8:40 PM"
-    /// (2-6 days back, the short weekday), "Dec 14 at 8:40 PM" (7 or more, the short month and day). The one place to change that wording.
-    private static func since(_ t: Date, calendar: Calendar, now: Date) -> String {
-        let time = Fmt.time(t, calendar: calendar)
-        switch daysBack(t, calendar: calendar, now: now) {
-        case ..<1: return time
-        case 1: return "yesterday at \(time)"
-        case 2..<7: return "\(dayWord(t, template: "EEE", calendar: calendar)) at \(time)"
-        default: return "\(dayWord(t, template: "MMMd", calendar: calendar)) at \(time)"
-        }
-    }
-    /// Calendar days from the wake's day to today's, in the store's time zone (0 for today, or a wake in the future).
-    private static func daysBack(_ t: Date, calendar: Calendar, now: Date) -> Int {
-        calendar.dateComponents([.day], from: calendar.startOfDay(for: t), to: calendar.startOfDay(for: now)).day ?? 0
-    }
-    private static func dayWord(_ t: Date, template: String, calendar: Calendar) -> String {
-        let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = calendar.locale ?? .current
-        f.setLocalizedDateFormatFromTemplate(template)
-        return f.string(from: t)
-    }
+    /// The wake's words ("8:40 AM", "yesterday at 8:40 PM", "Sat at 8:40 PM", "Dec 14 at 8:40 PM"): `Fmt.dayAndTime`, the one ladder.
+    private static func since(_ t: Date, calendar: Calendar, now: Date) -> String { Fmt.dayAndTime(t, now: now, calendar: calendar) }
 
     /// Tapping the unlogged-sleep line opens the log sheet on Sleep (the route a Live Activity's Log Actual uses).
     static func openSleepLog() { NotificationCenter.default.post(name: NotificationRouting.openLogSleep, object: nil) }

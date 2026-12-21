@@ -60,7 +60,8 @@ struct OpenSleepAsk: Equatable, Identifiable {
     var kindPhrase: String { open.isNight ? "night sleep" : "nap" }
     /// "yesterday at 6:10 PM", "Sat at 6:10 PM", "Dec 14 at 6:10 PM"; just the time when the sleep began today.
     var startedAt: String { Fmt.dayAndTime(open.start, now: now, calendar: calendar) }
-    private var startedToday: Bool { calendar.isDate(open.start, inSameDayAs: now) }
+    /// No day word: the sleep began today (or, on a clock that is behind, later).
+    private var startedToday: Bool { Fmt.dayWord(open.start, now: now, calendar: calendar) == nil }
     /// The night's default wake: the next 6:30 AM after the start, in the store's calendar.
     var staleNightWake: Date {
         calendar.nextDate(after: open.start, matching: DateComponents(hour: 6, minute: 30), matchingPolicy: .nextTime) ?? open.start.addingTimeInterval(8 * 3600)
@@ -134,9 +135,11 @@ extension AppStore {
     /// The ask for `open`, as this phone knows the sleep (its plan row, who started it).
     func openSleepAsk(for open: EventDTO, newStart: Date, location: String) -> OpenSleepAsk {
         let row = home.sleepRow
-        // A stale sleep (open past 16 h) is a night by when it began, not by whether it is night now
+        // Nap or night is the sleep's own (by when it began, as the server's startedAsNight), on every path. Only a sleep that began today
+        // (and is not stale) keeps Home's reading of the clock, which also picks the expected wake below.
         let stale = now.timeIntervalSince(open.start) > OpenSleepAsk.staleAfter
-        let night = home.openSleep?.id == open.id && !stale ? home.isNight : HomeModel.isNightSleep(open, plan: plan, calendar: calendar)
+        let startedToday = Fmt.dayWord(open.start, now: now, calendar: calendar) == nil
+        let night = home.openSleep?.id == open.id && !stale && startedToday ? home.isNight : HomeModel.isNightSleep(open, plan: plan, calendar: calendar)
         let expected = night ? (row?.gradient?.shouldWakeBy ?? row?.gradient?.mustWakeBy) : DayRingGeometry.openSleepExpectedEnd(open: open, row: row)
         let latest = row?.gradient?.mustWakeBy ?? row?.gradient?.shouldWakeBy ?? expected
         let name = loggedBy(open)
@@ -275,28 +278,5 @@ extension AppStore {
         completeDecision("putting_down", at: a.newStart)
         openSleepAsk = nil
         return .saved
-    }
-}
-
-extension Fmt {
-    /// How far back `d` is, in the calendar's days: today 0, yesterday 1.
-    private static func daysBack(_ d: Date, now: Date, calendar: Calendar) -> Int {
-        calendar.dateComponents([.day], from: calendar.startOfDay(for: d), to: calendar.startOfDay(for: now)).day ?? 0
-    }
-    /// The day part of a past moment, or nil for today (LUL-110's ladder): "yesterday", the weekday ("Sun") for 2–6 days, the short month
-    /// and day ("Dec 14", "14 Dec") for 7 or more, in the calendar's locale and time zone.
-    static func dayWord(_ d: Date, now: Date, calendar: Calendar) -> String? {
-        let back = daysBack(d, now: now, calendar: calendar)
-        if back <= 0 { return nil }
-        if back == 1 { return "yesterday" }
-        let f = DateFormatter()
-        f.locale = calendar.locale ?? .autoupdatingCurrent; f.calendar = calendar; f.timeZone = calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate(back <= 6 ? "EEE" : "MMMd")
-        return f.string(from: d)
-    }
-    /// "6:10 PM" today; "yesterday at 6:10 PM", "Sun at 6:10 PM", "Dec 14 at 6:10 PM" before.
-    static func dayAndTime(_ d: Date, now: Date, calendar: Calendar) -> String {
-        let t = time(d, calendar: calendar)
-        return dayWord(d, now: now, calendar: calendar).map { "\($0) at \(t)" } ?? t
     }
 }

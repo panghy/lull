@@ -190,3 +190,171 @@ import SwiftUI
         XCTAssertNil(store.event(id: old.id)?.end)
     }
 }
+
+/// LUL-112 round 7: in the forgotten-sleep picker the day and the "ago" line count from NOW (as on Home), not from the new sleep's start.
+/// Every calendar pins its time zone AND locale.
+@MainActor final class Lul112StalePickerReferenceTests: XCTestCase {
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; c.locale = Locale(identifier: "en_US_POSIX"); return c }()
+    let loc = Locale(identifier: "en_US_POSIX")
+    override func setUp() async throws { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
+    /// December 2026: the 21st is a Monday, so the 22nd is a Tuesday and the 20th a Sunday.
+    func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))! }
+
+    /// History +, a Tuesday 2:09 PM; the new sleep started Monday 7:00 PM; the open one began Saturday; the parent picks Sunday 7:10 PM.
+    func testStalePickerCountsFromNowLikeHome() {
+        let now = at(22, 14, 9), newStart = at(21, 19, 0), pick = at(20, 19, 10)
+        let home = TimeSelection(value: pick, now: now, calendar: cal, locale: loc)
+        let ask = OpenSleepAsk(open: OpenSleepInfo(id: "5e5e5e5e-0000-4000-8000-000000000002", start: at(19, 22, 0), isNight: true, expectedWakeAt: nil, startedBy: nil),
+                               newStart: newStart, location: "crib", now: now, baby: BabyRef(name: "Milo", pronoun: .he), latestWake: nil, calendar: cal)
+        let stale = ask.wakeSelection(pick, calendar: cal, locale: loc)
+        XCTAssertEqual(stale.now, newStart, "still capped at the new sleep's start")
+        XCTAssertEqual(stale.dayLabel, "Sun")
+        XCTAssertEqual(stale.dayLabel, home.dayLabel)
+        XCTAssertEqual(stale.hint, "2 days ago")
+        XCTAssertEqual(stale.hint, home.hint)
+        XCTAssertEqual(stale.readout, "7:10 PM")
+        XCTAssertTrue(stale.hintWarns)
+    }
+    func testWithoutAReferenceNothingChanges() {
+        let s = TimeSelection(value: at(20, 19, 10), now: at(21, 19, 0), calendar: cal, locale: loc)
+        XCTAssertEqual(s.dayLabel, "Yesterday")
+        XCTAssertEqual(s.hint, "23 h 50 min ago")
+    }
+    func testTheCapStillHoldsWithAReference() {
+        var s = TimeSelection(value: at(21, 18, 0), now: at(21, 19, 0), calendar: cal, locale: loc, reference: at(22, 14, 9))
+        s.nudge(120)
+        XCTAssertEqual(s.value, at(21, 19, 0))
+    }
+}
+
+/// LUL-112 round 7 (review add-on): nap or night by the sleep's START on every path, the stale 409, DST, the shared day ladder.
+/// Every calendar pins its time zone AND locale.
+@MainActor final class Lul112Round7Tests: XCTestCase {
+    func calendar(_ tz: String = "UTC", _ locale: String = "en_US_POSIX") -> Calendar {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: tz)!; c.locale = Locale(identifier: locale); return c
+    }
+    lazy var cal = calendar()
+    var containers: [ModelContainer] = []
+    override func setUp() async throws { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
+
+    func at(_ day: Int, _ h: Int, _ m: Int = 0, month: Int = 12, _ c: Calendar? = nil) -> Date {
+        (c ?? cal).date(from: DateComponents(year: 2026, month: month, day: day, hour: h, minute: m))!
+    }
+    func makeStore(now: Date, calendar c: Calendar? = nil) throws -> (AppStore, MockAPIClient) {
+        let k = c ?? cal
+        let mock = MockAPIClient(clock: { now }, seed: false); mock.calendar = k
+        let container = try LullSchema.container(inMemory: true); containers.append(container)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: container.mainContext, session: session, clock: { now }, calendar: k)
+        store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.112r7.\(UUID().uuidString)")!)
+        return (store, mock)
+    }
+
+    // MARK: Nap or night is the sleep's own, by its start (MUST 1)
+
+    /// A nap from yesterday 6:10 PM, still open at 8:00 AM (13 h 50: not stale). Home reads 8:00 AM as the night; the sleep is a nap.
+    func testANapFromYesterdayEveningIsStillANapAtEightInTheMorning() throws {
+        let now = at(21, 8, 0)
+        let (store, _) = try makeStore(now: now)
+        _ = store.logSleep(start: at(20, 18, 10), end: nil, location: "crib")
+        guard case .ask(let a) = store.startSleep(.asleep(now: now, location: "crib")) else { return XCTFail("expected an ask") }
+        XCTAssertFalse(a.isStale)
+        XCTAssertFalse(a.open.isNight, "by its start (6:10 PM, no plan bedtime) it is a nap")
+        XCTAssertEqual(a.kindPhrase, "nap")
+        XCTAssertTrue(a.title.contains("nap from yesterday at 6:10 PM"), a.title)
+    }
+    /// The opposite: a night sleep from yesterday 7:05 PM, still open at 9:00 AM (13 h 55) while Home may read the morning as day.
+    func testANightFromYesterdayEveningIsStillANightInTheMorning() throws {
+        let now = at(21, 9, 0)
+        let (store, _) = try makeStore(now: now)
+        _ = store.logSleep(start: at(20, 19, 5), end: nil, location: "crib")
+        guard case .ask(let a) = store.startSleep(.asleep(now: now, location: "crib")) else { return XCTFail("expected an ask") }
+        XCTAssertFalse(a.isStale)
+        XCTAssertTrue(a.open.isNight)
+        XCTAssertTrue(a.title.contains("night sleep from yesterday at 7:05 PM"), a.title)
+    }
+    /// A stale NAP by its start while Home says night (3:00 AM, 37 h later).
+    func testAStaleNapByItsStartIsANapWhileHomeSaysNight() throws {
+        let now = at(21, 3, 0)
+        let (store, _) = try makeStore(now: now)
+        _ = store.logSleep(start: at(19, 14, 0), end: nil, location: "crib")
+        guard case .ask(let a) = store.startSleep(.asleep(now: now, location: "crib")) else { return XCTFail("expected an ask") }
+        XCTAssertTrue(a.isStale)
+        XCTAssertFalse(a.open.isNight)
+        XCTAssertEqual(a.title, "A nap from Sat at 2:00 PM was never ended.")
+    }
+
+    // MARK: A stale sleep from the server's 409 (SHOULD 2)
+
+    func testAStaleSleepFromAnotherCaregiverOn409() async throws {
+        let now = at(21, 14, 50)
+        let (store, mock) = try makeStore(now: now)
+        let start = now.addingTimeInterval(-44 * 3600)   // Sat 6:50 PM
+        let other = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-000000000044", start: start, isNight: false, expectedWakeAt: nil,
+                                  startedBy: .init(memberId: "m-sam", name: "Sam"))
+        mock.openSleepConflict = other
+        guard case .started = store.startSleep(.asleep(now: now, location: "crib")) else { return XCTFail("expected started") }
+        await store.flush()
+        let a = try XCTUnwrap(store.openSleepAsk)
+        XCTAssertTrue(a.isStale)
+        XCTAssertEqual(a.title, "A nap from Sat at 6:50 PM was never ended.")
+        XCTAssertFalse(a.showsStillAsleep)
+        let r = await store.answerWokeEarlier(a, at: a.defaultWake)
+        XCTAssertEqual(r, .saved)
+        XCTAssertEqual(store.event(id: other.id)?.end, a.defaultWake, "the other caregiver's sleep was brought in and ended")
+        XCTAssertEqual(a.defaultWake, start.addingTimeInterval(3600))
+        XCTAssertNil(store.openSleepAsk)
+    }
+
+    // MARK: Daylight saving (SHOULD 3)
+
+    func testANightFromTheEveningBeforeTheClocksGoBack() {
+        let ny = calendar("America/New_York")
+        let start = at(31, 19, 5, month: 10, ny)
+        let info = OpenSleepInfo(id: "x", start: start, isNight: true, expectedWakeAt: nil, startedBy: nil)
+        let a = OpenSleepAsk(open: info, newStart: at(2, 14, 50, month: 11, ny), location: "crib", now: at(2, 14, 50, month: 11, ny),
+                             baby: BabyRef(name: "Milo", pronoun: .he), calendar: ny)
+        XCTAssertTrue(a.isStale)
+        XCTAssertEqual(a.defaultWake, at(1, 6, 30, month: 11, ny), "Nov 1 6:30 AM, in New York")
+        XCTAssertEqual(ny.dateComponents([.hour, .minute], from: a.defaultWake).hour, 6)
+        XCTAssertEqual(a.defaultWake.timeIntervalSince(start), (11 * 3600 + 25 * 60) + 3600, "the night is an hour longer in real time")
+        XCTAssertEqual(a.title, "A night sleep from Sat at 7:05 PM was never ended.")
+    }
+    func testTheDayWordAcrossTheChange() {
+        let ny = calendar("America/New_York")
+        // Nov 1 is 25 hours long
+        XCTAssertEqual(Fmt.dayWord(at(31, 23, 30, month: 10, ny), now: at(1, 8, 0, month: 11, ny), calendar: ny), "yesterday")
+        XCTAssertEqual(Fmt.dayWord(at(1, 0, 30, month: 11, ny), now: at(2, 0, 10, month: 11, ny), calendar: ny), "yesterday", "23.7 h, but a calendar day back")
+        XCTAssertEqual(Fmt.dayWord(at(31, 20, 0, month: 10, ny), now: at(2, 0, 30, month: 11, ny), calendar: ny), "Sat", "only 28.5 h, but two calendar days")
+        XCTAssertNil(Fmt.dayWord(at(2, 0, 5, month: 11, ny), now: at(2, 9, 0, month: 11, ny), calendar: ny))
+    }
+
+    // MARK: The one ladder (SHOULD 5, 6, NIT 7)
+
+    func testThePickerLabelUsesTheLadderAndTheMonthDayForAWeekOrMore() {
+        let now = at(21, 14, 50)
+        func label(_ d: Date, _ c: Calendar, _ l: String) -> String? { TimeSelection(value: d, now: now, calendar: c, locale: Locale(identifier: l)).dayLabel }
+        XCTAssertNil(label(at(21, 9, 0), cal, "en_US_POSIX"))
+        XCTAssertEqual(label(at(20, 19, 10), cal, "en_US_POSIX"), "Yesterday")
+        XCTAssertEqual(label(at(19, 19, 10), cal, "en_US_POSIX"), "Sat")
+        XCTAssertEqual(label(at(15, 19, 10), cal, "en_US_POSIX"), "Tue", "six days back is a weekday")
+        XCTAssertEqual(label(at(14, 19, 10), cal, "en_US_POSIX"), "Dec 14", "seven days back is the date, not Monday again")
+        let gb = calendar("UTC", "en_GB")
+        XCTAssertEqual(label(at(14, 19, 10, gb), gb, "en_GB"), "14 Dec")
+    }
+    func testPlanNoticeAndTheSheetSayTheSameWords() {
+        let now = at(21, 14, 50)
+        for t in [at(21, 8, 40), at(20, 20, 40), at(19, 20, 40), at(14, 20, 40)] {
+            let line = PlanNotice.unloggedSleep(since: t).accessibilityLabel(calendar: cal, now: now)
+            XCTAssertEqual(line, "No sleep logged since \(Fmt.dayAndTime(t, now: now, calendar: cal))")
+        }
+    }
+    func testAnOpenSleepOnALaterDayStillSaysAt() {
+        // a clock that is behind: the open sleep "began tomorrow" at 6:10 PM
+        let info = OpenSleepInfo(id: "x", start: at(22, 18, 10), isNight: false, expectedWakeAt: nil, startedBy: .init(memberId: "m-x", name: "Sam"))
+        let a = OpenSleepAsk(open: info, newStart: at(21, 14, 50), location: "crib", now: at(21, 14, 50), baby: BabyRef(name: "Milo", pronoun: .he), calendar: cal)
+        XCTAssertEqual(a.title, "Sam started a nap at 6:10 PM. Is Milo still asleep?")
+    }
+}
