@@ -284,7 +284,18 @@ final class ChatComposerUITests: XCTestCase {
         let goneBy = Date().addingTimeInterval(1.5)
         while app.keyboards.count > 0 && Date() < goneBy { usleep(100_000) }
         if app.keyboards.count > 0 && hasFocus(input(app)) {
-            throw XCTSkip("the drag started no interactive dismiss on this device (the gesture, not the app)")
+            // the keyboard looks never to have gone, but a take-back comes one main-queue turn after the loss: the keyboard may never
+            // have left the tree, or left it for less than a poll. Skip only if the field never lost the focus after the send's frame
+            // (the focus trace's steps after the last "settle@": a "focus=false@" or "takeBack@" is a loss the app undid)
+            let steps = ((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "").split(separator: ",").map(String.init)
+            let from = steps.lastIndex { $0.hasPrefix("settle@") } ?? steps.lastIndex { $0.hasPrefix("send@") }
+            let after = from.map { Array(steps[($0 + 1)...]) } ?? steps
+            let undone = after.filter { $0.hasPrefix("focus=false@") || $0.hasPrefix("takeBack@") }
+            if !undone.isEmpty {
+                XCTFail("drag: the field lost the focus and got it back after the send's frame (\(undone)); trace \(steps)")
+                return
+            }
+            throw XCTSkip("the drag started no interactive dismiss on this device (no focus loss in the trace: the gesture, not the app)")
         }
         checkTheKeyboardStaysDown(app, for: 2.5, "drag")
         input(app).tap()
