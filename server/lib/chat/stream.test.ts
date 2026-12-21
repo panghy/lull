@@ -670,3 +670,113 @@ describe("JsonStringFieldExtractor", () => {
     ).toBe("Nice nap 😊 and 🌙!");
   });
 });
+
+// No dates here: the gate rewrites the times as written, with no clock, zone or locale.
+describe("LUL-120 StreamTextGate hourCycle (reply times in the app's cycle)", () => {
+  const TEXT = "dream feed at 22:49 and 3:45 AM.";
+  const H12 = "dream feed at 10:49 PM and 3:45 AM.";
+  const H23 = "dream feed at 22:49 and 03:45.";
+
+  /** The text a client shows after these chunks: deltas joined, cleared by a reset. */
+  function streamed(chunks: string[], hourCycle: "h12" | "h23" | undefined) {
+    const gate = createStreamTextGate({ hourCycle });
+    let shown = "";
+    let resets = 0;
+    const deltas: string[] = [];
+    const take = (events: ReturnType<typeof gate.push>) => {
+      for (const ev of events) {
+        if (ev.type === "reset") {
+          shown = "";
+          resets += 1;
+        } else {
+          shown += ev.text;
+          deltas.push(ev.text);
+        }
+      }
+    };
+    for (const chunk of chunks) take(gate.push(chunk));
+    take(gate.flush());
+    return { shown, resets, deltas, emitted: gate.emittedText };
+  }
+
+  it("h12: 22:49 streams as 10:49 PM", () => {
+    const out = streamed(["The dream feed ", "was at 22:49 ", "tonight."], "h12");
+    expect(out.shown).toBe("The dream feed was at 10:49 PM tonight.");
+    expect(out.emitted).toBe(out.shown);
+    expect(out.resets).toBe(0);
+  });
+
+  it("h23: 3:45 AM streams in the 24-hour style of a card", () => {
+    const out = streamed(["Next feed ", "around 3:45 ", "AM, then sleep."], "h23");
+    expect(out.shown).toBe("Next feed around 03:45, then sleep.");
+    expect(out.resets).toBe(0);
+  });
+
+  it("no cycle: the text as the model wrote it", () => {
+    expect(streamed([TEXT], undefined).shown).toBe(TEXT);
+  });
+
+  it("never shows a part of a time that is still being written", () => {
+    const gate = createStreamTextGate({ hourCycle: "h12" });
+    const first = [...gate.push("dream feed at 22:4"), ...gate.push("9 ")];
+    const shown = first.map((ev) => (ev.type === "delta" ? ev.text : "")).join("");
+    // "22:49" may still get an AM/PM or be a range's start: nothing of it is out yet.
+    expect(shown).not.toMatch(/\d/);
+    expect("dream feed at ".startsWith(shown)).toBe(true);
+  });
+
+  it.each([
+    ["h12", H12],
+    ["h23", H23],
+  ] as const)("%s: split at every character, the final text is the unsplit one", (cycle, expected) => {
+    expect(streamed([TEXT], cycle).shown).toBe(expected);
+    for (let i = 1; i < TEXT.length; i += 1) {
+      const out = streamed([TEXT.slice(0, i), TEXT.slice(i)], cycle);
+      expect(out.shown, `split at ${i}`).toBe(expected);
+      expect(out.deltas.join(""), `split at ${i}: nothing twice`).toBe(expected);
+      expect(out.emitted, `split at ${i}`).toBe(expected);
+      expect(out.resets, `split at ${i}`).toBe(0);
+    }
+    // One character at a time.
+    const single = streamed([...TEXT], cycle);
+    expect(single.shown).toBe(expected);
+    expect(single.resets).toBe(0);
+  });
+
+  it.each(["h12", "h23"] as const)(
+    "%s: a longer reply in pieces of every size equals the whole text rewritten at once",
+    (cycle) => {
+      const long =
+        "Good night so far. Milo went down at 19:05 and fed at 22:49 (about 120 ml). " +
+        "Nap 10:30-11:15 AM went well, and from 9 to 10 PM was fussy. He slept 2:30 h after that. " +
+        "Plan: wake by 7:00 a.m. Then a nap around 9:15, and the next at 1:30 PM or 13:45. " +
+        "Naps: 9:10 AM, 12:40 PM, 3:30 PM, bed 7 PM.";
+      const whole = streamed([long], cycle).shown;
+      expect(whole).not.toBe(long);
+      for (const size of [1, 2, 3, 5, 7, 11, 16, 40]) {
+        const chunks: string[] = [];
+        for (let i = 0; i < long.length; i += size) chunks.push(long.slice(i, i + size));
+        const out = streamed(chunks, cycle);
+        expect(out.shown, `pieces of ${size}`).toBe(whole);
+        expect(out.deltas.join(""), `pieces of ${size}`).toBe(whole);
+        expect(out.resets, `pieces of ${size}`).toBe(0);
+      }
+    },
+  );
+
+  it("streams text with no time in it without waiting", () => {
+    const gate = createStreamTextGate({ hourCycle: "h12" });
+    expect(gate.push("Milo is doing well ")).toEqual([{ type: "delta", text: "Milo is doing well " }]);
+    expect(gate.push("today. ")).toEqual([{ type: "delta", text: "today. " }]);
+  });
+
+  it("reset() drops a held time; a blocked reply still resets", () => {
+    const gate = createStreamTextGate({ hourCycle: "h12" });
+    gate.push("Fed at 22:49 ");
+    expect(gate.reset()).toEqual([]);
+    expect(gate.push("All good ")).toEqual([{ type: "delta", text: "All good " }]);
+    expect(gate.push("at 22:49 see 550e8400-e29b-41d4-a716-446655440000 ")).toEqual([{ type: "reset" }]);
+    expect(gate.isBlocked).toBe(true);
+    expect(gate.emittedText).toBe("");
+  });
+});

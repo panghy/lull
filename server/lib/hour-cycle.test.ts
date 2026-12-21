@@ -5,6 +5,7 @@ import {
   hourCycleOf,
   LULL_HOUR_CYCLE_HEADER,
   receiptInHourCycle,
+  replyInHourCycle,
   updateInHourCycle,
 } from "./hour-cycle";
 import { clock12, clock24 } from "./time";
@@ -183,5 +184,72 @@ describe("LUL-93 receiptInHourCycle: a stored 24-hour receipt in the app's hour 
       expect(receiptInHourCycle(`at ${stored}`, "h12")).toBe(`at ${clock12(at, zone)} ${half}`);
       expect(receiptInHourCycle(`at ${stored}`, "h23")).toBe(`at ${stored}`);
     }
+  });
+});
+
+// No dates here: the texts are rewritten as written, with no clock, zone or locale behind them.
+describe("LUL-120 replyInHourCycle (the model's chat reply in the app's cycle)", () => {
+  const BUG = "I moved the dream feed at 22:49 and the next feed is around 3:45 AM.";
+
+  it("h12: a 24-hour time gets AM/PM", () => {
+    expect(replyInHourCycle("The dream feed was at 22:49.", "h12")).toBe(
+      "The dream feed was at 10:49 PM.",
+    );
+    expect(replyInHourCycle("Up at 07:05, nap at 13:10.", "h12")).toBe(
+      "Up at 7:05 AM, nap at 1:10 PM.",
+    );
+  });
+
+  it("h23: a time with AM/PM is 24-hour, as on a card (LUL-75)", () => {
+    expect(replyInHourCycle("Next feed around 3:45 AM.", "h23")).toBe("Next feed around 03:45.");
+    expect(replyInHourCycle("Bedtime is 7:30 p.m. tonight", "h23")).toBe("Bedtime is 19:30 tonight");
+    expect(replyInHourCycle("Nap 10:30-11:15 AM, bed by 7 PM.", "h23")).toBe(
+      "Nap 10:30-11:15, bed by 19:00.",
+    );
+  });
+
+  it("the mixed sentence of the bug reads in one style", () => {
+    expect(replyInHourCycle(BUG, "h12")).toBe(
+      "I moved the dream feed at 10:49 PM and the next feed is around 3:45 AM.",
+    );
+    expect(replyInHourCycle(BUG, "h23")).toBe(
+      "I moved the dream feed at 22:49 and the next feed is around 03:45.",
+    );
+  });
+
+  it("no cycle (a turn that is not a chat request): as written", () => {
+    expect(replyInHourCycle(BUG, undefined)).toBe(BUG);
+  });
+
+  it("leaves a bare time that could be either side of noon alone (LUL-99)", () => {
+    for (const cycle of ["h12", "h23"] as const) {
+      expect(replyInHourCycle("Next nap is around 4:15. Watch from 4:00.", cycle)).toBe(
+        "Next nap is around 4:15. Watch from 4:00.",
+      );
+      expect(replyInHourCycle("Lunch at 12:10?", cycle)).toBe("Lunch at 12:10?");
+    }
+  });
+
+  it.each([
+    "She slept 2:30 h in total.",
+    "A 13:30 h night, then 0:45 awake.",
+    "That was 14:20 hours of sleep and a 16:05 min feed.",
+    "Mix it 1:2, or a 3:1 ratio.",
+    "They won 3:2, then 21:9.",
+    "See https://lull.test/help?t=22:49 and https://lull.test:8080/a/22:49.",
+    "Run `sleep 22:49` to try it.",
+    "The timer shows 1:30:00 and 22:49:10.",
+    "Version 2.22:49x and ID#22:49.",
+    "About 120 ml, 3 naps, 2 feeds, day 14.",
+  ])("leaves what is not a time alone: %s", (text) => {
+    expect(replyInHourCycle(text, "h12")).toBe(text);
+    expect(replyInHourCycle(text, "h23")).toBe(text);
+  });
+
+  it("is already in the cycle: the same text again", () => {
+    const h12 = replyInHourCycle(BUG, "h12");
+    const h23 = replyInHourCycle(BUG, "h23");
+    expect(replyInHourCycle(h12, "h12")).toBe(h12);
+    expect(replyInHourCycle(h23, "h23")).toBe(h23);
   });
 });
