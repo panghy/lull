@@ -9,6 +9,14 @@
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
 #   --include-device-tier       also run the device tier (gate/device-tier.tsv, below), which is left out by default
+#   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. Both need --primary-os.
+#                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas only (the
+#                                         iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
+#                                 full:   everything on --primary-os first, then on each other --os version the unit suite and
+#                                         the smoke set (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check
+#                                         per screen); the watch suite runs once, with --primary-os
+#   --areas "AREA ..."          with --tier change: the areas to test (gate/areas.tsv maps each to its UI classes)
+#   --primary-os V              with --tier: the iOS version that runs everything (one of --os; no default yet)
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
 #   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
@@ -47,6 +55,9 @@ PHONE_WORKERS=2
 PAD_WORKERS=1
 ONLY=""
 INCLUDE_DEVICE_TIER=0
+TIER=""
+AREAS=""
+PRIMARY_OS=""
 REPEAT=1
 SKIP_BUILD=0
 RESUME=0
@@ -61,6 +72,9 @@ while [ $# -gt 0 ]; do
     --pad-workers) PAD_WORKERS="$2"; shift 2 ;;
     --only) ONLY="$2"; shift 2 ;;
     --include-device-tier) INCLUDE_DEVICE_TIER=1; shift ;;
+    --tier) TIER="$2"; shift 2 ;;
+    --areas) AREAS="$2"; shift 2 ;;
+    --primary-os) PRIMARY_OS="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --resume) RESUME=1; shift ;;
@@ -76,6 +90,32 @@ GATE_PY="$(cd "$(dirname "$0")" && pwd)/test_gate.py"
 DEVICE_TIER_FILE="$(dirname "$GATE_PY")/gate/device-tier.tsv"
 # read (and checked) before any work: a row it cannot read stops the gate, it never leaves a test in or out by accident
 DEVICE_TIER="$(python3 "$GATE_PY" device-tier "$DEVICE_TIER_FILE")" || exit 2
+# the tiers (LUL-84): checked before any work; a bad combination is refused, never read as the default gate
+AREAS_FILE="$(dirname "$GATE_PY")/gate/areas.tsv"
+SMOKE_FILE="$(dirname "$GATE_PY")/gate/smoke.tsv"
+refuse() { echo "$1" >&2; exit 2; }
+case "$TIER" in ''|change|full) ;; *) refuse "--tier must be change or full: \"$TIER\"" ;; esac
+AREA_CLASSES="" SMOKE_PHONE="" SMOKE_PAD=""
+if [ -n "$TIER" ]; then
+  [ -n "$PRIMARY_OS" ] || refuse "--tier $TIER needs --primary-os (the iOS version that runs everything; there is no default yet)"
+  in_oses=0; for o in $OSES; do [ "$o" = "$PRIMARY_OS" ] && in_oses=1; done
+  [ "$in_oses" = 1 ] || refuse "--primary-os $PRIMARY_OS is not one of --os ($OSES)"
+  [ -z "$ONLY" ] || refuse "--tier and --only do not go together: --only picks the tests itself"
+  others=""; for o in $OSES; do [ "$o" = "$PRIMARY_OS" ] || others="$others $o"; done
+  if [ "$TIER" = change ]; then OSES="$PRIMARY_OS"; else OSES="$PRIMARY_OS$others"; fi
+else
+  [ -z "$PRIMARY_OS" ] || refuse "--primary-os goes with --tier"
+fi
+if [ "$TIER" = change ]; then
+  [ -n "$AREAS" ] || refuse "--tier change needs --areas (gate/areas.tsv)"
+  AREA_CLASSES="$(python3 "$GATE_PY" area-classes "$AREAS_FILE" "$AREAS")" || exit 2
+else
+  [ -z "$AREAS" ] || refuse "--areas goes with --tier change"
+fi
+if [ "$TIER" = full ]; then
+  SMOKE_PHONE="$(python3 "$GATE_PY" smoke "$SMOKE_FILE" phone)" || exit 2
+  SMOKE_PAD="$(python3 "$GATE_PY" smoke "$SMOKE_FILE" pad)" || exit 2
+fi
 python3 "$GATE_PY" number "$SWAP_LIMIT_GB" || { echo "--swap-limit-gb must be a number (GB, decimals allowed): $SWAP_LIMIT_GB" >&2; exit 2; }
 python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a number: $MIN_FREE_PCT" >&2; exit 2; }
 # the settle cap (s) and the stagger between suite starts (s, LUL-80): whole numbers, checked before any work (an empty value is the
@@ -120,7 +160,7 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -217,31 +257,62 @@ T_BUILD1="$(now)"
 IOS_XCTESTRUN="$(ls "$DD"/Build/Products/Lull_*iphonesimulator*.xctestrun 2>/dev/null | head -1 || true)"
 WATCH_XCTESTRUN="$(ls "$DD"/Build/Products/LullWatch_*watchsimulator*.xctestrun 2>/dev/null | head -1 || true)"
 
-phone_filters=() pad_filters=()
-if [ -n "$ONLY" ]; then
-  for t in $ONLY; do phone_filters+=("-only-testing:LullUITests/$t"); pad_filters+=("-only-testing:LullUITests/$t"); done
-else
-  phone_filters+=("-only-testing:LullUITests")
-  for t in $PAD_TESTS; do pad_filters+=("-only-testing:LullUITests/$t"); done
-fi
-# the device tier: out of both UI suites unless --include-device-tier, or the test itself is named in --only
+# what each UI job runs: the device tier's skips (both UI suites, every version) and filters_for (per suite and version)
+DEVICE_SKIPS=()
 if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad; }; then
   while IFS=$'\t' read -r t device reason; do
     [ -n "$t" ] || continue
     named=0; for o in $ONLY; do [ "$o" = "$t" ] && named=1; done
     [ "$named" = 0 ] || continue
-    phone_filters+=("-skip-testing:LullUITests/$t"); pad_filters+=("-skip-testing:LullUITests/$t")
+    DEVICE_SKIPS+=("-skip-testing:LullUITests/$t")
     echo "device tier, not run: $t ($device): $reason"
   done <<< "$DEVICE_TIER"
 fi
+in_area() { local c; for c in $AREA_CLASSES; do [ "$c" = "$1" ] && return 0; done; return 1; }
+filters_for() { # suite os -> FILTERS: the -only-testing selection (empty: this suite has nothing to run on this version)
+  local suite="$1" os="$2" t
+  FILTERS=()
+  if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then
+    if [ "$suite" = phone ]; then for t in $SMOKE_PHONE; do FILTERS+=("-only-testing:LullUITests/$t"); done
+    else for t in $SMOKE_PAD; do FILTERS+=("-only-testing:LullUITests/$t"); done; fi
+  elif [ -n "$ONLY" ]; then
+    for t in $ONLY; do FILTERS+=("-only-testing:LullUITests/$t"); done
+  elif [ "$TIER" = change ]; then
+    if [ "$suite" = phone ]; then for t in $AREA_CLASSES; do FILTERS+=("-only-testing:LullUITests/$t"); done
+    else for t in $PAD_TESTS; do in_area "${t%%/*}" && FILTERS+=("-only-testing:LullUITests/$t"); done; fi
+  elif [ "$suite" = phone ]; then
+    FILTERS+=("-only-testing:LullUITests")
+  else
+    for t in $PAD_TESTS; do FILTERS+=("-only-testing:LullUITests/$t"); done
+  fi
+  return 0   # the last in_area may be false: under set -e that must not end the job that asked
+}
+# whether a suite runs on this version: --tier full's other versions run the unit suite and the smoke set (phone, pad), the watch
+# suite rides with the primary only, and a suite whose
+# selection is empty (--tier change with no iPad test in its areas) does not run
+suite_runs() { # suite os
+  has_suite "$1" || return 1
+  case "$1" in
+    phone|pad) filters_for "$1" "$2"; [ "${#FILTERS[@]}" -gt 0 ] ;;
+    watch) [ "$TIER" != full ] || [ "$2" = "$PRIMARY_OS" ] ;;
+    *) return 0 ;;
+  esac
+}
+case "$TIER" in
+  change) echo "tier change: areas $AREAS on iOS $PRIMARY_OS: $(echo "$AREA_CLASSES" | wc -w | tr -d ' ') UI classes"
+          has_suite pad && ! suite_runs pad "$PRIMARY_OS" && echo "tier change: no iPad test in these areas, the iPad suite is not run" ;;
+  full)   echo "tier full: everything on iOS $PRIMARY_OS; the unit suite and the smoke set ($(echo "$SMOKE_PHONE" | wc -w | tr -d ' ') iPhone, $(echo "$SMOKE_PAD" | wc -w | tr -d ' ') iPad tests) on${OSES#"$PRIMARY_OS"}" ;;
+esac
 
 run_job() { # suite os udid rundir
   local suite="$1" os="$2" udid="$3" rd="$4" args=()
   case "$suite" in
-    phone) args=(-xctestrun "$IOS_XCTESTRUN" "${phone_filters[@]}")
+    phone) filters_for phone "$os"
+           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
            [ "$PHONE_WORKERS" -gt 1 ] && args+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PHONE_WORKERS")
            [ "$PHONE_WORKERS" -le 1 ] && args+=(-parallel-testing-enabled NO) ;;
-    pad)   args=(-xctestrun "$IOS_XCTESTRUN" "${pad_filters[@]}")
+    pad)   filters_for pad "$os"
+           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
            [ "$PAD_WORKERS" -gt 1 ] && args+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PAD_WORKERS")
            [ "$PAD_WORKERS" -le 1 ] && args+=(-parallel-testing-enabled NO) ;;
     unit)  args=(-xctestrun "$IOS_XCTESTRUN" -only-testing:LullTests -parallel-testing-enabled NO) ;;
@@ -369,8 +440,8 @@ for k in $(seq 1 "$REPEAT"); do
     [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
     kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    for suite in phone pad unit; do has_suite "$suite" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
-    if [ "$first_os" = 1 ] && has_suite watch; then
+    for suite in phone pad unit; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    if [ "$first_os" = 1 ] && suite_runs watch "$os"; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
       kept watch "$wv" || JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
@@ -434,7 +505,7 @@ for k in $(seq 1 "$REPEAT"); do
     kill "$MEM_PID" 2>/dev/null || true
     MEM_PID=""
     {
-      echo "== run $k, iOS $os"
+      echo "== run $k, iOS $os$(if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then echo " (tier full: unit and the smoke set)"; elif [ -n "$TIER" ]; then echo " (tier $TIER)"; fi)"
       [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
       python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$FIRST_SETTLE_LOAD"

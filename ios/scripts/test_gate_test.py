@@ -319,5 +319,86 @@ class PadListTests(unittest.TestCase):
             self.assertIsNone(phone_only.search(src), f"{entry}: its class skips on the iPad, the entry runs nothing")
 
 
+AREAS = HERE / "gate/areas.tsv"
+SMOKE = HERE / "gate/smoke.tsv"
+
+
+def gate_cli(*args):
+    return subprocess.run([sys.executable, str(HERE / "test_gate.py"), *map(str, args)], capture_output=True, text=True)
+
+
+class AreaTests(unittest.TestCase):
+    """LUL-84 --tier change: the area -> class map."""
+    def test_every_ui_class_belongs_to_exactly_one_area(self):
+        areas = test_gate.read_areas(AREAS.read_text())
+        mapped = [c for _, classes in areas for c in classes]
+        found = set(test_gate.ui_test_methods(IOS / "LullUITests"))
+        self.assertEqual(sorted(found - set(mapped)), [], "UI classes in no area: add each to gate/areas.tsv")
+        self.assertEqual(sorted(set(mapped) - found), [], "areas.tsv names classes that are not UI test classes")
+
+    def test_reads_areas_and_refuses_a_class_in_two(self):
+        self.assertEqual(test_gate.read_areas("# c\nchat\tAUITests BUITests\nhome\tCUITests\n"),
+                         [("chat", ["AUITests", "BUITests"]), ("home", ["CUITests"])])
+        for bad in ("chat\tAUITests\nhome\tAUITests\n", "chat\tAUITests\nchat\tBUITests\n", "chat\n", "chat\t\n",
+                    "Chat Area\tAUITests\n", "chat\tA/testB\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.read_areas(bad)
+
+    def test_the_classes_of_named_areas_in_file_order_and_unknown_areas_refused(self):
+        areas = test_gate.read_areas("chat\tAUITests BUITests\nhome\tCUITests\nlog\tDUITests\n")
+        self.assertEqual(test_gate.area_classes(areas, "log chat"), ["AUITests", "BUITests", "DUITests"])
+        for bad in ("", "  ", "chat chats"):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.area_classes(areas, bad)
+
+    def test_the_cli(self):
+        out = gate_cli("area-classes", AREAS, "stats")
+        self.assertEqual((out.returncode, out.stdout), (0, "StatsUITests\n"), out.stderr)
+        out = gate_cli("area-classes", AREAS, "stat")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("unknown area stat", out.stderr)
+        self.assertIn("chat", out.stderr, "it lists the known areas")
+
+
+class SmokeTests(unittest.TestCase):
+    """LUL-84 --tier full: what the second iOS version runs."""
+    def rows(self):
+        return test_gate.read_smoke(SMOKE.read_text())
+
+    def test_every_entry_is_an_existing_ui_test(self):
+        found = test_gate.ui_test_methods(IOS / "LullUITests")
+        self.assertTrue(self.rows())
+        for suite, test in self.rows():
+            cls, method = test.split("/")
+            self.assertIn(method, found.get(cls, set()), test)
+
+    def test_it_holds_the_ios_version_bound_guards(self):
+        phone = {t for s, t in self.rows() if s == "phone"}
+        for guard in ("ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty",      # LUL-60
+                      "ChatUITests/testTheChatStaysResponsiveWhenEachSendChangesTheStatePill",            # LUL-63
+                      "ChatStreamUITests/testAFullThreadOpensOnTheNewestAndStillFollowsALongReply"):      # LUL-63
+            self.assertIn(guard, phone)
+
+    def test_a_pad_entry_is_on_the_ipad_list_and_no_entry_is_in_the_device_tier(self):
+        pad = pad_tests()
+        tier = {t for t, _, _ in test_gate.read_device_tier(DEVICE_TIER.read_text())}
+        for suite, test in self.rows():
+            self.assertNotIn(test, tier)
+            if suite == "pad":
+                self.assertTrue(test in pad or test.split("/")[0] in pad, f"{test} would not run on the iPad")
+
+    def test_a_malformed_row_is_refused(self):
+        self.assertEqual(test_gate.read_smoke("# c\nphone\tAUITests/testOne\n"), [("phone", "AUITests/testOne")])
+        for bad in ("watch\tAUITests/testOne\n", "phone\tAUITests\n", "phone AUITests/testOne\n",
+                    "phone\tAUITests/testOne\nphone\tAUITests/testOne\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.read_smoke(bad)
+
+    def test_the_cli(self):
+        out = gate_cli("smoke", SMOKE, "pad")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.split(), [t for s, t in self.rows() if s == "pad"])
+
+
 if __name__ == "__main__":
     unittest.main()
