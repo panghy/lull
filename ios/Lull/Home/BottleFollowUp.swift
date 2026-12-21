@@ -10,6 +10,8 @@ import SwiftUI
 enum BottleFollowUp {
     /// How long the card asks after the bottle ended.
     static let window: TimeInterval = 20 * 60
+    /// A bottle's last write counts as when it was logged (a late back-fill) only this long after the bottle.
+    static let loggedLateAtMost: TimeInterval = 60 * 60
     /// The line after an answer ("Noted", the new time) stays as long as its Undo (8 s), then the card goes.
     static var lineFor: TimeInterval { AppStore.savedLineSeconds }
     /// A new time that comes after the Undo ran out is still shown this long.
@@ -31,14 +33,15 @@ enum BottleFollowUp {
     }
 
     /// The bottle the card asks about now, if any: the latest feed is a bottle that ended (its start, for one with no end) in the last 20
-    /// minutes, or was logged in the last 20 (a bottle back-filled late still gets its 20 minutes), with an amount, not answered, not saved
-    /// as unfinished. A feed started since (a bottle, or a breast feed running or done) takes its place.
+    /// minutes, or was logged in the last 20 (a bottle back-filled up to an hour late still gets its 20 minutes), with an amount, not
+    /// answered, not saved as unfinished. A feed started since (a bottle, or a breast feed running or done) takes its place.
     static func bottle(events: [EventDTO], now: Date) -> EventDTO? {
         let feeds = events.filter { !$0.deleted && ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now }
         guard let last = feeds.max(by: { ($0.start, $0.id) < ($1.start, $1.id) }), last.type == EventKind.bottle else { return nil }
         let end = last.end ?? last.start
-        // the app has no created time for an event: its last write is when it was logged (a bottle not edited since)
-        let from = max(end, last.updatedAt)
+        // the app has no created time for an event: its last write is when it was logged (a bottle not edited since). Only within an
+        // hour of the bottle: a later write is an edit (a note at 11:00 on a 9:00 bottle), not the logging, and does not ask again.
+        let from = max(end, min(last.updatedAt, end.addingTimeInterval(loggedLateAtMost)))
         guard end <= now, now.timeIntervalSince(from) < window, loggedMl(last) > 0 || (offered(last) ?? 0) > 0,
               last.payload["followUp"] == nil, !didntFinish(last) else { return nil }
         return last
