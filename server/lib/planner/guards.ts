@@ -565,6 +565,82 @@ export function newbornFeedGapProblems(
   }));
 }
 
+/** LUL-117: a feed up to this long after bedtime is the bedtime feed running a little late. */
+const BEDTIME_FEED_SLACK_MS = 15 * MINUTE_MS;
+/** LUL-117: with no dream feed planned, the first feed of the night is not before this. */
+const FIRST_NIGHT_FEED_AFTER_MS = 2 * HOUR_MS;
+
+/** What `dropPostBedtimeFeeds` did with a plan. */
+export interface PostBedtimeFeedDrop {
+  /** The plan without the feeds that were dropped: `rows` itself when none was. */
+  rows: PlanRow[];
+  /** One entry per dropped row, for the log. Never shown to the parent or sent to the model. */
+  dropped: { rowId: string; detail: string }[];
+}
+
+/**
+ * LUL-117: a baby past the newborn feeds, down for the night, is not woken for a regular feed
+ * an hour after bedtime. Whatever the model planned, a regular feed (kind "feed") whose likely
+ * time is in this span is taken out of the plan before it is saved:
+ *
+ * - from bedtime's likely time + 15 min (a feed up to there is the bedtime feed running late),
+ * - to the dream feed planned for that night, or, with no dream feed, to bedtime + 2 h: a
+ *   regular feed from there on is the first feed of the night and is kept.
+ *
+ * A dream feed is never dropped, and neither is a feed before bedtime. Each bedtime row has its
+ * own span, up to the next bedtime row.
+ *
+ * Dropped, not moved: there is no right time to move it to. The feed before bedtime and the
+ * dream feed or night feed after it are already in the plan, and a second feed beside one of
+ * them is wrong in another way. No model call is added, and the plan is not flagged.
+ *
+ * Only past the newborn bands (LUL-114, newborn-feeds.ts): while `newbornFeedBand` has a band
+ * for the age (up to 56 days, by the corrected age for a baby born early) nothing is dropped,
+ * and neither is it when the age is not known. A newborn's night feeds, the model's and the
+ * server's, are never touched here, so this can never open a gap past the band's longest gap.
+ */
+export function dropPostBedtimeFeeds(
+  rows: PlanRow[],
+  referenceAgeDays: number | null | undefined,
+  timeZone = "UTC",
+): PostBedtimeFeedDrop {
+  if (typeof referenceAgeDays !== "number" || newbornFeedBand(referenceAgeDays) !== null) {
+    return { rows, dropped: [] };
+  }
+  const local = (at: number) => clock(new Date(at), timeZone);
+  const bedtimes = rows
+    .filter((row) => row.kind === "bedtime")
+    .map((row) => ({ id: row.id, at: Date.parse(row.likely) }))
+    .filter((bedtime) => Number.isFinite(bedtime.at))
+    .sort((a, b) => a.at - b.at);
+  const dropped: PostBedtimeFeedDrop["dropped"] = [];
+  for (const [index, bedtime] of bedtimes.entries()) {
+    const nextBedtime = bedtimes[index + 1]?.at ?? Infinity;
+    const dreamFeed = rows
+      .filter((row) => row.kind === "dream_feed")
+      .map((row) => Date.parse(row.likely))
+      .filter((at) => at > bedtime.at && at < nextBedtime)
+      .sort((a, b) => a - b)[0];
+    const from = bedtime.at + BEDTIME_FEED_SLACK_MS;
+    const to = Math.min(dreamFeed ?? bedtime.at + FIRST_NIGHT_FEED_AFTER_MS, nextBedtime);
+    for (const row of rows) {
+      const likely = Date.parse(row.likely);
+      if (row.kind !== "feed" || !(likely > from && likely < to)) continue;
+      dropped.push({
+        rowId: row.id,
+        detail:
+          `${row.id} at ${local(likely)} is a regular feed after ${bedtime.id} at ` +
+          `${local(bedtime.at)} and before ` +
+          `${dreamFeed !== undefined ? "the dream feed" : "the first feed of the night could be due"} ` +
+          `(${local(to)})`,
+      });
+    }
+  }
+  if (dropped.length === 0) return { rows, dropped };
+  const ids = new Set(dropped.map((entry) => entry.rowId));
+  return { rows: rows.filter((row) => !ids.has(row.id)), dropped };
+}
+
 /**
  * The wide bounds of a plan. Returns one sentence per problem; an empty list means the plan
  * is inside the bounds. The bounds are wide on purpose: they catch a broken plan, not an

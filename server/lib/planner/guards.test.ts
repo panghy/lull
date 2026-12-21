@@ -1850,23 +1850,35 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
   });
 
   it.each([
-    [14, "formula"],
-    [49, "breast"],
-  ] as const)("a newborn of %i days: the night feeds at the band's spacing are all kept, none moved", (ageDays, type) => {
+    [14, "formula", "17:30"],
+    [49, "breast", "17:00"],
+  ] as const)("a newborn of %i days: the night feeds at the band's spacing are all kept, none moved", (ageDays, type, lastFed) => {
     const now = new Date(BEDTIME - 30 * MIN);
-    const plan = newbornFeedPlan({
-      referenceAgeDays: ageDays,
-      reference: referenceRow(ageDays),
-      feedingTypes: [type],
-      events: [],
-      now,
-      timeZone: TIME_ZONE,
-    })!;
+    const plan = {
+      ...newbornFeedPlan({
+        referenceAgeDays: ageDays,
+        reference: referenceRow(ageDays),
+        feedingTypes: [type],
+        events: [],
+        now,
+        timeZone: TIME_ZONE,
+      })!,
+      lastFedAt: new Date(iso(lastFed)),
+    };
     const filled = fillNewbornFeeds([bedtime], plan);
     const feeds = filled.filter((row) => row.kind === "feed");
-    // The server planned the night's feeds, and one of them is inside the first two hours.
+    // The server planned the night's feeds, and one of them is where an older baby has none:
+    // between bedtime + 15 min and bedtime + 2 h.
     expect(feeds.length).toBeGreaterThan(2);
+    expect(
+      feeds.filter((row) => {
+        const after = Date.parse(row.likely) - BEDTIME;
+        return after > 15 * MIN && after < 120 * MIN;
+      }),
+    ).toHaveLength(1);
     expect(newbornFeedGaps(filled, plan)).toEqual([]);
+    // The same rows for a baby past the bands would lose that feed.
+    expect(dropPostBedtimeFeeds(filled, 57, TIME_ZONE).dropped).toHaveLength(1);
 
     const result = dropPostBedtimeFeeds(filled, ageDays, TIME_ZONE);
     expect(result.dropped).toEqual([]);
