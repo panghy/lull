@@ -41,6 +41,8 @@ struct BabyChip: View {
     @Bindable var store: AppStore
     var onSwitch: (BabySwitcher.Toast) -> Void
     var openSettings: () -> Void
+    /// The name its probes report under (LUL-98: History's chip is "historyChip", as Home's stays alive behind the other tabs).
+    var probe = "babyChip"
     @State private var open = false
 
     var body: some View {
@@ -48,13 +50,13 @@ struct BabyChip: View {
             Button { open = true } label: {
                 HStack(spacing: 6) {
                     // the initial shrinks to stay inside its circle (it ran out of it, into the name, at the accessibility sizes)
-                    BabyAvatar(baby: b, babies: store.babies, size: 24, probe: "babyChip.initial")
+                    BabyAvatar(baby: b, babies: store.babies, size: 24, probe: "\(probe).initial")
                         .lineLimit(1).minimumScaleFactor(0.4).fixedSize()
-                        .layoutProbe("babyChip.avatar")   // LUL-98: LullTests' layout harness (debug only)
+                        .layoutProbe("\(probe).avatar")   // LUL-98: LullTests' layout harness (debug only)
                     // one line, cut at its tail: the name takes what is left of the row, never the avatar's room
                     Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
                         .lineLimit(1).truncationMode(.tail)
-                        .layoutProbe("babyChip.name")
+                        .layoutProbe("\(probe).name")
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
                         .fixedSize()
                 }
@@ -65,7 +67,7 @@ struct BabyChip: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(BabyLook.label(b.name)).accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
-            .layoutProbe("babyChip")   // LUL-84: LullTests' layout harness (debug only)
+            .layoutProbe(probe)   // LUL-84: LullTests' layout harness (debug only)
             .popover(isPresented: $open, arrowEdge: .top) {
                 BabyMenu(store: store, onPick: { id in
                     open = false
@@ -106,7 +108,8 @@ struct BabyMenu: View {
         let h = store.homeModel(forBaby: b.id)
         let state = BabySwitcher.stateText(h, now: store.now)
         return HStack(spacing: 12) {
-            BabyAvatar(baby: b, babies: store.babies, size: 36)
+            BabyAvatar(baby: b, babies: store.babies, size: 36, probe: "babyMenu.initial.\(b.id)")
+                .layoutProbe("babyMenu.avatar.\(b.id)")   // LUL-98: LullTests' layout harness (debug only)
             VStack(alignment: .leading, spacing: 2) {
                 Text(BabyLook.label(b.name)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
                 if let state {

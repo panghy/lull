@@ -108,4 +108,83 @@ import XCTest
             XCTAssertTrue(c.avatar.intersection(c.name).isNull || c.avatar.intersection(c.name).width <= 0.5)
         }
     }
+
+    /// Every avatar keeps its initial in its circle, not only the chip's: the switcher's 36 pt avatar at AX5 (its row is not capped).
+    func testTheSwitchersAvatarKeepsItsInitialInItsCircleAtAX5() async throws {
+        let store = try await mockStore(name: "Theo")
+        let id = try XCTUnwrap(store.babies.first?.id)
+        let h = try LayoutHarness(BabyMenu(store: store, onPick: { _ in }, onManage: {}), device: .iPhoneSE, typeSize: .accessibility5)
+        harness = h
+        let ids = ["babyMenu.avatar.\(id)", "babyMenu.initial.\(id)"]
+        let settled = await h.settle(ids)
+        XCTAssertTrue(settled, "the menu settled with \(ids) measured: \(h.frames)")
+        let avatar = h.frame(ids[0]), initial = h.frame(ids[1])
+        print("LUL-98 layout: menu AX5 avatar=\(avatar) initial=\(initial)")
+        XCTAssertEqual(avatar.width, 36, accuracy: 0.5, "the avatar keeps its size")
+        XCTAssertTrue(avatar.insetBy(dx: -0.5, dy: -0.5).contains(initial), "the initial \(initial) is inside its circle \(avatar)")
+    }
+
+    /// The navigation bar's title label showing `text` in `window` (UIKit draws it, so it has no probe): its frame in the window's space,
+    /// and whether it is drawn (UIKit hides a title its bar items leave no room for).
+    static func title(_ text: String, in window: UIWindow) -> (frame: CGRect, shown: Bool)? {
+        var views: [UIView] = [window]
+        while !views.isEmpty {
+            let v = views.removeFirst()
+            if let l = v as? UILabel, l.text == text {
+                var shown = true
+                var a: UIView? = l
+                while let x = a { if x.isHidden || x.alpha < 0.01 { shown = false }; a = x.superview }
+                return (l.convert(l.bounds, to: window), shown && l.bounds.width > 1)
+            }
+            views.append(contentsOf: v.subviews)
+        }
+        return nil
+    }
+
+    /// History's chip, in the bar beside the inline "History" title: a long name truncates like Home's and never runs into the title,
+    /// at AX1 (where the chip stops growing) and at AX5, on the SE.
+    func testHistorysChipTruncatesBeforeTheTitle() async throws {
+        for size in [DynamicTypeSize.accessibility1, .accessibility5] {
+            let store = try await mockStore(name: Self.long)
+            let root = RootView(store: store) { _, _ in .done }.environment(\.layoutInitialTab, .history)
+            let h = try LayoutHarness(root, device: .iPhoneSE, typeSize: size)
+            harness = h
+            let ids = ["historyChip", "historyChip.avatar", "historyChip.name"]
+            let settled = await h.settle(ids)
+            XCTAssertTrue(settled, "History at \(size) settled with \(ids) measured: \(h.frames)")
+            let chip = h.frame("historyChip"), name = h.frame("historyChip.name"), avatar = h.frame("historyChip.avatar")
+            let t = try XCTUnwrap(Self.title("History", in: h.window), "History's title label")
+            let title = t.frame
+            print("LUL-98 layout: History SE \(size) chip=\(chip) avatar=\(avatar) name=\(name) title=\(title) shown=\(t.shown)")
+            XCTAssertTrue(t.shown, "\(size): the title is drawn (\(title))")
+            XCTAssertLessThanOrEqual(chip.maxX, title.minX + 0.5, "\(size): the chip \(chip) ends before the title \(title)")
+            XCTAssertLessThanOrEqual(name.maxX, chip.maxX + 0.5, "\(size): the name \(name) ends inside the chip \(chip)")
+            XCTAssertGreaterThan(name.width, 20, "\(size): some of the name shows (the bar did not squeeze it away)")
+            XCTAssertLessThanOrEqual(name.maxX, title.minX + 0.5, "\(size): the name \(name) ends before the title \(title)")
+            XCTAssertLessThanOrEqual(avatar.maxX, name.minX + 0.5, "\(size): the avatar and the name do not overlap")
+            await h.close()
+            harness = nil
+        }
+    }
+
+    /// A short name in History's bar is not cut: "Theo" at AX1 is at least as wide as at the default size on Home (37 pt; the bar's text
+    /// is never smaller than that), and the chip leaves the title alone. (The bar draws its text smaller than Home at AX1: 22 pt tall,
+    /// not 28, so the two chips cannot be compared size for size.)
+    func testHistorysChipShowsAShortNameWhole() async throws {
+        let home = try await chip(.iPhoneSE, .large, name: "Theo")
+        let store = try await mockStore(name: "Theo")
+        let root = RootView(store: store) { _, _ in .done }.environment(\.layoutInitialTab, .history)
+        let h = try LayoutHarness(root, device: .iPhoneSE, typeSize: .accessibility1)
+        harness = h
+        let settled = await h.settle(["historyChip", "historyChip.name"])
+        XCTAssertTrue(settled, "History settled: \(h.frames)")
+        let name = h.frame("historyChip.name"), chip = h.frame("historyChip")
+        let t = try XCTUnwrap(Self.title("History", in: h.window))
+        print("LUL-98 layout: History SE AX1 short chip=\(chip) name=\(name) title=\(t)")
+        XCTAssertGreaterThanOrEqual(name.width, home.name.width - 0.5, "History's \(name) vs Home's at the default size \(home.name)")
+        XCTAssertTrue(t.shown)
+        XCTAssertLessThanOrEqual(chip.maxX, t.frame.minX + 0.5)
+        await h.close()
+        harness = nil
+    }
 }

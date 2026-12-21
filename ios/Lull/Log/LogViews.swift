@@ -197,7 +197,7 @@ struct LogListView: View {
             .toolbar {
                 // whose log this is: the same chip and switcher as Home
                 ToolbarItem(placement: .topBarLeading) {
-                    BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings)
+                    BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings, probe: "historyChip")
                         .fixedSize()   // the bar would squeeze the name away
                 }.sharedBackgroundVisibility(.hidden)
                 if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } }
