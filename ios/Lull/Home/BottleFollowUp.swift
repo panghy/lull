@@ -164,6 +164,22 @@ extension AppStore {
         return BottleFollowUp.bottle(events: events, now: now, loggedHere: bottleLoggedHere).map { BottleFollowUpCard(event: $0, phase: .asking) }
     }
 
+    /// What the pinned slot above the big buttons shows now: the first of the decision card, the bottle follow-up, the question card, the
+    /// headline/status. One state evaluation, so when a card leaves the next one is already the answer (never an empty slot while a
+    /// headline exists).
+    func homeSlot(home h: HomeModel, now: Date) -> HomeSlot {
+        if homeDecision(now: now) != nil { return .decision }
+        if let c = bottleFollowUp(now: now) { return .bottle(c) }
+        if let q = question, q.expiresAt > now { return .question }
+        return headlineLine(h, now: now) != nil ? .headline : .none
+    }
+
+    /// The headline: Home's own line, else the planner's status line.
+    func headlineLine(_ h: HomeModel, now: Date) -> HomeModel.HeadlineLine? {
+        h.headlineLine(now: now, calendar: calendar, baby: ref, plan: plan, feeds: feedPredictions)
+            ?? visibleStatusLine.map(HomeModel.HeadlineLine.init)
+    }
+
     /// Answers the card. The first answer wins: a bottle already answered (here or on another phone) is left as it is. Undo puts the bottle
     /// back as it was logged, and the card asks again.
     func answerBottle(_ e: EventDTO, _ answer: BottleFollowUp.Answer, offered: Int? = nil, took: Int? = nil) {
@@ -206,6 +222,9 @@ extension AppStore {
         }
     }
 }
+
+/// What the pinned slot above the big buttons holds, in order: decision, bottle follow-up, question, headline.
+enum HomeSlot: Equatable { case decision, bottle(BottleFollowUpCard), question, headline, none }
 
 // MARK: The card
 

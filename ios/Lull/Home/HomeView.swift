@@ -808,20 +808,25 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
-        if let d = store.homeDecision(now: now) {
-            DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
-                if let follow = store.choose($0, in: d) { openDecision(follow) }
+        switch store.homeSlot(home: h, now: now) {
+        case .decision:
+            if let d = store.homeDecision(now: now) {
+                DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
+                    if let follow = store.choose($0, in: d) { openDecision(follow) }
+                }
             }
-        } else if let c = store.bottleFollowUp(now: store.now) {
+        case .bottle(let c):
             // LUL-81: how the bottle just logged went, in the decision card's place (the big buttons stay: the next feed or a nap may start)
             BottleFollowUpBanner(card: c, unit: store.volumeUnit, calendar: store.calendar,
                                  onAnswer: { store.answerBottle(c.event, $0) }, onTookLess: { tookLessFor = c.event })
-        } else if let q = store.question, q.expiresAt > now {
-            // A new question (or a retry after a failed send) starts with no answers picked.
-            QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
-                .id("\(q.id)-\(store.answerAttempt)")
-        } else if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
-                    ?? store.visibleStatusLine.map(HomeModel.HeadlineLine.init) {
+        case .question:
+            if let q = store.question {
+                // A new question (or a retry after a failed send) starts with no answers picked.
+                QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
+                    .id("\(q.id)-\(store.answerAttempt)")
+            }
+        case .headline:
+            if let line = store.headlineLine(h, now: now) {
             let headline = line.text
             // the planner's own line, when it says more than the headline
             let detail = HomeModel.statusDetail(statusLine: store.visibleStatusLine, headline: headline, home: h, plan: store.plan, now: now)
@@ -833,6 +838,9 @@ struct HomeView: View {
             .padding(Self.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+            }
+        case .none:
+            EmptyView()
         }
     }
 
