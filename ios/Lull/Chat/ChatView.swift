@@ -598,7 +598,7 @@ extension UIResponder {
             guard let f = firstSkip else { return "skip \(skipped)" }
             return "skip \(skipped) (sent \(f.sent ? 1 : 0) ran \(f.ran ? 1 : 0))"
         }
-        /// A mark's result as a test reads it (ChatComposerUITests has the same rule): nil unless it is "<stale>/<frames>" with a frame.
+        /// A mark's result as a test reads it (ProbeVerdict.counts in the UI tests has the same rule): nil unless it is "<stale>/<frames>" with a frame.
         static func parse(_ s: String) -> (stale: Int, frames: Int)? {
             let head = s.split(separator: " ", maxSplits: 1).first ?? ""
             let parts = head.split(separator: "/", omittingEmptySubsequences: false)
