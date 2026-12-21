@@ -227,12 +227,18 @@ import SwiftData
         XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 19:30 · Morning 06:00–07:15 · Next nap about 09:30")
     }
 
-    func testNightSummaryAwakeInTheNightUsesThePlaceholderLine() async throws {
+    func testNightSummaryAwakeInTheNightUsesTheNightBeganLine() async throws {
         let (m, _, _) = try await make(now: at(9, 3, 15))
         m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(9, 2, 0))
         _ = await m.writeBackfill()
         XCTAssertNil(m.existingOpenSleep)
         XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 7:30 PM · Morning 6:00–7:15 AM · Next nap about 9:30 AM")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 19:30 · Morning 06:00–07:15 · Next nap about 09:30")
+    }
+
+    func testTheNightExampleIsAboutNaps() {
+        XCTAssertEqual(OnboardingText.nightExample, "For example: a 40-minute nap around 3.")
     }
 
     func testAnEndedNightGetsTheDayLine() async throws {
