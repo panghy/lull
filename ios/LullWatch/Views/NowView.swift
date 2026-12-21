@@ -6,13 +6,14 @@ import WatchKit
 struct NowView: View {
     let store: WatchStore
     @Environment(\.isLuminanceReduced) private var systemDimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sheet: WatchSheetKind?
     @State private var showBabies = false
 
-    /// Wrist down (Always-On): the grid and the pill go dark and quiet, the phase and timer stay. A Debug demo can ask for the look.
+    /// Wrist down (Always-On): the ring (LUL-53) in place of the whole screen. A Debug demo can ask for the look.
     private var dimmed: Bool {
         #if DEBUG
-        if WatchDemo.scenario == "aod" { return true }
+        if WatchDemo.forcesAOD { return true }
         #endif
         return systemDimmed
     }
@@ -20,6 +21,41 @@ struct NowView: View {
     private var compact: Bool { WKInterfaceDevice.current().screenBounds.height <= 225 }
 
     var body: some View {
+        ZStack {
+            if dimmed {
+                // LUL-53: one redraw a minute wrist down (no live seconds); the tiles and the pill leave the hierarchy
+                TimelineView(.everyMinute) { context in WatchAODScreen(store: store, date: context.date) }
+                    .transition(.opacity)
+            } else {
+                wristUp.transition(.opacity)
+            }
+        }
+        // a short cross-fade on the wrist raise; none under Reduce Motion
+        .animation(reduceMotion ? nil : .easeInOut(duration: WatchAODRing.crossFade), value: dimmed)
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .onAppear {
+            #if DEBUG
+            switch WatchDemo.scenario {
+            case "diaper": sheet = .diaper
+            case "bottle": sheet = .bottle
+            case "breast", "breastrun": sheet = .breast
+            default: break
+            }
+            if WatchDemo.scenario == "babies" { showBabies = true }
+            #endif
+        }
+        .sheet(item: $sheet) { kind in
+            switch kind {
+            case .diaper: DiaperSheet(store: store) { sheet = nil }
+            case .bottle: BottleSheet(store: store) { sheet = nil }
+            case .breast: BreastSheet(store: store) { sheet = nil }
+            }
+        }
+        .sheet(isPresented: $showBabies) { BabySwitcherSheet(store: store) { showBabies = false } }
+    }
+
+    /// Wrist up: the state, the pill and the tiles, on the 20 s timeline.
+    private var wristUp: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let state = store.nowState(at: context.date)
             GeometryReader { _ in
@@ -47,7 +83,7 @@ struct NowView: View {
                     .padding(.top, NowLayout.headerTop(compact: compact))
                     .frame(height: top * 1.2, alignment: .top)
                     if let pill = store.undoPill, !dimmed {
-                        VStack { Spacer(); UndoPillView(pill: pill) { store.undo() }.padding(.horizontal, 4).padding(.bottom, 2) }
+                        VStack { Spacer(); UndoPillView(pill: pill) { store.undo() }.padding(.horizontal, 4).padding(.bottom, 2).accessibilityIdentifier("undoPill") }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -55,26 +91,6 @@ struct NowView: View {
             .ignoresSafeArea(edges: .top)
             .animation(.easeOut(duration: 0.2), value: store.undoPill)
         }
-        .toolbarVisibility(.hidden, for: .navigationBar)
-        .onAppear {
-            #if DEBUG
-            switch WatchDemo.scenario {
-            case "diaper": sheet = .diaper
-            case "bottle": sheet = .bottle
-            case "breast", "breastrun": sheet = .breast
-            default: break
-            }
-            if WatchDemo.scenario == "babies" { showBabies = true }
-            #endif
-        }
-        .sheet(item: $sheet) { kind in
-            switch kind {
-            case .diaper: DiaperSheet(store: store) { sheet = nil }
-            case .bottle: BottleSheet(store: store) { sheet = nil }
-            case .breast: BreastSheet(store: store) { sheet = nil }
-            }
-        }
-        .sheet(isPresented: $showBabies) { BabySwitcherSheet(store: store) { showBabies = false } }
     }
 
     /// Press and hold for 2 seconds (see `HoldToConfirmButton`); the tiles below stay single-tap.
@@ -82,7 +98,8 @@ struct NowView: View {
         let action = WatchQuickLog.primary(for: state)
         let fill = state.isAsleep ? LullPalette.lavender : (state.isOverdue ? LullPalette.overdue : LullPalette.sun)
         return HoldToConfirmButton(title: WatchQuickLog.title(of: action, snapshot: store.snapshot), symbol: WatchQuickLog.symbol(of: action), fill: fill,
-                                   height: NowLayout.primaryHeight(compact: compact), dimmed: dimmed) { store.perform(action) }
+                                   height: NowLayout.primaryHeight(compact: compact)) { store.perform(action) }
+            .accessibilityIdentifier("primaryPill")
     }
 
     /// Row 1 is always `[Bottle | Breast]`. Row 2 is a full-width Diaper while awake and `[Stir | Diaper]` asleep, the same height either way.
@@ -129,6 +146,7 @@ struct NowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(slot.title), \(slot.subtitle)")
+        .accessibilityIdentifier("watchTile")
     }
 
     /// Offline queue marker in the top row beside the baby: no vertical cost, never clipped, visible under the undo pill.
@@ -199,13 +217,14 @@ struct WatchHero: View {
                         Text(state.phaseLabel).font(LullActivityFont.ui(compact ? 13 : 14, .semibold)).lineLimit(1).minimumScaleFactor(0.5)
                     }
                     .foregroundStyle(state.tint.color)
+                    // LUL-53 (CISO): the elapsed line and the subline are fixed strings and times, so they are not private; the name is
                     if let since = state.elapsedSince, let word = state.elapsedWord {
                         // LUL-70: "Awake 2 hr, 5 min" in place of the subline, ticked by the system
                         // digital ("Awake 2:05:13"): the words would not fit beside the clock column on one line
                         LullElapsedText.digital(LullActivityPresentation.Elapsed(word: word, since: since))
-                            .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62).privacySensitive()
+                            .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62)
                     } else if let sub = state.subline {
-                        Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62).privacySensitive()
+                        Text(WatchAODRing.sentenceCase(sub)).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62)
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -232,7 +251,7 @@ struct WatchHero: View {
         }
         .padding(.leading, 4).padding(.trailing, 10)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(state.phaseLabel)\(state.subline.map { ", \($0)" } ?? "")")
+        .accessibilityLabel("\(state.phaseLabel)\(state.subline.map { ", \(WatchAODRing.sentenceCase($0))" } ?? "")")
     }
 }
 
@@ -240,7 +259,9 @@ struct WatchHero: View {
 /// when the wrist is down.
 struct BabyHeader: View {
     let store: WatchStore
-    let open: () -> Void
+    var open: () -> Void = {}
+    /// False wrist down (LUL-53): the label only, never a button.
+    var interactive = true
 
     var body: some View {
         if let baby = store.snapshot.activeBaby {
@@ -248,11 +269,11 @@ struct BabyHeader: View {
             let label = HStack(spacing: 4) {
                 LullBabyDot(index: baby.colorIndex ?? 0, size: 7)
                 Text(name).font(LullActivityFont.ui(13, .semibold)).lineLimit(1)
-                if store.hasSeveralBabies { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)) }
+                if store.hasSeveralBabies && interactive { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)) }
             }
             .foregroundStyle(LullPalette.text)
             .privacySensitive()
-            if store.hasSeveralBabies {
+            if store.hasSeveralBabies && interactive {
                 Button(action: open) { label.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Switch baby")
             } else {
                 label

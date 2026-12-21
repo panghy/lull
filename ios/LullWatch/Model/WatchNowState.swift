@@ -19,7 +19,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     /// The next planned sleep is the night's, so the switcher says "Bedtime" and not "Nap".
     var isBedtime = false
     /// LUL-70: when the phase began, for "Awake 2 hr, 5 min" in place of the subline: awake since the last wake (within 18 hours), asleep
-    /// since the sleep began. Nil while nursing (LUL-53's) or with no wake logged. `subline` stays, for VoiceOver.
+    /// since the sleep began. Nil while nursing (its timer already counts up from the start; "Started 4:40p" is its subline, LUL-53) or with no
+    /// wake logged. `subline` stays, for VoiceOver.
     var elapsedSince: Date? = nil
     /// "Awake" or "Asleep", with `elapsedSince`.
     var elapsedWord: String? = nil
@@ -101,8 +102,13 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             return asleepState(s, plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn, openFeedId: openFeed?.id)
         }
         if let f = openFeed {
-            return WatchNowState(mode: .nursing, phaseLabel: "Nursing", symbol: "drop.fill", tint: .mint, clock: .countUp(from: f.startAt), track: .solid,
-                                 subline: nil, isOverdue: false, openSleepId: nil, openFeedId: f.id)
+            // LUL-53 (P&D: one word across surfaces, as the Lock Screen): "Feeding · Left" / "Feeding · Right", else "Feeding"; the side only
+            // through the allowlist (CISO), never the payload's own text
+            // the same lookup as WatchQuickLog.currentSide (Watch-only; this file is also built into the iPhone app)
+            let side = validatedSide(f.payload["sides"]?.arrayValue?.last?.stringValue ?? f.text("side"))
+            return WatchNowState(mode: .nursing, phaseLabel: side.map { "Feeding · " + $0.capitalized } ?? "Feeding", symbol: "drop.fill", tint: .mint,
+                                 clock: .countUp(from: f.startAt), track: .solid, subline: "Started " + WatchFmt.short(f.startAt), isOverdue: false,
+                                 openSleepId: nil, openFeedId: f.id)
         }
 
         let elapsed: LullActivityPresentation.Clock = lastWake.map { .countUp(from: $0) } ?? .none
@@ -227,6 +233,13 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         }
         return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
                     track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline))
+    }
+
+    /// LUL-53 (CISO): the only sides a label may name: "left" or "right" (trimmed, any case); anything else (both, a typo, free text) is nil, so the
+    /// label is plain "Feeding".
+    static func validatedSide(_ raw: String?) -> String? {
+        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), s == "left" || s == "right" else { return nil }
+        return s
     }
 
     /// LUL-54 (P&D option B): the "Time to wake" bar, as the Lock Screen card's for this phase: the ideal (should) wake → the must-wake. No

@@ -119,11 +119,11 @@ struct WatchRootView: View {
     }
 }
 
-/// Debug builds only: `LULL_WATCH_DEMO=aod` draws the wrist-down, redacted look.
+/// Debug builds only: `LULL_WATCH_DEMO=aod` (or `LULL_WATCH_AOD=1` with any demo scenario) draws the wrist-down, redacted look.
 private struct DemoModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if DEBUG
-        if WatchDemo.scenario == "aod" {
+        if WatchDemo.forcesAOD {
             content.environment(\.isLuminanceReduced, true).environment(\.redactionReasons, .privacy)
         } else {
             content

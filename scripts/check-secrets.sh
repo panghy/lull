@@ -53,7 +53,7 @@ const BINARY_EXTS = new Set([
 
 function isTestOrMockFile(rel) {
   return (
-    /(?:^|\/)(?:test|tests|__tests__|LullTests|LullUITests|LullWatchTests)\//.test(rel) ||
+    /(?:^|\/)(?:test|tests|__tests__|LullTests|LullUITests|LullWatchTests|LullWatchUITests)\//.test(rel) ||
     /\.(?:test|spec)\.[a-z0-9]+$/i.test(rel) ||
     /_test\.[a-z0-9]+$/i.test(rel) ||
     /(?:^|\/)Mock[A-Za-z0-9_]*\.swift$/.test(rel) ||
