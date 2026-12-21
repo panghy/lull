@@ -106,6 +106,11 @@ qstash_sig="sig_""ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 printf 'const s = "%s";\n' "$qstash_sig" >"$tmp/qstash/server/lib/q.ts"
 assert_fail "QStash signing key" "$tmp/qstash" "qstash-signing-key" "$qstash_sig"
 
+# 6c. LUL-53: the Watch UI tests are test files (a fake device token there passes; the same in the app is blocked above)
+mkdir -p "$tmp/watchui/ios/LullWatchUITests"
+printf 'let t = "%s"\n' "$lull_tok" >"$tmp/watchui/ios/LullWatchUITests/Fake.swift"
+assert_pass "fake token in LullWatchUITests" "$tmp/watchui"
+
 # 7. Hardcoded LULL_MANAGED_MODEL_* value blocked
 mkdir -p "$tmp/model/server"
 model_val="LULL_MANAGED_MODEL_PRO=vendor/secret-flagship-model"

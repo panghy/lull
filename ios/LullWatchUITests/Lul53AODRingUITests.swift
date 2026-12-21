@@ -2,10 +2,17 @@ import XCTest
 
 /// LUL-53 (TF43): the Watch's Always-On ring, driven by the Debug demo (`LULL_WATCH_DEMO=<scenario>`, made-up data and no network; CISO
 /// condition 5: mock data only, the demo baby "Arden", never a real name). `LULL_WATCH_AOD=1` draws the wrist-down look on any scenario.
-/// Every shot is attached to the run (LUL-80): P&D reviews them from the gate, each AOD shot next to its wrist-up one. Run on the 42 mm
-/// and the 49 mm simulators; the attachment names carry the screen size.
+/// The hierarchy and VoiceOver tests always run (in the gate's watch suite). The shot tests run only with `LULL_WATCH_SHOTS=1` in the test
+/// runner's environment (`TEST_RUNNER_LULL_WATCH_SHOTS=1` on xcodebuild), so the gate stays lean: they are a separate, manual Mac run on the
+/// 42 mm and the 49 mm simulators (and the largest text size), each shot attached to the run (LUL-80) with the screen size in its name, each
+/// AOD shot next to its wrist-up one.
 final class Lul53AODRingUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
+
+    /// The shots are a manual run: `LULL_WATCH_SHOTS=1`.
+    private func requireShotRun() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LULL_WATCH_SHOTS"] == "1", "LULL_WATCH_SHOTS is not set: the shots are a manual run")
+    }
 
     /// The demo app at `scenario`, wrist down or up; `largestText` for the biggest Watch text size.
     @MainActor private func launch(_ scenario: String, aod: Bool, largestText: Bool = false) -> XCUIApplication {
@@ -42,12 +49,13 @@ final class Lul53AODRingUITests: XCTestCase {
         XCTAssertFalse(element(down, "watchTile").exists, "no tiles")
         XCTAssertFalse(element(down, "undoPill").exists)
         XCTAssertEqual(down.buttons.count, 0, "nothing to tap wrist down")
-        // VoiceOver reads the label, the timer and the subline, in that order
+        // VoiceOver reads the label, the timer and the subline, in that order; the subline is the elapsed line (E&R: as Watch Now), in words
         let label = ring.label
-        XCTAssertTrue(label.hasPrefix("Wake in, "), label)
-        XCTAssertTrue(label.contains("minute"), label)
-        XCTAssertTrue(label.hasSuffix(", Wake by " + (label.components(separatedBy: "Wake by ").last ?? "#")), "the subline last: \(label)")
-        XCTAssertEqual(label.components(separatedBy: ", ").count, 3, "label, timer, subline: \(label)")
+        let parts = label.components(separatedBy: ", ")
+        XCTAssertEqual(parts.count, 3, "label, timer, subline: \(label)")
+        XCTAssertEqual(parts.first, "Wake in", label)
+        XCTAssertTrue(parts[1].hasSuffix("minutes"), label)
+        XCTAssertTrue(parts[2].hasPrefix("Asleep ") && parts[2].hasSuffix("minutes"), "the elapsed line, never \"38m\": \(label)")
     }
 
     @MainActor func testTheBreastCardWristDownIsTheRingToo() {
@@ -70,7 +78,8 @@ final class Lul53AODRingUITests: XCTestCase {
         ("breastrun", "feeding-left-breast-card"),
     ]
 
-    @MainActor func testShotsWristDownNextToWristUp() {
+    @MainActor func testShotsWristDownNextToWristUp() throws {
+        try requireShotRun()
         for (scenario, name) in Self.shots {
             for aod in [true, false] {
                 let app = launch(scenario, aod: aod)
@@ -84,7 +93,8 @@ final class Lul53AODRingUITests: XCTestCase {
     }
 
     /// The 42 mm check at the largest text size: the label, the timer and the subline still fit inside the ring (run on the 42 mm simulator).
-    @MainActor func testShotsAtTheLargestTextSize() {
+    @MainActor func testShotsAtTheLargestTextSize() throws {
+        try requireShotRun()
         for (scenario, name) in [("wakein", "wake-in"), ("nursing", "feeding-left")] {
             for aod in [true, false] {
                 let app = launch(scenario, aod: aod, largestText: true)

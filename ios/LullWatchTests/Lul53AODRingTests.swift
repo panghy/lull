@@ -153,6 +153,69 @@ final class Lul53AODRingTests: XCTestCase {
         let m = model(s)
         XCTAssertEqual(m.subline, "Awake 1h 20m", "no seconds on AOD")
         XCTAssertFalse(m.subline?.contains(":") ?? true)
+        XCTAssertEqual(m.spoken, "Nap in, 20 minutes, Awake 1 hour 20 minutes", "VoiceOver hears minutes, never \"m\" (metres)")
+    }
+
+    /// E&R decision on review H1: wrist down keeps the LUL-70 elapsed line, as Watch Now does (it shows what the big number doesn't). The
+    /// states here come from `compute()`, as the screen gets them.
+    func testComputedCountdownsKeepTheElapsedLineWristDown() {
+        func ended(_ start: Double, _ end: Double) -> EventDTO {
+            EventDTO(id: UUID().uuidString, type: EventKind.sleep, start: at(start), end: at(end), payload: ["location": "crib"], source: "tap", updatedAt: now)
+        }
+        func row(_ kind: String = PlanKind.nap, likely: Double, latest: Double, sleepId: String? = nil, gradient: Gradient? = nil) -> PlanRow {
+            PlanRow(id: "r", kind: kind, earliest: at(likely - 15), likely: at(likely), latest: at(latest), hardLimit: nil, why: nil,
+                    gradient: gradient ?? Gradient(idealDown: at(likely), mustDownBy: at(latest)), sleepEventId: sleepId, confidence: nil, volumeMl: nil)
+        }
+        let woke = ended(-120, -80)
+
+        // nap (the demo's "nap"): asleep 38 minutes, the wake 52 minutes ahead
+        let sleepId = UUID().uuidString.lowercased()
+        let open = EventDTO(id: sleepId, type: EventKind.sleep, start: at(-38), end: nil, payload: ["location": "crib"], source: "tap", updatedAt: now)
+        let napRow = row(likely: -38, latest: 52, sleepId: sleepId, gradient: Gradient(shouldWakeBy: at(52), mustWakeBy: at(82)))
+        let nap = model(WatchNowState.compute(events: [woke, open], plan: PlanDTO(rows: [napRow]), now: now))
+        XCTAssertEqual(nap.label, "Wake in"); XCTAssertEqual(nap.timer, "52:\u{2014}")
+        XCTAssertEqual(nap.subline, "Asleep 38m")
+        XCTAssertEqual(nap.spoken, "Wake in, 52 minutes, Asleep 38 minutes")
+
+        // precue: awake 1 h 20 m, the nap in 50 minutes
+        let precue = model(WatchNowState.compute(events: [woke], plan: PlanDTO(rows: [row(likely: 50, latest: 70)]), now: now))
+        XCTAssertEqual(precue.label, "Nap in"); XCTAssertEqual(precue.subline, "Awake 1h 20m")
+        XCTAssertEqual(precue.spoken, "Nap in, 50 minutes, Awake 1 hour 20 minutes")
+
+        // bedtime in 40 minutes
+        let bed = model(WatchNowState.compute(events: [woke], plan: PlanDTO(rows: [row(PlanKind.bedtime, likely: 40, latest: 60)]), now: now))
+        XCTAssertEqual(bed.label, "Bedtime in"); XCTAssertEqual(bed.subline, "Awake 1h 20m")
+        XCTAssertEqual(bed.spoken, "Bedtime in, 40 minutes, Awake 1 hour 20 minutes")
+
+        // nap now: past the ideal time, counting down to the down-by
+        let napNow = model(WatchNowState.compute(events: [woke], plan: PlanDTO(rows: [row(likely: -5, latest: 20)]), now: now))
+        XCTAssertEqual(napNow.label, "Nap now"); XCTAssertEqual(napNow.timer, "20:\u{2014}"); XCTAssertEqual(napNow.subline, "Awake 1h 20m")
+        XCTAssertEqual(napNow.spoken, "Nap now, 20 minutes, Awake 1 hour 20 minutes")
+
+        // overdue: counting up from the down-by, so the time awake is still news
+        let overdue = model(WatchNowState.compute(events: [woke], plan: PlanDTO(rows: [row(likely: -40, latest: -12)]), now: now))
+        XCTAssertEqual(overdue.label, "Overdue"); XCTAssertTrue(overdue.overdue); XCTAssertEqual(overdue.timer, "12:\u{2014}")
+        XCTAssertEqual(overdue.subline, "Awake 1h 20m")
+        XCTAssertEqual(overdue.spoken, "Overdue, 12 minutes, Awake 1 hour 20 minutes")
+        for m in [nap, precue, bed, napNow, overdue] { XCTAssertTrue(WatchAODRing.isAllowedSubline(m.subline ?? ""), m.subline ?? "nil") }
+    }
+
+    /// Review M1: the spoken elapsed line says the units in full; the shown one stays short.
+    func testTheSpokenElapsedLineSaysTheUnits() {
+        XCTAssertEqual(WatchAODRing.spokenElapsed(word: "Asleep", seconds: 38 * 60 + 59), "Asleep 38 minutes")
+        XCTAssertEqual(WatchAODRing.spokenElapsed(word: "Awake", seconds: 80 * 60), "Awake 1 hour 20 minutes")
+        XCTAssertEqual(WatchAODRing.spokenElapsed(word: "Awake", seconds: 60 * 60), "Awake 1 hour")
+        XCTAssertEqual(WatchAODRing.spokenElapsed(word: "Awake", seconds: 30), "Awake under a minute")
+    }
+
+    /// Review L2: awake with no wake logged has no clock: plain "Awake", never "Awake for" over an empty timer.
+    func testAwakeWithNoClockIsPlainAwake() {
+        let m = model(state(.awake, "Awake", tint: .sun, clock: .none))
+        XCTAssertEqual(m.label, "Awake")
+        XCTAssertEqual(m.timer, "")
+        XCTAssertEqual(m.spoken, "Awake")
+        XCTAssertEqual(m.arc, .halo)
+        XCTAssertEqual(model(WatchNowState.compute(events: [], plan: nil, now: now)).label, "Awake", "no events at all")
     }
 
     // MARK: VoiceOver
@@ -247,6 +310,13 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertTrue(header.contains(".privacySensitive()"), "the baby's name stays private")
         let hero = try section(src, from: "struct WatchHero: View {", to: "struct BabyHeader: View {")
         XCTAssertFalse(hero.contains(".privacySensitive()"), "the subline and the elapsed line are fixed strings and times (CISO)")
+    }
+
+    /// Review nit: the pill is never drawn wrist down any more, so it has no dimmed state of its own.
+    func testThePillHasNoDimmedParameter() throws {
+        let src = try source("LullWatch/Views/HoldToConfirmButton.swift")
+        XCTAssertFalse(src.contains("let dimmed"))
+        XCTAssertFalse(try source("LullWatch/Views/NowView.swift").contains("dimmed: dimmed) { store.perform(action) }"))
     }
 
     func testTheWristRaiseCrossFadesAndIsInstantUnderReduceMotion() throws {
