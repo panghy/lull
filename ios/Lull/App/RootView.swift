@@ -18,6 +18,8 @@ struct RootView: View {
     @Environment(\.layoutProbe) private var layoutProbe
     /// What RootView reports to the harness when it leaves the launch work out (LullTests checks it).
     static let harnessLaunchProbe = "rootView.launchSkipped"
+    /// Set only by the harness: the tab to start on (Chat, for its title's margin).
+    @Environment(\.layoutInitialTab) private var layoutInitialTab
     #endif
     @State private var sheet: Sheet?
 
@@ -99,6 +101,14 @@ struct RootView: View {
         #endif
     }
 
+    /// The first tab: LULL_SHEET's in a debug launch, the harness's when it sets one, else Home.
+    private var startTab: Tab {
+        #if DEBUG
+        if let layoutInitialTab { return layoutInitialTab }
+        #endif
+        return RootView.testTab
+    }
+
     /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
     /// the first frame is shown, so a window never draws once in the wrong layout.
     @State private var windowSize: CGSize = .zero
@@ -161,7 +171,7 @@ struct RootView: View {
         .environment(\.verticalBarInUse, usesVerticalBar)
         .environment(\.contentWidth, LayoutMode.contentWidth(windowWidth: Double(windowSize.width), showsLeftRail: showsLeftRail, railWidth: railMetrics.railWidth))
         .background(Backdrop())
-        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode); connectRatingPrompt() }
+        .onAppear { tabs.select(startTab); tabs.fit(layoutMode); connectRatingPrompt() }
         // the rating prompt waits for a calm moment on Home: another tab or a sheet cancels it
         .onChange(of: tabs.current) { _, t in AppEnvironment.shared.ratingPrompt.setOnHome(t == .home) }
         .onChange(of: sheet != nil || logPopover) { _, open in AppEnvironment.shared.ratingPrompt.presentationChanged(open: open) }
