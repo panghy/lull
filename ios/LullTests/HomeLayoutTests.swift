@@ -429,6 +429,7 @@ import XCTest
         let m = await hintModel()
         let shown = try await render(store, settled: ["dayRing", "homeScroll"], device: device, typeSize: typeSize, hint: m, file: file, line: line)
         let probe = ["remindersHint.full", "remindersHint.compact"].first { shown.frames[$0] != nil }
+        print("LUL-108 layout: \(device.name) frames \(shown.frames.filter { $0.key != LayoutHarness.safeAreaProbe }.sorted { $0.key < $1.key })")
         return (without, shown.frame("dayRing", file: file, line: line), probe, shown)
     }
     func assertRingUnmoved(_ a: CGRect, _ b: CGRect, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -438,12 +439,26 @@ import XCTest
         XCTAssertEqual(a.height, b.height, accuracy: 0.5, "\(what): height", file: file, line: line)
     }
 
-    func testTheFullHintOn17ProKeepsTheRing() async throws {
+    /// The full card is 132 pt; it shows only where that fits under the ring (the room is measured, never read off the device). On the
+    /// 17 Pro default the room is 86.6 pt, and on the SE and the Pro Max less than the card, so it is the one line there; a phone-width page
+    /// 1100 pt tall (more room than any iPhone has) has room for the full card, which then sits directly under the ring.
+    func testTheFullHintOnAPageWithRoomKeepsTheRing() async throws {
+        let tall = LayoutHarness.Device(name: "tall phone", size: CGSize(width: 402, height: 1100), safeArea: LayoutHarness.Device.iPhone17Pro.safeArea)
+        let (without, with, probe, h) = try await ringWithAndWithoutHint(device: tall)
+        print("LUL-108 layout: tall phone default ring without=\(without) with=\(with) hint=\(probe ?? "none") \(probe.flatMap { h.frames[$0] }.map { "\($0)" } ?? "")")
+        XCTAssertEqual(probe, "remindersHint.full", "room for the full card")
+        assertRingUnmoved(without, with, "a tall phone with the full hint")
+        if let p = probe, let f = h.frames[p] {
+            XCTAssertEqual(f.minY, with.maxY + RemindersHint.gapBelowRing, accuracy: 0.5, "directly under the ring: \(f) vs \(with)")
+            XCTAssertEqual(h.frames["homeScroll"].map { $0.maxY >= f.maxY } ?? false, true, "above the fold: \(f)")
+        }
+    }
+    func testTheHintOn17ProDefaultIsOneLineAndKeepsTheRing() async throws {
         let (without, with, probe, h) = try await ringWithAndWithoutHint(device: .iPhone17Pro)
         print("LUL-108 layout: 17 Pro default ring without=\(without) with=\(with) hint=\(probe ?? "none") \(probe.flatMap { h.frames[$0] }.map { "\($0)" } ?? "")")
-        XCTAssertEqual(probe, "remindersHint.full", "the 17 Pro default shows the full card")
-        assertRingUnmoved(without, with, "17 Pro with the full hint")
-        if let p = probe, let f = h.frames[p] { XCTAssertGreaterThanOrEqual(f.minY, with.maxY, "directly under the ring: \(f) vs \(with)") }
+        XCTAssertEqual(probe, "remindersHint.compact", "86.6 pt under the ring: not room for the 132 pt card")
+        assertRingUnmoved(without, with, "17 Pro with the compact hint")
+        if let p = probe, let f = h.frames[p] { XCTAssertEqual(f.minY, with.maxY + RemindersHint.gapBelowRing, accuracy: 0.5, "directly under the ring") }
     }
     func testTheCompactHintOnTheSEKeepsTheRing() async throws {
         let (without, with, probe, h) = try await ringWithAndWithoutHint(device: .iPhoneSE)

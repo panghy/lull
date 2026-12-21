@@ -229,9 +229,9 @@ final class AppEnvironment {
                                                appVersion: RatingPromptCoordinator.bundleVersion)
         // LUL-108: the mock server and the unit tests never ask the system. LULL_NOTIF_AUTH=off|denied|on (default on) is the phone's permission.
         let hintDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.remindersHint.\(UUID().uuidString)") ?? .standard) : .standard
-        // LULL_REMINDERS_HINT=missed: Not now was tapped 6 hours before the (mock) clock, so a limit that passed since shows the missed wording
+        // LULL_REMINDERS_HINT=missed: Not now was tapped 30 hours before the (mock) clock (past the 24 h quiet period), so a limit that went unanswered since shows the missed wording
         if isMock, env["LULL_REMINDERS_HINT"] == "missed" {
-            let seeded = RemindersHint.State(notNowCount: 1, lastNotNow: clock().addingTimeInterval(-6 * 3600))
+            let seeded = RemindersHint.State(notNowCount: 1, lastNotNow: clock().addingTimeInterval(-30 * 3600))
             hintDefaults.set(try? JSONEncoder().encode(seeded), forKey: RemindersHintModel.defaultsKey)
         }
         if isMock || underTest {

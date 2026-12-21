@@ -500,7 +500,7 @@ final class AppStore {
 
     func markBackfillDone() { onboardingBackfillDone = true; saveBlob("onboardingBackfillDone", true) }
 
-    func markNotificationPromptDone() { notificationPromptDone = true; saveBlob("notificationPromptDone", true) }
+    func markNotificationPromptDone() { notificationPromptDone = true; promptedThisLaunch = true; saveBlob("notificationPromptDone", true) }
 
     /// Home asks once, for an account that did not go through onboarding (a reinstall, a second phone).
     func shouldAskForNotifications(status: UNAuthorizationStatus) -> Bool { !notificationPromptDone && status == .notDetermined }
@@ -2084,6 +2084,7 @@ final class AppStore {
         feedPauses = [:]; lastSaved = nil; baby = nil; pronounCardDone = false; babyEdits += 1
         if hadPronoun { onPronounChanged?() }   // the buttons go back to "they" until the next account's baby arrives
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
+        onboardedThisLaunch = false; promptedThisLaunch = false
     }
 }
 

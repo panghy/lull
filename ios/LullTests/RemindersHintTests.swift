@@ -17,6 +17,7 @@ import XCTest
         if let b = bedtime { rows.append(PlanRow(id: "b", kind: PlanKind.bedtime, earliest: b, likely: b, latest: b)) }
         return PlanDTO(rows: rows, dayStart: t(7), createdAt: t(7))
     }
+    func asleepSince(_ d: Date) -> EventDTO { EventDTO(id: "up", type: EventKind.sleep, start: d, end: nil, payload: [:], updatedAt: d) }
     func decide(_ p: PlanDTO?, auth: UNAuthorizationStatus = .denied, state: RemindersHint.State = .init(), at: Date? = nil,
                 onboarding: Bool = false, others: RemindersHint.Others = .none, events: [EventDTO] = [], systemPrompt: Bool = false) -> RemindersHint.Decision {
         RemindersHint.decide(now: at ?? now, auth: auth, plan: p, state: state, onboardingSession: onboarding, others: others, events: events, systemPrompt: systemPrompt)
@@ -57,7 +58,7 @@ import XCTest
         XCTAssertEqual(decide(p, others: .none), .standard, "nothing else showing: the hint shows")
     }
     func testTheMissedWordingYieldsToo() {
-        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13))
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
         XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, others: .init(pronoun: true)), .hidden)
     }
 
@@ -101,25 +102,26 @@ import XCTest
         XCTAssertEqual(decide(plan(mustDown: seven.addingTimeInterval(3600)), state: s, at: seven), .standard, "7 d")
     }
     func testMissedLimitShowsEarlyOnceWithTheLimitsTime() {
-        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13))
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
         let p = plan(mustWake: t(14))
-        XCTAssertEqual(decide(p, state: s), .missed(.init(kind: .wakeBy, date: t(14))))
+        XCTAssertEqual(decide(p, state: s, events: [asleepSince(t(12))]), .missed(.init(kind: .wakeBy, date: t(14))))
         let d = plan(mustDown: t(14, 5))
         XCTAssertEqual(decide(d, state: s), .missed(.init(kind: .downBy, date: t(14, 5))))
     }
     func testMissedLimitBeforeTheNotNowDoesNotCount() {
-        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(14, 5))
-        XCTAssertEqual(decide(plan(mustWake: t(14)), state: s), .hidden)
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(14, 5, day: 7))
+        XCTAssertEqual(decide(plan(mustWake: t(14, day: 7)), state: s, events: [asleepSince(t(12, day: 7))]), .hidden, "the limit was before the Not now")
     }
     func testMissedLimitShowsOnceOnly() {
-        var s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13))
+        var s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
         s.missedShownFor = t(14)
-        XCTAssertEqual(decide(plan(mustWake: t(14)), state: s), .missed(.init(kind: .wakeBy, date: t(14))), "still the same card until answered")
+        let up = [asleepSince(t(12))]
+        XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, events: up), .missed(.init(kind: .wakeBy, date: t(14))), "still the same card until answered")
         s.missedShownFor = t(11)
-        XCTAssertEqual(decide(plan(mustWake: t(14)), state: s), .hidden, "a second, different missed limit does not re-show")
+        XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, events: up), .hidden, "a second, different missed limit does not re-show")
     }
     func testNeverAfterTheSecondNotNow() {
-        let s = RemindersHint.State(notNowCount: 2, lastNotNow: t(13))
+        let s = RemindersHint.State(notNowCount: 2, lastNotNow: t(13, day: 7))
         XCTAssertEqual(decide(plan(mustWake: t(14), mustDown: t(15)), state: s), .hidden)
         let later = now.addingTimeInterval(30 * 86400)
         XCTAssertEqual(decide(plan(mustDown: later.addingTimeInterval(3600)), state: s, at: later), .hidden, "a limit an hour after the 30-day now: still never")
@@ -131,20 +133,20 @@ import XCTest
     }
     // 1) a missed reminder is a limit that really went unanswered
     func testAStartedNapHasNoMissedMustDown() {
-        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13))
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
         var p = plan(mustDown: t(14, 5)); p.rows[0].sleepEventId = "s1"
         XCTAssertEqual(decide(p, state: s, events: [sleep("s1", t(13, 50), nil)]), .hidden, "the row has its sleep: the server sent no must-down")
         let q = plan(mustDown: t(14, 5))
         XCTAssertEqual(decide(q, state: s, events: [sleep("s2", t(13, 55), t(14, 30))]), .hidden, "a sleep started before the limit, unlinked")
     }
     func testAGenuinelyMissedMustDownShows() {
-        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13))
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
         XCTAssertEqual(decide(plan(mustDown: t(14, 5)), state: s, events: []), .missed(.init(kind: .downBy, date: t(14, 5))))
         XCTAssertEqual(decide(plan(mustDown: t(14, 5)), state: s, events: [sleep("old", t(9), t(10))]), .missed(.init(kind: .downBy, date: t(14, 5))),
                        "this morning's nap is not this nap")
     }
     func testASleepThatEndedBeforeMustWakeIsNotMissed() {
-        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13))
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
         XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, events: [sleep("s", t(12, 30), t(13, 40))]), .hidden)
         XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, events: [sleep("s", t(12, 30), nil)]), .missed(.init(kind: .wakeBy, date: t(14))),
                        "still asleep at must-wake: missed")
@@ -262,8 +264,8 @@ import XCTest
         var grant = true
         var requested = 0, registered = 0, opened = 0
     }
-    func model(_ spy: Spy, defaults: UserDefaults? = nil, clock: @escaping () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) }) -> RemindersHintModel {
-        RemindersHintModel(defaults: defaults ?? UserDefaults(suiteName: "lull.test.reminders.\(UUID().uuidString)")!, clock: clock,
+    func model(_ spy: Spy, defaults: UserDefaults? = nil, clock: (() -> Date)? = nil) -> RemindersHintModel {
+        RemindersHintModel(defaults: defaults ?? UserDefaults(suiteName: "lull.test.reminders.\(UUID().uuidString)")!, clock: clock ?? { self.now },
                            authStatus: { spy.auth },
                            requestPermission: { spy.requested += 1; if spy.grant { spy.auth = .authorized }; return spy.grant },
                            registerForPush: { spy.registered += 1 }, openSettings: { spy.opened += 1 })
