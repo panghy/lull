@@ -1,0 +1,180 @@
+import XCTest
+import SwiftUI
+@testable import Lull
+
+/// LUL-104: the day ring ended at the planned bedtime, and `degrees(at:)` clamps later times to the right end, so a nap, a bottle or the
+/// running clock after bedtime piled up at the edge (and a feed after it had no badge at all). P&D's rule: while it is a day ring its end is
+/// the later of the planned bedtime, now and the end of the last logged event; the bedtime marker stays at its planned time, the stretch
+/// after it is the overdue tint, and labels stay on their own arcs. Once bedtime is logged the night ring takes over, as before.
+/// The day: planned bedtime 7:00 PM, now 7:40 PM, a nap 6:50 to 7:25 PM and a bottle at 7:30 PM.
+@MainActor final class Lul104PastBedtimeTests: XCTestCase {
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: h, minute: m))! }
+    override func setUp() { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
+    let widths: [CGFloat] = [230, 335, 362, 760]
+
+    func sleep(_ id: String, _ s: Date, _ e: Date?) -> EventDTO { EventDTO(id: id, type: EventKind.sleep, start: s, end: e, updatedAt: e ?? s) }
+    func bottle(_ id: String, _ at: Date) -> EventDTO { EventDTO(id: id, type: EventKind.bottle, start: at, end: at, payload: ["takenMl": 120], updatedAt: at) }
+    /// The plan as of `createdAt`. Past bedtime it is a plan refreshed after the nap (7:35 PM) that says no night has begun (`nightKnown`, no
+    /// `night`): a sleep from 6:50 PM would otherwise be the night by the clock rule (a sleep starting within 75 minutes of bedtime is a night
+    /// sleep), and the ring would be the night ring.
+    func plan(_ createdAt: Date, known: Bool) -> PlanDTO {
+        var p = plan; p.createdAt = createdAt; p.nightKnown = known; p.night = nil; return p
+    }
+    var plan: PlanDTO {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 20),
+                          gradient: Lull.Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31)))
+        return PlanDTO(rows: [bed], dayStart: t(6, 57), createdAt: t(17, 34))
+    }
+    func day(nap: (Date, Date)? = nil) -> [EventDTO] {
+        let nap = nap ?? (t(18, 50), t(19, 25))
+        return [sleep("s0900", t(9), t(10)), sleep("nap", nap.0, nap.1), bottle("b0700", t(7, 5)), bottle("b1930", t(19, 30))]
+    }
+    func ring(_ ev: [EventDTO], now: Date) -> DayRingModel {
+        let pl = now >= t(19) ? plan(t(19, 35), known: true) : plan
+        let h = HomeModel.make(events: ev, plan: pl, now: now, calendar: cal)
+        return DayRingModel.make(events: ev, plan: pl, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+    }
+    var past: DayRingModel { ring(day(), now: t(19, 40)) }
+    let endDeg = DayRingGeometry.startDegrees + DayRingGeometry.sweep
+
+    // MARK: The ring's end
+
+    func testPastBedtimeTheDayRingRunsOnToNow() {
+        let m = past
+        XCTAssertFalse(m.isNight, "bedtime is not logged: still the day ring")
+        XCTAssertEqual(m.start, t(6, 57))
+        XCTAssertEqual(m.end, t(19, 40), "the later of bedtime (7:00), now (7:40) and the last event (7:30)")
+    }
+
+    func testTheEndIsTheLastLoggedEventWhenThatIsLaterThanNow() {
+        // a bottle logged for 7:50 with the clock at 7:40 (skew, or a backdated entry the other way): the ring still holds it
+        let m = ring(day() + [bottle("late", t(19, 50))].map { var e = $0; e.start = t(19, 38); e.end = t(19, 50); return e }, now: t(19, 40))
+        XCTAssertEqual(m.end, t(19, 50))
+    }
+
+    /// Before bedtime nothing changes: the ring's end is the planned bedtime exactly, whatever was logged.
+    func testBeforeBedtimeTheEndIsExactlyBedtime() {
+        for now in [t(12), t(18, 54), t(18, 59), t(19)] {
+            let m = ring(day(nap: (t(17, 9), t(17, 32))).filter { $0.id != "b1930" }, now: now)
+            XCTAssertEqual(m.end, t(19), "now \(now)")
+            XCTAssertNil(m.bedtime, "no past-bedtime marker before bedtime")
+            XCTAssertNil(m.pastBedtime)
+        }
+    }
+
+    // MARK: Events past bedtime keep their own angles
+
+    func testTheNapAndTheBottleAreInsideTheRingAtTheirOwnAngles() throws {
+        let m = past
+        XCTAssertEqual(m.sleeps.map(\.id), ["s0900", "nap"])
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
+            XCTAssertEqual(tube.span.from, m.degrees(at: t(18, 50)), accuracy: 1e-9, "starts at 6:50 (\(w) pt)")
+            XCTAssertEqual(tube.span.to, m.degrees(at: t(19, 25)), accuracy: 1e-9, "ends at its own 7:25, not clamped to the ring's end (\(w) pt)")
+            XCTAssertLessThan(tube.span.to, endDeg - 1, "inside the ring, short of its end (\(w) pt)")
+            XCTAssertFalse(tube.path.boundingRect.isEmpty)
+            // the bottle is on the ring: a mark inside it, not past the end badge's clearance
+            XCTAssertTrue(m.feeds.contains { $0.id == "b1930" }, "the 7:30 bottle is on the ring")
+            let marks = m.markers(layout: l).filter { $0.ids.contains("b1930") }
+            XCTAssertEqual(marks.count, 1, "a badge for it (\(w) pt)")
+            XCTAssertLessThanOrEqual(try XCTUnwrap(marks.first).degrees, endDeg - l.badgeEndClearance + 1e-9)
+        }
+    }
+
+    /// The labels stay on their arcs: the nap's "6:50" label is at its start, not pushed to the edge.
+    func testTheNapsLabelIsAtItsOwnAngle() throws {
+        let m = past
+        let l = DayRingLayout(boxWidth: 362)
+        let lab = try XCTUnwrap(m.placedLabels(layout: l).first { $0.label.text == "6:50" })
+        XCTAssertEqual(lab.degrees, m.degrees(at: t(18, 50)) + DayRingLayout.labelOffset(.past), accuracy: 1e-9)
+        XCTAssertLessThan(lab.degrees, endDeg - 5)
+    }
+
+    // MARK: The bedtime marker and the overdue stretch
+
+    func testTheBedtimeMarkerStaysAtItsPlannedTime() throws {
+        let m = past
+        XCTAssertEqual(m.bedtime, t(19))
+        let d = m.degrees(at: try XCTUnwrap(m.bedtime))
+        XCTAssertEqual(d, DayRingGeometry.startDegrees + DayRingGeometry.sweep * 723.0 / 763.0, accuracy: 1e-9, "7:00 PM is 723 of the ring's 763 minutes")
+        XCTAssertLessThan(d, endDeg - 5, "short of the ring's end")
+    }
+
+    func testTheStretchAfterBedtimeIsTheOverdueSpanToTheRingsEnd() throws {
+        let m = past
+        XCTAssertEqual(m.pastBedtime, t(19)...t(19, 40))
+        XCTAssertEqual(m.pastBedtime?.upperBound, m.end)
+    }
+
+    /// The bedtime has a label at its own place (a planned time, "~7:00"), and the end anchor no longer claims a time at the edge.
+    func testTheBedtimeHasALabelAtItsOwnPlaceAndTheEdgeSaysNothingElse() throws {
+        let m = past
+        XCTAssertTrue(m.labels.contains { $0.style == .planned && $0.time == t(19) && $0.text == "~7:00" }, "\(m.labels)")
+        XCTAssertTrue(m.endAnchor.text.isEmpty, "the ring's end is not bedtime any more: \(m.endAnchor.text)")
+        let before = ring(day(nap: (t(17, 9), t(17, 32))).filter { $0.id != "b1930" }, now: t(18, 54))
+        XCTAssertEqual(before.endAnchor.text, "~7:00 PM", "before bedtime the end anchor is unchanged")
+        XCTAssertFalse(before.labels.contains { $0.text == "~7:00" })
+    }
+
+    // MARK: Drawing
+
+    func pixel(_ image: CGImage, _ p: CGPoint) -> [UInt8] {
+        var px = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: -p.x, y: p.y - CGFloat(image.height) + 1, width: CGFloat(image.width), height: CGFloat(image.height)))
+        return px
+    }
+    func render(_ m: DayRingModel, _ w: CGFloat) throws -> CGImage {
+        let r = ImageRenderer(content: DayRing(model: m, palette: .day, boxWidth: w)); r.scale = 1
+        return try XCTUnwrap(r.cgImage)
+    }
+
+    /// A late event is drawn: the nap's 7:15 PM (15 minutes after bedtime) differs from the same ring with no nap.
+    func testTheLateNapDrawsPixelsAfterBedtime() throws {
+        let with = past, without = ring(day().filter { $0.id != "nap" }, now: t(19, 40))
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let a = try render(with, w), b = try render(without, w)
+            let at = l.point(.degrees(with.degrees(at: t(19, 12))), radius: l.radius)
+            XCTAssertNotEqual(pixel(a, at), pixel(b, at), "the nap draws at 7:12 PM on the \(w) pt ring")
+        }
+    }
+
+    /// A short nap after bedtime keeps the minimum visible pill, centred on its own time (LUL-103's rule), inside the ring.
+    func testAShortNapPastBedtimeKeepsTheMinimumPill() throws {
+        let m = ring(day(nap: (t(19, 20), t(19, 25))), now: t(19, 40))
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
+            XCTAssertEqual(tube.span.to - tube.span.from, l.minSleepTubeDegrees, accuracy: 1e-9, "the minimum (\(w) pt)")
+            XCTAssertEqual((tube.span.from + tube.span.to) / 2, m.degrees(at: t(19, 22).addingTimeInterval(30)), accuracy: 1e-9, "centred on 7:22:30 (\(w) pt)")
+            XCTAssertLessThan(tube.span.to, endDeg)
+        }
+    }
+
+    /// The ends still dissolve into the sunrise and the moon: the track at each end is (nearly) clear, mid-ring it is not.
+    func testTheEndsStillDissolve() throws {
+        let m = past
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let image = try render(m, w)
+            let mid = pixel(image, l.point(.degrees(270), radius: l.radius))
+            for end in [DayRingGeometry.startDegrees, endDeg] {
+                let e = pixel(image, l.point(.degrees(end), radius: l.radius))
+                XCTAssertLessThan(Int(e[3]), Int(mid[3]) * 3 / 4, "the end at \(end) degrees dissolves (\(w) pt): \(e) vs \(mid)")
+            }
+        }
+    }
+
+    // MARK: Once bedtime is logged, the night
+
+    func testOnceBedtimeIsLoggedTheNightRingTakesOver() {
+        let m = ring(day() + [sleep("night", t(19, 36), nil)], now: t(19, 40))
+        XCTAssertTrue(m.isNight)
+        XCTAssertNil(m.bedtime); XCTAssertNil(m.pastBedtime)
+    }
+}

@@ -62,6 +62,11 @@ struct DayRingModel: Equatable {
     var planIsStale: Bool
     /// By day, the plan's bedtime row while it is still to come: the end badge then opens its card.
     var bedtimeRowID: String? = nil
+    /// LUL-104: by day, once now is past the planned bedtime and bedtime is not logged: the plan's bedtime. The ring then runs on to now
+    /// (or the last logged event) and this time keeps its own place on it; nil before bedtime, and at night.
+    var bedtime: Date? = nil
+    /// The stretch of the ring past the planned bedtime, drawn in the overdue tint.
+    var pastBedtime: ClosedRange<Date>? { bedtime.flatMap { $0 < end ? $0...end : nil } }
     /// The day's (or night's) diaper changes.
     var diapers: [Diaper] = []
     /// The stirs, a sand badge each (a lavender outline with a check once settled).
