@@ -979,7 +979,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     await nudges.advanceTo("2026-12-09T03:00:00.000Z");
 
     expect(nudges.apns.pushes[0]!.payload.aps).toMatchObject({
-      alert: { title: "Wake him by 3:00 PM" },
+      alert: { title: "Wake him by 3:00 AM" },
       sound: "default",
       "interruption-level": "active",
     });

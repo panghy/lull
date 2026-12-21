@@ -103,4 +103,40 @@ describe("migration 0029: device.hour_cycle", () => {
     expect(await columns()).toEqual(columnsBefore);
     expect(await deviceRows()).toEqual(rowsBefore);
   });
+
+  it("lets lull_ro read hour_cycle, and still not the tokens or the whole table", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+    const client = new PGlite();
+    try {
+      const db = drizzle(client);
+      await db.execute(sql`CREATE ROLE lull_ro`);
+      await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+      const privileges = rowsOf<Record<string, boolean>>(
+        await db.execute(sql`
+          SELECT
+            has_column_privilege('lull_ro', 'public.device', 'hour_cycle', 'SELECT') AS hour_cycle,
+            has_column_privilege('lull_ro', 'public.device', 'hour_cycle', 'UPDATE') AS hour_cycle_write,
+            has_column_privilege('lull_ro', 'public.device', 'token_hash', 'SELECT') AS token_hash,
+            has_column_privilege('lull_ro', 'public.device', 'apns_token', 'SELECT') AS apns_token,
+            has_table_privilege('lull_ro', 'public.device', 'SELECT') AS whole_table,
+            has_table_privilege('lull_ro', 'public.device', 'INSERT, UPDATE, DELETE') AS writes
+        `),
+      );
+      expect(privileges).toEqual([
+        {
+          hour_cycle: true,
+          hour_cycle_write: false,
+          token_hash: false,
+          apns_token: false,
+          whole_table: false,
+          writes: false,
+        },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
 });
