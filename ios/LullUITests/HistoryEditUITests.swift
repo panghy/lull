@@ -63,6 +63,20 @@ final class HistoryEditUITests: LullUITestCase {
         XCTAssertTrue(edited.waitForExistence(timeout: 5))
         XCTAssertTrue(edited.label.contains("Right + Left"), "it ended on the left: \(edited.label)")
         XCTAssertNotEqual(edited.label, before, "the start moved")
+        // LUL-84 step 5 (from testARefusedEditSaysWhyOnHistory, deleted; FeedEditTests.testARefusedEditShowsTheServersWords has the
+        // words): a refused edit says why on History, and a tap dismisses it. The mock refuses the seeded 120 ml bottle (its id is
+        // not a UUID).
+        let seeded = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '120 ml'")).firstMatch
+        if !seeded.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(seeded.waitForExistence(timeout: 5))
+        seeded.tap()
+        tap(app, "editTaken.plus")
+        tap(app, "saveEvent")
+        let err = app.descendants(matching: .any)["logError"].firstMatch
+        XCTAssertTrue(err.waitForExistence(timeout: 8))
+        XCTAssertTrue(err.label.contains("Lull could not save that change: id: must be a UUID"), err.label)
+        err.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["logError"].firstMatch.waitForNonExistence(timeout: 2), "a tap dismisses it")
     }
 
     /// A note typed in the bottle sheet: one line in History, and in the editor (your own entry carries no name).
