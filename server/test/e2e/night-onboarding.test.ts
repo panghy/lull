@@ -855,27 +855,40 @@ describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
   });
 
   it("LUL-117: the span is measured from when he fell asleep, not from the bedtime row's time", async () => {
-    // 17 weeks old. The model's bedtime row says 7:00 PM, but he fell asleep at 7:40 PM. At
-    // 8:00 PM the model plans a regular feed at 9:20 PM: 2 h 20 after the row's time (it would
-    // be kept), 1 h 40 after he fell asleep (it is dropped).
+    // 17 weeks old. At 6:00 PM the plan has bedtime at 7:00 PM. He falls asleep at 7:40 PM,
+    // and the bedtime row keeps its planned time. At 8:00 PM the model plans a regular feed at
+    // 9:20 PM: 2 h 20 after the row's time (it would be kept), 1 h 40 after he fell asleep (it
+    // is dropped).
     const session = await ctx.signInReady({ birthDate: bornDaysAgo(119) });
+    const bedtime = (extra: Record<string, unknown> = {}) =>
+      row("bedtime", "bedtime", at("18:45", -1), at("19:00", -1), at("19:20", -1), "Bedtime.", extra);
+    const evening = "Bedtime around 7:00 PM.";
+    const { plan: before } = await backfill(ctx, session.token, utc("18:00", -1), [], [
+      calls(plan([bedtime()], evening), reply(evening)),
+    ]);
+    expect(before.rows.map((r) => [r.id, r.likely])).toEqual([["bedtime", utc("19:00", -1)]]);
+
     const sleep = event("sleep", at("19:40", -1), {}, null);
     const rows = [
-      row("bedtime", "bedtime", at("19:00", -1), at("19:00", -1), at("19:00", -1), "Asleep for the night.", {
-        sleepEventId: sleep.id,
-      }),
+      bedtime({ sleepEventId: sleep.id }),
       row("feed-4", "feed", at("21:05", -1), at("21:20", -1), at("21:35", -1), "About 3 h after the last feed."),
       row("feed-n1", "feed", at("03:15"), at("03:30"), at("03:45"), "Usual night feed."),
       ...NEXT_DAY,
     ];
     const line = "Asleep since 7:40 PM. Morning around 6:45 AM.";
-    const { plan: made } = await backfill(ctx, session.token, utc("20:00", -1), [sleep], [
-      calls(plan(rows, line), gradient("bedtime", MORNING), reply(line)),
-    ]);
+    ctx.setNow(utc("20:00", -1));
+    ctx.openrouter.script(calls(plan(rows, line), gradient("bedtime", MORNING), reply(line)));
+    expect((await push(session.token, [sleep])).status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    const made = pulled.body.plan as { status: string; rows: Row[] };
 
-    expect(ctx.openrouter.chats).toHaveLength(1);
     expect(made.status).toBe("fresh");
-    expectNightPlan(made.rows, sleep.id);
+    // The row's time is the planned bedtime, 40 min before the sleep's real start.
+    expect(made.rows.find((r) => r.id === "bedtime")).toMatchObject({
+      likely: utc("19:00", -1),
+      sleepEventId: sleep.id,
+    });
     expect(made.rows.filter((r) => r.kind === "feed").map((r) => [r.id, r.likely])).toEqual([
       ["feed-n1", utc("03:30")],
     ]);
@@ -883,6 +896,41 @@ describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
     expect((await validations(ctx, session.family.id)).join(";")).toMatch(
       /post_bedtime_feed_dropped: feed-4 at 21:20 .* after bedtime at 19:40 /,
     );
+  });
+
+  it("LUL-117: a failed attempt tied to the bedtime row does not take the feed he is awake for", async () => {
+    // 17 weeks old, bedtime planned for 7:30 PM. Down at 6:30 PM, up again at 6:40 PM. At
+    // 7:20 PM the model ties that sleep to the bedtime row and plans a feed for 7:40 PM: he is
+    // awake, bedtime is still to come, and the feed is kept.
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(119) });
+    const bedtime = (extra: Record<string, unknown> = {}) =>
+      row("bedtime", "bedtime", at("19:15", -1), at("19:30", -1), at("19:50", -1), "Bedtime.", extra);
+    const evening = "Bedtime around 7:30 PM.";
+    const naps = [
+      event("sleep", at("09:00", -1), {}, at("10:20", -1)),
+      event("sleep", at("12:30", -1), {}, at("14:00", -1)),
+      event("sleep", at("16:15", -1), {}, at("17:00", -1)),
+    ];
+    await backfill(ctx, session.token, utc("18:00", -1), naps, [calls(plan([bedtime()], evening), reply(evening))]);
+
+    const attempt = event("sleep", at("18:30", -1), {}, at("18:40", -1));
+    const rows = [
+      bedtime({ sleepEventId: attempt.id }),
+      row("feed-4", "feed", at("19:25", -1), at("19:40", -1), at("19:55", -1), "The feed before bed."),
+      row("feed-n1", "feed", at("03:15"), at("03:30"), at("03:45"), "Usual night feed."),
+    ];
+    ctx.setNow(utc("19:20", -1));
+    ctx.openrouter.script(calls(plan(rows, evening), reply(evening)));
+    expect((await push(session.token, [attempt])).status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    const made = pulled.body.plan as { status: string; rows: Row[] };
+    expect(made.status).toBe("fresh");
+    expect(made.rows.filter((r) => r.kind === "feed").map((r) => [r.id, r.likely])).toEqual([
+      ["feed-4", utc("19:40", -1)],
+      ["feed-n1", utc("03:30")],
+    ]);
+    expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/post_bedtime_feed_dropped/);
   });
 });
 
