@@ -80,7 +80,7 @@ export interface SavedPlan {
   babyId: string;
   rows: PlanRow[];
   status: PlanStatus;
-  /** Why a flagged plan is out of bounds. */
+  /** Why a flagged plan is out of bounds: the check's own words, never sent to the app (LUL-110). */
   note: string | null;
   /** The kind of the reason that made this plan. */
   trigger: string;
