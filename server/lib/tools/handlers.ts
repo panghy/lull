@@ -911,6 +911,8 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
       undo: { op: "restore", event: eventJson(closed.before) },
     });
   }
+  // A row tied to a sleep that turned out to be a false start is free again.
+  if (stored.autoClosed.length > 0) await freeRows(draft);
   draft.events.set(id, result.event);
   draft.planMayChange = true;
   draft.receipts.push({

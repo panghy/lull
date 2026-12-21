@@ -121,7 +121,9 @@ export function expectedWakeAt(sleep: EventRow, context: OpenSleepContext): Date
   if (!startedAsNight(sleep, context)) return undefined;
   const others = context.planRows
     .filter((row) => row.kind === "bedtime" && row !== own)
-    .map((row) => (row.gradient ? wakeOf({ ...row, durationMin: undefined }, sleep.startAt) : undefined))
+    .map((row) =>
+      row.gradient ? wakeOf({ ...row, durationMin: undefined }, sleep.startAt) : undefined,
+    )
     .filter((time): time is number => time !== undefined)
     .sort((a, b) => a - b);
   return others.length > 0 ? new Date(others[0]!) : undefined;
@@ -149,7 +151,8 @@ export function autoCloseEnd(sleep: EventRow, newStart: Date, context: OpenSleep
   const start = sleep.startAt.getTime();
   const night = startedAsNight(sleep, context);
   const limit = night
-    ? (expectedWakeAt(sleep, context)?.getTime() ?? start + topLengthMin(sleep, true, context) * MINUTE)
+    ? (expectedWakeAt(sleep, context)?.getTime() ??
+      start + topLengthMin(sleep, true, context) * MINUTE)
     : start + topLengthMin(sleep, false, context) * MINUTE;
   return new Date(Math.max(start, Math.min(newStart.getTime(), limit)));
 }

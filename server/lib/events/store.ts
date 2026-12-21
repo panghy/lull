@@ -261,7 +261,10 @@ export async function upsertEventsWithBefore(
       !state.has(id) && isOpenSleep(input);
     const openOutside = new Map<string, EventRow>();
     let openSleepContext: OpenSleepContext | undefined;
-    if (parsed.some(({ id, input }) => input.ok && !foreign.has(id) && startsOpenSleep(id, input.value))) {
+    const mayStartSleep = parsed.some(
+      ({ id, input }) => input.ok && !foreign.has(id) && startsOpenSleep(id, input.value),
+    );
+    if (mayStartSleep) {
       const openRows = await tx
         .select()
         .from(event)

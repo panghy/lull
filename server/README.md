@@ -307,6 +307,17 @@ has no UUID `id`.
 To delete from the offline queue, push the event with `deletedAt` set. To undo a delete,
 push it with `deletedAt: null` and a newer `updatedAt`.
 
+**A sleep while one is open (LUL-112).** A push that creates a `sleep` with no `endAt` while the
+baby has one in progress: with the request header `X-Lull-Caps: open-sleep-ask` the whole push
+is refused with `409 { "error": "open_sleep", "openSleep": … }` and nothing is stored; without
+it the new sleep is stored and the server ends the earlier one in the same transaction (at the
+new start, capped by the age's nap length or the night's planned morning wake), marks it
+`endedBy: "auto"` (in `payload`, and as a top-level key of the event JSON) and returns it in
+`autoClosed`. Editing the `endAt` removes the mark. The rule lives in
+`lib/events/open-sleep.ts`; the header, the 409 body and the mark are written out in
+[`ios/API.md`](../ios/API.md) ("Starting a sleep while one is open"). A `PATCH` that sets the
+`endAt` of a sleep more than 10 minutes ahead of the server's clock is a `400`.
+
 **Edit.** `PATCH /api/events/:id` with any of `type`, `startAt`, `endAt`, `payload` and an
 optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": …, "update": …, "replanPending": true | false }`, where `event.rev` is the new revision and `replanPending` indicates whether a debounced follow-up re-plan is pending.
 

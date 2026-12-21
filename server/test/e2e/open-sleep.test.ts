@@ -20,7 +20,7 @@ import { eventJson, type EventRow } from "@/lib/serialize";
 
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
-import { at, TIME_ZONE, utc } from "../planner-helpers";
+import { at, plan, reply, row, TIME_ZONE, utc } from "../planner-helpers";
 
 const CAP = { "x-lull-caps": "open-sleep-ask" };
 const MINUTE = 60_000;
@@ -592,7 +592,7 @@ describe("LUL-112: a sleep starts while one is open", () => {
     });
 
     it("tells the planner that the end is approximate", async () => {
-      const row = {
+      const closed = {
         id: randomUUID(),
         type: "sleep",
         startAt: new Date(utc("14:10")),
@@ -606,19 +606,55 @@ describe("LUL-112: a sleep starts while one is open", () => {
         plannedRow: null,
       } as unknown as EventRow;
 
-      expect(eventForModel(row, TIME_ZONE)).toMatchObject({
+      expect(eventForModel(closed, TIME_ZONE)).toMatchObject({
         endAt: "2026-12-08T16:10:00-05:00",
         endAtApproximate: true,
         payload: { location: "crib" },
       });
-      expect(eventForModel({ ...row, payload: { location: "crib" } }, TIME_ZONE)).not.toHaveProperty(
+      expect(eventForModel({ ...closed, payload: { location: "crib" } }, TIME_ZONE)).not.toHaveProperty(
         "endAtApproximate",
       );
-      expect(eventForModel(row, TIME_ZONE).payload).not.toHaveProperty("endedBy");
-      expect(eventJson(row)).toMatchObject({ endedBy: "auto" });
-      expect(eventJson({ ...row, payload: {} } as EventRow)).not.toHaveProperty("endedBy");
+      expect(eventForModel(closed, TIME_ZONE).payload).not.toHaveProperty("endedBy");
+      expect(eventJson(closed)).toMatchObject({ endedBy: "auto" });
+      expect(eventJson({ ...closed, payload: {} } as EventRow)).not.toHaveProperty("endedBy");
       // An open sleep never carries the mark, whatever its payload holds.
-      expect(eventJson({ ...row, endAt: null } as EventRow)).not.toHaveProperty("endedBy");
+      expect(eventJson({ ...closed, endAt: null } as EventRow)).not.toHaveProperty("endedBy");
+    });
+  });
+
+  describe("the planner", () => {
+    it("re-plans after an auto-close and reads the closed sleep's end as approximate", async () => {
+      const session = await ctx.signInReady();
+      const nap = sleepStart(at("14:10"));
+      await upsertEvents(
+        ctx.db,
+        { familyId: session.family.id, babyId: session.baby.id, memberId: session.member.id },
+        [nap],
+        new Date(utc("14:10")),
+      );
+      ctx.setNow(utc("18:00"));
+      ctx.openrouter.script(
+        calls(
+          plan([row("bedtime", "bedtime", at("19:45"), at("20:00"), at("20:15"), "Bedtime.")]),
+          reply("ok"),
+        ),
+      );
+
+      const res = await push(session.token, [sleepStart(at("18:00"))]);
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.autoClosed).toMatchObject([{ id: nap.id, endedBy: "auto" }]);
+      expect(ctx.openrouter.chats).toHaveLength(1);
+      const seen = ctx.openrouter.chats[0]!.context.eventsLast24h.find(
+        (ev: any) => ev.id === nap.id,
+      );
+      expect(seen).toMatchObject({
+        startAt: "2026-12-08T14:10:00-05:00",
+        endAt: "2026-12-08T16:10:00-05:00",
+        endAtApproximate: true,
+      });
+      expect(seen.endNote).toContain("its end is a guess");
+      expect(seen).not.toHaveProperty("payload");
     });
   });
 
