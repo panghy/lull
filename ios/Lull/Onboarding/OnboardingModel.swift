@@ -1047,7 +1047,7 @@ struct BackfillDraft: Equatable {
                 items.append(Self.morningWindow(from, to, calendar: calendar))
             }
             if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { items.append("Next nap about \(Fmt.time(nap.likely, calendar: calendar))") }
-            return items.joined(separator: " · ")
+            return items.joined(separator: "\n")   // one line each, no "·": a wrapped separator would dangle at a line end
         }
         var parts: [String] = []
         if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { parts.append("Next nap about \(Fmt.clockAmPm(nap.likely, calendar: calendar))") }

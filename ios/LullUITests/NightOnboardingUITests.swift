@@ -136,6 +136,11 @@ final class NightOnboardingUITests: LullUITestCase {
         tap(app, "night.awake")
         tap(app, "backfillContinue")
         XCTAssertTrue(exists(app, "planReady", timeout: 20) || exists(app, "planContinue", timeout: 20))
+        // one line each, no "·" (P&D): the subtitle is one text of three lines, read in order
+        let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Night began'")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5))
+        XCTAssertTrue(line.label.contains("\nMorning ") && line.label.contains("\nNext nap about "), line.label)
+        XCTAssertFalse(line.label.contains("·"), line.label)
         shot("plan ready awake")
     }
 
