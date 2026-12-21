@@ -60,7 +60,10 @@ final class Lul53AODRingUITests: XCTestCase {
 
     @MainActor func testTheBreastCardWristDownIsTheRingToo() {
         let app = launch("breastrun", aod: true)
-        let ring = element(app, "aodRing")
+        // the sheet's own ring ("breastAOD"), never Now's ring behind the sheet
+        let breastAOD = element(app, "breastAOD")
+        XCTAssertTrue(breastAOD.waitForExistence(timeout: 10), "wrist down the breast sheet draws its own AOD screen")
+        let ring = breastAOD.descendants(matching: .any)["aodRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 10))
         XCTAssertTrue(ring.label.hasPrefix("Feeding, Left, "), ring.label)
         XCTAssertTrue(ring.label.contains("Started "), ring.label)
@@ -69,6 +72,38 @@ final class Lul53AODRingUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR identifier ==[c] 'Close' OR label ==[c] 'Cancel'")).firstMatch.exists,
                        "no close button wrist down")
         XCTAssertEqual(app.buttons.count, 0, "nothing to tap on the breast card wrist down, not even the close ✕")
+    }
+
+    /// TF45 (the TF44 regression, lul-53-aod-sheet-bar d037447): inside a ScrollView the breast sheet's AOD ring came out smaller and
+    /// lower than Now's, and the suite passed because nothing measured it. Same device, same feed (Feeding · Left), measured frames: the
+    /// breast sheet's ring is Now's ring, the same size in the same place (±2 pt, P&D), at the default and the largest text size. The gate
+    /// runs it on both the 42 and the 49 mm simulators. P&D: if hiding the scroll bar ever costs ring geometry, the bar stays.
+    @MainActor func testTheBreastSheetsAODRingIsNowsRingSameSizeSamePlace() {
+        for largest in [false, true] {
+            let now = aodRingFrame("nursing", inside: nil, largestText: largest)
+            let breast = aodRingFrame("breastrun", inside: "breastAOD", largestText: largest)
+            let note = "largest text \(largest): Now \(now), breast sheet \(breast)"
+            XCTAssertGreaterThan(now.width, 100, note)
+            XCTAssertEqual(breast.width, now.width, accuracy: 2, "same size: " + note)
+            XCTAssertEqual(breast.height, now.height, accuracy: 2, "same size: " + note)
+            XCTAssertEqual(breast.midX, now.midX, accuracy: 2, "same place: " + note)
+            XCTAssertEqual(breast.midY, now.midY, accuracy: 2, "same place, not pushed down: " + note)
+        }
+    }
+
+    /// The wrist-down ring's frame for a scenario, found inside `container` when given (the breast sheet), after the cross-fade.
+    @MainActor private func aodRingFrame(_ scenario: String, inside container: String?, largestText: Bool) -> CGRect {
+        let app = launch(scenario, aod: true, largestText: largestText)
+        defer { app.terminate() }
+        var root: XCUIElement = app
+        if let container {
+            root = element(app, container)
+            XCTAssertTrue(root.waitForExistence(timeout: 10), "\(scenario): \(container)")
+        }
+        let ring = root.descendants(matching: .any)["aodRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 10), scenario)
+        sleep(1)
+        return ring.frame
     }
 
     // MARK: Shots for P&D (attached)

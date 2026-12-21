@@ -315,6 +315,33 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertTrue(breast.contains(".scrollIndicators(dimmed ? .hidden : .automatic)"), "no scroll indicator wrist down")
     }
 
+    /// TF45: wrist down the breast sheet draws the AOD screen full size and in no ScrollView of ours (TF44 put it in one and the ring came
+    /// out small and low); only the wrist-up card scrolls. The screen is a "breastAOD" container for the UI tests.
+    func testTheBreastSheetsAODScreenIsInNoScrollViewOnlyTheCardScrolls() throws {
+        let breast = try source("LullWatch/Views/BreastSheet.swift")
+        let body = try section(breast, from: "var body: some View {", to: "private var idle: some View")
+        let dimmedBranch = try section(body, from: "if dimmed {", to: "} else {")
+        XCTAssertTrue(dimmedBranch.contains("WatchAODScreen(store: store"))
+        XCTAssertFalse(dimmedBranch.contains("ScrollView"), "the AOD screen is in no ScrollView")
+        XCTAssertFalse(dimmedBranch.contains("containerRelativeFrame"), "it needs no size fix-up: it is not in a ScrollView")
+        XCTAssertTrue(dimmedBranch.contains(".accessibilityIdentifier(\"breastAOD\")"))
+        let before = try XCTUnwrap(body.range(of: "if dimmed {"))
+        XCTAssertFalse(body[..<before.lowerBound].contains("ScrollView"), "no ScrollView around the dimmed branch")
+        let wristUp = try section(body, from: "} else {", to: ".animation(")
+        XCTAssertTrue(wristUp.contains("ScrollView {"), "the wrist-up card scrolls in its own ScrollView")
+        XCTAssertTrue(wristUp.contains("\"breastCard\""))
+    }
+
+    /// TF45: at the largest text size the label keeps its lines before the subline does (TF44's shot: "Feeding · L…"). The fit itself is
+    /// measured in Lul53AODRingFitTests (it renders, so it runs on the Mac only).
+    func testTheRingsLabelGoesFirstWhenTheTextIsLarge() throws {
+        let src = try source("LullWatch/Views/WatchAODRingView.swift")
+        let label = try section(src, from: "Text(model.label)", to: "Text(model.timer)")
+        XCTAssertTrue(label.contains(".layoutPriority(1)"), "the label is never the line that truncates")
+        XCTAssertTrue(label.contains(".lineLimit(2)"))
+        XCTAssertTrue(src.contains("Self.textBlockSide(diameter: d, compact: compact)"), "the fit test measures the view's own text block")
+    }
+
     func testOnlyTheSublineAndElapsedLinesLoseTheirPrivacyModifier() throws {
         let src = try source("LullWatch/Views/NowView.swift")
         let header = try section(src, from: "struct BabyHeader: View {", to: nil)
