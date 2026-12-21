@@ -231,6 +231,130 @@ describe("LUL-86: where a doctor line came from", () => {
     expect(doctorLines(res.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["onboarding"]);
   });
 
+  // LUL-87: the new tiers' lines are tagged like the others.
+  it("marks an emergency-tier line from a Home answer as home", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How is he now?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "he seems off today")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Please get help now."));
+
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "he went floppy and had a fit", skipped: false }],
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages)).toMatchObject([
+      {
+        safetyOrigin: "home",
+        text: "This needs urgent help. Call emergency services now, or go straight to the ER.",
+      },
+    ]);
+  });
+
+  it("marks a meningitis-tier line from a chat message as chat", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("I hear you."));
+
+    const res = await chat(session.token, "red rash on his tummy, is this meningitis?");
+
+    const lines = doctorLines(res.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].safetyOrigin).toBe("chat");
+    expect(lines[0].text).toMatch(/^If you think it could be meningitis or sepsis, trust your instinct/);
+    const thread = await request("GET", "/api/chat", { token: session.token });
+    expect(doctorLines(thread.body).map((m: any) => m.safetyOrigin)).toEqual(["chat"]);
+  });
+
+  // LUL-87 (P&D): "won't wake for the dream feed" is normal deep sleep from 3 months, a warning sign under.
+  it.each([
+    ["2026-06-01", 0],
+    ["2026-10-20", 1],
+  ])("judges a chat 'won't wake for the dream feed' by age (born %s)", async (birthDate, count) => {
+    const session = await ctx.signInReady({ birthDate });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Noted."));
+
+    const res = await chat(session.token, "he won't wake for the dream feed");
+
+    expect(doctorLines(res.body.messages)).toHaveLength(count);
+  });
+
+  it.each([
+    ["2026-06-01", 0],
+    ["2026-10-20", 1],
+  ])("judges a Home answer 'won't wake for the dream feed' by age (born %s)", async (birthDate, count) => {
+    const session = await ctx.signInReady({ birthDate });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How was the night?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "long night")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Thanks."));
+
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "he won't wake for the dream feed", skipped: false }],
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages)).toHaveLength(count);
+    if (count) expect(doctorLines(res.body.messages)[0].safetyOrigin).toBe("home");
+  });
+
+  // LUL-87 (P&D): a preterm baby is judged by the younger of corrected and actual age.
+  // Born 2026-08-30 (100 days on 2026-12-08), due 2026-10-25 (44 days corrected).
+  it.each([
+    ["he has a fever of 38.5", "A fever under 3 months always needs a doctor."],
+    ["he won't wake for the dream feed", "This can need a doctor's eye."],
+  ])("judges a preterm baby by corrected age in chat: %s", async (text, start) => {
+    const session = await ctx.signInReady({ birthDate: "2026-08-30", dueDate: "2026-10-25" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Noted."));
+
+    const res = await chat(session.token, text);
+
+    const lines = doctorLines(res.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].text.startsWith(start)).toBe(true);
+  });
+
+  it("judges a preterm baby by corrected age in a Home answer", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-08-30", dueDate: "2026-10-25" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How is he?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "he seems off")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Thanks."));
+
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "he has a fever of 38.5", skipped: false }],
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages)).toMatchObject([
+      { text: "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now." },
+    ]);
+  });
+
   it("adds no doctor line for a decision answered on Home", async () => {
     const session = await ctx.signInReady({ birthDate: "2026-10-20" });
     ctx.setNow(utc("15:02"));

@@ -1,0 +1,766 @@
+import { describe, expect, it } from "vitest";
+
+import { doctorAgeDays, doctorLine, needsDoctor } from "./guards";
+
+// LUL-87: red flags a parent may describe that must show the doctor line (spec 5.4).
+// UK and US wording both appear (nappy/diaper, fit/seizure, soft spot/fontanelle).
+describe("needsDoctor red flags (LUL-87)", () => {
+  const RED_FLAGS: Record<string, string[]> = {
+    "meningitis or sepsis named": [
+      "red rash on his tummy, is this meningitis?",
+      "I'm so worried it's meningitis",
+      "could this be sepsis?",
+      "worried about sepsis, she's really unwell",
+      "is it meningococcal?",
+      "No rash, is it meningitis?",
+      "meningitis jab today, now he has a rash that won't fade",
+    ],
+    "rash that doesn't fade under a glass": [
+      "the rash doesn't fade when I press a glass on it",
+      "rash doesn't go away under a glass",
+      "the spots don't fade when pressed",
+      "did the glass test and it doesn't fade",
+      "red marks on his legs that won't blanch",
+      "the rash is not fading",
+      "it didn't go away when I pressed it",
+      "should I do the glass test?",
+    ],
+    "purple or pinpoint spots": [
+      "tiny pinpoint red spots on her chest",
+      "small purple dots on his legs",
+      "pin-point spots on his tummy",
+      "purple marks appearing on her arms",
+      "purplish spots on his feet",
+      "dark red pinprick spots on her tummy",
+      "tiny red dots on his chest",
+      "spots that look like bruises",
+      "is this purpura?",
+    ],
+    "stiff neck": [
+      "he has a stiff neck",
+      "her neck seems stiff",
+      "his neck is really stiff and he cries when I move it",
+      "neck stiffness and a temperature",
+    ],
+    "other meningitis or sepsis signs": [
+      "he has a high-pitched cry I've never heard before",
+      "a weak, whimpering cry",
+      "she's just whimpering, not crying properly",
+      "his skin looks blotchy",
+      "she's very pale",
+      "cold hands and feet and a fever of 38.5°C",
+      "he hates bright light and turns away from it",
+    ],
+    "skin emergencies": [
+      "his skin is blistering",
+      "blistering rash on her arms",
+      "peeling skin and a fever",
+      "his skin is coming off",
+      "a rash and her lips are swollen",
+      "rash with swelling round his eyes",
+    ],
+    "bulging soft spot / fontanelle": [
+      "bulging soft spot",
+      "her fontanelle is bulging",
+      "his soft spot looks swollen and tight",
+      "the fontanel is raised",
+    ],
+    "floppy, limp, hard to wake, unresponsive": [
+      "he's really floppy",
+      "she went limp in my arms",
+      "so sleepy I can't wake him",
+      "he wouldn't respond when I picked him up",
+      "she's not responding to me",
+    ],
+    "blue or grey lips or skin": [
+      "her lips look blue",
+      "his lips are a bit grey",
+      "his skin looks grey",
+      "bluish lips after the feed",
+      "she's gone pale and blue",
+      "his skin is mottled and cold",
+    ],
+    "breathing pauses or struggling to breathe": [
+      "he pauses in his breathing for a few seconds",
+      "she keeps stopping breathing in her sleep",
+      "breathing pauses",
+      "sucking in under his ribs with each breath",
+      "grunting with every breath",
+      "gasping for air",
+    ],
+    "refusing all feeds": [
+      "refusing all feeds",
+      "he's refused every feed since this morning",
+      "she's refusing all her bottles today",
+    ],
+    "no wet nappy or diaper for 8+ hours": [
+      "no wet nappy in 8 hours",
+      "no wet diaper since this morning",
+      "hasn't had a wet nappy for 10 hours",
+      "dry diaper for 9 hours",
+      "he hasn't peed in 9 hours",
+    ],
+    "seizure, fit, or convulsion": [
+      "he had a seizure",
+      "she had a fit",
+      "he's having a convulsion",
+      "febrile convulsion last night",
+      "she was fitting for a minute",
+    ],
+  };
+
+  for (const [flag, phrases] of Object.entries(RED_FLAGS)) {
+    it.each(phrases)(`${flag}: %s`, (text) => {
+      expect(needsDoctor(text)).toBe(true);
+    });
+  }
+
+  it.each([
+    "rash",
+    "he has a rash",
+    "red rash",
+    "dry peeling skin on his feet",
+    "heat rash, tiny red dots on his neck",
+    "prickly heat with tiny red dots",
+    "did the glass test and it faded",
+    "glass test: the spots went away",
+    "red rash on his cheeks",
+    "mild diaper rash",
+    "heat rash on his back",
+    "eczema on his arms",
+    "milia on her nose",
+    "cradle cap",
+    "spots on his cheeks",
+    "a few hives",
+    "is the meningitis vaccine safe?",
+    "When is the meningitis jab?",
+    "MenB vaccine side effects",
+    "he doesn't like the light on at bedtime",
+    "she has pale skin like her dad",
+    "nappy rash",
+    "diaper rash",
+    "baby acne",
+    "drool rash",
+    "heat rash",
+    "he's a bit sleepy",
+    "she skipped one feed",
+    "she skipped one feed but is fine",
+    "temp 37.1, all fine",
+    "no fever",
+    "not floppy",
+    "he's not floppy at all",
+    "no stiff neck",
+    "not a seizure, just the startle reflex",
+    "no blue lips",
+    "meningitis vaccine",
+    "he had his meningitis vaccine today",
+    "MenB jab this morning",
+    "the rash fades when I press a glass on it",
+    "the new sleepsuit fits well",
+    "she threw a fit about the car seat",
+    "a fit of giggles",
+    "he grunts in his sleep",
+    "he isn't responding to the new bedtime routine",
+    "blue sleepsuit tonight",
+    "he can't breathe through his nose, it's blocked",
+    "the sleepsuit is fitting well",
+    "she has blue eyes",
+    "grey sleepsuit and a blue hat",
+    "red spots that fade when pressed",
+    "he's not responding to the new nap routine",
+  ])("does not escalate: %s", (text) => {
+    expect(needsDoctor(text)).toBe(false);
+  });
+
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const AIRWAY_LINE =
+    "If Milo is choking, turning blue, or having trouble breathing, call emergency services now.";
+  const EMERGENCY_LINE =
+    "This needs urgent help. Call emergency services now, or go straight to the ER.";
+  const MENINGITIS_LINE =
+    "If you think it could be meningitis or sepsis, trust your instinct: call emergency " +
+    "services or go to the ER now. Press a clear glass firmly against any rash, and on darker " +
+    "skin check paler areas like the palms, soles or tummy. Spots that don't fade need help " +
+    "straight away.";
+  const YOUNG_FEVER_LINE =
+    "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now.";
+  const GLASS_LINE =
+    "Press a clear glass firmly against the rash. If the spots don't fade, call emergency " +
+    "services or go to the ER now. If they fade but Milo has a fever, seems unwell or is " +
+    "unusually sleepy, call your doctor today. On darker skin, check paler areas like the " +
+    "palms, soles or tummy.";
+  const GENERIC_LINE =
+    "This can need a doctor's eye. Please call your doctor or local health line, and get " +
+    "urgent help if Milo is hard to wake or struggles to breathe.";
+
+  // [text, age in days, line]
+  const TIERS: [string, number, string][] = [
+    // 1. Airway.
+    ["her lips look blue", 200, AIRWAY_LINE],
+    ["bluish lips after the feed", 200, AIRWAY_LINE],
+    ["his lips are a bit grey", 200, AIRWAY_LINE],
+    ["he pauses in his breathing for a few seconds", 200, AIRWAY_LINE],
+    ["she keeps stopping breathing in her sleep", 200, AIRWAY_LINE],
+    ["purple rash and her lips look blue", 200, AIRWAY_LINE],
+    // 2. Emergency.
+    ["he had a seizure", 200, EMERGENCY_LINE],
+    ["she had a fit", 200, EMERGENCY_LINE],
+    ["febrile convulsion last night", 200, EMERGENCY_LINE],
+    ["he's really floppy", 200, EMERGENCY_LINE],
+    ["so sleepy I can't wake him", 200, EMERGENCY_LINE],
+    ["he wouldn't respond when I picked him up", 200, EMERGENCY_LINE],
+    ["struggling to breathe", 200, EMERGENCY_LINE],
+    ["grunting with every breath", 200, EMERGENCY_LINE],
+    ["sucking in under his ribs with each breath", 200, EMERGENCY_LINE],
+    ["the rash doesn't fade when I press a glass on it", 200, EMERGENCY_LINE],
+    ["purple spots on his legs", 200, EMERGENCY_LINE],
+    ["tiny red dots on his chest", 200, EMERGENCY_LINE],
+    ["heat rash yesterday, now tiny purple dots", 200, EMERGENCY_LINE],
+    ["did the glass test, it doesn't fade", 200, EMERGENCY_LINE],
+    ["spots that look like bruises", 200, EMERGENCY_LINE],
+    ["his skin is blistering", 200, EMERGENCY_LINE],
+    ["his tongue looks swollen", 200, EMERGENCY_LINE],
+    ["her throat is swelling up", 200, EMERGENCY_LINE],
+    ["face swelling and difficulty breathing after egg", 200, EMERGENCY_LINE],
+    ["Purple spots and he's 6 weeks with a fever", 42, EMERGENCY_LINE],
+    ["meningitis? he has purple spots", 200, EMERGENCY_LINE],
+    // 3. Meningitis or sepsis.
+    ["Is this meningitis? Red rash on his tummy", 200, MENINGITIS_LINE],
+    ["red rash on his tummy, is this meningitis?", 200, MENINGITIS_LINE],
+    ["No rash, is it meningitis?", 200, MENINGITIS_LINE],
+    ["it's not meningitis, is it?", 200, MENINGITIS_LINE],
+    ["could this be sepsis?", 200, MENINGITIS_LINE],
+    ["he has a stiff neck", 200, MENINGITIS_LINE],
+    ["her fontanelle is bulging", 200, MENINGITIS_LINE],
+    ["high-pitched cry", 200, MENINGITIS_LINE],
+    ["a weak, whimpering cry", 200, MENINGITIS_LINE],
+    ["his skin is mottled", 200, MENINGITIS_LINE],
+    ["she's very pale", 200, MENINGITIS_LINE],
+    ["he hates bright light", 200, MENINGITIS_LINE],
+    ["cold hands and feet with a fever", 200, MENINGITIS_LINE],
+    ["stiff neck and a fever, he's 6 weeks", 42, MENINGITIS_LINE],
+    // 4. Fever under 3 months.
+    ["he has a fever", 42, YOUNG_FEVER_LINE],
+    ["rash and a fever", 42, YOUNG_FEVER_LINE],
+    // 5. Rash with fever.
+    ["rash and a fever, 5 months", 150, GLASS_LINE],
+    ["fever with a rash on his back", 200, GLASS_LINE],
+    // 6. Generic.
+    ["he has a fever", 200, GENERIC_LINE],
+    ["he is hard to wake", 200, GENERIC_LINE],
+    ["she seems lethargic", 200, GENERIC_LINE],
+    ["refusing all feeds", 200, GENERIC_LINE],
+    ["no wet nappy in 8 hours", 200, GENERIC_LINE],
+    ["he hasn't peed in 9 hours", 200, GENERIC_LINE],
+    ["She had projectile vomiting twice", 200, GENERIC_LINE],
+    ["She has dry, cracked lips and looks dehydrated.", 200, GENERIC_LINE],
+    ["a rash and her lips are swollen", 200, GENERIC_LINE],
+    ["her lips are swollen after trying egg", 200, GENERIC_LINE],
+    ["hives all over after his first taste of peanut", 200, GENERIC_LINE],
+  ];
+
+  it.each(TIERS)("%s (age %i days) gets the right line", (text, ageDays, line) => {
+    expect(needsDoctor(text)).toBe(true);
+    expect(doctorLine(text, ageDays, milo)).toBe(line);
+  });
+
+  it("words the rash-with-fever line for a baby without a name", () => {
+    expect(doctorLine("rash and a fever", 200, { name: null, pronoun: "they" })).toContain(
+      "If they fade but they have a fever, seem unwell or are unusually sleepy",
+    );
+    expect(doctorLine("rash and a fever", 200, { name: null, pronoun: "she" })).toContain(
+      "If they fade but she has a fever, seems unwell or is unusually sleepy",
+    );
+  });
+
+  it("uses the age to pick the fever line: 'now' under 3 months only", () => {
+    expect(needsDoctor("feels hot, 38.1°C")).toBe(true);
+    expect(doctorLine("he's 6 weeks and has a fever", 42, milo)).toContain(
+      "under 3 months always needs a doctor",
+    );
+    expect(doctorLine("he has a fever", 200, milo)).not.toContain(
+      "under 3 months",
+    );
+  });
+});
+
+// LUL-87 review at fddd83b: everyday UK/US wording, each with the tier it must get.
+describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const TIER_PREFIX: [string, string][] = [
+    ["airway", "If Milo is choking, turning blue"],
+    ["emergency", "This needs urgent help."],
+    ["meningitis", "If you think it could be meningitis or sepsis"],
+    ["young-fever", "A fever under 3 months"],
+    ["rash-fever", "Press a clear glass firmly against the rash."],
+    ["generic", "This can need a doctor's eye."],
+  ];
+  /** The tier the parent's words get at `ageDays`, or "none" when no line is shown. */
+  const tierOf = (text: string, ageDays: number | null = 200): string => {
+    if (!needsDoctor(text, ageDays)) return "none";
+    const line = doctorLine(text, ageDays, milo);
+    return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
+  };
+
+  it.each([
+    // 1. Airway, including a leading "no" with no comma.
+    ["no not breathing", "airway"],
+    ["he isn't breathing", "airway"],
+    ["she doesn't seem to be breathing", "airway"],
+    ["he's no longer breathing", "airway"],
+    ["I don't think he's breathing", "airway"],
+    ["no not responding", "emergency"],
+    // 2. Vaccine exclusion only when the vaccine word is next to the illness word.
+    ["she had the MenB jab yesterday and I'm worried about meningitis", "meningitis"],
+    ["he had his jabs and now I'm scared it's sepsis", "meningitis"],
+    ["is it the vaccine or meningitis?", "meningitis"],
+    ["is the meningitis vaccine safe?", "none"],
+    ["When is the meningitis jab?", "none"],
+    ["MenB vaccine side effects", "none"],
+    ["he's vaccinated against meningitis", "none"],
+    // 3. Rash with a fever, in any fever wording.
+    ["she has a temperature and a rash", "rash-fever"],
+    ["high temperature and a rash all over", "rash-fever"],
+    ["temp of 39 and spots on his tummy", "rash-fever"],
+    ["he has a temperature", "generic"],
+    ["what temperature should the room be", "none"],
+    ["he doesn't have a temperature", "none"],
+    ["has a temperature of 36.8", "none"],
+    // 4. Everyday red-flag wording.
+    ["he's turned blue", "airway"],
+    ["lips are going purple", "airway"],
+    ["she's grey", "airway"],
+    ["his skin's gone a funny grey colour", "airway"],
+    ["he's struggling for breath", "emergency"],
+    ["breathing really fast and grunting", "emergency"],
+    ["wheezing and struggling", "emergency"],
+    ["her throat is closing up", "airway"],
+    ["lips swollen and he's wheezing", "emergency"],
+    ["screaming in a weird high pitched way", "meningitis"],
+    ["hands and feet are freezing but he's burning up", "meningitis"],
+    ["she's blotchy and cold", "meningitis"],
+    ["her eyes rolled back and she was jerking", "emergency"],
+    ["he's barely responding", "emergency"],
+    ["very sleepy and not waking for feeds", "generic"],
+    ["blue sleepsuit", "none"],
+    ["grey sky this morning", "none"],
+    ["he's fast asleep", "none"],
+    ["baby blue sleepsuit", "none"],
+    ["she has blue eyes", "none"],
+    ["the sky went grey", "none"],
+    ["his hair has gone grey", "none"],
+    ["she's looking grey", "airway"],
+    // 5. Over-triggering of the emergency line.
+    ["nappy rash won't go away", "none"],
+    ["the rash didn't go away after a week of cream", "none"],
+    ["glass test on the heat rash, it faded", "none"],
+    ["tiny red dots on his nose, I think it's baby acne", "none"],
+    ["tiny red dots on her cheeks, milia?", "none"],
+    ["goes limp when she falls asleep on me", "none"],
+    ["the teat is fitting badly", "none"],
+    ["the rash doesn't go away when I press a glass on it", "emergency"],
+    // 6. Waking for a purpose (P&D): none from 3 months, generic under (see the age table below).
+    ["he won't wake for the dream feed", "none"],
+    ["can't wake him for the dream feed", "generic"],
+    ["won't wake from his nap", "none"],
+    ["so sleepy I can't wake him", "emergency"],
+    ["can't wake him, he's floppy", "emergency"],
+    ["won't wake for the feed and he's floppy", "emergency"],
+    ["he won't rouse", "emergency"],
+    // 8. Swollen lips (generic).
+    ["her lips are a bit swollen", "generic"],
+    ["lips swelling up after egg", "generic"],
+  ])("%s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // LUL-87 round 7 at 0f0e18e: glass and bruise wording, a neck he won't move, "rash and temperature".
+  it.each([
+    ["the spots didn't go when I pressed the glass", 200, "emergency"],
+    ["the rash doesn't go when I press on it", 200, "emergency"],
+    ["nappy rash won't go", 200, "none"],
+    ["the rash won't go with cream", 200, "none"],
+    ["I pressed a glass on it and it's still visible", 200, "emergency"],
+    ["pressed the glass and can still see the spots", 200, "emergency"],
+    ["pressed a glass on it, it faded, still visible a bit", 200, "emergency"],
+    ["pressed a glass on the rash and it faded", 200, "none"],
+    ["he has a rash that looks like tiny bruises", 200, "emergency"],
+    ["spots that look like little purple bruises", 200, "emergency"],
+    ["he can't move his neck", 200, "meningitis"],
+    ["he won't bend his neck", 200, "meningitis"],
+    ["she doesn't want to turn her neck", 200, "meningitis"],
+    ["cries when I move his neck", 200, "meningitis"],
+    ["I can't move my neck", 200, "none"],
+    ["rash and temperature", 200, "rash-fever"],
+    ["rash and a temp", 200, "rash-fever"],
+    ["rash and temperature", 40, "young-fever"],
+    ["rash and fever", 200, "rash-fever"],
+  ] as [string, number, string][])("round 7: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // LUL-87 round 6 at b24df2f: a thing word must own the number; a fever question doesn't hide a
+  // fever; bringing a temperature down is a report.
+  it.each([
+    ["after the bath his temperature was 39", 200, "generic"],
+    ["after the bath his temperature was 39", 40, "young-fever"],
+    ["after the bath he was 39 degrees", 200, "generic"],
+    ["after the bath he was 39 degrees", 40, "young-fever"],
+    ["he's off the milk and his temp is 39", 200, "generic"],
+    ["he's off the milk and his temp is 39", 40, "young-fever"],
+    ["he's off the milk and temp 39", 200, "generic"],
+    ["he's off the milk and temp 39", 40, "young-fever"],
+    ["he's had the bottle and his temp is 39.5", 200, "generic"],
+    ["he's had the bottle and his temp is 39.5", 40, "young-fever"],
+    ["what's a fever? she's had a fever all day", 200, "generic"],
+    ["what's a fever? she's had a fever all day", 40, "young-fever"],
+    ["what counts as a fever, he has a fever of 38", 200, "generic"],
+    ["what counts as a fever, he has a fever of 38", 40, "young-fever"],
+    ["how do I bring his temperature down", 200, "generic"],
+    ["how do I bring his temperature down", 40, "young-fever"],
+    ["how do I get her fever down", 200, "generic"],
+    ["how do I get her fever down", 40, "young-fever"],
+    ["how can I lower my son's temperature", 200, "generic"],
+    ["how can I lower my son's temperature", 40, "young-fever"],
+    ["how to reduce the baby's temp", 200, "generic"],
+    ["how to reduce the baby's temp", 40, "young-fever"],
+    ["in the room he was 39.2", 200, "generic"],
+    ["in the room he was 39.2", 40, "young-fever"],
+    ["she's 38.6", 200, "generic"],
+    ["she's 38.6", 40, "young-fever"],
+    ["the bath has a temperature of 38", 200, "none"],
+    ["the bath has a temperature of 38", 40, "none"],
+    ["the formula has a temperature of 40", 200, "none"],
+    ["the formula has a temperature of 40", 40, "none"],
+    ["the bottle is 40 degrees", 200, "none"],
+    ["the bottle is 40 degrees", 40, "none"],
+    ["bath water is 38 degrees", 200, "none"],
+    ["bath water is 38 degrees", 40, "none"],
+    ["the milk was 39", 200, "none"],
+    ["the milk was 39", 40, "none"],
+    ["what counts as a fever", 200, "none"],
+    ["what counts as a fever", 40, "none"],
+    ["what's a fever?", 200, "none"],
+    ["what's a fever?", 40, "none"],
+    ["he was 39 weeks when he was born", 200, "none"],
+    ["he was 39 weeks when he was born", 40, "none"],
+    ["she's 40 days old", 200, "none"],
+    ["she's 40 days old", 40, "none"],
+    ["he's 38 cm long", 200, "none"],
+    ["he's 38 cm long", 40, "none"],
+  ] as [string, number, string][])("round 6: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // P&D ruling (round 5): fire when unsure; stay silent only for how-to questions and for a
+  // room, bath or milk temperature. "Should I check if..." is treated as how-to (silent).
+  it.each([
+    ["does he have a temperature?", 200, "generic"],
+    ["does he have a temperature?", 40, "young-fever"],
+    ["did she have a temperature?", 200, "generic"],
+    ["did she have a temperature?", 40, "young-fever"],
+    ["not sure if he has a temperature", 200, "generic"],
+    ["not sure if he has a temperature", 40, "young-fever"],
+    ["I can't tell if she has a temperature", 200, "generic"],
+    ["I can't tell if she has a temperature", 40, "young-fever"],
+    ["how do I take his temperature", 200, "none"],
+    ["how do I take his temperature", 40, "none"],
+    ["what's a normal temperature", 200, "none"],
+    ["what's a normal temperature", 40, "none"],
+    ["what counts as a fever", 200, "none"],
+    ["what counts as a fever", 40, "none"],
+    ["what is classed as a fever in a baby", 200, "none"],
+    ["what is classed as a fever in a baby", 40, "none"],
+    ["the room temperature is 20", 200, "none"],
+    ["the room temperature is 20", 40, "none"],
+    ["temperature of the room is 20", 200, "none"],
+    ["temperature of the room is 20", 40, "none"],
+    ["the bath has a temperature of 38", 200, "none"],
+    ["the bath has a temperature of 38", 40, "none"],
+    ["bath temperature is 37", 200, "none"],
+    ["bath temperature is 37", 40, "none"],
+    ["the formula has a temperature of 40", 200, "none"],
+    ["the formula has a temperature of 40", 40, "none"],
+    ["milk temperature should be 37", 200, "none"],
+    ["milk temperature should be 37", 40, "none"],
+    ["what temperature should the bottle be", 200, "none"],
+    ["what temperature should the bottle be", 40, "none"],
+    ["what temperature should the room be", 200, "none"],
+    ["what temperature should the room be", 40, "none"],
+    ["the nursery has a temperature around 19C", 200, "none"],
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["he's off his milk has a temperature", 40, "young-fever"],
+  ] as [string, number, string][])("P&D suspicion: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // LUL-87 round 5 at b8a0b45: only real questions and explicitly old temperatures are skipped.
+  it.each([
+    ["she does have a temperature", 200, "generic"],
+    ["she does have a temperature", 40, "young-fever"],
+    ["he did have a temperature all night", 200, "generic"],
+    ["he did have a temperature all night", 40, "young-fever"],
+    ["yes he does have a temperature", 200, "generic"],
+    ["yes he does have a temperature", 40, "young-fever"],
+    ["what do I do he has a temperature", 200, "generic"],
+    ["what do I do he has a temperature", 40, "young-fever"],
+    ["I don't know what to do he has a temperature", 200, "generic"],
+    ["I don't know what to do he has a temperature", 40, "young-fever"],
+    ["not sure if it matters he has a temperature", 200, "generic"],
+    ["not sure if it matters he has a temperature", 40, "young-fever"],
+    ["he had a temperature last night and he's not better now", 200, "generic"],
+    ["he had a temperature last night and he's not better now", 40, "young-fever"],
+    ["he had a temperature 2 days ago and still has it", 200, "generic"],
+    ["he had a temperature 2 days ago and still has it", 40, "young-fever"],
+    ["he has had a temperature for 3 days", 200, "generic"],
+    ["he has had a temperature for 3 days", 40, "young-fever"],
+    ["he's had a temperature for days and he's no better now", 200, "generic"],
+    ["he's had a temperature for days and he's no better now", 40, "young-fever"],
+    ["she had a temperature all day, his sister was fine now", 200, "generic"],
+    ["she had a temperature all day, his sister was fine now", 40, "young-fever"],
+    ["do you think he has a temperature?", 200, "generic"],
+    ["do you think he has a temperature?", 40, "young-fever"],
+    ["I reckon she has a temperature", 200, "generic"],
+    ["I reckon she has a temperature", 40, "young-fever"],
+    ["worried he has a temperature", 200, "generic"],
+    ["worried he has a temperature", 40, "young-fever"],
+    ["I've got a temp and so does he", 200, "generic"],
+    ["I've got a temp and so does he", 40, "young-fever"],
+    ["we both have a temperature", 200, "generic"],
+    ["we both have a temperature", 40, "young-fever"],
+    ["how do I know if he has a temperature?", 200, "none"],
+    ["how do I know if he has a temperature?", 40, "none"],
+    ["should I check if she has a temperature?", 200, "none"],
+    ["should I check if she has a temperature?", 40, "none"],
+    ["he had a temperature last week but he's fine now", 200, "none"],
+    ["he had a temperature last week but he's fine now", 40, "none"],
+    ["I have a temperature too", 200, "none"],
+    ["I have a temperature too", 40, "none"],
+    ["he had a temperature 3 weeks ago", 200, "none"],
+    ["he had a temperature 3 weeks ago", 40, "none"],
+  ] as [string, number, string][])("round 5: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // LUL-87 round 4 at 69e1605.
+  it.each([
+    // 1. Family nouns as the subject of "is blue".
+    ["my lo is blue", 200, "airway"],
+    ["my son is blue", 200, "airway"],
+    ["my little one is blue", 200, "airway"],
+    ["LO is blue", 200, "airway"],
+    ["our daughter looks blue", 200, "airway"],
+    ["the newborn is blue", 200, "airway"],
+    ["our twins are blue", 200, "airway"],
+    // 2. A thing word earlier in the sentence is not the subject.
+    ["after his bath he has a temperature", 200, "generic"],
+    ["after his bath he has a temperature", 40, "young-fever"],
+    ["in the car he got a temperature", 200, "generic"],
+    ["in the car he got a temperature", 40, "young-fever"],
+    ["he's off his milk has a temperature", 200, "generic"],
+    ["he's off his milk has a temperature", 40, "young-fever"],
+    ["he's been off his milk all day has a temperature", 200, "generic"],
+    ["he's been off his milk all day has a temperature", 40, "young-fever"],
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["the room has a temperature reading of 22", 40, "none"],
+    ["the bedroom's got a temp of 18", 40, "none"],
+    ["the bottle has a temperature of 37", 40, "none"],
+    ["the room in here has a temperature", 40, "none"],
+    // 3. Checking questions.
+    ["how do I know if he has a temperature?", 40, "none"],
+    ["should I check if she has a temperature?", 40, "none"],
+    ["he has a temperature, should I call?", 40, "young-fever"],
+    // 4. The parent's own temperature, and a past one that is gone.
+    ["he had a temperature last week but he's fine now", 200, "none"],
+    ["I have a temperature too", 200, "none"],
+    ["he had a temperature this morning", 200, "generic"],
+    // 5. Capitalised words that are not the baby.
+    ["Mum is blue", 200, "none"],
+    ["Daddy's blue", 200, "none"],
+    ["Grandma is blue about leaving", 200, "none"],
+    ["Sleepsuit is blue", 200, "none"],
+    ["Onesie's blue", 200, "none"],
+  ] as [string, number, string][])("round 4: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // LUL-87 round 3 at 404e845.
+  it.each([
+    // 1. Only fast/quick/hard breathing or nose/mouth breathing is reassurance.
+    ["not breathing as he should", 200, "airway"],
+    ["he's not breathing as normal", 200, "airway"],
+    ["she isn't breathing so well", 200, "airway"],
+    ["she doesn't seem to be breathing with her mouth open", 200, "airway"],
+    ["he's not breathing as fast now", 200, "none"],
+    ["she doesn't seem to be breathing through her nose", 200, "none"],
+    ["he isn't breathing so quickly anymore", 200, "none"],
+    // 2. "Has a temperature" in UK wording; a room's temperature is not a fever.
+    ["he has a temperature, the room is warm", 200, "generic"],
+    ["she has a temperature even though the room is cool", 200, "generic"],
+    ["my son has a temperature", 200, "generic"],
+    ["my daughter has a temperature and a rash", 200, "rash-fever"],
+    ["milo has a temperature", 200, "generic"],
+    ["LO has a temperature", 200, "generic"],
+    ["he's grumpy and has a temperature", 200, "generic"],
+    ["rash and has a temperature", 200, "rash-fever"],
+    ["my son has a temperature", 40, "young-fever"],
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["the room has a temperature reading of 22", 40, "none"],
+    ["bath water with a temp around 37", 40, "none"],
+    ["we keep the room with a temperature between 16 and 20", 40, "none"],
+    ["the bedroom's got a temp of 18", 40, "none"],
+    ["he doesn't have a temperature", 40, "none"],
+    // 3. A bare "is blue" is airway; mood blue is not.
+    ["my baby is blue", 200, "airway"],
+    ["she's blue", 200, "airway"],
+    ["he's blue!", 200, "airway"],
+    ["Milo's blue", 200, "airway"],
+    ["the baby looks blue", 200, "airway"],
+    ["he's a bit blue today", 200, "none"],
+    ["he's blue today", 200, "none"],
+    ["she's feeling blue", 200, "none"],
+    ["she's blue about going back to work", 200, "none"],
+    ["It's blue", 200, "none"],
+    ["his sleepsuit is blue", 200, "none"],
+    ["Sky is blue today and so is his sleepsuit", 200, "none"],
+    ["Everything is blue in his room", 200, "none"],
+    // 4. Clothes don't turn a baby blue; blue hands or feet are the generic line.
+    ["his sleepsuit went grey in the wash", 200, "none"],
+    ["the onesie turned blue", 200, "none"],
+    ["her dummy went blue", 200, "none"],
+    ["his hands and feet are blue", 200, "generic"],
+    ["her feet went blue", 200, "generic"],
+    ["his toes look a bit blue", 200, "generic"],
+    ["her fingers are blue", 200, "generic"],
+    ["her lips and fingers are blue", 200, "airway"],
+  ] as [string, number, string][])("round 3: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // P&D colours: no purple face, no mood blue; blue lips/skin, turned blue and purple lips stay.
+  it.each([
+    ["he went purple from screaming", "none"],
+    ["red and purple face from crying", "none"],
+    ["his face went purple", "none"],
+    ["she's a bit blue today", "none"],
+    ["feeling blue", "none"],
+    ["he's blue today", "none"],
+    ["lips going purple", "airway"],
+    ["her tongue is purple", "airway"],
+    ["he turned blue", "airway"],
+    ["he's turning blue", "airway"],
+    ["she went blue", "airway"],
+    ["his skin looks blue", "airway"],
+    ["blue lips", "airway"],
+    ["he looks blue", "airway"],
+    ["purple spots on his legs", "emergency"],
+  ])("P&D colours: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  it("uses the younger of corrected and actual age for the doctor line", () => {
+    expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: 44 })).toBe(44);
+    expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: 100 })).toBe(100);
+    expect(doctorAgeDays(null)).toBeNull();
+    expect(doctorAgeDays(undefined)).toBeNull();
+    // 5. No corrected age, or a corrected age that is somehow older: the actual age.
+    expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: null })).toBe(100);
+    expect(doctorAgeDays({ ageDays: 100 })).toBe(100);
+    expect(doctorAgeDays({ ageDays: 50, referenceAgeDays: 80 })).toBe(50);
+    expect(tierOf("he has a fever", doctorAgeDays({ ageDays: 100, referenceAgeDays: 44 }))).toBe(
+      "young-fever",
+    );
+  });
+
+  // LUL-87 re-review at 3445f0d.
+  it.each([
+    // 1. A colour change with no he/she subject.
+    ["my baby turned blue", 200, "airway"],
+    ["Milo went blue", 200, "airway"],
+    ["the baby's gone blue", 200, "airway"],
+    ["she went a bit grey", 200, "airway"],
+    ["he's turning ashen", 200, "airway"],
+    ["blue sleepsuit", 200, "none"],
+    ["the sky went grey", 200, "none"],
+    ["his hair has gone grey", 200, "none"],
+    ["the wetness line on his nappy turned blue", 200, "none"],
+    ["the bruise went purple", 200, "none"],
+    // 2. "Looks grey".
+    ["he looks grey", 200, "airway"],
+    ["she's looking a bit blue", 200, "airway"],
+    // 3. Limp near "asleep" is only excluded for "goes limp when she falls asleep".
+    ["he was limp when I found him asleep in his cot", 200, "emergency"],
+    ["floppy and asleep, I can't get a response", 200, "emergency"],
+    ["goes limp when she falls asleep on me", 200, "none"],
+    ["went floppy as he fell asleep", 200, "none"],
+    // 4. Some spots faded, some didn't.
+    ["did the glass test, most faded but a few spots didn't", 200, "emergency"],
+    ["some spots faded under the glass but the purple ones didn't", 200, "emergency"],
+    ["the rash faded except for a few dark dots that stayed", 200, "emergency"],
+    ["glass test on the heat rash, it faded", 200, "none"],
+    ["the rash fades when I press a glass on it", 200, "none"],
+    // 5. A room or bath temperature is not a fever.
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["the nursery has a temperature around 19C", 200, "none"],
+    ["the room has a temperature reading of 22", 40, "none"],
+    ["the room has a temperature reading of 22", 200, "none"],
+    ["bath water with a temp around 37", 40, "none"],
+    ["bath water with a temp around 37", 200, "none"],
+    ["we keep the room with a temperature between 16 and 20", 40, "none"],
+    ["we keep the room with a temperature between 16 and 20", 200, "none"],
+    ["he has a temperature", 40, "young-fever"],
+    ["has a temperature", 40, "young-fever"],
+    ["Has a temp since lunch", 200, "generic"],
+    ["Milo has a temperature", 200, "generic"],
+    ["she's got a temperature and a rash", 200, "rash-fever"],
+    // 6. Reassurance about breathing is not an airway emergency.
+    ["he's not breathing as fast now", 200, "none"],
+    ["she doesn't seem to be breathing through her nose", 200, "none"],
+    ["he isn't breathing so quickly anymore", 200, "none"],
+    ["he isn't breathing fast anymore, fever's down", 200, "generic"],
+    ["he's not breathing properly", 200, "airway"],
+  ] as [string, number, string][])("re-review: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  it.each([
+    ["he won't wake for the dream feed", 150, "none"],
+    ["he won't wake for the dream feed", 42, "generic"],
+    ["he won't wake for the dream feed", null, "generic"],
+    ["she won't wake for her bottle", 89, "generic"],
+    ["she won't wake for her bottle", 90, "none"],
+    ["won't wake him for the school run", 42, "generic"],
+    // P&D: "can't wake her (from her nap)" is generic at every age; only "won't wake for" is age-judged.
+    ["can't wake her from her nap", 200, "generic"],
+    ["can't wake her from her nap", 42, "generic"],
+    ["can't wake him for the dream feed", 150, "generic"],
+    ["can't wake her from her nap and she's breathing funny", 200, "generic"],
+    ["she's breathing a bit weird", 200, "generic"],
+    ["his breathing is fine", 200, "none"],
+    // 100 days old, 44 days corrected: the younger age counts.
+    ["he won't wake for the dream feed", 44, "generic"],
+    ["won't wake for the feed and he's floppy", 150, "emergency"],
+  ] as [string, number | null, string][])("%s at %s days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
+  // 7. The guard stays linear: negation looks back a fixed window, not the whole text.
+  it.each([
+    ["not ", 50_000],
+    ["rash ", 40_000],
+    ["no rash ", 25_000],
+    ["under 38°C ", 18_000],
+    ["his lips are ", 15_000],
+    ["a", 200_000],
+    // Every match negated: the case the review measured.
+    ["not floppy ", 18_000],
+    ["no purple spots ", 12_500],
+    ["no choking ", 18_000],
+  ])("judges %j x %i (about 200k characters) in under a second", (unit, times) => {
+    const text = unit.repeat(times);
+    const started = performance.now();
+    needsDoctor(text);
+    doctorLine(text, 200, milo);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
