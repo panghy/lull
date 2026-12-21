@@ -319,8 +319,8 @@ sampler_check() {
 }
 
 # Before every suite but the first (LUL-80): wait STAGGER s, then settle again, at most STAGGER_SETTLE_MAX s (0, the default: no
-# settle); the earlier suites' runners and clones are what drive the load now (TF42: 4 suites started at once took the 1-min load to 113-340 for ~6 min, and
-# load-sensitive tests timed out in it). Once every earlier suite has finished nothing of ours drives the load: no wait then. Stops
+# settle); the earlier suites' runners and clones are what drive the load now (TF42: 4 suites started at once took the 1-min load
+# to 113-340 for ~6 min, and load-sensitive tests timed out in it). Once every earlier suite has finished nothing of ours drives the load: no wait then. Stops
 # at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
 stagger() {
   local end=$(( $(date +%s) + STAGGER ))

@@ -19,13 +19,23 @@ enum ProbeVerdict: Equatable {
     static func judge(_ mark: String) -> ProbeVerdict {
         // the trace adds "@<seconds>" to every step
         let body = mark.range(of: "@", options: .backwards).map { String(mark[..<$0.lowerBound]) } ?? mark
-        // what the first tick before the commit saw: the sent text still in the view after the send's work had run is the real LUL-60
-        // ordering (the work held the screen with the sent text showing), whether or not the commit's frame was seen
-        if body.contains("(sent 1 ran 1)") {
-            return .fail("a tick before the commit saw the sent text still in the field after the send's work had run (sent 1 ran 1), "
-                + "the LUL-60 ordering: \(body)")
+        // what the first tick before the commit saw, "(sent <0|1> ran <0|1> via <frame|fallback|->)": the send's work already run
+        // there ("ran 1") means it ran before any frame after the send, the LUL-60 ordering, whatever "sent" says. The one benign path
+        // is OneFrame's 250 ms fallback (no frame came in that time), so only "via fallback" is exempt.
+        if let diag = body.range(of: "(sent ", options: .backwards).map({ String(body[$0.lowerBound...]) }), diag.contains(" ran 1"),
+           !diag.contains(" via fallback") {
+            return .fail("the send's work had run at the first tick after the send \(diag), before any frame: the LUL-60 ordering: \(body)")
         }
-        if body.hasPrefix("failed missed-commit ") || body.hasPrefix("failed 0/0") { return .retry(body) }
+        // the commit's frame missed: inconclusive, unless frames counted after the commit still showed the sent text (that is proof
+        // whatever frame 0 was)
+        if body.hasPrefix("failed missed-commit ") {
+            let counts = counts(String(body.dropFirst("failed missed-commit ".count)))
+            if let counts, counts.stale > 0 {
+                return .fail("\(counts.stale) of \(counts.frames) frames after the commit still showing the sent text: \(body)")
+            }
+            return .retry(body)
+        }
+        if body.hasPrefix("failed 0/0") { return .retry(body) }
         guard let counts = counts(body) else { return .fail("the probe's result is unreadable: \(body)") }
         if counts.stale > 0 { return .fail("\(counts.stale) of \(counts.frames) frames still showing the sent text: \(body)") }
         guard body.contains(" early 0 ") else { return .fail("the bubble's work ran before the empty box was drawn: \(body)") }

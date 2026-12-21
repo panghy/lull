@@ -391,7 +391,11 @@ struct ChatView: View {
         // the same turn (as the keyboard's Send does, from inside the text view's change), they held the sent text on screen ~200 ms.
         // A switch to another baby in that frame drops the message rather than send it to that baby.
         Task {
+            #if DEBUG
+            ComposerProbe.resumed(byFrame: await ChatComposer.nextFrame())   // the probe's diagnosis only (LUL-80): a frame, or the fallback
+            #else
             await ChatComposer.nextFrame()
+            #endif
             guard sendGate.finish(epoch: store.currentEpoch) else { return }
             await store.send(t)
         }
@@ -562,8 +566,8 @@ extension UIResponder {
 /// commit's own frame is frame 0: read at the commit, with whether the send's work had run by then ("early"). No counted frame in the
 /// second is "failed 0/0", never a pass. A tick before the commit observer means a frame went by before it (TF43, under load: the
 /// observer ran 244 ms in, after the send's work, which waits for one tick): frame 0 was not seen at the commit, so "early" is not
-/// judged ("early -") and the result is "failed missed-commit <stale>/<frames>"; "skip N (sent s ran r)" says what the first
-/// skipped tick saw (the sent text still in the view, the send's work already run), for the diagnosis.
+/// judged ("early -") and the result is "failed missed-commit <stale>/<frames>"; "skip N (sent s ran r via frame|fallback|-)" says
+/// what the first skipped tick saw (the sent text still in the view, the send's work already run) and how OneFrame resumed that work.
 @MainActor final class ComposerProbe: NSObject {
     /// The counting, apart from the display link (unit-tested).
     struct Count {
@@ -577,6 +581,9 @@ extension UIResponder {
         private(set) var early: Bool?
         /// What the first skipped tick saw: the sent text still in the view, and the send's work already run.
         private(set) var firstSkip: (sent: Bool, ran: Bool)?
+        /// How OneFrame resumed the send's work: by a frame (true) or its 250 ms fallback (false); nil until it has.
+        private(set) var byFrame: Bool?
+        mutating func resumed(byFrame: Bool) { if self.byFrame == nil { self.byFrame = byFrame } }
         init(sent: String) { self.sent = sent.trimmingCharacters(in: .whitespacesAndNewlines) }
         /// The send's turn committed: from now on ticks count, `text` (what that commit drew) is frame 0, and `ran` (the send's work
         /// had run) is "early", unless a tick came first.
@@ -596,7 +603,8 @@ extension UIResponder {
         var earlyText: String { early.map { $0 ? "1" : "0" } ?? "-" }
         var skipText: String {
             guard let f = firstSkip else { return "skip \(skipped)" }
-            return "skip \(skipped) (sent \(f.sent ? 1 : 0) ran \(f.ran ? 1 : 0))"
+            let via = byFrame.map { $0 ? "frame" : "fallback" } ?? "-"
+            return "skip \(skipped) (sent \(f.sent ? 1 : 0) ran \(f.ran ? 1 : 0) via \(via))"
         }
         /// A mark's result as a test reads it (ProbeVerdict.counts in the UI tests has the same rule): nil unless it is "<stale>/<frames>" with a frame.
         static func parse(_ s: String) -> (stale: Int, frames: Int)? {
@@ -648,6 +656,9 @@ extension UIResponder {
         let l = CADisplayLink(target: p, selector: #selector(tick)); l.add(to: .main, forMode: .common); p.link = l
         afterCommit { [weak p] in p?.commit() }
     }
+
+    /// The send's work resumed (ChatView.send, after nextFrame): by a frame, or by OneFrame's fallback. For the skip diagnosis.
+    static func resumed(byFrame: Bool) { running?.counted.resumed(byFrame: byFrame) }
 
     private static var text: String {
         let r = FirstResponder.current
