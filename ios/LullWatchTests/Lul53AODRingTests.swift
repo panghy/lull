@@ -216,6 +216,7 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertEqual(m.spoken, "Awake")
         XCTAssertEqual(m.arc, .halo)
         XCTAssertEqual(model(WatchNowState.compute(events: [], plan: nil, now: now)).label, "Awake", "no events at all")
+        XCTAssertTrue(WatchAODRing.allowedLabels.contains(m.label), "plain \"Awake\" is on the CISO allowlist")
     }
 
     // MARK: VoiceOver
