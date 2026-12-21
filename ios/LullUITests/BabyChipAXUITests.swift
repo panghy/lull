@@ -2,7 +2,7 @@ import XCTest
 
 /// LUL-98: Home at the largest text size (AX5). The Asleep and Feeding buttons can be reached by scrolling Home's page, on any phone (run
 /// on the iPhone SE, 3rd generation, and the iPhone 17). With LULL_SHOT_DIR set (TEST_RUNNER_LULL_SHOT_DIR), it also saves Home's top at
-/// AX5 and at the default size, named "<LULL_SHOT_TAG>-<device>-<size>.png".
+/// AX5 and at the default size, named "<LULL_SHOT_TAG>-<device>-<size>.png", and History's top after it ("...-history-<size>.png").
 final class BabyChipAXUITests: LullUITestCase {
     static let ax5 = "UICTContentSizeCategoryAccessibilityXXXL"
     static let standard = "UICTContentSizeCategoryL"
@@ -61,6 +61,14 @@ final class BabyChipAXUITests: LullUITestCase {
             XCTAssertTrue(app.buttons["babyChip"].firstMatch.waitForExistence(timeout: 10))
             sleep(2)
             try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(device)-\(size).png"))
+            // History's bar: its chip beside the inline title (LUL-98 r1)
+            let history = app.buttons["tab.history"].firstMatch
+            if history.waitForExistence(timeout: 5) && history.isHittable {
+                history.tap()
+                XCTAssertTrue(app.buttons["babyChip"].firstMatch.waitForExistence(timeout: 10), "History's chip")
+                sleep(2)
+                try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(device)-history-\(size).png"))
+            }
             app.terminate()
         }
     }
