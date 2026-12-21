@@ -131,8 +131,10 @@ bad_flag "--swap-limit-gb must be a number" --swap-limit-gb 7,5
 bad_flag "unknown suite unti" --suites unti
 rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_POLL=abc bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/bad" 2>&1)" || rc=$?
 [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_POLL must be a number of seconds" || fail "4: a bad LULL_GATE_POLL is refused: $out"
+T=$(command -v timeout || command -v gtimeout || true) # GNU only; stock macOS has neither: then no time limit
 for poll in 0 0.0; do # 0 would make both poll loops spin
-  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_POLL=$poll timeout 20 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/bad" 2>&1)" || rc=$?
+  # shellcheck disable=SC2086 # ${T:+$T 20} must split into the command and its limit
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_POLL=$poll ${T:+$T 20} bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/bad" 2>&1)" || rc=$?
   [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_POLL must be a number of seconds over 0" || fail "4: LULL_GATE_POLL=$poll is refused: rc=$rc $out"
 done
 mkdir -p "$tmp/empty/dd/Build/Products"
