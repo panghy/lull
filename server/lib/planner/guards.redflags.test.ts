@@ -283,3 +283,107 @@ describe("needsDoctor red flags (LUL-87)", () => {
     );
   });
 });
+
+// LUL-87 review at fddd83b: everyday UK/US wording, each with the tier it must get.
+describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const TIER_PREFIX: [string, string][] = [
+    ["airway", "If Milo is choking, turning blue"],
+    ["emergency", "This needs urgent help."],
+    ["meningitis", "If you think it could be meningitis or sepsis"],
+    ["young-fever", "A fever under 3 months"],
+    ["rash-fever", "Press a clear glass firmly against the rash."],
+    ["generic", "This can need a doctor's eye."],
+  ];
+  /** The tier the parent's words get at `ageDays`, or "none" when no line is shown. */
+  const tierOf = (text: string, ageDays = 200): string => {
+    if (!needsDoctor(text)) return "none";
+    const line = doctorLine(text, ageDays, milo);
+    return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
+  };
+
+  it.each([
+    // 1. Airway, including a leading "no" with no comma.
+    ["no not breathing", "airway"],
+    ["he isn't breathing", "airway"],
+    ["she doesn't seem to be breathing", "airway"],
+    ["he's no longer breathing", "airway"],
+    ["I don't think he's breathing", "airway"],
+    ["no not responding", "emergency"],
+    // 2. Vaccine exclusion only when the vaccine word is next to the illness word.
+    ["she had the MenB jab yesterday and I'm worried about meningitis", "meningitis"],
+    ["he had his jabs and now I'm scared it's sepsis", "meningitis"],
+    ["is it the vaccine or meningitis?", "meningitis"],
+    ["is the meningitis vaccine safe?", "none"],
+    ["When is the meningitis jab?", "none"],
+    ["MenB vaccine side effects", "none"],
+    ["he's vaccinated against meningitis", "none"],
+    // 3. Rash with a fever, in any fever wording.
+    ["she has a temperature and a rash", "rash-fever"],
+    ["high temperature and a rash all over", "rash-fever"],
+    ["temp of 39 and spots on his tummy", "rash-fever"],
+    ["he has a temperature", "generic"],
+    ["what temperature should the room be", "none"],
+    ["he doesn't have a temperature", "none"],
+    ["has a temperature of 36.8", "none"],
+    // 4. Everyday red-flag wording.
+    ["he's turned blue", "airway"],
+    ["lips are going purple", "airway"],
+    ["she's grey", "airway"],
+    ["his skin's gone a funny grey colour", "airway"],
+    ["he's struggling for breath", "emergency"],
+    ["breathing really fast and grunting", "emergency"],
+    ["wheezing and struggling", "emergency"],
+    ["her throat is closing up", "emergency"],
+    ["lips swollen and he's wheezing", "emergency"],
+    ["screaming in a weird high pitched way", "meningitis"],
+    ["hands and feet are freezing but he's burning up", "meningitis"],
+    ["she's blotchy and cold", "meningitis"],
+    ["her eyes rolled back and she was jerking", "emergency"],
+    ["he's barely responding", "emergency"],
+    ["very sleepy and not waking for feeds", "generic"],
+    ["blue sleepsuit", "none"],
+    ["grey sky this morning", "none"],
+    ["he's fast asleep", "none"],
+    ["baby blue sleepsuit", "none"],
+    ["she has blue eyes", "none"],
+    // 5. Over-triggering of the emergency line.
+    ["nappy rash won't go away", "none"],
+    ["the rash didn't go away after a week of cream", "none"],
+    ["glass test on the heat rash, it faded", "none"],
+    ["tiny red dots on his nose, I think it's baby acne", "none"],
+    ["tiny red dots on her cheeks, milia?", "none"],
+    ["goes limp when she falls asleep on me", "none"],
+    ["the teat is fitting badly", "none"],
+    ["the rash doesn't go away when I press a glass on it", "emergency"],
+    // 6. Dream feeds: generic, not emergency, until P&D says otherwise.
+    ["he won't wake for the dream feed", "generic"],
+    ["can't wake him for the dream feed", "generic"],
+    ["so sleepy I can't wake him", "emergency"],
+    // 8. Swollen lips (generic).
+    ["her lips are a bit swollen", "generic"],
+    ["lips swelling up after egg", "generic"],
+  ])("%s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // 7. The guard stays linear: negation looks back a fixed window, not the whole text.
+  it.each([
+    ["not ", 50_000],
+    ["rash ", 40_000],
+    ["no rash ", 25_000],
+    ["under 38°C ", 18_000],
+    ["his lips are ", 15_000],
+    ["a", 200_000],
+    // Every match negated: the case the review measured.
+    ["not floppy ", 18_000],
+    ["no purple spots ", 12_500],
+    ["no choking ", 18_000],
+  ])("judges %j x %i (about 200k characters) in under a second", (unit, times) => {
+    const text = unit.repeat(times);
+    const started = performance.now();
+    needsDoctor(text);
+    doctorLine(text, 200, milo);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
