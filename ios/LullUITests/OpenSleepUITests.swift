@@ -59,7 +59,7 @@ final class OpenSleepUITests: LullUITestCase {
         tap(app, "tile.sleep")
         let still = app.switches["stillAsleep"]
         XCTAssertTrue(still.waitForExistence(timeout: 5))
-        if (still.value as? String) != "1" { still.tap() }
+        if (still.value as? String) != "1" { still.switches.firstMatch.tap() }
         tap(app, "sleep.save")
         XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 8), "the sheet asks")
     }
