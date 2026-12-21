@@ -18,9 +18,10 @@ describe("/blog pages", () => {
       expect.arrayContaining([
         { slug: SLUG },
         { slug: "best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared" },
+        { slug: "best-baby-nap-and-bedtime-planners-for-i-pad-with-free-trials" },
       ]),
     );
-    expect(generateStaticParams()).toHaveLength(2);
+    expect(generateStaticParams()).toHaveLength(3);
   });
 
   it("gives the post a share image for its large-image card (child openGraph replaces the root's)", async () => {
