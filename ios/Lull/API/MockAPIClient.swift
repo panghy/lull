@@ -481,7 +481,7 @@ final class MockAPIClient: APIClient {
             var stillOpen = true
             for e in events where e.type == EventKind.sleep && !e.deleted {
                 if e.id == open.id { if e.end != nil { stillOpen = false } }
-                else if e.end == nil && stillOpen { throw APIError.openSleep(openSleepConflictBodyless ? nil : open) }
+                else if e.end == nil && stillOpen { seedConflictSleep(open); throw APIError.openSleep(openSleepConflictBodyless ? nil : open) }
             }
             if !stillOpen { openSleepConflict = nil }
         }
@@ -1120,6 +1120,14 @@ final class MockAPIClient: APIClient {
         try gate("revokeWatchToken"); watchRevokeKeys.append(watchKey); watchRevokes += 1; lastWatchToken = nil
     }
 
+    /// The sleep a 409 names is on the server: a refresh brings it in.
+    private func seedConflictSleep(_ o: OpenSleepInfo) {
+        guard stored[o.id] == nil else { return }
+        var e = EventDTO(id: o.id, type: EventKind.sleep, start: o.start, payload: ["location": "crib"], source: "tap", updatedAt: o.start, memberId: o.startedBy?.memberId)
+        e.deletedAt = nil
+        put(e)
+    }
+
     /// LUL-112: a sleep the server has (another phone started it).
     func seedServerEvent(_ e: EventDTO) { put(e) }
 
@@ -1133,6 +1141,12 @@ final class MockAPIClient: APIClient {
             let t = clock().addingTimeInterval(-30 * 60)
             openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t, isNight: false, expectedWakeAt: nil,
                                               startedBy: .init(memberId: "m-sam", name: "Sam"))
+        }
+        if env["LULL_OPEN_SLEEP_OLD"] == "1" {
+            // a sleep forgotten open since the evening before last: History's empty day after it is where the parent adds one
+            let e = EventDTO(id: "7a7a7a7a-0000-4000-8000-0000000000b1", type: EventKind.sleep, start: clock().addingTimeInterval(-44 * 3600),
+                             payload: ["location": "crib"], source: "tap", updatedAt: clock().addingTimeInterval(-44 * 3600))
+            put(e)
         }
         if env["LULL_AUTO_ENDED"] == "1",
            var e = stored.values.map(\.event).filter({ $0.type == EventKind.sleep && $0.end != nil && !$0.deleted }).max(by: { $0.start < $1.start }) {

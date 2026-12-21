@@ -270,7 +270,7 @@ import SwiftUI
         let plain = try LullJSON.decoder.decode(EventDTO.self, from: Data(json("").utf8))
         let other = try LullJSON.decoder.decode(EventDTO.self, from: Data(json(#","endedBy":"parent""#).utf8))
         XCTAssertTrue(auto.endedAutomatically); XCTAssertFalse(plain.endedAutomatically, "decoding tolerates the key's absence")
-        XCTAssertEqual(HistoryRowText.autoEndedNote(auto), "Ended automatically · tap to fix")
+        XCTAssertEqual(HistoryRowText.autoEndedNote(auto), "Ended automatically when a new sleep started. Tap to fix the time.")
         XCTAssertNil(HistoryRowText.autoEndedNote(plain))
         XCTAssertNil(HistoryRowText.autoEndedNote(other), "only the value auto")
         var bottle = auto; bottle.type = EventKind.bottle
