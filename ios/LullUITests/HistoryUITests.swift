@@ -117,7 +117,7 @@ final class HistoryUITests: LullUITestCase {
         // (LULL_SCREENSHOT=1 would stop the clock, but it also stills the ambient motion and the horizon wave: a different app.)
         // \b before the hour: a plain "contains 2:10 PM" also matched "12:10 PM".
         let ran = Int(Date().timeIntervalSince(started) / 60)
-        let now = (0...min(ran, 49)).map { "2:\(10 + $0) pm" }
+        let now = (0...min(ran, 49)).map { "2:\(10 + $0) PM" }
         let atNow = "\\b(" + now.joined(separator: "|") + ")"
         XCTAssertNotNil(row.label.range(of: atNow, options: .regularExpression),
                         "at the time it is now (\(now.joined(separator: " – "))): \(row.label)")
