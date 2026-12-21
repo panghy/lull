@@ -56,7 +56,13 @@ enum BottleFollowUp {
     /// and its Undo are not; a note, the milk, or any other field is not).
     static func restartsWindow(old: EventDTO, new: EventDTO) -> Bool {
         guard new.type == EventKind.bottle, old.payload["followUp"] == nil, new.payload["followUp"] == nil else { return false }
-        return old.start != new.start || old.end != new.end || offered(old) != offered(new) || taken(old) != taken(new)
+        // Compared as the editor saves them (EventDraft): no end is the start, and a bottle with one amount gets both (offered = max(taken, offered)),
+        // so a note or milk edit of a bottle chat logged does not look like an amount/time edit.
+        func shape(_ e: EventDTO) -> [Double] {
+            let logged = loggedMl(e)
+            return [e.start.timeIntervalSince1970, (e.end ?? e.start).timeIntervalSince1970, logged, offered(e) ?? logged]
+        }
+        return shape(old) != shape(new)
     }
     static func replans(_ e: EventDTO) -> Bool {
         guard let o = offered(e) else { return false }
