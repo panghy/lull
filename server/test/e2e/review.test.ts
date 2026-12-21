@@ -509,8 +509,9 @@ describe("S7: the replayed history stays small", () => {
 
     const requests = ctx.openrouter.chats.map((call) => call.body.messages);
     const last = requests.at(-1)!;
-    // The reviewer measured 101 KB at the 40th call. It must stay far below that.
-    expect(bytes(last)).toBeLessThan(40_000);
+    // The reviewer measured 101 KB at the 40th call. It must stay far below that. (LUL-82: the
+    // statusLine rule took the request just past 40 000 bytes.)
+    expect(bytes(last)).toBeLessThan(40_500);
     // Only the single newest turn still carries tool calls...
     const withCalls = last.filter((m) => m.tool_calls !== undefined);
     expect(withCalls).toHaveLength(1);

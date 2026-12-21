@@ -963,3 +963,32 @@ export async function advancePlanLogRev(
     .set({ logRev: sql`GREATEST(${plan.logRev}, ${logRev})` })
     .where(eq(plan.id, planId));
 }
+
+/**
+ * Whether the rows in force differ in what the parent sees (LUL-82): rows added or removed,
+ * kinds, start times, hardLimit, durationMin, method, volumeMl and "Feed now". A feed that is
+ * due now before and after has likely and latest pinned to now on every turn, so those two
+ * times alone are not a change. The why and the zones are not compared.
+ */
+export function planRowsDiffer(before: PlanRow[] | null, after: PlanRow[]): boolean {
+  if (!before || before.length !== after.length) return true;
+  const at = (time: string | undefined) => (time === undefined ? undefined : Date.parse(time));
+  const old = new Map(before.map((row) => [row.id, row]));
+  return after.some((row) => {
+    const was = old.get(row.id);
+    if (!was) return true;
+    const pinned = Boolean(was.dueNow) && Boolean(row.dueNow);
+    return (
+      was.kind !== row.kind ||
+      Boolean(was.dueNow) !== Boolean(row.dueNow) ||
+      at(was.earliest) !== at(row.earliest) ||
+      (!pinned && at(was.likely) !== at(row.likely)) ||
+      (!pinned && at(was.latest) !== at(row.latest)) ||
+      at(was.hardLimit) !== at(row.hardLimit) ||
+      was.durationMin !== row.durationMin ||
+      was.method !== row.method ||
+      was.volumeMl?.min !== row.volumeMl?.min ||
+      was.volumeMl?.max !== row.volumeMl?.max
+    );
+  });
+}

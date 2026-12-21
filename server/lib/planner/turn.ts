@@ -114,7 +114,9 @@ import {
   needsDoctor,
   needsParentSupport,
   parentSupportLine,
+  PLAN_ROW_ID_RE,
   safeReplacement,
+  statusLineFromReply,
   stripInternalLeaks,
   stripInternalLeaksInTool,
   unsafeAdvice,
@@ -139,6 +141,7 @@ import {
   lastModelRows,
   latestPlanRow,
   linkOpenSleep,
+  planRowsDiffer,
   shiftPlan,
   snapshotLinkedSleepRows,
   syncOverdueFeeds,
@@ -1136,7 +1139,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (said?.includes(NAME_PLACEHOLDER)) {
     said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
   }
+  // Whether `said` is still the model's own words (not a line the server put in its place).
+  let saidIsModel = true;
   if (said && hasSecretKeyLeak(said, key)) {
+    saidIsModel = false;
     said = "I can only help with your baby and Lull.";
     chatSuggestion = null;
   }
@@ -1145,6 +1151,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
   if (said) said = storable(said).slice(0, 4_000);
   if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
+    saidIsModel = false;
     said = safeReplacement(context.baby);
     chatSuggestion = null;
   }
@@ -1285,7 +1292,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     isManagedTier(prepared.entitlement.tier) && prepared.preferByok,
   );
   let statusLine: string | undefined = draft.statusLine;
-  if (isPlanTurn && !statusLine && said) statusLine = said;
+  if (isPlanTurn && !statusLine && said && !PLAN_ROW_ID_RE.test(said)) statusLine = said;
   if (planStatus === "shifted") {
     // A key or model problem does not pass on its own: say what to do, not "try again".
     statusLine = toFix
@@ -1298,10 +1305,29 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ? `${toFix} Until then there is no plan.`
       : "Couldn't build the plan just now. Try again in a moment.";
   }
+  // LUL-82: the rows changed in this turn (a chat edit too) and the model sent no line: the
+  // line comes from the reply, or the old one is cleared below. It never describes a plan
+  // that is gone. A reply the server wrote in place of the model's is not a status line.
+  // "Changed" is what the parent would see: a row added or removed, a kind, a time or
+  // "Feed now". The same plan sent again (a silent re-plan) keeps the line.
+  const rowsChanged =
+    draft.planChanged &&
+    planRows !== null &&
+    planStatus !== "shifted" &&
+    planRowsDiffer(inForce, planRows);
+  if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
+    statusLine = statusLineFromReply(said);
+  }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
+  // The last gate on the line about to be saved, whoever wrote it: no internal id, no plan
+  // row id (LUL-82). It is then cleared as usual.
+  if (statusLine && (findInternalLeak(statusLine) || PLAN_ROW_ID_RE.test(statusLine))) {
+    statusLine = undefined;
+  }
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
-  const clearStatusLine = staleStatusDropped && statusLine === undefined;
+  // So is the line of a plan this turn changed, when no new one could be made.
+  const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {

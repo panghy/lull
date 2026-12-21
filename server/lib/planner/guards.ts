@@ -1081,9 +1081,27 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
   const obj = args as Record<string, unknown>;
   const check = (value: unknown): string | undefined =>
     typeof value === "string" ? findInternalLeak(value) : undefined;
+  // A status line names no plan row either (LUL-82): "feed-3" means nothing on Home.
+  // It is read as Home shows it: markdown cannot hide an id ("**feed**-3", "`let`_sleep").
+  const checkStatus = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const plain = plainStatusText(value);
+    return findInternalLeak(plain) ?? PLAN_ROW_ID_RE.exec(plain)?.[0];
+  };
   switch (name) {
+    case "edit_plan_rows": {
+      const fromStatus = checkStatus(obj.statusLine);
+      if (fromStatus) return fromStatus;
+      if (Array.isArray(obj.edits)) {
+        for (const edit of obj.edits) {
+          const fromWhy = check((edit as Record<string, unknown> | null)?.why);
+          if (fromWhy) return fromWhy;
+        }
+      }
+      return undefined;
+    }
     case "update_plan": {
-      const fromStatus = check(obj.statusLine);
+      const fromStatus = checkStatus(obj.statusLine);
       if (fromStatus) return fromStatus;
       if (Array.isArray(obj.rows)) {
         for (const row of obj.rows) {
@@ -1165,11 +1183,15 @@ export function stripInternalLeaksInTool(
     const stripped = stripInternalLeaks(value);
     return stripped.length > 0 ? stripped : undefined;
   };
+  const cleanStatus = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    return cleanOptional(stripPlanRowIds(plainStatusText(value)));
+  };
 
   let cleaned: Record<string, unknown>;
   switch (name) {
     case "update_plan": {
-      const statusLine = cleanOptional(obj.statusLine);
+      const statusLine = cleanStatus(obj.statusLine);
       cleaned = {
         ...obj,
         ...(statusLine === undefined ? {} : { statusLine }),
@@ -1179,6 +1201,24 @@ export function stripInternalLeaksInTool(
               why: cleanRequired((row as Record<string, unknown>).why),
             }))
           : obj.rows,
+      };
+      if (statusLine === undefined) delete cleaned.statusLine;
+      break;
+    }
+    case "edit_plan_rows": {
+      const statusLine = cleanStatus(obj.statusLine);
+      cleaned = {
+        ...obj,
+        ...(statusLine === undefined ? {} : { statusLine }),
+        // A why that is sent is checked like update_plan's: nothing left of it is a refusal.
+        edits: Array.isArray(obj.edits)
+          ? obj.edits.map((edit) => {
+              const item = edit as Record<string, unknown>;
+              return item && typeof item === "object" && "why" in item
+                ? { ...item, why: cleanRequired(item.why) }
+                : edit;
+            })
+          : obj.edits,
       };
       if (statusLine === undefined) delete cleaned.statusLine;
       break;
@@ -1442,4 +1482,104 @@ export function needsParentSupport(text: string): boolean {
 /** Immediate crisis support banner shown alongside the reply (reuses `safety: "doctor"`). */
 export function parentSupportLine(): string {
   return PARENT_SUPPORT_LINE;
+}
+
+/** Numbered plan row ids (nap-2, feed-1, feed-n1): never in a chip or a status line. */
+export const PLAN_ROW_ID_RE = /\b(?:nap-\d+|feed-n?\d+)\b/i;
+const PLAN_ROW_ID_GLOBAL = new RegExp(PLAN_ROW_ID_RE.source, "gi");
+
+/** The text without its plan row ids, spaces tidied. */
+function stripPlanRowIds(text: string): string {
+  return text
+    .replace(PLAN_ROW_ID_GLOBAL, "")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/** The longest status line a tool may send (update_plan, edit_plan_rows). */
+export const STATUS_LINE_MAX = 160;
+
+/** A line that says nothing about the plan: "Sure!", "Done.", "Here's what I changed:". */
+function isFiller(text: string): boolean {
+  return text.endsWith(":") || text.split(/\s+/).filter(Boolean).length < 3;
+}
+
+/** A line fit for the Home card: not filler, short enough, and no plan row id. */
+function fitsStatus(text: string): boolean {
+  return (
+    text.length > 0 &&
+    text.length <= STATUS_LINE_MAX &&
+    !isFiller(text) &&
+    !PLAN_ROW_ID_RE.test(text)
+  );
+}
+
+/** Markdown the model may write, stripped to plain text: emphasis and code around words. */
+const EMPHASIS_RE = /(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g;
+const SINGLE_EMPHASIS_RE = /(^|[\s(["'])([*_])(?=\S)([^*_\n]+?)(?<=\S)\2(?=$|[\s)\]"'.,!?:;])/g;
+const CODE_RE = /`([^`\n]+)`/g;
+const HEADING_RE = /^#{1,6}\s+/;
+
+/**
+ * A status line as plain text (LUL-82): no heading marker, and no **, __, *, _ or backticks
+ * around words. Home shows text, not markdown. A lone "*" (as in "2 * 60 ml") stays.
+ */
+export function plainStatusText(text: string): string {
+  return text
+    .trim()
+    .replace(HEADING_RE, "")
+    .replace(CODE_RE, "$1")
+    .replace(EMPHASIS_RE, "$2")
+    .replace(SINGLE_EMPHASIS_RE, "$1$3")
+    .trim();
+}
+
+/**
+ * Words after which a dot does not end a sentence ("Dr. Smith", "e.g. the next one"). The
+ * lookbehind sits right before the dot, so "e.g" and "i.e" are matched as written.
+ */
+const SENTENCE_RE =
+  /\S.*?(?:(?<!\b(?:[Dd]r|[Mm]rs?|[Mm]s|[Ss]t|vs|approx|etc|e\.g|i\.e))[.!?]+(?=\s|$)|$)/g;
+
+/**
+ * The Home status line made from a reply, when the plan changed and the model sent no
+ * statusLine (LUL-82). The reply comes without its "Suggest:" line, and markdown is read as
+ * plain text (a heading line is filler). The first line of the reply when it fits. Else, from
+ * the rest (a first line that is filler is skipped): a whole line that fits, or else the
+ * first real sentence of it (a filler first sentence of the line is skipped), when it fits.
+ * A sentence ends at . ! or ? before a space or the end, and not after Dr, Mr, Mrs, Ms, St,
+ * vs, approx, etc, e.g or i.e, so "2.5 oz", "12.30", "p.m." and "e.g." stay whole. A first
+ * real sentence that does not fit gives nothing (a later one has lost its context), and a
+ * line never holds a plan row id: the caller clears the stored line then. The caller still
+ * runs unsafeAdvice on the result.
+ */
+export function statusLineFromReply(reply: string | undefined): string | undefined {
+  const lines = (reply ?? "")
+    .split("\n")
+    .map((raw) => {
+      const heading = HEADING_RE.test(raw.trim());
+      const text = plainStatusText(raw.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, ""));
+      return { text, heading };
+    })
+    .filter((line) => line.text.length > 0);
+  if (lines.length === 0) return undefined;
+  const filler = (line: { text: string; heading: boolean }) => line.heading || isFiller(line.text);
+  const first = lines[0]!;
+  if (!first.heading && fitsStatus(first.text)) return first.text;
+  if (lines.length === 1 && first.heading) return undefined;
+  const rest = filler(first) ? lines.slice(1) : lines;
+  for (const [index, line] of rest.entries()) {
+    if (line.heading) continue;
+    if ((index > 0 || rest !== lines) && fitsStatus(line.text)) return line.text;
+    const sentences = (line.text.match(SENTENCE_RE) ?? []).map((part) => part.trim()).filter(Boolean);
+    let at = 0;
+    if (sentences.length > 1 && isFiller(sentences[0]!)) at = 1;
+    for (; at < sentences.length; at += 1) {
+      const text = sentences[at]!;
+      if (PLAN_ROW_ID_RE.test(text)) continue;
+      return fitsStatus(text) ? text : undefined;
+    }
+  }
+  return undefined;
 }

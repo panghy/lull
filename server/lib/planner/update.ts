@@ -30,7 +30,12 @@ export function updateJson(context: PlanningContext) {
   const replanAt = nextPlanAt(context.state, context.now);
   return {
     ...(context.plan ? { plan: planJson(context.plan) } : {}),
-    ...(context.state?.statusLine ? { statusLine: context.state.statusLine } : {}),
+    // LUL-82: an explicit null once the planner state has no line (it was cleared), so an app
+    // can tell "no line" from "not sent". Apps up to now read null as absent and keep theirs.
+    // Absent only while there is no planner state yet.
+    ...(context.state
+      ? { statusLine: context.state.statusLine ? context.state.statusLine : null }
+      : {}),
     // Omitted when none is open: the app clears its card.
     ...(decision
       ? {
