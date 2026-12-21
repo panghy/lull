@@ -1116,6 +1116,31 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     ["he bumped his head last month and banged it again last week, now drowsy", 200, "generic"],
     ["he banged it again last week and is drowsy", 200, "generic"],
     ["his head hit the cot, then he hit it again on the floor and is vomiting", 200, "emergency"],
+    // Review of 2dee79d: the forehead and the back, side or top of the head.
+    ["he bumped his forehead and is vomiting", 200, "emergency"],
+    ["she hit her forehead on the table and is drowsy", 200, "emergency"],
+    ["he hit the back of his head and is vomiting", 200, "emergency"],
+    ["banged the back of her head on the floor, now drowsy", 200, "emergency"],
+    ["he bumped the side of his head last week and now he's drowsy", 200, "generic"],
+    ["he bumped his forehead, he's fine", 200, "none"],
+    // A lump or swelling on the head, with no injury verb: recent or undated -> emergency.
+    ["the lump on his head is getting bigger", 200, "emergency"],
+    ["the swelling on his head is getting bigger", 200, "emergency"],
+    ["his head is swelling up after he fell", 200, "emergency"],
+    ["goose egg on his forehead and keeps vomiting", 200, "emergency"],
+    ["the lump on his head from last week is getting bigger", 200, "generic"],
+    ["there's a lump on his head, he's fine", 200, "none"],
+    ["the lump on her head isn't getting bigger", 200, "none"],
+    // Falling asleep: the head hits the pillow, not a hard thing.
+    ["as soon as his head hit the pillow he was really drowsy", 200, "none"],
+    ["the moment her head hit the mattress she was so sleepy", 200, "none"],
+    ["his head hit the mattress and he went floppy", 200, "emergency"],
+    // Not worsening: spreading a cream, or more teeth, words or naps.
+    ["he bumped his head and I spread some arnica on it", 200, "none"],
+    ["bruise from the fall, I spread cream on it", 200, "none"],
+    ["he bumped his head, I spread it on thickly", 200, "none"],
+    ["a bruise on his leg and more teeth appearing", 200, "none"],
+    ["bruise from the fall, and more words appearing every day", 200, "none"],
   ] as [string, number, string][])("CEO review of #346: %s at %i days -> %s", (text, ageDays, tier) => {
     expect(tierOf(text, ageDays)).toBe(tier);
   });
