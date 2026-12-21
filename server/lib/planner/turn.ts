@@ -191,6 +191,13 @@ const PARENT_FACING: ToolName[] = [
   "reply",
 ];
 
+/**
+ * Tools that log an event: its note is shown in the timeline. Markup is taken out of it and a
+ * tag or "<name>" left in it is refused (LUL-115). The safety filter and the id check do not
+ * read it: a note may hold the parent's own words.
+ */
+const EVENT_NOTED: ToolName[] = ["log_event", "edit_event"];
+
 export const SHIFTED_STATUS =
   "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
 export const CHAT_FAILED_TEXT =
@@ -858,7 +865,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           actions: canonicalizeDecisionActions(decisionArgs.actions, context.baby.pronoun),
         };
       }
-      if (PARENT_FACING.includes(name)) {
+      if (PARENT_FACING.includes(name) || EVENT_NOTED.includes(name)) {
         // LUL-115: markup the server can take out itself costs no repair turn:
         // "<name>Milo</name>" reads "Milo", and a tag with no attributes goes.
         const unmarked = cleanParentMarkupIn(parsed.args);
@@ -878,7 +885,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
-        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
+        const unsafe = EVENT_NOTED.includes(name)
+          ? undefined
+          : unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
         if (unsafe) {
           return {
             refused: {

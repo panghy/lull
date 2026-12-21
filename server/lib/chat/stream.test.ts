@@ -212,6 +212,44 @@ describe("StreamTextGate (leak-safe release)", () => {
     expect(streamed.join("")).toBe("Soon Milo will nap. Bed at 7.");
   });
 
+  it.each([
+    'Long <a href="https://example.com/some/long/path?with=query&and=more-stuff-here-to-exceed-eighty-characters-total-yes">link</a> end',
+    "Nap soon. <function=reply>{...}</function>",
+    "Nap soon. <x:y>hello</x:y>",
+    "Nap soon. <!-- note --> Bed at 7.",
+    "Nap soon. <|im_end|>",
+    "Nap <input disabled value='x'> soon.",
+  ])("never streams a part of a tag of any shape, one character at a time: %s", (text) => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const streamed: string[] = [];
+    const take = (events: ReturnType<typeof gate.push>) => {
+      for (const e of events) if (e.type === "delta") streamed.push(e.text);
+    };
+    for (const ch of text) take(gate.push(ch));
+    take(gate.flush());
+
+    expect(streamed.join("")).not.toMatch(/[<>]/);
+    expect(gate.isBlocked).toBe(true);
+    expect(gate.emittedText).toBe("");
+  });
+
+  it.each([
+    "If she sleeps <an hour, the next window is >2h.",
+    "Weight is <p10 and >p3 here",
+    "if a<b and c>d then ok",
+    "Feeds <every 3 hours> are normal",
+    "She's had <an hour, so it's >2h to the next one.",
+  ])("streams words between < and > as they are, with no reset: %s", (text) => {
+    for (const size of [1, 3, 7, text.length]) {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const chunks = text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!;
+      const events = collect(gate, chunks);
+
+      expect(events.every((e) => e.type === "delta")).toBe(true);
+      expect(events.map((e) => (e.type === "delta" ? e.text : "")).join("")).toBe(text);
+    }
+  });
+
   it("blocks a tag it cannot clean, as any leak (LUL-115)", () => {
     const gate = createStreamTextGate({ babyName: "Milo" });
     const events = collect(gate, ["See ", '<a href="x">this</a>', " now."]);

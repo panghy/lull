@@ -11,6 +11,8 @@ import {
   markupHoldIndex,
   statusLineFromReply,
   stripInternalLeaks,
+  stripInternalLeaksInTool,
+  stripParentMarkup,
   writeBabyName,
 } from "./guards";
 
@@ -166,5 +168,113 @@ describe("markupHoldIndex", () => {
     ["Nap", 0],
   ])("cuts a streamed text after a space that is not inside a tag: %s", (text, index) => {
     expect(markupCutIndex(text)).toBe(index);
+  });
+});
+
+/** The reviewer's strings (r2): a tag of any shape is caught, and words are never deleted. */
+const ODD_TAGS = [
+  'Long <a href="https://example.com/some/long/path?with=query&and=more-stuff-here-to-exceed-eighty-characters-total-yes">link</a> end',
+  "<function=reply>{...}</function>",
+  "<x:y>hello</x:y>",
+  "<!-- note -->",
+  "<|im_end|>",
+  "Nap at 3 <|im_end|>",
+  "Nap <!-- note --> at 3",
+  "Nap at 3</x:y>",
+  "<?xml version='1.0'?> Nap at 3",
+  "Nap <span\nclass='x'>at 3</span>",
+];
+const NOT_TAGS = [
+  "If she sleeps <an hour, the next window is >2h.",
+  "Weight is <p10 and >p3 here",
+  "if a<b and c>d then ok",
+  "Feeds <every 3 hours> are normal",
+  "Naps of < 3 hours, feeds <3h apart, a -> b, 2<3.",
+  "She's had <an hour, so it's >2h to the next one.",
+];
+const TAG_LIKE = /<[a-z/!?|]/i;
+
+describe("a tag of any shape (review r2)", () => {
+  it.each(ODD_TAGS)("is a leak, and goes as the last resort: %s", (text) => {
+    expect(findInternalLeak(text)).toBeDefined();
+    expect(findInternalLeak(cleanParentMarkup(text))).toBeDefined();
+    const stripped = stripInternalLeaks(text);
+    expect(stripped).not.toMatch(TAG_LIKE);
+    expect(findInternalLeak(stripped)).toBeUndefined();
+  });
+
+  it("keeps the words around a tag it removes as the last resort", () => {
+    expect(stripInternalLeaks(ODD_TAGS[0]!)).toBe("Long link end");
+    expect(stripInternalLeaks("Nap <!-- note --> at 3")).toBe("Nap at 3");
+    expect(stripInternalLeaks("<x:y>hello</x:y>")).toBe("hello");
+  });
+
+  it.each(ODD_TAGS)("is held whole in a stream, at every cut: %s", (text) => {
+    for (let cut = 1; cut < text.length; cut += 1) {
+      // What is released holds no tag, or a whole one: the leak check then stops it.
+      const released = stripParentMarkup(text.slice(0, markupCutIndex(text.slice(0, cut))));
+      if (findInternalLeak(released) === undefined) expect(released).not.toMatch(TAG_LIKE);
+    }
+  });
+});
+
+describe("words between < and > that are not a tag (review r2)", () => {
+  it.each(NOT_TAGS)("are not touched, and are no leak: %s", (text) => {
+    expect(cleanParentMarkup(text)).toBe(text);
+    expect(writeBabyName(text, "Milo")).toBe(text);
+    expect(findInternalLeak(text)).toBeUndefined();
+    expect(stripInternalLeaks(text)).toBe(text);
+    expect(cleanParentMarkupIn({ statusLine: text })).toEqual({ statusLine: text });
+  });
+
+  it.each(NOT_TAGS)("are not held back for good in a stream: %s", (text) => {
+    expect(markupHoldIndex(text)).toBe(text.length);
+  });
+});
+
+describe("writeBabyName: the name is written once (review r2)", () => {
+  it.each([
+    ["<name>Milo is stirring", "Milo is stirring"],
+    ["<name> Milo is stirring", "Milo is stirring"],
+    ["<name>milo is stirring", "Milo is stirring"],
+    ["<name>\nMilo\n</name> ok", "Milo ok"],
+    ["<name>Mi<b>lo</b></name> x", "Milo x"],
+    ["Soon <name>Milo's nap. Then <name> eats.", "Soon Milo's nap. Then Milo eats."],
+    ["<name>Milos is another child", "MiloMilos is another child"],
+    ["<name> is up", "Milo is up"],
+  ])("%j → %j", (text, shown) => {
+    expect(writeBabyName(text, "Milo")).toBe(shown);
+  });
+
+  it("reads a name with a sign of its own", () => {
+    expect(writeBabyName("<name>Zoë-Mae (2) sleeps", "Zoë-Mae (2)")).toBe("Zoë-Mae (2) sleeps");
+  });
+});
+
+describe("an event's note (review r2)", () => {
+  it("reads a note and a note event's text for tags, and nothing else of the payload", () => {
+    const sleepId = "0b0e6c0e-1111-4222-8333-444455556666";
+    expect(
+      internalLeakInTool("log_event", { type: "diaper", payload: { note: 'A <a href="x">lot</a>' } }),
+    ).toBe('<a href="x">');
+    expect(
+      internalLeakInTool("edit_event", { eventId: sleepId, payload: { text: "<|im_end|>" } }),
+    ).toBe("<|im_end|>");
+    // The parent's own words: an id-like word in a note is no leak (event-author-notes).
+    expect(
+      internalLeakInTool("log_event", { type: "stir", payload: { sleepId, note: "feed_bottle" } }),
+    ).toBeUndefined();
+  });
+
+  it("takes the tag out of a note as the last resort", () => {
+    expect(
+      stripInternalLeaksInTool("log_event", {
+        type: "diaper",
+        payload: { kind: "wet", note: 'A <a href="x">lot</a>, feed_bottle after' },
+      }),
+    ).toEqual({
+      ok: true,
+      args: { type: "diaper", payload: { kind: "wet", note: "A lot, feed_bottle after" } },
+    });
   });
 });

@@ -11,6 +11,7 @@ import {
   findInternalLeak,
   holdsNamePlaceholder,
   NAME_PLACEHOLDER,
+  writeBabyName,
   PLAN_ROW_ID_RE,
   unsafeAdvice,
 } from "../planner/guards";
@@ -98,7 +99,7 @@ function sanitizeSuggestion(
   if (cleaned.includes(NAME_PLACEHOLDER)) {
     const name = options.babyName?.trim();
     if (!name) return null;
-    cleaned = cleaned.replaceAll(NAME_PLACEHOLDER, name);
+    cleaned = writeBabyName(cleaned, name);
   }
   if (holdsNamePlaceholder(cleaned)) return null;
   if (!/\p{L}|\p{N}/u.test(cleaned)) return null;

@@ -887,30 +887,51 @@ export function holdsNamePlaceholder(value: unknown): boolean {
 
 /** The longest text between "<name>" and "</name>" that is read as a name the model wrapped. */
 const WRAPPED_NAME_MAX = 40;
-/** The most spaces on either side of that text. */
+/** The most spaces (or line ends) on either side of that text. */
 const WRAPPED_NAME_PAD = 8;
 /** "<name>Milo</name>", "<NAME> Milo </NAME>": the model wrapped a name in the placeholder's tag. */
 const WRAPPED_NAME_RE = new RegExp(
-  `<name\\s*>[^\\S\\n]{0,${WRAPPED_NAME_PAD}}([^<>\\s][^<>\\n]{0,${WRAPPED_NAME_MAX - 1}}?)` +
-    `[^\\S\\n]{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`,
+  `<name\\s*>\\s{0,${WRAPPED_NAME_PAD}}([^<>\\s][^<>\\n]{0,${WRAPPED_NAME_MAX - 1}}?)` +
+    `\\s{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`,
   "gi",
 );
-const EMPTY_NAME_RE = new RegExp(`<name\\s*>[^\\S\\n]{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`, "gi");
+const EMPTY_NAME_RE = new RegExp(`<name\\s*>\\s{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`, "gi");
 const NAME_CLOSE_RE = /<\/name\s*>/gi;
 
 /**
- * An HTML/XML-like tag: "<b>", "</status>", "<br/>", "<a href=…>". The name starts with a
- * letter right after "<" (or "</"), so "< 3 hours", "<3h", "2<3" and "->" are not tags.
+ * The name of a tag the server takes out itself: a letter right after "<" (or "</"), then
+ * letters, digits, "_" or "-". So "< 3 hours", "<3h", "2<3" and "->" are not tags.
  */
 const TAG_NAME = "[a-z][a-z0-9_-]{0,30}";
-const TAG_ATTRS_MAX = 80;
-const TAG_SOURCE = `<\\/?(${TAG_NAME})(?:\\s[^<>]{0,${TAG_ATTRS_MAX}})?>`;
 /**
  * A run of tags with no attributes ("</p><p>"), and the spaces after it. The tags go and their
  * inner text stays. The bare "<name>" is not one of them.
  */
 const SIMPLE_TAG = `<\\/?(?!name\\s*\\/?>)${TAG_NAME}\\s*\\/?>`;
 const SIMPLE_TAGS_RE = new RegExp(`(?:${SIMPLE_TAG})+[ \\t]*`, "gi");
+/** After a tag's name: a word and "=" (href="…", class='x', id=a). That is what attributes look like. */
+const ATTRIBUTE = "\\s[^\\s<>=\"']+\\s*=";
+const ATTRIBUTE_TEST = new RegExp(ATTRIBUTE);
+/**
+ * Every shape of markup, of any length (review r2). Words between "<" and ">" with spaces and
+ * no attribute are not one of them, and are never touched: "sleeps <an hour, then >2h",
+ * "<p10 and >p3", "a<b and c>d", "<every 3 hours>".
+ */
+const TAG_SOURCE = [
+  // "<!-- note -->", whole, with what it holds.
+  "<!--[\\s\\S]*?-->",
+  // '<a href="…">', "<span\nclass='x'>": a word, then attributes.
+  `<[a-z][^\\s<>]*[^<>]*?${ATTRIBUTE}[^<>]*>`,
+  // "<b>", "<br/>", "<x:y>", "<function=reply>": one word. Not a link or an address written
+  // in angle brackets ("<https://lull.baby/help>", "<help@lull.baby>").
+  "<(?![^\\s<>]*(?::\\/\\/|@))[a-z][^\\s<>]*\\s*>",
+  // "</b>", "</x:y>".
+  "<\\/[^<>]*>",
+  // "<!DOCTYPE html>", "<?xml … ?>".
+  "<[!?][^<>]*>",
+  // "<|im_end|>": a token of the model's own.
+  "<[|｜][^\\s<>]*>",
+].join("|");
 const TAG_RE = new RegExp(TAG_SOURCE, "gi");
 /** Tags that end a line or a block: a space takes their place, so the words stay apart. */
 const BLOCK_TAGS: ReadonlySet<string> = new Set([
@@ -925,20 +946,22 @@ const BLOCK_TAGS: ReadonlySet<string> = new Set([
  */
 export function stripParentMarkup(text: string): string {
   if (!text.includes("<")) return text;
-  const unwrapped = text
+  // The simple tags go first, so a name wrapped with one inside ("<name>Mi<b>lo</b></name>")
+  // is still read as the name.
+  return text
+    .replace(SIMPLE_TAGS_RE, (match, offset: number) => {
+      // One space at most where the tags were: none after a space or at the start of the text.
+      if (offset === 0 || /\s/.test(text[offset - 1]!)) return "";
+      if (/[ \t]$/.test(match)) return " ";
+      const block = [...match.matchAll(/<\/?([a-z][a-z0-9]*)/gi)].some((tag) =>
+        BLOCK_TAGS.has(tag[1]!.toLowerCase()),
+      );
+      return block ? " " : "";
+    })
     .replace(WRAPPED_NAME_RE, "$1")
     .replace(EMPTY_NAME_RE, NAME_PLACEHOLDER)
     .replace(NAME_CLOSE_RE, "")
     .replace(NAME_OPEN_RE, NAME_PLACEHOLDER);
-  return unwrapped.replace(SIMPLE_TAGS_RE, (match, offset: number) => {
-    // One space at most where the tags were: none after a space or at the start of the text.
-    if (offset === 0 || /\s/.test(unwrapped[offset - 1]!)) return "";
-    if (/[ \t]$/.test(match)) return " ";
-    const block = [...match.matchAll(/<\/?([a-z][a-z0-9]*)/gi)].some((tag) =>
-      BLOCK_TAGS.has(tag[1]!.toLowerCase()),
-    );
-    return block ? " " : "";
-  });
 }
 
 /**
@@ -954,10 +977,18 @@ export function cleanParentMarkup(text: string): string {
   return cleaned === text ? text : cleaned.trim();
 }
 
-/** `cleanParentMarkup`, and then the baby's name (or the caller's fallback) for each "<name>". */
+/**
+ * `cleanParentMarkup`, and then the baby's name (or the caller's fallback) for each "<name>".
+ * The name is written once where the model wrote it after the placeholder too
+ * ("<name>Milo is stirring" reads "Milo is stirring").
+ */
 export function writeBabyName(text: string, name: string): string {
   const cleaned = cleanParentMarkup(text);
-  return cleaned.includes(NAME_PLACEHOLDER) ? cleaned.replaceAll(NAME_PLACEHOLDER, name) : cleaned;
+  if (!cleaned.includes(NAME_PLACEHOLDER)) return cleaned;
+  const written = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return cleaned
+    .replace(new RegExp(`<name>\\s*${written}(?![\\p{L}\\p{N}])`, "giu"), () => name)
+    .replaceAll(NAME_PLACEHOLDER, name);
 }
 
 /**
@@ -1006,31 +1037,43 @@ function stripTags(text: string): string {
   return text.replace(TAG_RE, (match) => (NAME_OPEN_TEST.test(match) ? match : ""));
 }
 
-/** An unfinished tag at the end of a streamed text: "<na", "</name", '<a href="x'. */
-const OPEN_TAG_TAIL_RE = new RegExp(
-  `<(?:\\/?(?:${TAG_NAME}(?:\\s[^<>]{0,${TAG_ATTRS_MAX}})?)?)$`,
-  "i",
-);
+/**
+ * The start of a tag at the end of a streamed text, its ">" not there yet: "<", "<na",
+ * "</name", '<a href="x', "<!-- no", "<|im_".
+ */
+const OPEN_TAG_TAIL_RE = /<(?:[a-z][^<>]*|\/[^<>]*|[!?][^<>]*|[|｜][^\s<>]*)?$/i;
+/**
+ * A "<word" with spaces after it and no attribute yet is held for this many characters: one
+ * that is a tag shows an attribute by then ('<input disabled value="x">'), and one that is
+ * not ("sleeps <an hour and wakes happy") is only late by a few words.
+ */
+const OPEN_WORDS_MAX = 64;
 /** After "<name>": a short text with no tag in it, then nothing or the start of "</name>". */
 const WRAPPED_NAME_TAIL_RE = new RegExp(
-  `<name\\s*>[^<>\\n]{0,${WRAPPED_NAME_MAX + 2 * WRAPPED_NAME_PAD}}` +
+  `<name\\s*>[^<>]{0,${WRAPPED_NAME_MAX + 2 * WRAPPED_NAME_PAD}}` +
     "(?:<(?:\\/(?:n(?:a(?:m(?:e\\s*)?)?)?)?)?)?$",
   "i",
 );
 
 /**
  * Where a streamed text must be held back (LUL-115): the start of a tag that is not finished
- * yet ("<na", "</na"), or of a "<name>" whose "</name>" may still come. The text before it can
- * be cleaned and released. `text.length` when nothing is held. A "<" before a digit or a
- * space, and a lone "<" before more text, hold nothing.
+ * yet ("<na", "</na", '<a href="x'), or of a "<name>" whose "</name>" may still come. The text
+ * before it can be cleaned and released. `text.length` when nothing is held. A "<" before a
+ * digit or a space, and a lone "<" before more text, hold nothing.
  */
 export function markupHoldIndex(text: string): number {
-  const lastOpen = text.lastIndexOf("<");
-  if (lastOpen === -1) return text.length;
+  if (!text.includes("<")) return text.length;
+  const comment = text.lastIndexOf("<!--");
+  if (comment !== -1 && !text.includes("-->", comment)) return comment;
   const wrapped = WRAPPED_NAME_TAIL_RE.exec(text);
   if (wrapped) return wrapped.index;
   const tail = OPEN_TAG_TAIL_RE.exec(text);
-  return tail ? tail.index : text.length;
+  if (!tail) return text.length;
+  const open = tail[0];
+  // Words after "<word": a tag only when they read as attributes.
+  const words = /^<[a-z]/i.test(open) && /\s/.test(open);
+  if (words && open.length > OPEN_WORDS_MAX && !ATTRIBUTE_TEST.test(open)) return text.length;
+  return tail.index;
 }
 
 /**
@@ -1330,6 +1373,9 @@ export function stripInternalLeaks(text: string): string {
   return urls.restore(cleaned);
 }
 
+/** The model-written texts of an event's payload: the timeline shows them. */
+const EVENT_TEXT_KEYS = ["note", "text", "details"] as const;
+
 /**
  * Walks only the parent-facing text fields of a tool call (leaving real internal fields like
  * `sleepEventId`, `rowId`, `kind: "dream_feed"`, `choice: "let_sleep"`, `point: "should_wake_by"`
@@ -1415,6 +1461,19 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
     }
     case "reply":
       return check(obj.text);
+    case "log_event":
+    case "edit_event": {
+      // An event's note is shown in the timeline. It may hold the parent's own words, so only
+      // markup is looked for (LUL-115): "feed_bottle" in a note is no leak.
+      const payload = obj.payload as Record<string, unknown> | null | undefined;
+      if (!payload || typeof payload !== "object") return undefined;
+      for (const key of EVENT_TEXT_KEYS) {
+        const value = payload[key];
+        const found = typeof value === "string" ? findTag(value) : undefined;
+        if (found) return found;
+      }
+      return undefined;
+    }
     default:
       return undefined;
   }
@@ -1536,6 +1595,23 @@ export function stripInternalLeaksInTool(
     }
     case "reply": {
       cleaned = { ...obj, text: cleanRequired(obj.text) };
+      break;
+    }
+    case "log_event":
+    case "edit_event": {
+      const payload = obj.payload as Record<string, unknown> | null | undefined;
+      if (!payload || typeof payload !== "object") return { ok: true, args };
+      const texts: Record<string, unknown> = { ...payload };
+      for (const key of EVENT_TEXT_KEYS) {
+        const value = texts[key];
+        if (typeof value !== "string") continue;
+        // Only the tags go: the rest may be the parent's own words.
+        const stripped = stripTags(cleanParentMarkup(value)).replace(/[ \t]{2,}/g, " ").trim();
+        if (stripped.length > 0) texts[key] = stripped;
+        else if (key === "note") delete texts[key];
+        else emptied = true;
+      }
+      cleaned = { ...obj, payload: texts };
       break;
     }
     default:
