@@ -159,10 +159,11 @@ final class ComplicationTests: XCTestCase {
     }
 
     func testBedtimeCueSaysBedtimeSoonAndMouthWordBed() {
-        let s = WatchNowState(mode: .awake, phaseLabel: "Bedtime soon", symbol: "moon.stars.fill", tint: .sun, clock: .countDown(to: now.addingTimeInterval(600)),
-                              track: .solid, subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: true)
+        let s = WatchNowState(mode: .awake, phaseLabel: "Bedtime in", symbol: "moon.stars.fill", tint: .sun, clock: .countDown(to: now.addingTimeInterval(600)),
+                              track: .solid, subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: true, inCueZone: true)
         XCTAssertEqual(s.complication(now: now).phaseLabel, "Bedtime soon"); XCTAssertEqual(s.complication(now: now).mouthLabel, "BED")
-        var nap = s; nap.isBedtime = false; nap.phaseLabel = "Nap soon"
+        var nap = s; nap.isBedtime = false; nap.phaseLabel = "Nap in"
+        XCTAssertEqual(nap.complication(now: now).phaseLabel, "Nap soon", "LUL-79: no number on the face, so \"soon\"")
         XCTAssertEqual(nap.complication(now: now).mouthLabel, "NAP")
     }
 
@@ -178,8 +179,9 @@ final class ComplicationTests: XCTestCase {
     }
 
     func testWatchNowStatePopulatesTintAndTrack() {
-        let s = WatchNowState(mode: .awake, phaseLabel: "Nap soon", symbol: "moon.stars.fill", tint: .sun, clock: .countDown(to: now.addingTimeInterval(600)),
-                              track: .progress(now.addingTimeInterval(-3000)...now.addingTimeInterval(600)), subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil)
+        let s = WatchNowState(mode: .awake, phaseLabel: "Nap in", symbol: "moon.stars.fill", tint: .sun, clock: .countDown(to: now.addingTimeInterval(600)),
+                              track: .progress(now.addingTimeInterval(-3000)...now.addingTimeInterval(600)), subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil,
+                              inCueZone: true)
         let c = s.complication(now: now)
         XCTAssertEqual(c.tint, .cue); XCTAssertEqual(c.trackStart, now.addingTimeInterval(-3000)); XCTAssertEqual(c.trackEnd, now.addingTimeInterval(600))
         var o = s; o.isOverdue = true; o.track = .solid

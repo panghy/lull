@@ -164,8 +164,8 @@ import SwiftUI
         XCTAssertEqual(d.targetLabel, "Feed 3:00p"); XCTAssertEqual(d.tint, .mint)
     }
     func testAwakeTieGoesToSleep() {
-        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 35), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Next nap in")
-        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 40), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Next nap in")
+        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 35), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Nap in")
+        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 40), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Nap in")
     }
     func testAwakeFeedBeyondAnHourStaysAwake() {
         XCTAssertEqual(disp(awakeFeed(feedAt: t(17, 0)), t(14, 30)).phaseLabel, "Awake")

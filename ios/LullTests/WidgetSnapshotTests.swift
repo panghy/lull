@@ -420,10 +420,11 @@ import SwiftData
 
     func testWordsFlipAtEachBoundaryLikeTheLiveActivity() {
         let b = awake()
-        XCTAssertEqual(display(b, at: t(14, 0)).phaseLabel, "Next nap in")
-        XCTAssertEqual(display(b, at: t(15, 19)).phaseLabel, "Next nap in")
-        XCTAssertEqual(display(b, at: t(15, 20)).phaseLabel, "Nap soon", "at cueFromAt")
-        XCTAssertEqual(display(b, at: t(15, 34)).phaseLabel, "Nap soon")
+        // LUL-79: the countdown says "Nap in" either side of cueFrom; the cue zone shows in the tint, not the words
+        XCTAssertEqual(display(b, at: t(14, 0)).phaseLabel, "Nap in")
+        XCTAssertEqual(display(b, at: t(15, 19)).phaseLabel, "Nap in"); XCTAssertEqual(display(b, at: t(15, 19)).tint, .sun)
+        XCTAssertEqual(display(b, at: t(15, 20)).phaseLabel, "Nap in", "at cueFromAt"); XCTAssertEqual(display(b, at: t(15, 20)).tint, .sand)
+        XCTAssertEqual(display(b, at: t(15, 34)).phaseLabel, "Nap in")
         XCTAssertEqual(display(b, at: t(15, 35)).phaseLabel, "Nap now", "at idealAt")
         XCTAssertEqual(display(b, at: t(15, 59)).phaseLabel, "Nap now")
         XCTAssertEqual(display(b, at: t(16, 0)).phaseLabel, "Nap overdue", "at downByAt")
@@ -432,7 +433,7 @@ import SwiftData
     func testBedtimeUsesTheBedtimeWords() {
         let b = awake(bedtime: true)
         XCTAssertEqual(display(b, at: t(14, 0)).phaseLabel, "Bedtime in")
-        XCTAssertEqual(display(b, at: t(15, 25)).phaseLabel, "Bedtime soon")
+        XCTAssertEqual(display(b, at: t(15, 25)).phaseLabel, "Bedtime in")
         XCTAssertEqual(display(b, at: t(15, 40)).phaseLabel, "Bedtime now")
         XCTAssertEqual(display(b, at: t(16, 5)).phaseLabel, "Bedtime overdue")
     }
@@ -452,8 +453,8 @@ import SwiftData
             let live = LullActivityPresentation(babyId: theo, state: state, now: now, calendar: cal)
             XCTAssertEqual(display(b, at: now).phaseLabel, live.phaseLabel, "phase \(phase)")
         }
-        XCTAssertEqual(display(b, at: t(14, 0)).phaseLabel, "Next nap in")
-        XCTAssertEqual(display(b, at: t(15, 25)).phaseLabel, "Nap soon")
+        XCTAssertEqual(display(b, at: t(14, 0)).phaseLabel, "Nap in")
+        XCTAssertEqual(display(b, at: t(15, 25)).phaseLabel, "Nap in")
         XCTAssertEqual(display(b, at: t(15, 40)).phaseLabel, "Nap now")
         XCTAssertEqual(display(b, at: t(16, 5)).phaseLabel, "Nap overdue")
     }
@@ -508,7 +509,7 @@ import SwiftData
         let b = awake()
         let tl = WidgetDisplay.timeline(baby: b, updatedAt: t(14, 0), now: t(14, 0), calendar: cal)
         XCTAssertEqual(tl.entries.map(\.date), [t(14, 0), t(15, 20), t(15, 35), t(16, 0), t(18, 0)])
-        XCTAssertEqual(tl.entries.map(\.display.phaseLabel), ["Next nap in", "Nap soon", "Nap now", "Nap overdue", "Open Lull"])
+        XCTAssertEqual(tl.entries.map(\.display.phaseLabel), ["Nap in", "Nap in", "Nap now", "Nap overdue", "Open Lull"])
         XCTAssertEqual(tl.policy, .never, "once stale there is nothing left to reload")
     }
 
@@ -549,7 +550,7 @@ import SwiftData
         let tl = WidgetDisplay.timeline(baby: b, updatedAt: t(14, 0), now: t(15, 0), calendar: cal)
         let ticked = WidgetDisplay.ticked(tl.entries, baby: b, updatedAt: t(14, 0), every: 10 * 60, calendar: cal)
         XCTAssertEqual(ticked.map(\.date).prefix(4), [t(15, 0), t(15, 10), t(15, 20), t(15, 30)])
-        XCTAssertEqual(ticked.map(\.display.phaseLabel).prefix(4), ["Next nap in", "Next nap in", "Nap soon", "Nap soon"])
+        XCTAssertEqual(ticked.map(\.display.phaseLabel).prefix(4), ["Nap in", "Nap in", "Nap in", "Nap in"])
         XCTAssertEqual(ticked.last?.display.kind, .stale)
         XCTAssertLessThanOrEqual(ticked.count, 60)
     }
@@ -707,6 +708,8 @@ import SwiftData
 
     func testVoiceOverDropsTheNameAndTimesWhenPrivate() {
         let d = display(awake(), at: t(15, 25))
+        // LUL-79: VoiceOver reads no number here, so the label is the "soon" form ("Nap in" on screen sits beside the timer)
+        XCTAssertEqual(d.phaseLabel, "Nap in")
         XCTAssertEqual(d.spoken(includingName: true), "Theo. Nap soon. Ideal 3:35p")
         XCTAssertEqual(d.spoken(includingName: false, includingTarget: false), "Nap soon")
         let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

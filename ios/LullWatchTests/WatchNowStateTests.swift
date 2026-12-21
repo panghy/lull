@@ -43,7 +43,7 @@ final class WatchNowStateTests: XCTestCase {
         let wake = now.addingTimeInterval(-6000)
         let napSoon = plan(row("n", likely: 12 * 60, latest: 30 * 60))
         let soon = WatchNowState.compute(events: [woke], plan: napSoon, now: now)
-        XCTAssertEqual(soon.phaseLabel, "Nap soon")
+        XCTAssertEqual(soon.phaseLabel, "Nap in", "LUL-79: a label beside a number says \"… in\"")
         XCTAssertEqual(soon.elapsedSince, wake); XCTAssertEqual(soon.elapsedWord, "Awake")
         XCTAssertEqual(soon.subline, "ideal " + WatchFmt.short(now.addingTimeInterval(720)), "the subline stays, for VoiceOver")
 
@@ -80,15 +80,15 @@ final class WatchNowStateTests: XCTestCase {
         XCTAssertNil(nursing.complication(now: now).elapsedSince)
     }
 
-    func testAwakeInTheCueZoneSaysNapSoonAndCountsDownToTheIdealTime() {
+    func testAwakeInTheCueZoneSaysNapInAndCountsDownToTheIdealTime() {
         let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)   // earliest (cueFrom) = 3 min ago
-        XCTAssertEqual(s.phaseLabel, "Nap soon"); XCTAssertEqual(s.clock, .countDown(to: now.addingTimeInterval(720))); XCTAssertFalse(s.isOverdue)
+        XCTAssertEqual(s.phaseLabel, "Nap in"); XCTAssertTrue(s.inCueZone); XCTAssertEqual(s.clock, .countDown(to: now.addingTimeInterval(720))); XCTAssertFalse(s.isOverdue)
         XCTAssertEqual(s.tint, .sun)
     }
 
-    func testBeforeCueFromTheWatchSaysNextNapInOrBedtimeIn() {
+    func testBeforeCueFromTheWatchSaysNapInOrBedtimeIn() {
         let pre = WatchNowState.compute(events: [], plan: plan(row("n", likely: 50 * 60, latest: 70 * 60)), now: now)   // cueFrom 35 min ahead
-        XCTAssertEqual(pre.phaseLabel, "Next nap in"); XCTAssertEqual(pre.clock, .countDown(to: now.addingTimeInterval(3000)))
+        XCTAssertEqual(pre.phaseLabel, "Nap in"); XCTAssertFalse(pre.inCueZone); XCTAssertEqual(pre.clock, .countDown(to: now.addingTimeInterval(3000)))
         let bed = WatchNowState.compute(events: [], plan: plan(row("b", likely: 50 * 60, latest: 70 * 60, kind: PlanKind.bedtime)), now: now)
         XCTAssertEqual(bed.phaseLabel, "Bedtime in"); XCTAssertTrue(bed.isBedtime)
         XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(row("n", likely: 3 * 3600, latest: 4 * 3600)), now: now).phaseLabel, "Awake", "beyond the 60 minute lead")
@@ -99,11 +99,15 @@ final class WatchNowStateTests: XCTestCase {
     func testTheCueZoneStartsExactlyAtCueFromAndUsesTheGradientWhenThereIsOne() {
         var r = row("n", likely: 30 * 60, latest: 50 * 60)
         r.gradient = Gradient(cueFrom: now.addingTimeInterval(60), idealDown: now.addingTimeInterval(30 * 60))
-        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(r), now: now).phaseLabel, "Next nap in")
-        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(r), now: now.addingTimeInterval(60)).phaseLabel, "Nap soon")
+        XCTAssertFalse(WatchNowState.compute(events: [], plan: plan(r), now: now).inCueZone)
+        XCTAssertTrue(WatchNowState.compute(events: [], plan: plan(r), now: now.addingTimeInterval(60)).inCueZone)
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(r), now: now.addingTimeInterval(60)).phaseLabel, "Nap in", "LUL-79: the number keeps \"in\"")
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(r), now: now.addingTimeInterval(60)).complication(now: now).phaseLabel, "Nap soon",
+                       "the Watch face has no number: \"soon\"")
         var bed = row("b", likely: 30 * 60, latest: 50 * 60, kind: PlanKind.bedtime)
         bed.gradient = Gradient(cueFrom: now.addingTimeInterval(60), idealDown: now.addingTimeInterval(30 * 60))
-        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(bed), now: now.addingTimeInterval(61)).phaseLabel, "Bedtime soon")
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(bed), now: now.addingTimeInterval(61)).phaseLabel, "Bedtime in")
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(bed), now: now.addingTimeInterval(61)).complication(now: now).phaseLabel, "Bedtime soon")
     }
 
     func testTheHeroHasOneConstantHeaderRowAndAThreePointBar() {
