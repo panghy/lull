@@ -87,6 +87,10 @@ final class MockAPIClient: APIClient {
     func dropSleeps(endingAfter t: Date) {
         for (id, v) in stored where v.event.type == EventKind.sleep && (v.event.endAt.map { $0 > t } ?? true) { stored[id] = nil }
     }
+    /// LUL-110: the one sleep the switch's wake ends: the ring's "Awake for" counts from its end, as the plan's `lastWakeAt` says.
+    func logWake(at t: Date) {
+        put(EventDTO(id: "seed-unlogged-wake", type: EventKind.sleep, start: t.addingTimeInterval(-3600), end: t, payload: ["location": "crib"], updatedAt: t))
+    }
     func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
     /// The plan the server has is a shifted one (the model did not answer), until a re-plan works.

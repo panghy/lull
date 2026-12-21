@@ -91,9 +91,10 @@ final class AppEnvironment {
             mock.planFlaggedNote = env["LULL_PLAN_NOTE"]
             // LULL_UNLOGGED_SLEEP=1: the plan carries `likelyUnloggedSleep`, the last wake 5 h 30 min before the mock clock (LUL-110).
             // The seeded naps since that wake go too: a sleep logged after it would hide the line (Home hides it once one is logged).
+            // One nap ends at the wake, so the log, the ring's "Awake for" and `lastWakeAt` all say the same time.
             if env["LULL_UNLOGGED_SLEEP"] == "1" {
                 let t = mock.clock().addingTimeInterval(-5.5 * 3600)
-                mock.planUnloggedSleepSince = t; mock.dropSleeps(endingAfter: t)
+                mock.planUnloggedSleepSince = t; mock.dropSleeps(endingAfter: t); mock.logWake(at: t)
             }
             // LULL_FAIL_MODEL_SAVE=1: the first PATCH /settings fails (no connection), the second works.
             if env["LULL_FAIL_MODEL_SAVE"] == "1" { mock.failOnce["settingsUpdate"] = .offline }

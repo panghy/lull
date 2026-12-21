@@ -74,7 +74,7 @@ import SwiftData
     func testASleepThatEndedBeforeTheWakeKeepsTheLine() throws {
         let store = try makeStore(); hinted(store)
         store.log(EventKind.sleep, start: wake(6, 0), end: wake(8, 0))
-        XCTAssertEqual(store.planNotice, .unloggedSleep(since: wake(8, 40)))
+        XCTAssertEqual(store.planNotice, .unloggedSleep(since: wake(8, 0)), "LUL-110 r4: the line names the ring's awake-since, the local wake")
     }
     /// The server cuts times to milliseconds, so a nap that ends a hair after the (cut) wake is the nap the hint is measured from, not a new one.
     func testASleepEndingWithinAMillisecondOfTheWakeKeepsTheLine() throws {

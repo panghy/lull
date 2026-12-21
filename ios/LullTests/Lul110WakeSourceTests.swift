@@ -87,4 +87,13 @@ import SwiftData
         hint(store, at(14, 10).addingTimeInterval(-25 * 3600))
         XCTAssertNil(store.planNotice)
     }
+    /// The mock behind LULL_UNLOGGED_SLEEP=1: the last sleep left in its log ends at the plan's `lastWakeAt`, so the ring and the line agree.
+    func testTheMocksLogEndsAtTheWakeItSaysInThePlan() {
+        let now = at(14, 10), t = now.addingTimeInterval(-5.5 * 3600)
+        let mock = MockAPIClient(clock: { now })
+        mock.dropSleeps(endingAfter: t); mock.logWake(at: t)
+        let ends = mock.events.values.filter { $0.type == EventKind.sleep }.compactMap(\.endAt)
+        XCTAssertEqual(ends.max(), t)
+        XCTAssertFalse(mock.events.values.contains { $0.type == EventKind.sleep && $0.endAt == nil })
+    }
 }
