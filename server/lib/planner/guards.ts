@@ -1346,7 +1346,8 @@ const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${O
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
   if (/\b(?:fever|feverish|high temperature)\b/i.test(text) && !NO_FEVER.test(text)) return true;
-  const notLower = (index: number) => !LOWER_THAN.test(text.slice(0, index));
+  const notLower = (index: number) =>
+    !LOWER_THAN.test(text.slice(Math.max(0, index - NEGATION_WINDOW), index));
   for (const match of text.matchAll(FAHRENHEIT)) {
     if (notLower(match.index)) return true;
   }
@@ -1486,12 +1487,16 @@ function parentAnswerLines(text: string): string[] {
 
 const GUARDED_CLAUSE_SPLIT = /[.!?;]+|,(?!\s*(?:cracked|dry)\s+lips\b)|\b(?:but|however)\b/i;
 
+/** How far back (in characters) a negation of a sign or temperature is looked for. */
+const NEGATION_WINDOW = 60;
+
 function matchesGuarded(said: string, patterns: readonly RegExp[]): boolean {
   for (const clause of said.split(GUARDED_CLAUSE_SPLIT)) {
     const feverNegated = NO_FEVER.test(clause);
     for (const pattern of patterns) {
       for (const match of clause.matchAll(pattern)) {
-        const before = clause.slice(0, match.index);
+        // Negation sits just before the sign; a fixed window keeps this linear in the length.
+        const before = clause.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index);
         if (SYMPTOM_NEGATION_BEFORE.test(before)) continue;
         if (feverNegated && /\bfever\b/i.test(match[0])) continue;
         return true;
