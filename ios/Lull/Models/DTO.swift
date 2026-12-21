@@ -293,6 +293,8 @@ struct PlanDTO: Codable, Hashable {
     var nightKnown = false
     /// The event-log revision the planner had seen when it made this plan; nil from a server that does not send it.
     var logRev: Int?
+    /// LUL-110: the server thinks a sleep was not logged since `lastWakeAt`. Absent from an older server, or when the time is unreadable.
+    var likelyUnloggedSleep: LikelyUnloggedSleepDTO?
 
     init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", note: String? = nil, createdAt: Date = Date(),
          night: NightDTO? = nil, nightKnown: Bool = false) {
@@ -300,7 +302,7 @@ struct PlanDTO: Codable, Hashable {
         self.night = night; self.nightKnown = nightKnown || night != nil
     }
 
-    private enum CodingKeys: String, CodingKey { case rows, dayStart, status, note, createdAt, night, nightKnown, logRev }
+    private enum CodingKeys: String, CodingKey { case rows, dayStart, status, note, createdAt, night, nightKnown, logRev, likelyUnloggedSleep }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -313,8 +315,14 @@ struct PlanDTO: Codable, Hashable {
         night = try? c.decodeIfPresent(NightDTO.self, forKey: .night)
         let nullNight = c.contains(.night) && ((try? c.decodeNil(forKey: .night)) ?? false)   // an unreadable object is not a statement
         logRev = try? c.decodeIfPresent(Int.self, forKey: .logRev)
+        likelyUnloggedSleep = try? c.decodeIfPresent(LikelyUnloggedSleepDTO.self, forKey: .likelyUnloggedSleep)   // unreadable = absent
         nightKnown = night != nil || nullNight || ((try? c.decodeIfPresent(Bool.self, forKey: .nightKnown)) ?? false)
     }
+}
+
+/// `plan.likelyUnloggedSleep`: `{ lastWakeAt }`.
+struct LikelyUnloggedSleepDTO: Codable, Hashable {
+    var lastWakeAt: Date
 }
 
 /// `plan.night`: the sleep that opened the night, when it began, and when the night ended (absent while it is open).

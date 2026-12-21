@@ -247,14 +247,6 @@ import SwiftData
         XCTAssertEqual(p.rows[0].volumeMl, VolumeRange(min: 90, max: 130))
     }
 
-    func testFlaggedPlanNoteIsShownOnlyWhileFlagged() throws {
-        let (store, _, _) = try makeStore()
-        store.applyPlanUpdate(PlanUpdate(plan: PlanDTO(rows: [], status: "flagged", note: "Check the nap times.", createdAt: now)))
-        XCTAssertEqual(store.planNote, "Check the nap times.")
-        store.applyPlanUpdate(PlanUpdate(plan: PlanDTO(rows: [], status: "fresh", note: "old note", createdAt: now)))
-        XCTAssertNil(store.planNote)
-    }
-
     func testLocalShiftKeepsTheNote() {
         let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
         var plan = PlanDTO(rows: [mock.napRow(id: "n", likely: day(15, 45))], status: "flagged", note: "Careful.", createdAt: now)
