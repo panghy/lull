@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import SwiftUI
 @testable import Lull
 
 /// LUL-112: starting a sleep while one is open asks instead (app half). The copy, the Woke earlier bounds, each button, a 409 from the
@@ -487,5 +488,21 @@ import SwiftData
             XCTAssertGreaterThanOrEqual(contrast(fg, p.bg), 4.5, "\(name) on bg")
             XCTAssertGreaterThanOrEqual(contrast(fg, p.card), 4.5, "\(name) on card")
         }
+    }
+
+    func testCancellingTheSheetAfterAReopen409LeavesNoOpAndTheServersCopyBack() async throws {
+        let (store, mock) = try makeStore()
+        let nap = store.logSleep(start: at(13, 0), end: at(13, 40), location: "crib")
+        await store.flush()
+        mock.openSleepConflict = info(start: at(14, 30), id: "7a7a7a7a-0000-4000-8000-000000000002")
+        var e = try XCTUnwrap(store.event(id: nap.id)); e.end = nil
+        store.update(e)
+        await store.flush()
+        XCTAssertNotNil(store.openSleepAsk)
+        store.cancelOpenSleepAsk()
+        XCTAssertEqual(store.pendingCount, 0, "the refused PATCH is not in the queue")
+        await store.flush(); await store.refresh()
+        XCTAssertEqual(mock.patchRequests.filter { $0.id == nap.id }.count, 1)
+        XCTAssertEqual(store.event(id: nap.id)?.end, at(13, 40))
     }
 }
