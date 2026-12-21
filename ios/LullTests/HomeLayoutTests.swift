@@ -439,18 +439,39 @@ import XCTest
         XCTAssertEqual(a.height, b.height, accuracy: 0.5, "\(what): height", file: file, line: line)
     }
 
-    /// The full card is 132 pt; it shows only where that fits under the ring (the room is measured, never read off the device). On the
-    /// 17 Pro default the room is 86.6 pt, and on the SE and the Pro Max less than the card, so it is the one line there; a phone-width page
-    /// 1100 pt tall (more room than any iPhone has) has room for the full card, which then sits directly under the ring.
-    func testTheFullHintOnAPageWithRoomKeepsTheRing() async throws {
+    /// P&D (N1): the form follows the horizontal size class, never the room or the device. A phone-width page 1100 pt tall (more room than
+    /// any iPhone has) still gets the one line, which sits directly under the ring.
+    func testAPhoneWithRoomToSpareStillGetsTheOneLine() async throws {
         let tall = LayoutHarness.Device(name: "tall phone", size: CGSize(width: 402, height: 1100), safeArea: LayoutHarness.Device.iPhone17Pro.safeArea)
         let (without, with, probe, h) = try await ringWithAndWithoutHint(device: tall)
-        print("LUL-108 layout: tall phone default ring without=\(without) with=\(with) hint=\(probe ?? "none") \(probe.flatMap { h.frames[$0] }.map { "\($0)" } ?? "")")
-        XCTAssertEqual(probe, "remindersHint.full", "room for the full card")
-        assertRingUnmoved(without, with, "a tall phone with the full hint")
-        if let p = probe, let f = h.frames[p] {
-            XCTAssertEqual(f.minY, with.maxY + RemindersHint.gapBelowRing, accuracy: 0.5, "directly under the ring: \(f) vs \(with)")
-            XCTAssertEqual(h.frames["homeScroll"].map { $0.maxY >= f.maxY } ?? false, true, "above the fold: \(f)")
+        XCTAssertEqual(probe, "remindersHint.compact", "compact width: the one line, whatever the room")
+        assertRingUnmoved(without, with, "a tall phone with the one line")
+        if let p = probe, let f = h.frames[p] { XCTAssertEqual(f.minY, with.maxY + RemindersHint.gapBelowRing, accuracy: 0.5, "directly under the ring") }
+    }
+    /// The hint card alone, at a horizontal size class and text size: which form drew.
+    func formDrawn(_ sizeClass: UserInterfaceSizeClass, typeSize: DynamicTypeSize?) async throws -> String? {
+        let store = try await mockStore()
+        await store.refresh(showPlanning: true)
+        let m = await hintModel()
+        let card = RemindersHintCard(store: store, hint: m).environment(\.horizontalSizeClass, sizeClass).frame(width: 700)
+        let h = try LayoutHarness(card, device: .iPadPro13, typeSize: typeSize)
+        harness = h
+        _ = await h.settle([])
+        for _ in 0..<40 where h.frames["remindersHint.full"] == nil && h.frames["remindersHint.compact"] == nil { try await Task.sleep(for: .milliseconds(50)) }
+        return ["remindersHint.full", "remindersHint.compact"].first { h.frames[$0] != nil }
+    }
+    func testRegularWidthGetsTheFullCardAtDefaultAndAX5() async throws {
+        for size in [nil, DynamicTypeSize.accessibility5] as [DynamicTypeSize?] {
+            let drawn = try await formDrawn(.regular, typeSize: size)
+            XCTAssertEqual(drawn, "remindersHint.full", "regular width, \(String(describing: size)): the card, not changed by the text size")
+            await harness?.close(); harness = nil
+        }
+    }
+    func testCompactWidthGetsTheOneLineAtDefaultAndAX5() async throws {
+        for size in [nil, DynamicTypeSize.accessibility5] as [DynamicTypeSize?] {
+            let drawn = try await formDrawn(.compact, typeSize: size)
+            XCTAssertEqual(drawn, "remindersHint.compact", "compact width, \(String(describing: size)): the line, even with all this room")
+            await harness?.close(); harness = nil
         }
     }
     func testTheHintOn17ProDefaultIsOneLineAndKeepsTheRing() async throws {

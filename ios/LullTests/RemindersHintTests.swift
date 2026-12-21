@@ -62,19 +62,19 @@ import XCTest
         XCTAssertEqual(decide(plan(mustWake: t(14)), state: s, others: .init(pronoun: true)), .hidden)
     }
 
-    // MARK: full or compact, by the room under the ring (B)
-    func testFormFollowsTheMeasuredRoom() {
-        XCTAssertEqual(RemindersHint.form(available: 120, fullHeight: 120), .full, "exactly fits")
-        XCTAssertEqual(RemindersHint.form(available: 119.5, fullHeight: 120), .compact)
-        XCTAssertEqual(RemindersHint.form(available: 300, fullHeight: 120), .full)
-        XCTAssertEqual(RemindersHint.form(available: 0, fullHeight: 120), .compact, "no room (AX sizes): compact")
+    // MARK: full or compact, by the horizontal size class (LUL-108 r4, P&D N1)
+    func testFormFollowsTheHorizontalSizeClass() {
+        XCTAssertEqual(RemindersHint.form(sizeClass: .compact), .compact, "every iPhone, and an iPad in narrow Split View or Slide Over")
+        XCTAssertEqual(RemindersHint.form(sizeClass: .regular), .full, "an iPad at regular width")
+        XCTAssertEqual(RemindersHint.form(sizeClass: nil), .compact, "unknown: the one line")
     }
-    func testRoomUnderTheCentredRing() {
-        // page 600, ring 300: 150 below the ring, less the 12 pt gap
-        XCTAssertEqual(RemindersHint.availableBelowRing(pageHeight: 600, ringHeight: 300), 150 - RemindersHint.gapBelowRing)
-        XCTAssertEqual(RemindersHint.availableBelowRing(pageHeight: 300, ringHeight: 300), 0)
-        XCTAssertEqual(RemindersHint.availableBelowRing(pageHeight: 200, ringHeight: 300), 0, "a ring that does not fit: no room")
-        XCTAssertEqual(RemindersHint.availableBelowRing(pageHeight: 310, ringHeight: 300), 0, "5 pt each side is less than the gap")
+    // S5: whether the card is on screen is forgotten when its content goes
+    func testOnScreenIsForgottenWhenTheContentGoes() {
+        var t = RemindersHint.OnScreen()
+        XCTAssertFalse(t.canRecord, "nothing reported yet")
+        t.visibility(true); XCTAssertTrue(t.canRecord)
+        t.contentGone(); XCTAssertFalse(t.canRecord, "the card left: a later decision is not 'on screen' until a new report says so")
+        t.visibility(true); t.visibility(false); XCTAssertFalse(t.canRecord)
     }
 
     // MARK: Turn on contrast (C)

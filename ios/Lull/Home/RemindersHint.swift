@@ -73,6 +73,15 @@ nonisolated enum RemindersHint {
     enum Form: Equatable { case full, compact }
     /// Full only when the card's whole height fits in the room under the ring (measured, never by device or size class).
     static func form(available: Double, fullHeight: Double) -> Form { fullHeight <= available ? .full : .compact }
+    /// (stub, LUL-108 r4)
+    static func form(sizeClass: UserInterfaceSizeClass?) -> Form { .compact }
+    /// (stub, LUL-108 r4)
+    struct OnScreen: Equatable {
+        private(set) var on = false
+        var canRecord: Bool { on }
+        mutating func visibility(_ v: Bool) { on = v }
+        mutating func contentGone() {}
+    }
     static let gapBelowRing: Double = 12
     /// The room under a ring that is centred in a scroll page: half the leftover, less the gap under the ring (0 when it does not fit).
     static func availableBelowRing(pageHeight: Double, ringHeight: Double) -> Double {
