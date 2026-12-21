@@ -5,7 +5,8 @@ import XCTest
 final class DuoLayoutUITests: XCTestCase {
     /// The screen each layout test ended on, kept in the result bundle for the design review (LUL-80).
     override func tearDown() {
-        MainActor.assumeIsolated { keepLayoutShotUnlessSkipped() }
+        nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
+        MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped() }
         super.tearDown()
     }
 

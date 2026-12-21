@@ -14,7 +14,8 @@ final class MarginAuditUITests: XCTestCase {
 
     override func tearDown() {
         // the screen each layout test ended on, kept in the result bundle for the design review (LUL-80)
-        MainActor.assumeIsolated { keepLayoutShotUnlessSkipped(); XCUIDevice.shared.orientation = .portrait }
+        nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
+        MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped(); XCUIDevice.shared.orientation = .portrait }
         super.tearDown()
     }
 
