@@ -500,6 +500,13 @@ struct UndoOp: Codable, Hashable {
     var event: EventDTO?
 }
 
+/// Where the words that triggered a doctor line were given (LUL-86, `safetyOrigin`), and where the app shows a question it answers
+/// (`X-Lull-Surface`, `home` or `chat`). Home shows a doctor banner only for `home`, onboarding only for `onboarding`; the chat shows
+/// every doctor line.
+enum DoctorLineOrigin: String, Codable, Hashable {
+    case home, chat, onboarding
+}
+
 struct ChatMessageDTO: Codable, Identifiable, Hashable {
     var id: String
     /// parent, model, work, receipt, question
@@ -512,16 +519,21 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     /// "doctor" marks the "call your doctor" line the planner adds when what the parent wrote or answered matches an
     /// escalation rule (fever, not feeding, fewer wet diapers, hard to wake).
     var safety: String?
+    /// On a doctor line: where its trigger was given, as the server sent it (`home`, `chat`, `onboarding`); nil on a line stored
+    /// before LUL-86. Kept as a string so the cache keeps a value this build does not know.
+    var safetyOrigin: String? = nil
     /// On a reply: the follow-up the server suggested with it (see `ChatTurn.suggestion`).
     var suggestion: String?
     /// On a parent message: who sent it (lower-cased, as `EventDTO.memberId`); nil on an older server.
     var memberId: String? = nil
 
     var isDoctorLine: Bool { safety == "doctor" }
+    /// Where this doctor line's trigger was given; nil for any other message, an untagged line or an unknown value (chat only).
+    var doctorOrigin: DoctorLineOrigin? { isDoctorLine ? safetyOrigin.flatMap(DoctorLineOrigin.init(rawValue:)) : nil }
 
     init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
-         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil, memberId: String? = nil) {
-        self.memberId = memberId
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil, safetyOrigin: String? = nil, memberId: String? = nil) {
+        self.memberId = memberId; self.safetyOrigin = safetyOrigin
         self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
         self.undo = undo; self.question = question; self.undone = undone; self.safety = safety
     }
@@ -535,6 +547,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         question = try c.decodeIfPresent(QuestionDTO.self, forKey: .question)
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
         safety = try c.decodeIfPresent(String.self, forKey: .safety)
+        safetyOrigin = try c.decodeIfPresent(String.self, forKey: .safetyOrigin)
         suggestion = try c.decodeIfPresent(String.self, forKey: .suggestion)
         memberId = try c.decodeIfPresent(String.self, forKey: .memberId)?.lowercased()
     }

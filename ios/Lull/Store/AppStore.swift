@@ -745,19 +745,20 @@ final class AppStore {
 
     // MARK: The doctor line
 
-    /// The latest "call your doctor" line in the chat, shown on Home until dismissed. It comes from the chat itself,
-    /// so it survives a relaunch and also covers a line that another phone's turn made. Dismissed per message id,
-    /// and gone after a day.
-    var doctorNotice: ChatMessageDTO? {
-        guard let line = chat.last(where: \.isDoctorLine), !dismissedDoctorIDs.contains(line.id),
+    /// The latest "call your doctor" line in the chat whose trigger was given on `surface` (LUL-86: `.home` for Home, `.onboarding`
+    /// for onboarding), shown there as a banner until dismissed. A line a chat message triggered, or one stored before LUL-86 (no
+    /// origin), is in the chat only. It comes from the chat itself, so it survives a relaunch and also covers a line that another
+    /// phone's answer made. Dismissed per message id, and gone after a day.
+    func doctorNotice(on surface: DoctorLineOrigin) -> ChatMessageDTO? {
+        guard surface != .chat, let line = chat.last(where: { $0.doctorOrigin == surface }), !dismissedDoctorIDs.contains(line.id),
               now.timeIntervalSince(line.createdAt) < Self.doctorBannerAge else { return nil }
         return line
     }
     static let doctorBannerAge: TimeInterval = 24 * 3600
     private var dismissedDoctorIDs: [String] = []
 
-    func dismissDoctorNotice() {
-        guard let id = doctorNotice?.id else { return }
+    func dismissDoctorNotice(on surface: DoctorLineOrigin) {
+        guard let id = doctorNotice(on: surface)?.id else { return }
         dismissedDoctorIDs = Array((dismissedDoctorIDs + [id]).suffix(30))
         saveBlob("doctorDismissed", dismissedDoctorIDs)
     }
@@ -1912,7 +1913,8 @@ final class AppStore {
         if !text.isEmpty { replyAnnouncement = ReplyAnnouncement(text: text) }
     }
 
-    func answer(_ q: QuestionDTO, answers: [QuestionAnswer]) async {
+    /// `surface`: where the question was answered (Home's card or the chat's), sent so a doctor line it triggers says so (LUL-86).
+    func answer(_ q: QuestionDTO, answers: [QuestionAnswer], on surface: DoctorLineOrigin) async {
         let summary = answers.map { $0.skipped ? "Skipped" : ($0.option ?? $0.text ?? "") }.joined(separator: ", ")
         let line = ChatMessageDTO(kind: "parent", text: summary, createdAt: now)
         appendChat(line)
@@ -1923,7 +1925,7 @@ final class AppStore {
         defer { chatBusy = false; chatStream = nil }
         let myEpoch = epoch
         do {
-            let turn = try await scoped { try await api.answerQuestion(id: q.id, answers: answers) }
+            let turn = try await scoped { try await api.answerQuestion(id: q.id, answers: answers, surface: surface) }
             guard epoch == myEpoch else { return }
             apply(turn: turn); saveExtra()
         }

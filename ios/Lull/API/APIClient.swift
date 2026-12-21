@@ -61,6 +61,12 @@ struct DeviceInfo: Encodable, Equatable {
 /// Which baby a request is about. The store sets it around every baby-scoped call (events, sync, plan, chat, questions,
 /// onboarding, `PATCH /baby`); the HTTP client sends it as `X-Lull-Baby`. A queued write is sent with its own baby's id,
 /// not the baby on screen. Family routes (settings, models, device, account) are called outside a scope.
+extension APIClient {
+    func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
+        try await answerQuestion(id: id, answers: answers, surface: nil)
+    }
+}
+
 enum BabyScope {
     @TaskLocal static var current: String?
     static let header = "X-Lull-Baby"
@@ -187,7 +193,9 @@ protocol APIClient: AnyObject {
     /// starts keep their HTTP status (`APIError`); a break after it started throws `ChatStreamFailure.dropped`. An older server that
     /// answers JSON gives one `done`.
     func streamChat(_ text: String) -> AsyncThrowingStream<ChatStreamEvent, Error>
-    func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn
+    /// `surface`: where the app shows the question (`X-Lull-Surface`, LUL-86); a doctor line the answer triggers carries it. Nil for
+    /// onboarding (the server knows that set) and for a caller that does not say (the server takes Home).
+    func answerQuestion(id: String, answers: [QuestionAnswer], surface: DoctorLineOrigin?) async throws -> ChatTurn
     func settings() async throws -> SettingsDTO
     /// Every model that can call tools, the recommended ones first. `query` narrows it on the server (the app filters on the phone).
     func models(query: String?) async throws -> [ModelInfo]
@@ -260,7 +268,7 @@ final class HTTPAPIClient: APIClient {
     }()
 
     private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
-                         timeout: TimeInterval = 40) async throws -> Data {
+                         timeout: TimeInterval = 40, headers: [String: String] = [:]) async throws -> Data {
         var url = base
         for part in path.split(separator: "/") { url.append(path: String(part)) }
         if !query.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -274,6 +282,7 @@ final class HTTPAPIClient: APIClient {
         if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
         if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
         if let w = WidgetActionScope.current { req.setValue(w, forHTTPHeaderField: WidgetActionScope.header) }
+        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
@@ -298,8 +307,8 @@ final class HTTPAPIClient: APIClient {
         do { return try LullJSON.decoder.decode(T.self, from: data) } catch { throw APIError.undecodable }
     }
     private func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], _ body: (any Encodable)? = nil,
-                                    timeout: TimeInterval = 40) async throws -> T {
-        let data = try await request(method, path, query: query, body: body, timeout: timeout)
+                                    timeout: TimeInterval = 40, headers: [String: String] = [:]) async throws -> T {
+        let data = try await request(method, path, query: query, body: body, timeout: timeout, headers: headers)
         do { return try LullJSON.decoder.decode(T.self, from: data) } catch { throw APIError.undecodable }
     }
 
@@ -462,9 +471,10 @@ final class HTTPAPIClient: APIClient {
             c.onTermination = { _ in task.cancel() }
         }
     }
-    func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
+    func answerQuestion(id: String, answers: [QuestionAnswer], surface: DoctorLineOrigin?) async throws -> ChatTurn {
         // After the last answer the server runs a model turn that saves the facts.
-        try await send("POST", "questions/\(id)/answers", ["answers": answers], timeout: Self.modelCallTimeout)
+        try await send("POST", "questions/\(id)/answers", ["answers": answers], timeout: Self.modelCallTimeout,
+                       headers: surface.map { ["X-Lull-Surface": $0.rawValue] } ?? [:])
     }
     func settings() async throws -> SettingsDTO { try await get("settings") }
     func models(query: String?) async throws -> [ModelInfo] {

@@ -24,8 +24,8 @@ struct OnboardingView: View {
             Backdrop()
             VStack(spacing: 0) {
                 header
-                if let d = model.store.doctorNotice {
-                    DoctorLine(text: d.text) { model.store.dismissDoctorNotice() }.padding(.horizontal, 24).padding(.bottom, 8)
+                if let d = model.store.doctorNotice(on: .onboarding) {
+                    DoctorLine(text: d.text) { model.store.dismissDoctorNotice(on: .onboarding) }.padding(.horizontal, 24).padding(.bottom, 8)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
