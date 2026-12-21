@@ -1,0 +1,13 @@
+# The gate's areas (LUL-84): every LullUITests class belongs to exactly one area (test_gate_test.py checks it).
+# test-gate.sh --tier change --areas "<areas>" runs the unit and watch suites and only these areas' UI classes, on one iOS version.
+# One area per line: area<TAB>its classes, separated by spaces.
+chat	ChatComposerUITests ChatRetryUITests ChatStreamUITests ChatSuggestionUITests ChatUITests ComposerProbeVerdictTests
+home	HomeUITests HomeFitUITests HomeRetapUITests PlanAndRingUITests IdealTimeCardsUITests SleepCardsUITests NightUITests StatusFullTextUITests UndoCapsuleUITests ComingUpUITests
+log	FeedUITests LogGlassUITests LogPanelUITests LogTileContrastUITests TimeSelectorUITests Lul78EndCardUITests
+history	HistoryUITests HistoryEditUITests
+settings	SettingsUITests SettingsKeyUITests BabiesUITests BabyLimitUITests CaregiverUITests DreamFeedUITests
+onboarding	OnboardingUITests BackfillUITests
+stats	StatsUITests
+layout	IPadUITests DuoLayoutUITests VerticalBarUITests MarginAuditUITests
+text	DynamicTypeUITests LargeTextAuditUITests LargeTextAuditShots GlassContrastUITests
+shots	AppStoreScreenshotTests Lul55ShotsUITests LiveActivityUITests

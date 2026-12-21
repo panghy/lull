@@ -6,6 +6,8 @@
     test_gate.py summary RUN_DIR T0 T1 [BUILD_T0 BUILD_T1]            wall time per suite, failures, and the verdict
     test_gate.py mem-guard MEM_LOG SWAP_LIMIT_GB MIN_FREE_PCT       why the run must stop for memory, if it must
     test_gate.py device-tier FILE                                     the device tier's rows (test, device, reason), checked
+    test_gate.py area-classes FILE "AREA ..."                         the UI classes of these areas (--tier change)
+    test_gate.py smoke FILE SUITE                                     the smoke set's tests for phone or pad (--tier full)
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
 ("suite os exit t0 t1") and <suite>-<os>.xcresult. The last line is "RESULT: PASS" only if every expected job reported, exited 0,
@@ -239,6 +241,68 @@ def ui_test_methods(src_dir):
     return found
 
 
+# --- the tiers (LUL-84): the area -> class map (--tier change) and the smoke set (--tier full) ---------------------------------
+AREA_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
+CLASS_NAME = re.compile(r"^\w+$")
+
+
+def read_areas(text):
+    """gate/areas.tsv: "area<TAB>Class Class ..." per line, # comments. Returns [(area, [classes])] in file order.
+    An area twice, a class in two areas or a row it cannot read is an error."""
+    rows, owner = [], {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        classes = parts[1].split() if len(parts) == 2 else []
+        if len(parts) != 2 or not AREA_NAME.match(parts[0].strip()) or not classes or not all(CLASS_NAME.match(c) for c in classes):
+            raise ValueError(f"line {n}: want area<TAB>Class Class ...: {line!r}")
+        area = parts[0].strip()
+        if any(a == area for a, _ in rows):
+            raise ValueError(f"line {n}: area {area} is listed twice")
+        for c in classes:
+            if c in owner:
+                raise ValueError(f"line {n}: {c} is in {owner[c]} and {area}: a class belongs to one area")
+            owner[c] = area
+        rows.append((area, classes))
+    return rows
+
+
+def area_classes(areas, names):
+    """The classes of the named areas (a space-separated list), in the file's order. An unknown or empty list is an error."""
+    wanted = names.split()
+    if not wanted:
+        raise ValueError("no area named")
+    known = [a for a, _ in areas]
+    unknown = [w for w in wanted if w not in known]
+    if unknown:
+        raise ValueError(f"unknown area {' '.join(unknown)} (the areas: {' '.join(known)})")
+    return [c for a, classes in areas if a in wanted for c in classes]
+
+
+def read_smoke(text):
+    """gate/smoke.tsv: "suite<TAB>Class/testName" per line (suite: phone or pad), # comments. Returns [(suite, test)]."""
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) != 2 or parts[0] not in ("phone", "pad") or not TEST_ID.match(parts[1]):
+            raise ValueError(f"line {n}: want phone|pad<TAB>Class/testName: {line!r}")
+        if tuple(parts) in rows:
+            raise ValueError(f"line {n}: {parts[1]} is listed twice for {parts[0]}")
+        rows.append(tuple(parts))
+    return rows
+
+
+def _cli_rows(read, path):
+    try:
+        return read(open(path).read())
+    except (OSError, ValueError) as e:
+        print(f"{path}: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
 def main(argv):
     cmd = argv[1]
     if cmd == "stale-sims":
@@ -260,6 +324,16 @@ def main(argv):
             sys.exit(2)
         for r in rows:
             print("\t".join(r))
+    elif cmd == "area-classes":  # area-classes FILE "AREA ...": one class per line; exit 2 on an unknown area or a bad file
+        try:
+            print("\n".join(area_classes(_cli_rows(read_areas, argv[2]), argv[3])))
+        except ValueError as e:
+            print(f"--areas: {e}", file=sys.stderr)
+            sys.exit(2)
+    elif cmd == "smoke":         # smoke FILE SUITE: that suite's smoke tests, one per line; exit 2 on a bad file
+        for suite, test in _cli_rows(read_smoke, argv[2]):
+            if suite == argv[3]:
+                print(test)
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))

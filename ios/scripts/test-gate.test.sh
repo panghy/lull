@@ -424,4 +424,72 @@ n0="$(jobs_now)"; rc=0; out="$(gate_in "$tmp/r18" "$tmp/o18b")" || rc=$?
 [ "$(jobs_now)" = "$n0" ] || fail "18: before any test job"
 bad_flag "unknown option --include-device-tiers" --include-device-tiers
 
+# 19. the tiers (LUL-84), opt-in: --tier change runs one version, unit and the named areas' UI classes; --tier full runs everything on
+# --primary-os, first, and the smoke set on the other versions; a bad combination is refused before any work
+only_of() { args_of "$1" | tr ' ' '\n' | sed -n 's/^-only-testing:LullUITests//p' | sed 's#^/##' | sort | tr '\n' ' '; }
+tier_run() { # out_dir [flags...]: phone, pad and unit, short tests, no stagger
+  local out="$1"; shift
+  mkdir -p "$out/dd/Build/Products"; touch "$out/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 LULL_GATE_STAGGER=0 \
+    bash "$here/test-gate.sh" --skip-build --suites "phone pad unit" "$@" "$out" 2>&1
+}
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t19a" --tier change --areas "stats chat" --primary-os 27.3)" || rc=$?
+[ "$rc" -eq 0 ] || fail "19: a change run passes: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sort | tr '\n' ' ')" = "pad-27.3 phone-27.3 unit-27.3 " ] || fail "19: change runs one version: $(cat "$tmp/state/args")"
+want="ChatComposerUITests ChatRetryUITests ChatStreamUITests ChatSuggestionUITests ChatUITests ComposerProbeVerdictTests StatsUITests "
+[ "$(only_of phone-27.3)" = "$want" ] || fail "19: the phone runs the areas' classes: $(only_of phone-27.3)"
+[ "$(only_of pad-27.3)" = "ChatComposerUITests StatsUITests/testOnTheIPadStatsIsARailItem " ] || fail "19: the iPad runs the areas' iPad tests: $(only_of pad-27.3)"
+args_of unit-27.3 | grep -q -- "-only-testing:LullTests" || fail "19: and the unit suite: $(args_of unit-27.3)"
+args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests/" || fail "19: the device tier stays out: $(args_of phone-27.3)"
+echo "$out" | grep -q "^== run 1, iOS 27.3 (tier change)" || fail "19: the summary names the tier: $out"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t19b" --tier change --areas history --primary-os 26.5)" || rc=$?
+[ "$rc" -eq 0 ] || fail "19: an area without iPad tests passes: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sort | tr '\n' ' ')" = "phone-26.5 unit-26.5 " ] || fail "19: and runs no iPad suite: $(cat "$tmp/state/args")"
+echo "$out" | grep -q "no iPad test in these areas" || fail "19: it says so: $out"
+grep -qx "pad 26.5" "$tmp/t19b/run-1/26.5/expected" && fail "19: the iPad is not expected"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t19c" --tier full --primary-os 27.3)" || rc=$?
+[ "$rc" -eq 0 ] || fail "19: a full run passes: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | uniq | tr '\n' ' ')" = "27.3 26.5 " ] || fail "19: the primary version first: $(cat "$tmp/state/args")"
+[ "$(only_of phone-27.3)" = " " ] || fail "19: the primary runs every UI class: $(args_of phone-27.3)"
+args_of pad-27.3 | grep -q -- "-only-testing:LullUITests/IPadUITests " || fail "19: and the whole iPad list: $(args_of pad-27.3)"
+args_of unit-27.3 >/dev/null; [ -n "$(args_of unit-27.3)" ] || fail "19: and unit"
+smoke_phone="$(grep '^phone' "$here/gate/smoke.tsv" | cut -f2 | sort | tr '\n' ' ')"
+[ "$(only_of phone-26.5)" = "$smoke_phone" ] || fail "19: the other version's phone runs the smoke set: $(only_of phone-26.5)"
+echo "$smoke_phone" | grep -q "ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty" || fail "19: with the LUL-60 guard"
+[ "$(only_of pad-26.5)" = "$(grep '^pad' "$here/gate/smoke.tsv" | cut -f2 | sort | tr '\n' ' ')" ] || fail "19: and its iPad the iPad smoke: $(only_of pad-26.5)"
+[ -z "$(args_of unit-26.5)" ] || fail "19: no unit suite on the smoke version"
+echo "$out" | grep -q "^== run 1, iOS 26.5 (tier full: the smoke set)" || fail "19: the summary says so: $out"
+# without --tier nothing changes: both versions run every suite on the whole selection
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t19d")" || rc=$?
+[ "$rc" -eq 0 ] || fail "19: the default run passes: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sort | tr '\n' ' ')" = "pad-26.5 pad-27.3 phone-26.5 phone-27.3 unit-26.5 unit-27.3 " ] || fail "19: the default: $(cat "$tmp/state/args")"
+[ "$(only_of phone-27.3)" = " " ] && [ "$(only_of phone-26.5)" = " " ] || fail "19: every UI class on both"
+# refused combinations
+bad_flag "--tier must be change or full" --tier quick --primary-os 26.5
+bad_flag "--tier change needs --primary-os" --tier change --areas chat
+bad_flag "--primary-os 18.0 is not one of --os" --tier full --primary-os 18.0
+bad_flag "--tier change needs --areas" --tier change --primary-os 26.5
+bad_flag "unknown area chit" --tier change --areas "chat chit" --primary-os 26.5
+bad_flag "--areas goes with --tier change" --tier full --areas chat --primary-os 26.5
+bad_flag "--areas goes with --tier change" --areas chat
+bad_flag "--primary-os goes with --tier" --primary-os 26.5
+bad_flag "--tier and --only do not go together" --tier full --primary-os 26.5 --only HomeUITests
+# a resume keeps the tier's options: other areas, another tier or another primary version are refused; the same resume
+make_repo "$tmp/r19"
+rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --tier change --areas chat --primary-os 26.5)" || rc=$?
+[ "$rc" -eq 0 ] || fail "19: the change run passes: $out"
+for flags in "--tier change --areas home --primary-os 26.5" "--tier change --areas chat --primary-os 27.3" "--tier full --primary-os 26.5" ""; do
+  rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --resume $flags)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "19: a resume with [$flags] is refused: $out"
+done
+rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --resume --tier change --areas chat --primary-os 26.5)" || rc=$?
+[ "$rc" -eq 0 ] || fail "19: the same tier resumes: $out"
+printf 'phone\tHomeUITests/testHomeX\n' >> "$tmp/r19/ios/scripts/gate/smoke.tsv"
+rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --resume --tier change --areas chat --primary-os 26.5)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "19: a changed smoke set is refused: $out"
+
 echo "test-gate.test.sh: all passed"
