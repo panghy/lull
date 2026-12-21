@@ -309,7 +309,7 @@ printf "%s\n" "$starts" | sed -n 1p | grep -q "^start phone 26.5 +0s: load 3.00 
 printf "%s\n" "$starts" | sed -n 2p | grep -q "^start unit 26.5 +[0-9]*s: load 50.00 (limit 8), still over it at the cap$" \
   || fail "15: the second suite waited for the load again, up to the cap: $starts"
 s2="$(printf "%s\n" "$starts" | sed -n '2s/^start unit 26.5 +\([0-9]*\)s.*/\1/p')"
-[ "${s2:-0}" -ge 4 ] && [ "$took" -ge 4 ] || fail "15: the second start came after the stagger and the cap (+${s2}s, took ${took}s)"
+[ "${s2:-0}" -ge 3 ] && [ "$took" -ge 4 ] || fail "15: the second start came after the stagger and the cap (1 + 3 s, whole-second clocks) (+${s2}s, took ${took}s)"
 echo "$out" | grep -q "^start unit 26.5 +[0-9]*s: load 50.00" || fail "15: the summary shows the starts: $out"
 
 # 16. every suite's attachments (the layout tests' screenshots, kept always) are exported next to its result bundle
