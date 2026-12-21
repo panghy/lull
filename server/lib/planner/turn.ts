@@ -102,7 +102,7 @@ import {
 } from "../tools/schemas";
 
 import { contextForModel, loadContext, newbornFeedPlanOf, type PlanningContext } from "./context";
-import { RECEIPT_CLOCK } from "../hour-cycle";
+import { RECEIPT_CLOCK, replyInHourCycle, type HourCycle } from "../hour-cycle";
 import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
 import {
@@ -418,6 +418,8 @@ export interface TurnInput {
   undoCandidate?: UndoCheckpointCandidate;
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
   onStreamEvent?: (event: ChatStreamEvent) => void;
+  /** The app's 12/24-hour setting (`X-Lull-Hour-Cycle`): the reply's times are in it (LUL-120). */
+  hourCycle?: HourCycle;
   /** Optional wall-clock budget for this turn (defaults to `CHAT_TIMEOUT_MS`, 90 s). */
   budgetMs?: number;
   /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
@@ -618,7 +620,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
   const gate = stream
-    ? createStreamTextGate({ babyName: context.baby.name, ageDays: babyAgeDays, secretKey: key })
+    ? createStreamTextGate({
+        babyName: context.baby.name,
+        ageDays: babyAgeDays,
+        secretKey: key,
+        hourCycle: input.hourCycle,
+      })
     : undefined;
   let emittedWork = false;
   // LUL-119: true once answer text of the model call in flight went to the client. A call that
@@ -1285,7 +1292,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (said && findInternalLeak(said)) {
     said = stripInternalLeaks(said) || undefined;
   }
-  if (said) said = storable(said).slice(0, 4_000);
+  // LUL-120: the reply's times in the app's 12/24-hour setting, as the stream wrote them.
+  if (said) said = replyInHourCycle(storable(said), input.hourCycle).slice(0, 4_000);
   if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
     saidIsModel = false;
     said = safeReplacement(context.baby);

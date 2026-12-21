@@ -102,3 +102,26 @@ export function receiptInHourCycle(text: string, cycle: HourCycle | undefined): 
  * nothing says which half of the day they are, and it is sent as written.
  */
 export const RECEIPT_CLOCK = "h24";
+
+/** Stands in for the ":" of a number that is not a clock time while a reply is rewritten. */
+const NOT_A_TIME = "\uE000";
+/** A length of time written like a clock: "2:30 h", "13:30 hours", "16:05 min". */
+const DURATION = /(?<![\d:])(\d{1,2}):([0-5]\d)(?=\s?(?:h|hrs?|hours?|mins?|minutes?)\b)/gi;
+/** "0:45" with no AM/PM: a length of time far more often than a quarter to one at night. */
+const ZERO_HOUR = /(?<![\d:])0:([0-5]\d)(?![\d:])(?!\s?[ap]\.?m\.?(?![a-z]))/gi;
+
+/**
+ * LUL-120: the text of a chat reply the model wrote, with its times in `cycle`, in the style of
+ * a card (`cardTimes`, LUL-75): "22:49" is "10:49 PM" in h12, "3:45 AM" is "03:45" in h23. One
+ * reply had both. Only a time that says which half of the day it is changes: a bare "4:15"
+ * stays as written (LUL-99), and so does a length of time ("2:30 h", "0:45"), a score, and a
+ * time inside a link or code. No `cycle` (a turn that no app request asked for): as written.
+ */
+export function replyInHourCycle(text: string, cycle: HourCycle | undefined): string {
+  if (cycle === undefined) return text;
+  if (text.includes(NOT_A_TIME)) return cardTimes(text, "UTC", undefined, cycle);
+  const masked = text
+    .replace(DURATION, `$1${NOT_A_TIME}$2`)
+    .replace(ZERO_HOUR, `0${NOT_A_TIME}$1`);
+  return cardTimes(masked, "UTC", undefined, cycle).replaceAll(NOT_A_TIME, ":");
+}

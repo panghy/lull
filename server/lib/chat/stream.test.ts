@@ -772,7 +772,7 @@ describe("LUL-120 StreamTextGate hourCycle (reply times in the app's cycle)", ()
 
   it("reset() drops a held time; a blocked reply still resets", () => {
     const gate = createStreamTextGate({ hourCycle: "h12" });
-    gate.push("Fed at 22:49 ");
+    expect(gate.push("22:49 was the feed ")).toEqual([]);
     expect(gate.reset()).toEqual([]);
     expect(gate.push("All good ")).toEqual([{ type: "delta", text: "All good " }]);
     expect(gate.push("at 22:49 see 550e8400-e29b-41d4-a716-446655440000 ")).toEqual([{ type: "reset" }]);

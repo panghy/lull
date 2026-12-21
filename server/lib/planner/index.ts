@@ -1743,6 +1743,7 @@ async function parentTurn(
     | "instruction"
     | "sourceDevice"
     | "onStreamEvent"
+    | "hourCycle"
     | "safetyOrigin"
     | "openSleepAsk"
   > & {
@@ -1780,6 +1781,7 @@ async function parentTurn(
       sourceDeviceId: deviceId,
       fallback: false,
       onStreamEvent: input.onStreamEvent,
+      hourCycle: input.hourCycle,
       openSleepAsk: input.openSleepAsk,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
@@ -1810,7 +1812,7 @@ export async function chatTurn(
   memberId: string,
   text: string,
   sourceDevice?: string,
-  /** `hourCycle`: the app's 12/24-hour setting, for the receipts of the turn (LUL-93). */
+  /** `hourCycle`: the app's 12/24-hour setting, for the receipts (LUL-93) and the reply (LUL-120). */
   options?: {
     onStreamEvent?: (event: ChatStreamEvent) => void;
     hourCycle?: HourCycle;
@@ -1826,6 +1828,7 @@ export async function chatTurn(
     memberId,
     sourceDevice,
     onStreamEvent: options?.onStreamEvent,
+    hourCycle: options?.hourCycle,
     openSleepAsk: options?.openSleepAsk,
   });
   return chatTurnJson(familyId, babyId, turn, {

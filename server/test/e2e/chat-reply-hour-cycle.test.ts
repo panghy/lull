@@ -53,7 +53,7 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
     const rows = await ctx.db.select().from(chatMessage).orderBy(asc(chatMessage.createdAt));
     void session;
     return rows
-      .filter((row) => row.kind === "model")
+      .filter((row) => row.kind === "model_text")
       .map((row) => (row.content as { text?: string }).text);
   }
 
