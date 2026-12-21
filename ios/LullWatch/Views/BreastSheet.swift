@@ -37,6 +37,10 @@ struct BreastSheet: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: WatchAODRing.crossFade), value: dimmed)
         .navigationTitle(dimmed ? "" : "Breast")
+        // P&D should-fix: wrist down the sheet's close ✕ (in its navigation bar) stayed bright over the baby header, and so did the scroll
+        // indicator; both go. The ✕ was already no hit target wrist down.
+        .toolbar(dimmed ? .hidden : .automatic, for: .navigationBar)
+        .scrollIndicators(dimmed ? .hidden : .automatic)
     }
 
     private var idle: some View {
