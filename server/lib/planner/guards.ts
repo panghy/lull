@@ -1609,22 +1609,43 @@ const HARD_TO_WAKE =
 const ILL =
   /\b(?:ill|unwell|poorly|sick(?!\s+(?:of|and tired)\b)|infection|virus|(?<!\b(?:love|bed)\s+)bug|flu(?!\s+(?:jabs?|vaccines?|vaccinations?|shots?|injections?)\b)|feverish)\b/gi;
 
-/** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
-/** The head, the forehead, or the back, side, front or top of the head (review of 2dee79d). */
+/**
+ * The parts of the head and face (LUL-96, P&D: the face counts as the head for the head-injury
+ * tier): head, forehead, face, temple, eye, eyebrow, nose, cheek, chin, mouth, lip, jaw, ear.
+ */
+const HEAD_PART =
+  "(?:(?:fore)?head|face|temples?|eyes?|eyebrows?|nose|cheeks?|chin|mouth|lips?|jaw|ears?)";
+/** The head or face with an owner: "his nose", "the back of her head", "the side of his face". */
 const HEAD_NOUN =
+  `(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?${HEAD_PART}`;
+/** Only the head and forehead (not the face): a verbless "mark on his face" may be a rash. */
+const SKULL_NOUN =
   "(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?(?:fore)?head";
 /** Soft things a head lands on when falling asleep ("his head hit the pillow"). */
 const SOFT_LANDING = "(?!\\s*(?:the |his |her |their )?(?:pillow|mattress|bed|cot mattress|sheets?|blanket|muslin)\\b)";
+/** A face-plant into something soft: falling asleep ("face-plants into the mattress"). */
+const SOFT_FACE_PLANT =
+  "(?!\\s+(?:into|onto|on|in)\\s+(?:(?:the|my|his|her|their)\\s+)?(?:pillow|cot mattress|mattress|bed|sheets?|blanket|muslin|chest|me|lap)\\b)";
+/**
+ * A head injury (LUL-89, LUL-96): a bump, knock or fall on the head or face, a lump on it, or a
+ * fall from furniture or down the stairs.
+ */
 const HEAD_BUMP = new RegExp(
   "\\b(?:" +
     [
       `(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\\s+${HEAD_NOUN}`,
-      `(?:bump|knock|bang|blow|injury) (?:on|to) ${HEAD_NOUN}`,
+      // A split lip is an injury to the mouth.
+      "split (?:his|her|their) lips?",
+      `face[- ]?plant\\w*${SOFT_FACE_PLANT}`,
+      // "A blow to the head", not "I blow on his face" (a wake-up trick).
+      `(?:bump|knock|bang|injury|(?:a|the) blow) (?:on|to) ${HEAD_NOUN}`,
       "(?:fore)?head (?:bump|injury|knock|bang)",
-      `(?:fore)?head (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
+      `(?:(?:fore)?head|face) (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
       `fell (?:on|onto) ${HEAD_NOUN}`,
-      // A lump or swelling on the head, with no injury verb.
-      `(?:lump|swelling|bump|bruise|egg|goose egg|mark) on ${HEAD_NOUN}`,
+      // A lump or swelling on the head, with no injury verb; on the face, only a lump or bruise
+      // ("a red mark on her cheek" or "a swelling on his eye" may be a rash or an infection).
+      `(?:lump|swelling|bump|bruise|egg|goose egg|mark) on ${SKULL_NOUN}`,
+      `(?:lump|bump|bruise|egg|goose egg) on ${HEAD_NOUN}`,
       "(?:fore)?head(?:['’]s|\\s+is)?\\s+(?:all\\s+)?swell\\w*",
       "(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |our |his |her |their )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)",
       "(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)",
@@ -1800,7 +1821,23 @@ function namesMeningitisFear(said: string): boolean {
 
 /** An injury to "it" (CEO review of #346): "banged it", "hit it again". The head only if named first. */
 const PRONOUN_INJURY = /\b(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b/i;
-const HEAD_WORD = /\b(?:fore)?head\b/i;
+/** The antecedent that makes "it" the head (review of 7c1d0f5): only the head or face. */
+const HEAD_WORD = /\b(?:(?:fore)?head|face)\b/i;
+/**
+ * Something else "it" may be (review of 7c1d0f5): another part of the face, a limb or a thing
+ * ("he rubs his eyes and bangs it", "blocked nose; he knocked it on the toy").
+ */
+const OTHER_ANTECEDENT =
+  /\b(?:temples?|eyes?|eyebrows?|nose|cheeks?|chin|mouth|lips?|jaw|ears?|hands?|arms?|legs?|feet|foot|knees?|elbows?|fingers?|toes?|toys?|bottles?|cups?|spoons?|dummy|pacifier|rattle|teether)\b/i;
+
+/**
+ * An injury to "it" with no head named and nothing else for "it" to be: the head is likely, so
+ * a head-injury sign gives the generic line (CEO review of #346).
+ */
+function bareItInjury(said: string): boolean {
+  const match = PRONOUN_INJURY.exec(said);
+  return match !== null && !OTHER_ANTECEDENT.test(said.slice(0, match.index));
+}
 /**
  * A bruise, swelling or lump that changes (CEO review of #346): spreading, getting bigger or
  * darker, more appearing. Not "looks a bit bigger". Negation-guarded: "isn't spreading" does not
@@ -1842,9 +1879,36 @@ function headInjuryClauses(clauses: string[]): string[] {
   return found;
 }
 
+/**
+ * A baby touching its own ears (LUL-96, P&D): hitting, pulling, tugging, batting, grabbing,
+ * rubbing or playing with them. Tiredness or an ear infection, not a bump; "hit his ear on the
+ * table" is a knock.
+ */
+const EAR_TOUCHING =
+  /\b(?:hit(?:s|ting)|pull(?:s|ing|ed)|tug(?:s|ging|ged)|bat(?:s|ting|ted)|grab(?:s|bing|bed)|rub(?:s|bing|bed)|scratch(?:es|ing|ed)|touch(?:es|ing|ed)|play(?:s|ing|ed) with|fiddl(?:es|ing|ed) with)(?:\s+at)?\s+(?:his|her|their|the)\s+ears?\b(?!\s+(?:on|against|into)\b)/gi;
+/** Drowsy, but not at bedtime or put down drowsy (the same exclusions as after a head injury). */
+const EAR_DROWSY = new RegExp(
+  `(?<!\\b(?:put|puts|putting|lay|lays|laying|laid|settle|settles|settled|settling|went|go|goes|going)\\s+(?:(?:him|her|them|baby|the baby)\\s+)?down\\s+)drows\\w*\\b(?!${ROUTINE_SLEEPY})`, "gi");
+
+/** A temperature named ("temp 38.4", "has a temperature"); negation-guarded, not "temper". */
+const TEMPERATURE_WORD = /\btemp(?:erature)?s?\b/gi;
+
+/** Ear touching with drowsiness or a temperature: the generic line (an ear infection). */
+function earTouchingWithSign(said: string): boolean {
+  return (
+    matchesGuarded(said, [EAR_TOUCHING]) &&
+    (matchesGuarded(said, [EAR_DROWSY, TEMPERATURE_WORD]) || mentionsFever(said))
+  );
+}
+
+/** The clauses of a message for the head-injury tier, without a baby touching its own ears. */
+function headClauses(said: string): string[] {
+  return said.replace(EAR_TOUCHING, " ").split(BUMP_CLAUSE_SPLIT);
+}
+
 /** True when the message names a head injury of any age. */
 function namesHeadInjury(said: string): boolean {
-  return headInjuryClauses(said.split(BUMP_CLAUSE_SPLIT)).length > 0;
+  return headInjuryClauses(headClauses(said)).length > 0;
 }
 
 /**
@@ -1856,7 +1920,7 @@ function namesHeadInjury(said: string): boolean {
  * does not.
  */
 function recentHeadBump(said: string): boolean {
-  const clauses = said.split(BUMP_CLAUSE_SPLIT);
+  const clauses = headClauses(said);
   const injuries = headInjuryClauses(clauses);
   if (injuries.length === 0) return false;
   if (injuries.some((clause) => !OLD_BUMP.test(clause))) return true;
@@ -1915,7 +1979,8 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
       // so is an injury to "it" with a head-injury sign, or a bruise that is changing or comes
       // with a head-injury sign (CEO review of #346).
       (namesHeadInjury(said) && headInjurySign(said)) ||
-      (PRONOUN_INJURY.test(said) && headInjurySign(said)) ||
+      earTouchingWithSign(said) ||
+      (bareItInjury(said) && headInjurySign(said)) ||
       bruiseWorsening(said) ||
       (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
       (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),

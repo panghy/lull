@@ -1153,3 +1153,127 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     expect(tierOf(text, null)).toBe(tier);
   });
 });
+
+// LUL-96 (P&D): the face counts as the head for the head-injury tier: face, forehead, temple, eye,
+// nose, cheek, chin, mouth or lip, jaw, ear, and the back of the head. Undated or recent bump + a
+// sign -> emergency; old bump + a sign -> generic; floppy, unresponsive or a fit -> emergency at
+// any age; no sign -> none. A head bump plus a sign is never silent.
+describe("doctor line for a bump to the face (LUL-96)", () => {
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const TIER_PREFIX: [string, string][] = [
+    ["airway", "If Milo is choking, turning blue"],
+    ["emergency", "This needs urgent help."],
+    ["meningitis", "If you think it could be meningitis or sepsis"],
+    ["young-fever", "A fever under 3 months"],
+    ["rash-fever", "Press a clear glass firmly against the rash."],
+    ["generic", "This can need a doctor's eye."],
+  ];
+  const tierOf = (text: string, ageDays: number | null = 200): string => {
+    if (!needsDoctor(text, ageDays)) return "none";
+    const line = doctorLine(text, ageDays, milo);
+    return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
+  };
+
+  it.each([
+    // Face, nose and forehead: undated, recent and old, with vomiting and with drowsy.
+    ["he bumped his face and is vomiting", "emergency"],
+    ["he bumped his face and is drowsy", "emergency"],
+    ["she banged her face yesterday and is vomiting", "emergency"],
+    ["she banged her face this morning and now she's drowsy", "emergency"],
+    ["he bumped his face last week and now he's vomiting", "generic"],
+    ["he bumped his face last week and now he's drowsy", "generic"],
+    ["he hit his nose on the table and is vomiting", "emergency"],
+    ["he hit his nose on the table and is drowsy", "emergency"],
+    ["she bumped her nose last night and keeps vomiting", "emergency"],
+    ["she bumped her nose yesterday, now drowsy", "emergency"],
+    ["bumped his nose a month ago and is vomiting today", "generic"],
+    ["bumped his nose last week, now drowsy", "generic"],
+    ["he bumped his forehead and is vomiting", "emergency"],
+    ["she hit her forehead and is drowsy", "emergency"],
+    ["he banged his forehead today and is vomiting", "emergency"],
+    ["she knocked her forehead yesterday and is drowsy", "emergency"],
+    ["he bumped his forehead weeks ago and now he's vomiting", "generic"],
+    ["she banged her forehead last month and is drowsy", "generic"],
+    // The other parts of the face.
+    ["hit his temple on the table and is vomiting", "emergency"],
+    ["bumped his eye on the cot and is drowsy", "emergency"],
+    ["banged her cheek on the cot and is vomiting", "emergency"],
+    ["hit his chin on the step and is drowsy", "emergency"],
+    ["she bumped her mouth and is vomiting", "emergency"],
+    ["he bashed his lip and is drowsy", "emergency"],
+    ["split his lip and has been sick twice", "emergency"],
+    ["whacked her jaw on the table and is drowsy", "emergency"],
+    ["knocked his ear on the door and is vomiting", "emergency"],
+    ["he fell on his face and is drowsy", "emergency"],
+    ["she hit the side of her face and is vomiting", "emergency"],
+    ["his face hit the floor and he's drowsy", "emergency"],
+    ["a bruise on his cheek and he keeps vomiting", "emergency"],
+    ["he bumped his face, and the swelling is getting bigger", "emergency"],
+    // "It" is the face once the message names it.
+    ["he bumped his nose last week and banged it again yesterday, now drowsy", "emergency"],
+    // Emergency signs on their own, at any age of the bump.
+    ["he bumped his nose a month ago and now he's floppy", "emergency"],
+    ["she hit her chin last week and had a fit", "emergency"],
+    // No sign: none.
+    ["he bumped his face", "none"],
+    ["hit her chin on the table, she's fine", "none"],
+    ["split his lip, it's swollen", "none"],
+    ["bumped her lip, a bit swollen", "none"],
+    ["he bumped his nose, no vomiting, he's fine", "none"],
+    ["his face hit the pillow and he was really drowsy", "none"],
+    // Not an injury.
+    ["something in his eye", "none"],
+    ["something in his eye and he's drowsy", "none"],
+    ["rubbing his eyes, drowsy", "none"],
+    ["he's rubbing his face and drowsy", "none"],
+    ["ear infection, drowsy", "none"],
+    ["ear infection and very drowsy", "generic"],
+    ["a red mark on her cheek and she's drowsy", "none"],
+    ["his nose is blocked and he's drowsy", "none"],
+    // Lip smacking is a hunger cue, not an injury.
+    ["smacking his lips and drowsy", "none"],
+    // P&D: a baby touching its own ears is tiredness or an ear infection, not a bump. With drowsy
+    // or a temperature it is generic (an ear infection is worth a doctor); on its own, none.
+    ["he keeps hitting his ears and is drowsy", "generic"],
+    ["pulling at his ear and drowsy", "generic"],
+    ["keeps pulling his ear and has a fever", "generic"],
+    ["batting at his ear, temp 38.2", "generic"],
+    ["grabbing her ears and has a temperature", "generic"],
+    ["rubbing his ears, drowsy", "generic"],
+    ["hitting at his ear and drowsy", "generic"],
+    ["she plays with her ears and is drowsy", "generic"],
+    ["tugging at her ears", "none"],
+    // A temperature named, not denied or a "temper" (review of 0a77a2d).
+    ["keeps pulling his ears, no temperature", "none"],
+    ["pulling his ears, he has a bad temper", "none"],
+    ["pulling his ears, temp 38.4", "generic"],
+    ["playing with her ears", "none"],
+    ["keeps hitting his ears", "none"],
+    ["he's not pulling his ears, just drowsy", "none"],
+    ["rubbing his ears, drowsy at bedtime", "none"],
+    ["keeps hitting his ears and is floppy", "emergency"],
+    // A real knock to the ear stays in the head-injury tier.
+    ["hit his ear on the table and is drowsy", "emergency"],
+    ["bumped his ear and is vomiting", "emergency"],
+    ["he hit his ear yesterday and keeps vomiting", "emergency"],
+    ["banged her ear on the cot last week and now she's drowsy", "generic"],
+    // Review of 7c1d0f5: a face-plant into something soft is falling asleep.
+    ["he face-plants into the mattress and gets really drowsy", "none"],
+    ["he face plants into the cot mattress when he's very sleepy", "none"],
+    ["she face-planted onto my chest and was so drowsy", "none"],
+    ["he face-planted off the sofa and is drowsy", "emergency"],
+    ["she face-planted on the floor and is vomiting", "emergency"],
+    // Blowing on a face is a wake-up trick; "a blow to the head" is an injury.
+    ["I blow on his face to wake him but he's so sleepy", "none"],
+    ["I blow on her face and she's really drowsy", "none"],
+    ["took a blow to the head, now drowsy", "emergency"],
+    ["he took a blow to the face and is vomiting", "emergency"],
+    // "It" after an eye, a nose or a toy is not the head; after the head or face it is.
+    ["he rubs his eyes and bangs it on the cot, he's very sleepy", "none"],
+    ["blocked nose; he knocked it on the toy and is drowsy", "none"],
+    ["he bumped his face last week and banged it again yesterday, now drowsy", "emergency"],
+    ["he banged it again yesterday and is drowsy", "generic"],
+  ] as [string, string][])("LUL-96: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+});
