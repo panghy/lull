@@ -25,4 +25,13 @@ final class RemindersHintUITests: LullUITestCase {
         XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 10))
         XCTAssertFalse(el(app, "remindersHint").waitForExistence(timeout: 2))
     }
+
+    @MainActor func testMissedVariantNamesTheLimitAndNotNowEndsItForGood() {
+        let app = launch(now: "2026-12-08T18:10", extra: ["LULL_NOTIF_AUTH": "denied", "LULL_REMINDERS_HINT": "missed", "LULL_BABY": "1"])
+        XCTAssertTrue(el(app, "remindersHint").waitForExistence(timeout: 10), "the missed-limit hint shows")
+        let label = el(app, "remindersHint.text").label
+        XCTAssertTrue(label.contains("You missed a reminder for Mika's") && label.contains("Turn on reminders?"), label)
+        tap(app, "remindersHint.notNow")
+        XCTAssertTrue(el(app, "remindersHint").waitForNonExistence(timeout: 5))
+    }
 }
