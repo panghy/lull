@@ -1,0 +1,184 @@
+import SwiftData
+import SwiftUI
+import XCTest
+@testable import Lull
+
+/// LUL-84 step 6, batch 6a (the pilots): Home's layout checks, moved from UI tests. The app's own root (RootView, with its tab bar and
+/// safe area) is rendered by LayoutHarness in a window of the 17 Pro's size, on the mock data the UI tests launch with (LULL_MOCK=1,
+/// LULL_NOW 2026-12-08T14:10, the clock standing still), and each check reads the same frames the UI test read, by the same names.
+/// Each prints the frames it measured ("LUL-84 layout:"). Checked against the UI tests' frames on the same simulator before they went
+/// (NoMac verifier, iPhone 17 Pro, iOS 27.2, Dec 21): homeScroll, undoCapsule and babyChip the same; dayRing x and width the same, y 0.09 pt.
+@MainActor final class HomeLayoutTests: XCTestCase {
+    /// Every hosted store's SwiftData container, kept for the whole test process (in memory, small): work a rendered view started may
+    /// outlive it and still write to its store, and a write into a released container crashes the host (NoMac verifier, Dec 21).
+    static var containers: [ModelContainer] = []
+    var harness: LayoutHarness?
+
+    /// The window comes down, and the rendered view is gone, before the next test renders.
+    override func tearDown() async throws {
+        if let h = harness { await h.close() }
+        harness = nil
+    }
+
+    /// The app's mock store as `LULL_MOCK=1 LULL_NOW=<now>` builds it (AppEnvironment), with `LULL_BABIES=2` when `babies` is 2, pulled.
+    func mockStore(now: String = "2026-12-08T14:10", babies: Int = 1) async throws -> AppStore {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let base = try XCTUnwrap(f.date(from: now))
+        let clock: () -> Date = { base }
+        let mock = MockAPIClient(clock: clock)
+        if babies == 2 {
+            mock.baby = BabyDTO(id: mock.baby.id, name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast", "formula"], pronoun: "he")
+            mock.addBaby(BabyDTO(id: MockAPIClient.secondBabyID, name: "Mia", birthDate: "2026-02-14", dueDate: "2026-03-08",
+                                 feedingTypes: ["formula", "solids"], pronoun: "she"), awakeDay: true)
+        }
+        let c = try LullSchema.container(inMemory: true)
+        Self.containers.append(c)
+        let session = SessionStore(useKeychain: false)
+        session.token = "mock-token"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: clock)
+        store.prefs = LogPrefs(defaults: try XCTUnwrap(UserDefaults(suiteName: "lull.layout.\(UUID().uuidString)")))
+        await store.refresh()
+        return store
+    }
+
+    /// The app's root on `store`, rendered and settled with `ids` measured.
+    func render(_ store: AppStore, settled ids: [String], file: StaticString = #filePath, line: UInt = #line) async throws -> LayoutHarness {
+        let h = try LayoutHarness(RootView(store: store) { _, _ in .done })
+        harness = h
+        let settled = await h.settle(ids)
+        XCTAssertTrue(settled, "the layout settled with \(ids) measured: \(h.frames)", file: file, line: line)
+        return h
+    }
+
+    // MARK: HomeFitUITests
+
+    /// Was HomeFitUITests.testTheRingIsCentredWhenThereIsNoZoneBar. With no zone bar (14:10 on the mock's day) the leftover space is
+    /// split evenly above and below the ring: the page's content starts 6 pt below the scroll area's top and ends `HomeView.fade`
+    /// (18 pt) above its bottom, so the ring's box is centred when the gaps differ by exactly that (to 1 pt).
+    /// The ring is its box (`dayRing`'s layout frame, every drawn layer sized to it). The UI test read the accessibility frame instead, the
+    /// union of the ring's VoiceOver children, and checked it to 30 pt: one child, with no identifier or label, ends 12.67 pt below the
+    /// box (NoMac verifier: box 275.33 tall, the child at (20, 222.33, 362, 288.0)).
+    func testTheRingIsCentredWhenThereIsNoZoneBar() async throws {
+        let store = try await mockStore()
+        let h = try await render(store, settled: ["homeScroll", "dayRing"])
+        let scroll = h.frame("homeScroll"), ring = h.frame("dayRing")
+        let above = ring.minY - scroll.minY, below = scroll.maxY - ring.maxY
+        print("LUL-84 layout: testTheRingIsCentredWhenThereIsNoZoneBar homeScroll=\(scroll) dayRing=\(ring) above=\(above) below=\(below)")
+        XCTAssertEqual(above - 6, below - HomeView.fade, accuracy: 1, "the ring's box centred in the page: gaps above \(above) and below \(below)")
+        XCTAssertGreaterThan(below, 0)
+    }
+
+    /// Two renders one after the other in one process: the first Home is gone once its window is down (close() checks), and the second
+    /// renders (the NoMac verifier's first crash, Dec 21: the first test's Home kept drawing during the second test).
+    func testTwoRendersOneAfterTheOther() async throws {
+        let first = try await render(try await mockStore(), settled: ["dayRing"])
+        await first.close()
+        harness = nil
+        let second = try await render(try await mockStore(), settled: ["dayRing", "homeScroll"])
+        XCTAssertNotNil(second.frames["dayRing"])
+    }
+
+    /// The harness renders the app's pages, not its launch: in the unit-test host the app is not the mock (AppEnvironment.isMock is
+    /// false), so RootView's launch work (Live Activities, the manifest, the family, billing, then the push prompt, which writes to the
+    /// store) would reach the real services and, ~20 s later, a store the test had finished with (the NoMac verifier's second crash,
+    /// Dec 21). Rendered by the harness, RootView only pulls its store, and says so.
+    func testTheHarnessRendersThePagesNotTheAppsLaunch() async throws {
+        let store = try await mockStore()
+        let h = try await render(store, settled: ["dayRing", RootView.harnessLaunchProbe])
+        XCTAssertNotNil(h.frames[RootView.harnessLaunchProbe], "RootView skipped the app's launch work under the harness")
+        XCTAssertFalse(store.notificationPromptDone, "no push prompt from a rendered page")
+    }
+
+    // MARK: UndoCapsuleUITests
+
+    /// Was the layout half of UndoCapsuleUITests.testOnTheIPhoneTheSavedCapsuleSitsRightOfTheChipAndUndoWorks (its Undo is
+    /// UndoCapsuleUITests.testOnTheIPhoneTheSavedCapsulesUndoWorks, and FeedUITests.testDiaperIsOneTapWithUndo in the smoke set). "Diaper saved · Undo" is one hugging capsule, 44 pt tall and at most
+    /// 360 wide, in the chip's row: right of the chip with a gap, at the row's trailing edge, over nothing under the row.
+    func testOnTheIPhoneTheSavedCapsuleSitsRightOfTheChip() async throws {
+        let store = try await mockStore(babies: 2)
+        store.lastSaved = SavedLine(text: "Diaper saved", eventIDs: ["lul84-layout"], at: store.now)
+        let h = try await render(store, settled: ["undoCapsule", "babyChip", "dayRing"])
+        let capsule = h.frame("undoCapsule"), chip = h.frame("babyChip"), ring = h.frame("dayRing")
+        let width = h.device.size.width
+        print("LUL-84 layout: testOnTheIPhoneTheSavedCapsuleSitsRightOfTheChip undoCapsule=\(capsule) babyChip=\(chip) dayRing=\(ring)")
+        XCTAssertGreaterThanOrEqual(capsule.height, 43.5, "44 pt tall: \(capsule)")
+        XCTAssertLessThanOrEqual(capsule.width, 360.5, "at most 360 wide: \(capsule)")
+        XCTAssertLessThan(capsule.width, width - 40, "it hugs, not full width")
+        XCTAssertEqual(capsule.midY, chip.midY, accuracy: 4, "in the chip's row")
+        XCTAssertGreaterThanOrEqual(capsule.minX, chip.maxX + 7, "right of the chip, with a gap")
+        XCTAssertEqual(capsule.maxX, width - 20, accuracy: 2, "at the row's trailing edge")
+        XCTAssertGreaterThan(ring.minY, capsule.maxY - 1, "it covers nothing under the row")
+    }
+
+    // MARK: HomeUITests (LUL-71)
+
+    /// Was HomeUITests.testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth, on the real page: Home's feed page (HomeFeedPage, the
+    /// same view HomeView shows) with the mock day the UI test launched with (LULL_MOCK=1, LULL_NOW 14:10). The day's summary is there,
+    /// under its heading, at its left, clear of it: on the 17 Pro Max (440, where LUL-71 showed) and the 17 Pro, at the default and the
+    /// largest text size.
+    func testOnTheRealFeedPageTheEarlierTodaySummarySitsUnderItsHeading() async throws {
+        for size in [DynamicTypeSize?.none, .accessibility5] {
+            for device in [LayoutHarness.Device.iPhone17ProMax, .iPhone17Pro] {
+                let store = try await mockStore()
+                let h = try LayoutHarness(HomeFeedPage(store: store), device: device, typeSize: size)
+                harness = h
+                let settled = await h.settle(["timeline.heading.earlier", "timeline.summary"])
+                let at = "\(device.name), \(size.map { "\($0)" } ?? "default size")"
+                XCTAssertTrue(settled, "\(at): the day's summary and its heading on the page: \(h.frames.keys.sorted())")
+                let heading = h.frame("timeline.heading.earlier"), line = h.frame("timeline.summary")
+                print("LUL-84 layout: testOnTheRealFeedPageTheEarlierTodaySummarySitsUnderItsHeading \(at) safe=\(h.safeArea) heading=\(heading) summary=\(line)")
+                XCTAssertGreaterThan(line.height, 0, "\(at): the day's summary")
+                XCTAssertGreaterThanOrEqual(line.minY, heading.maxY - 1, "\(at): under the heading: \(heading) \(line)")
+                XCTAssertEqual(line.minX, heading.minX, accuracy: 2, "\(at): at the heading's left: \(heading) \(line)")
+                XCTAssertLessThan(line.intersection(heading).height, 0.5, "\(at): clear of the heading: \(heading) \(line)")
+                XCTAssertLessThanOrEqual(line.maxX, device.size.width - 20 + 0.5, "\(at): inside the page's margin: \(line)")
+                await h.close()
+                harness = nil
+            }
+        }
+    }
+
+    /// LUL-71, the header alone, with set summaries (the real page's is the mock day's): the summary on its own line under the heading
+    /// on every width, even a short one that would fit beside it. The page is 20 pt in from each side, the header 6 pt more (HomeView,
+    /// TodayTimelineView). At the largest text size too (P&D, when the UI test's design shot went): the summary whole (as tall as its
+    /// text needs at that width, so no line is cut) and clear of the heading. TodayTimelineTests checks its height on more widths.
+    func testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth() async throws {
+        for size in [DynamicTypeSize?.none, .accessibility5] {
+            for summary in ["230 ml taken · breast 16 min · 3 diapers", "3 diapers"] {
+                let section = TodayTimeline.Section(id: .earlier, title: "Earlier today", summary: summary, entries: [])
+                for device in [LayoutHarness.Device.iPhone17ProMax, .iPhone17Pro] {
+                    let width = device.size.width - 52
+                    let header = TimelineSectionHeader(section: section) { EmptyView() }
+                        .padding(.horizontal, 6).padding(.horizontal, 20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    let h = try LayoutHarness(header, device: device, typeSize: size)
+                    harness = h
+                    let settled = await h.settle(["timeline.heading.earlier", "timeline.summary"])
+                    let at = "\(device.name), \(size.map { "\($0)" } ?? "default size"), \"\(summary)\""
+                    XCTAssertTrue(settled, "\(at): settled \(h.frames)")
+                    let heading = h.frame("timeline.heading.earlier"), line = h.frame("timeline.summary")
+                    print("LUL-84 layout: testTheEarlierTodaySummarySitsUnderItsHeadingOnEveryWidth \(at) heading=\(heading) summary=\(line)")
+                    XCTAssertGreaterThanOrEqual(line.minY, heading.maxY - 1, "\(at): under the heading: \(heading) \(line)")
+                    XCTAssertEqual(line.minX, heading.minX, accuracy: 2, "\(at): at the heading's left: \(heading) \(line)")
+                    XCTAssertLessThan(line.intersection(heading).height, 0.5, "\(at): clear of the heading: \(heading) \(line)")
+                    if let size {
+                        let needs = summaryHeight(summary, width: width, size: size)
+                        XCTAssertGreaterThanOrEqual(line.height, needs - 1, "\(at): the whole summary, \(needs) pt of text: \(line)")
+                        XCTAssertLessThanOrEqual(line.width, width + 0.5, "\(at): inside the page: \(line)")
+                    }
+                    await h.close()
+                    harness = nil
+                }
+            }
+        }
+    }
+
+    /// The height the summary's text needs, uncut, at `width` and `size` (the header's own text and font, laid out on its own).
+    func summaryHeight(_ summary: String, width: CGFloat, size: DynamicTypeSize) -> CGFloat {
+        let text = Text(TimelineSectionHeader<EmptyView>.summaryLine(summary, accessibilitySize: size.isAccessibilitySize)).font(Theme.ui(13))
+            .environment(\.dynamicTypeSize, size)
+        return UIHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
+}

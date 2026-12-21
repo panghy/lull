@@ -10,6 +10,15 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// StoreKit's review prompt (LUL-8: asked directly, never after an "Are you enjoying Lull?" question).
     @Environment(\.requestReview) private var requestReview
+    #if DEBUG
+    /// Set only by LullTests' layout harness (LUL-84): RootView then renders the pages, not the app's launch. Left out: the launch
+    /// `.task`'s work after the pull (Live Activities, the manifest, the family, billing, the push prompt) and the scenePhase resume work.
+    /// Still run, and harmless in the test host: the rating prompt's scenePhase hook (`initial: true`) and `connectRatingPrompt()` (under
+    /// test it keeps its state in a throwaway defaults suite: AppEnvironment), and the tint and keyboard observers.
+    @Environment(\.layoutProbe) private var layoutProbe
+    /// What RootView reports to the harness when it leaves the launch work out (LullTests checks it).
+    static let harnessLaunchProbe = "rootView.launchSkipped"
+    #endif
     @State private var sheet: Sheet?
 
     /// The tint is set before the first frame, so launch does not flash the wrong colour.
@@ -188,6 +197,15 @@ struct RootView: View {
             .id(store.currentBabyID)
         }
         .task {
+            #if DEBUG
+            // LullTests' layout harness (LUL-84): the page's data, and none of the launch's services, prompts or writes (in the unit-test
+            // host the app is not the mock: they would reach the real ones and outlive the test)
+            if let layoutProbe {
+                layoutProbe(Self.harnessLaunchProbe, .zero)
+                await store.refresh(showPlanning: true)
+                return
+            }
+            #endif
             // The first .active phase change also refreshes; refresh() shares one pull between callers.
             await store.refresh(showPlanning: true)
             await AppEnvironment.shared.liveActivities.afterRefresh()
@@ -202,6 +220,9 @@ struct RootView: View {
         // initial: the first .active arms the rating prompt's crash marker (a launch never does, see `launched()`)
         .onChange(of: scenePhase, initial: true) { _, p in AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p) }
         .onChange(of: scenePhase) { _, p in
+            #if DEBUG
+            if layoutProbe != nil { return }   // LullTests' layout harness: no launch or resume work (above)
+            #endif
             if p == .background { store.pauseRetries() }
             if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
