@@ -314,6 +314,47 @@ describe("LUL-86: where a doctor line came from", () => {
     if (count) expect(doctorLines(res.body.messages)[0].safetyOrigin).toBe("home");
   });
 
+  // LUL-87 (P&D): a preterm baby is judged by the younger of corrected and actual age.
+  // Born 2026-08-30 (100 days on 2026-12-08), due 2026-10-25 (44 days corrected).
+  it.each([
+    ["he has a fever of 38.5", "A fever under 3 months always needs a doctor."],
+    ["he won't wake for the dream feed", "This can need a doctor's eye."],
+  ])("judges a preterm baby by corrected age in chat: %s", async (text, start) => {
+    const session = await ctx.signInReady({ birthDate: "2026-08-30", dueDate: "2026-10-25" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Noted."));
+
+    const res = await chat(session.token, text);
+
+    const lines = doctorLines(res.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].text.startsWith(start)).toBe(true);
+  });
+
+  it("judges a preterm baby by corrected age in a Home answer", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-08-30", dueDate: "2026-10-25" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How is he?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "he seems off")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Thanks."));
+
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "he has a fever of 38.5", skipped: false }],
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages)).toMatchObject([
+      { text: "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now." },
+    ]);
+  });
+
   it("adds no doctor line for a decision answered on Home", async () => {
     const session = await ctx.signInReady({ birthDate: "2026-10-20" });
     ctx.setNow(utc("15:02"));

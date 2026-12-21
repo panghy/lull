@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { doctorLine, needsDoctor } from "./guards";
+import { doctorAgeDays, doctorLine, needsDoctor } from "./guards";
 
 // LUL-87: red flags a parent may describe that must show the doctor line (spec 5.4).
 // UK and US wording both appear (nappy/diaper, fit/seizure, soft spot/fontanelle).
@@ -361,7 +361,7 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["the rash doesn't go away when I press a glass on it", "emergency"],
     // 6. Waking for a purpose (P&D): none from 3 months, generic under (see the age table below).
     ["he won't wake for the dream feed", "none"],
-    ["can't wake him for the dream feed", "none"],
+    ["can't wake him for the dream feed", "generic"],
     ["won't wake from his nap", "none"],
     ["so sleepy I can't wake him", "emergency"],
     ["can't wake him, he's floppy", "emergency"],
@@ -372,6 +372,37 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["lips swelling up after egg", "generic"],
   ])("%s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
+  });
+
+  // P&D colours: no purple face, no mood blue; blue lips/skin, turned blue and purple lips stay.
+  it.each([
+    ["he went purple from screaming", "none"],
+    ["red and purple face from crying", "none"],
+    ["his face went purple", "none"],
+    ["she's a bit blue today", "none"],
+    ["feeling blue", "none"],
+    ["he's blue today", "none"],
+    ["lips going purple", "airway"],
+    ["her tongue is purple", "airway"],
+    ["he turned blue", "airway"],
+    ["he's turning blue", "airway"],
+    ["she went blue", "airway"],
+    ["his skin looks blue", "airway"],
+    ["blue lips", "airway"],
+    ["he looks blue", "airway"],
+    ["purple spots on his legs", "emergency"],
+  ])("P&D colours: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  it("uses the younger of corrected and actual age for the doctor line", () => {
+    expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: 44 })).toBe(44);
+    expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: 100 })).toBe(100);
+    expect(doctorAgeDays(null)).toBeNull();
+    expect(doctorAgeDays(undefined)).toBeNull();
+    expect(tierOf("he has a fever", doctorAgeDays({ ageDays: 100, referenceAgeDays: 44 }))).toBe(
+      "young-fever",
+    );
   });
 
   // LUL-87 re-review at 3445f0d.
@@ -432,6 +463,15 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["can't wake her for her bottle", 89, "generic"],
     ["can't wake her for her bottle", 90, "none"],
     ["won't wake him for the school run", 42, "generic"],
+    // P&D: "can't wake her (from her nap)" is generic at every age; only "won't wake for" is age-judged.
+    ["can't wake her from her nap", 200, "generic"],
+    ["can't wake her from her nap", 42, "generic"],
+    ["can't wake him for the dream feed", 150, "generic"],
+    ["can't wake her from her nap and she's breathing funny", 200, "generic"],
+    ["she's breathing a bit weird", 200, "generic"],
+    ["his breathing is fine", 200, "none"],
+    // 100 days old, 44 days corrected: the younger age counts.
+    ["he won't wake for the dream feed", 44, "generic"],
     ["won't wake for the feed and he's floppy", 150, "emergency"],
   ] as [string, number | null, string][])("%s at %s days -> %s", (text, ageDays, tier) => {
     expect(tierOf(text, ageDays)).toBe(tier);
