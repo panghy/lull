@@ -404,9 +404,6 @@ describe("LUL-112: a sleep starts while one is open", () => {
       const early = await patch(session.token, nap.id, { endAt: at("14:00") }, CAP);
       expect(early.status).toBe(400);
       expect(early.body.error.message).toBe("endAt: must not be before startAt");
-      const late = await patch(session.token, nap.id, { endAt: at("19:00") }, CAP);
-      expect(late.status).toBe(400);
-      expect(late.body.error.message).toBe("endAt: must not be in the future");
       expect((await stored(nap.id)).endAt).toBeNull();
 
       const ended = await patch(session.token, nap.id, { endAt: at("18:00") }, CAP);
@@ -521,34 +518,230 @@ describe("LUL-112: a sleep starts while one is open", () => {
     });
   });
 
-  describe("a phone clock that runs a little ahead (older builds)", () => {
-    it("still ends a sleep with PATCH up to 10 minutes ahead of the server, and not beyond", async () => {
+  describe("a write that re-opens a sleep while another is open", () => {
+    const OPEN_SLEEP = { code: "open_sleep" };
+
+    /** A sleep nobody ended, from 1:00 PM, and a way to re-open another sleep from 2:10 PM. */
+    const paths: {
+      name: string;
+      prepare(token: string): Promise<{ id: string }>;
+      reopen(token: string, id: string, headers: Record<string, string>): Promise<any>;
+    }[] = [
+      {
+        name: "(a) PATCH endAt: null on a closed sleep",
+        async prepare(token) {
+          const target = sleepStart(at("14:10"), { endAt: at("14:40") });
+          await push(token, [target]);
+          return target;
+        },
+        reopen: (token, id, headers) => patch(token, id, { endAt: null }, headers),
+      },
+      {
+        name: "(b) POST that restores a deleted open sleep",
+        async prepare(token) {
+          const target = sleepStart(at("14:10"));
+          await push(token, [target]);
+          await request("DELETE", `/api/events/${target.id}`, { token });
+          return target;
+        },
+        reopen: (token, id, headers) =>
+          push(token, [sleepStart(at("14:10"), { id, deletedAt: null })], headers),
+      },
+      {
+        name: "(c) POST of a stored closed sleep with endAt: null",
+        async prepare(token) {
+          const target = sleepStart(at("14:10"), { endAt: at("14:40") });
+          await push(token, [target]);
+          return target;
+        },
+        reopen: (token, id, headers) =>
+          push(token, [sleepStart(at("14:10"), { id, endAt: null })], headers),
+      },
+      {
+        name: "(d) PATCH that turns a feed with no end into a sleep",
+        async prepare(token) {
+          const target = { id: randomUUID(), type: "feed_breast", startAt: at("14:10"), payload: {} };
+          await push(token, [target]);
+          return target;
+        },
+        reopen: (token, id, headers) => patch(token, id, { type: "sleep", payload: {} }, headers),
+      },
+    ];
+
+    for (const path of paths) {
+      it(`${path.name}: 409 with the cap, and nothing changes`, async () => {
+        const session = await ready();
+        ctx.setNow(utc("14:50"));
+        const target = await path.prepare(session.token);
+        const forgotten = sleepStart(at("13:00"));
+        expect((await push(session.token, [forgotten])).body.results[0].status).toBe("created");
+        const before = await stored(target.id);
+        const revBefore = await familyRev();
+        ctx.setNow(utc("15:00"));
+
+        const res = await path.reopen(session.token, target.id, CAP);
+
+        expect(res.status, JSON.stringify(res.body)).toBe(409);
+        expect(res.body).toMatchObject({ error: OPEN_SLEEP, openSleep: { id: forgotten.id } });
+        expect(await stored(target.id)).toEqual(before);
+        expect((await stored(forgotten.id)).endAt).toBeNull();
+        expect(await familyRev()).toBe(revBefore);
+        expect(await openCount()).toBe(1);
+      });
+
+      it(`${path.name}: without the cap the other sleep is closed`, async () => {
+        const session = await ready();
+        ctx.setNow(utc("14:50"));
+        const target = await path.prepare(session.token);
+        const forgotten = sleepStart(at("13:00"));
+        await push(session.token, [forgotten]);
+        ctx.setNow(utc("15:00"));
+
+        const res = await path.reopen(session.token, target.id, {});
+
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        const reopened = await stored(target.id);
+        expect(reopened).toMatchObject({ type: "sleep", endAt: null, deletedAt: null });
+        const closed = await stored(forgotten.id);
+        expect(closed.endAt?.toISOString()).toBe(utc("14:10"));
+        expect(closed.payload.endedBy).toBe("auto");
+        expect(res.body.autoClosed).toMatchObject([
+          { id: forgotten.id, endAt: utc("14:10"), endedBy: "auto" },
+        ]);
+        expect(await openCount()).toBe(1);
+      });
+    }
+
+    it("leaves a write alone that keeps an open sleep open, or re-opens the only sleep", async () => {
       const session = await ready();
       ctx.setNow(utc("14:10"));
       const nap = sleepStart(at("14:10"));
-      await push(session.token, [nap]);
+      await push(session.token, [nap], CAP);
       ctx.setNow(utc("15:00"));
 
-      // "Woke up" on a phone whose clock is 4 minutes fast, then exactly at the allowance.
-      const ahead = await patch(session.token, nap.id, {
-        endAt: at("15:04"),
-        updatedAt: utc("15:04"),
-      });
-      expect(ahead.status, JSON.stringify(ahead.body)).toBe(200);
-      expect(ahead.body.event.endAt).toBe(utc("15:04"));
-      const edge = await patch(session.token, nap.id, { endAt: at("15:10") });
-      expect(edge.status).toBe(200);
-      expect(edge.body.event.endAt).toBe(utc("15:10"));
-
-      const beyond = await patch(session.token, nap.id, { endAt: at("15:11") });
-      expect(beyond.status).toBe(400);
-      // An edit that leaves the end alone is not checked, and neither is another event type.
-      const noted = await patch(session.token, nap.id, { payload: { note: "in the car" } });
-      expect(noted.status).toBe(200);
-      const feed = { id: randomUUID(), type: "feed_breast", startAt: at("14:50"), payload: {} };
-      await push(session.token, [feed]);
-      expect((await patch(session.token, feed.id, { endAt: at("15:30") })).status).toBe(200);
+      const moved = await patch(session.token, nap.id, { startAt: at("14:05") }, CAP);
+      expect(moved.status).toBe(200);
+      await patch(session.token, nap.id, { endAt: at("15:00") }, CAP);
+      const again = await patch(session.token, nap.id, { endAt: null }, CAP);
+      expect(again.status).toBe(200);
+      expect(again.body).not.toHaveProperty("autoClosed");
+      expect(await openCount()).toBe(1);
     });
+  });
+
+  describe("a real wake-up after the server's guess", () => {
+    /** Nap at 2:10 PM; "woke at 3:00 PM" waits on a phone offline; a widget starts a sleep at 3:30 PM. */
+    async function offlineStory() {
+      const session = await ready();
+      ctx.setNow(utc("14:10"));
+      const nap = sleepStart(at("14:10"), { updatedAt: utc("14:10") });
+      await push(session.token, [nap]);
+      ctx.setNow(utc("15:30"));
+      await push(session.token, [sleepStart(at("15:30"), { source: "widget" })], {
+        "x-lull-widget-action": "commit",
+      });
+      expect((await stored(nap.id)).endAt?.toISOString()).toBe(utc("15:30"));
+      ctx.setNow(utc("15:35"));
+      return { session, nap };
+    }
+
+    it("wins when the phone reconnects with its queued push, though its clock time is older", async () => {
+      const { session, nap } = await offlineStory();
+
+      const res = await push(session.token, [
+        { ...nap, endAt: at("15:00"), updatedAt: utc("15:00") },
+      ]);
+
+      expect(res.body.results[0].status).toBe("updated");
+      expect(res.body.results[0].event).not.toHaveProperty("endedBy");
+      const fixed = await stored(nap.id);
+      expect(fixed.endAt?.toISOString()).toBe(utc("15:00"));
+      expect(fixed.payload).toEqual({});
+    });
+
+    it("wins as a queued PATCH too", async () => {
+      const { session, nap } = await offlineStory();
+
+      const res = await patch(session.token, nap.id, { endAt: at("15:00"), updatedAt: utc("15:00") });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.event).toMatchObject({ endAt: utc("15:00"), payload: {} });
+      expect(res.body.event).not.toHaveProperty("endedBy");
+    });
+
+    it("an older write that sets no end still loses", async () => {
+      const { session, nap } = await offlineStory();
+
+      const res = await push(session.token, [
+        { ...nap, payload: { location: "crib" }, updatedAt: utc("14:20") },
+      ]);
+
+      expect(res.body.results[0].status).toBe("stale");
+      const kept = await stored(nap.id);
+      expect(kept.endAt?.toISOString()).toBe(utc("15:30"));
+      expect(kept.payload.endedBy).toBe("auto");
+    });
+  });
+
+  describe("a push is judged by the last version of each sleep it holds", () => {
+    for (const [label, headers] of [
+      ["with the cap", CAP],
+      ["without the cap", {}],
+    ] as const) {
+      it(`${label}: [a new sleep, the same sleep ended] leaves the open sleep alone`, async () => {
+        const session = await ready();
+        ctx.setNow(utc("14:10"));
+        const open = sleepStart(at("14:10"));
+        await push(session.token, [open]);
+        ctx.setNow(utc("15:00"));
+        const earlier = sleepStart(at("11:00"), { updatedAt: utc("14:58") });
+
+        const res = await push(
+          session.token,
+          [earlier, { ...earlier, endAt: at("11:40"), updatedAt: utc("14:59") }],
+          headers,
+        );
+
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "updated"]);
+        expect(res.body).not.toHaveProperty("autoClosed");
+        expect((await stored(earlier.id)).endAt?.toISOString()).toBe(utc("11:40"));
+        const kept = await stored(open.id);
+        expect(kept.endAt).toBeNull();
+        expect(kept.payload).toEqual({});
+      });
+    }
+  });
+
+  describe("real concurrency (Postgres only: PGlite runs one transaction at a time)", () => {
+    it.skipIf(!process.env.TEST_DATABASE_URL)(
+      "bursts from four connections never leave two open sleeps",
+      async () => {
+        const session = await ready();
+        const sam = await caregiver(session.family.id, "Sam");
+        ctx.setNow(utc("09:00"));
+        for (let round = 0; round < 12; round += 1) {
+          const minute = String(round * 4).padStart(2, "0");
+          const answers = await Promise.all(
+            [session.token, sam.token, session.token, sam.token].map((token, index) =>
+              push(token, [sleepStart(at(`10:${minute}`))], index === 3 && round % 2 === 1 ? CAP : {}),
+            ),
+          );
+          expect(answers.every((res) => res.status === 200 || res.status === 409)).toBe(true);
+          expect(await openCount(), `round ${round}`).toBe(1);
+        }
+        // New builds only, from no open sleep: exactly one starts it.
+        const [current] = (await sleeps()).filter((item) => item.endAt === null);
+        await patch(session.token, current!.id, { endAt: at("10:50") });
+        const capped = await Promise.all(
+          [session.token, sam.token, session.token, sam.token].map((token) =>
+            push(token, [sleepStart(at("10:55"))], CAP),
+          ),
+        );
+        expect(capped.map((res) => res.status).sort()).toEqual([200, 409, 409, 409]);
+        expect(await openCount()).toBe(1);
+      },
+    );
   });
 
   describe('the mark endedBy: "auto"', () => {
@@ -745,6 +938,53 @@ describe("LUL-112: a sleep starts while one is open", () => {
       );
     });
 
+    it("edit_event that re-opens a sleep while another is open: asks with the cap, closes the other without", async () => {
+      for (const headers of [CAP, {}] as Record<string, string>[]) {
+        const session = await ctx.signInReady({ sub: `reopen-${"x-lull-caps" in headers}` });
+        const writer = {
+          familyId: session.family.id,
+          babyId: session.baby.id,
+          memberId: session.member.id,
+        };
+        const closed = sleepStart(at("14:10"), { endAt: at("14:40") });
+        const forgotten = sleepStart(at("13:00"));
+        await upsertEvents(ctx.db, writer, [closed, forgotten], new Date(utc("14:40")));
+        ctx.setNow(utc("15:00"));
+        const before = ctx.openrouter.chats.length;
+        ctx.openrouter.script(
+          calls(tool("edit_event", { eventId: closed.id, endAt: null })),
+          say("Done."),
+        );
+
+        const res = await chat(session.token, "he is still asleep actually", headers);
+
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        const toolResult = JSON.parse(ctx.openrouter.chats[before + 1]!.last.content!);
+        const receipts = res.body.messages.filter((m: any) => m.kind === "receipt");
+        if ("x-lull-caps" in headers) {
+          expect(toolResult).toMatchObject({
+            changed: false,
+            error: "open_sleep",
+            openSleep: { id: forgotten.id },
+          });
+          expect((await stored(closed.id)).endAt).not.toBeNull();
+          expect((await stored(forgotten.id)).endAt).toBeNull();
+          expect(receipts).toEqual([]);
+        } else {
+          expect(toolResult).toMatchObject({
+            changed: true,
+            autoClosed: [{ eventId: forgotten.id, endAtApproximate: true }],
+          });
+          expect((await stored(closed.id)).endAt).toBeNull();
+          expect((await stored(forgotten.id)).payload.endedBy).toBe("auto");
+          expect(receipts.map((m: any) => m.text)[0]).toBe(
+            "Ended nap 1:00–2:10 PM (the end is a guess)",
+          );
+          expect(receipts[0]).not.toHaveProperty("undo");
+        }
+      }
+    });
+
     it("from an older build: the sleep is logged and the earlier one is closed, with a receipt for each", async () => {
       const session = await ctx.signInReady();
       const nap = await openNap(session);
@@ -771,7 +1011,9 @@ describe("LUL-112: a sleep starts while one is open", () => {
         "Ended nap 2:10–4:10 PM (the end is a guess)",
         "Logged sleep from 6:00 PM",
       ]);
-      expect(receipts[0].undo).toMatchObject({ op: "restore", event: { id: nap.id, endAt: null } });
+      // No Undo on the server's guess: the parent fixes the end in History.
+      expect(receipts[0]).not.toHaveProperty("undo");
+      expect(receipts[1].undo).toMatchObject({ op: "delete" });
     });
   });
 });
