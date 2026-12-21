@@ -7,10 +7,11 @@ import SwiftUI
 ///   ("600 ml taken · breast 35 min · 2 diapers").
 /// At night, after "Earlier tonight" (from when the night began), the day the night belongs to, from its midnight until the night began:
 /// "Earlier today" before midnight, "Yesterday" after, with its own summary.
-/// No Now row; an empty section is left out. Plain words only.
+/// When the view asks (`nowRow`), a Now row pinned first in Coming up: "Awake now · since 1:25 pm · 2h 05m" (LUL-70). An empty section is
+/// left out. Plain words only.
 enum TodayTimeline {
     struct Entry: Identifiable, Equatable {
-        enum Kind: Equatable { case wake, feed, diaper, sleep, decision, planned, predicted }
+        enum Kind: Equatable { case wake, feed, diaper, sleep, decision, planned, predicted, now }
         /// The icon: a ring glyph (a feed or a diaper), or a symbol for the rest.
         enum Symbol: Equatable { case glyph(DayRingModel.Entry.Kind), sleep, bedtime, decision, wake }
         var id: String
@@ -49,7 +50,7 @@ enum TodayTimeline {
     }
 
     static func sections(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, baby: BabyRef, feeds: [FeedPrediction] = [],
-                         account: AccountDTO? = nil, home: HomeModel? = nil, unit: VolumeUnit = .ml) -> [Section] {
+                         account: AccountDTO? = nil, home: HomeModel? = nil, unit: VolumeUnit = .ml, nowRow: Bool = false) -> [Section] {
         let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
         let clock: (Date) -> String = { Fmt.clockAmPm($0, calendar: calendar) }
 
@@ -57,7 +58,8 @@ enum TodayTimeline {
         var up: [Entry] = []
         // a planned sleep whose time passed with no sleep stays, first, until it is over: "Nap now", "was due 2:55 pm · down by 3:10 pm"
         // Home's model when the caller has it (the view: the store's), else made here
-        let over = OverdueSleep.find(home: home ?? HomeModel.make(events: events, plan: plan, now: now, calendar: calendar), plan: plan, now: now)
+        let h = home ?? HomeModel.make(events: events, plan: plan, now: now, calendar: calendar)
+        let over = OverdueSleep.find(home: h, plan: plan, now: now)
         if let o = over {
             let detail = o.detail(calendar: calendar)
             up.append(Entry(id: "plan-\(o.row.id)", kind: .planned, time: now, title: o.label, detail: detail,
@@ -96,6 +98,8 @@ enum TodayTimeline {
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
         up.sort { $0.time < $1.time }
+        // LUL-70: how long awake or asleep, pinned first
+        if nowRow, let n = nowEntry(home: h, now: now, calendar: calendar) { up.insert(n, at: 0) }
 
         // MARK: Earlier
         func footnote(_ e: EventDTO, answered: Bool = false) -> String? {
@@ -184,6 +188,17 @@ enum TodayTimeline {
         return out
     }
 
+    /// The pinned Now row (LUL-70): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 pm", "2h 05m". Not tappable, and
+    /// not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long (`HomeModel.elapsed`).
+    static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar) -> Entry? {
+        guard let e = h.elapsed(now: now) else { return nil }
+        let title = h.phase == .awake ? "Awake now" : (h.isNight ? "Asleep now" : "Napping now")
+        let since = Fmt.clockAmPm(e.since, calendar: calendar), length = now.timeIntervalSince(e.since)
+        return Entry(id: "now", kind: .now, time: now, title: title, detail: "since \(since)", trailing: Fmt.elapsedHM(length),
+                     symbol: h.phase == .awake ? .wake : .sleep, isFuture: false,
+                     spoken: "\(title), since \(since), \(HomeModel.spoken(HomeModel.durationText(length)))")
+    }
+
     /// The midnight that starts the day a night belongs to. Usually the night's own date; a night that began after midnight (down at
     /// 12:30 am) belongs to the day before: the plan's day start says which, else the night's start less 6 hours.
     static func nightsDay(nightStart: Date, plan: PlanDTO?, calendar: Calendar) -> Date {
@@ -270,8 +285,10 @@ enum ComingUp {
     static func toggle(_ all: [TodayTimeline.Entry], expanded: Bool) -> Toggle? {
         let hidden = hiddenCount(all)
         guard hidden > 0 else { return nil }
+        // the planned events only: the pinned Now row (LUL-70) is not one
+        let planned = all.filter { $0.kind != .now }.count
         return expanded ? Toggle(header: "Show less", footer: "Show less", spoken: "Show fewer planned events")
-                        : Toggle(header: "Show all \(all.count)", footer: "\(hidden) more planned", spoken: "Show all \(all.count) planned events")
+                        : Toggle(header: "Show all \(planned)", footer: "\(hidden) more planned", spoken: "Show all \(planned) planned events")
     }
 
     /// The day the choice belongs to: the plan's day start (the wake-up) when it has come, else the calendar day.
@@ -337,7 +354,8 @@ struct TodayTimelineView: View {
 
     var body: some View {
         let sections = TodayTimeline.sections(events: store.events, plan: store.plan, now: store.now, calendar: store.calendar, baby: store.ref,
-                                              feeds: store.feedPredictions, account: store.familyAccount(), home: store.home, unit: store.volumeUnit)
+                                              feeds: store.feedPredictions, account: store.familyAccount(), home: store.home, unit: store.volumeUnit,
+                                              nowRow: true)
         let palette: RingPalette = store.home.isNight ? .night : .day
         let expanded = ComingUp.isExpanded(stored: expandedDay, plan: store.plan, now: store.now, calendar: store.calendar)
         VStack(alignment: .leading, spacing: 18) {

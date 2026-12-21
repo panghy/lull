@@ -187,7 +187,8 @@ final class HomeUITests: LullUITestCase {
         let title = app.staticTexts["stateTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertEqual(title.label, "Nap in")
-        XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 minutes, ideal time 3:35, down by 4:00")
+        // LUL-70: the pill is the awake time (since 1:25), read after the countdown; the window's times are in the zone bar
+        XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 minutes. Awake for 1 hour 15 minutes.")
         XCTAssertTrue(app.staticTexts["headline"].label.hasPrefix("Next nap in 55 minutes, around 3:35"), app.staticTexts["headline"].label)
         // the ring's summary reads the time, as the ring has no now knob (from testTheRingsSummaryReadsTheTimeAsTheRingHasNoNowKnob,
         // LUL-62 P9: the same 2:40 launch)
@@ -297,7 +298,11 @@ final class HomeUITests: LullUITestCase {
             XCTAssertLessThan(tonight.frame.minY, day.frame.minY, "tonight first")
             let summaries = app.staticTexts.matching(identifier: "timeline.summary").allElementsBoundByIndex.map(\.label)
             XCTAssertTrue(summaries.contains("210 ml taken · breast 15 min · 2 diapers"), "\(summaries)")
-            XCTAssertFalse(app.descendants(matching: .any)["timeline.heading.comingUp"].exists, "nothing before the morning")
+            // nothing planned before the morning: Coming up holds only the pinned Now row (LUL-70)
+            let nowRow = app.descendants(matching: .any)["timeline.now"].firstMatch
+            XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Asleep now, since "), nowRow.label)
+            let planned = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'timeline.plan-' OR identifier BEGINSWITH 'timeline.predicted-'"))
+            XCTAssertEqual(planned.count, 0, "nothing planned before the morning")
             app.terminate()
         }
     }
@@ -312,14 +317,16 @@ final class HomeUITests: LullUITestCase {
         app.swipeLeft()
         let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
         XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable)
-        // Coming up, then Earlier today with its summary, the wake-up last; no Now row
+        // Coming up (the Now row pinned first, LUL-70), then Earlier today with its summary, the wake-up last
         let up = app.descendants(matching: .any)["timeline.heading.comingUp"].firstMatch
         let earlier = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
         let wake = app.descendants(matching: .any)["timeline.wake"].firstMatch
         XCTAssertTrue(up.exists, "Coming up"); XCTAssertTrue(earlier.exists, "Earlier today")
         XCTAssertEqual(earlier.label.uppercased(), "EARLIER TODAY")
         XCTAssertTrue(app.staticTexts["timeline.summary"].exists, "the day's summary")
-        XCTAssertFalse(app.descendants(matching: .any)["timeline.now"].exists, "no Now row")
+        let nowRow = app.descendants(matching: .any)["timeline.now"].firstMatch
+        XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Awake now, since 1:25 pm, "), nowRow.label)
+        XCTAssertLessThan(up.frame.minY, nowRow.frame.minY); XCTAssertLessThan(nowRow.frame.minY, earlier.frame.minY, "first in Coming up")
         XCTAssertLessThan(up.frame.minY, earlier.frame.minY, "Coming up first")
         if !wake.exists { feed.swipeUp() }
         XCTAssertTrue(wake.waitForExistence(timeout: 3), "wake row")
@@ -360,5 +367,18 @@ final class HomeUITests: LullUITestCase {
         let nowCard = app.descendants(matching: .any)["questionCard"].firstMatch
         let nowText = nowCard.exists ? nowCard.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|") : ""
         XCTAssertNotEqual(nowText, firstText, "the question was skipped (it moved on or went away); before \(before)")
+    }
+
+    /// LUL-70 #8: "Feed now" counts the time since the last feed began (the 1:40 bottle), and VoiceOver reads it with the awake time
+    /// (since the nap ended at 1:25) that the pill shows.
+    @MainActor func testFeedNowCountsSinceTheLastFeedAndReadsTheAwakeTime() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "due"])
+        let title = app.staticTexts["stateTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Feed now")
+        let timer = app.descendants(matching: .any)["stateTimer"].firstMatch
+        XCTAssertTrue(timer.waitForExistence(timeout: 5))
+        XCTAssertTrue(timer.label.hasPrefix("Feed now. 30 minutes since last feed. Awake 4"), timer.label)
+        XCTAssertTrue(timer.label.hasSuffix(" minutes."), timer.label)
     }
 }

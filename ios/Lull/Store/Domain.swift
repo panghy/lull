@@ -32,6 +32,9 @@ struct HomeModel: Equatable {
     var nightCloseAt: Date?
     /// Finished sleeps of the last day and a half: whether a planned nap was had (`OverdueSleep`).
     var pastSleeps: [EventDTO] = []
+    /// When the last feed logged today began (a bottle or a breast feed, running or not): "Feed now" counts from it, "Since last feed"
+    /// (LUL-70). At night before noon, today is the day the night belongs to (from yesterday's midnight). Nil: none today.
+    var lastFeedAt: Date? = nil
 
     var title: String {
         switch phase {
@@ -59,6 +62,10 @@ struct HomeModel: Equatable {
             nightInfo = (false, nightInfo.closeAt)
         }
         let night = nightInfo.night
+        let today = calendar.startOfDay(for: now)
+        let feedsFrom = night && calendar.component(.hour, from: now) < 12 ? calendar.date(byAdding: .day, value: -1, to: today) ?? today : today
+        let lastFeedAt = live.filter { ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now && $0.start >= feedsFrom }
+            .map(\.start).max()
         if let s = openSleep {
             let stirEvent = live.filter { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }.max(by: { $0.start < $1.start })
             let row = row(for: s, rows: rows)
@@ -67,7 +74,8 @@ struct HomeModel: Equatable {
             return HomeModel(phase: .asleep, since: s.start, openSleep: s, openFeed: openFeed,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
                              upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row,
-                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past)
+                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past,
+                             lastFeedAt: lastFeedAt)
         }
         // A running feed adds its own bar: Home stays Awake, with its window.
         let lastWakeEvent = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
@@ -78,7 +86,8 @@ struct HomeModel: Equatable {
         return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: openFeed,
                          zone: nextSleep.flatMap { putDownZone(row: $0, from: lastWake, now: now) },
                          nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep,
-                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past)
+                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past,
+                         lastFeedAt: lastFeedAt)
     }
 
     /// Whether a sleep is the night's: it began before 5:00 in the morning, or from 75 minutes before the plan's bedtime row for

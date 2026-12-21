@@ -109,7 +109,8 @@ import XCTest
     func testDueIsSandCountingDownToTheDownByAndOverdueCountsUpHowLate() {
         let due = centre(t(15, 0))
         XCTAssertEqual(due.tone, .due)
-        XCTAssertFalse(due.showsElapsedWord); XCTAssertEqual(due.seconds, 10 * 60, "to the down-by 3:10 (LUL-50)")
+        XCTAssertEqual(due.elapsedLabel, "Left to put down", "LUL-70 #10: named, never read as the awake time")
+        XCTAssertTrue(due.showsElapsedWord); XCTAssertEqual(due.seconds, 10 * 60, "to the down-by 3:10 (LUL-50)")
         let over = centre(t(15, 20, 40))
         XCTAssertEqual(over.tone, .overdue); XCTAssertTrue(over.isOverdue)
         XCTAssertEqual(over.seconds, 25 * 60, "whole minutes, rounded down")
@@ -149,12 +150,13 @@ import XCTest
 
     // MARK: Review on #189
 
-    /// "Nap now" counts down to the down-by (LUL-50), so no "Awake for"; its chip is the down-by, and its own chip once overdue.
+    /// "Nap now" counts down to the down-by (LUL-50), named "Left to put down" (LUL-70 #10); its pill is the awake time (the down-by is in
+    /// the zone bar), and its own chip once overdue.
     func testTheCentreCountsDownToTheDownByAndItsChip() {
         let now = t(15, 0)
         let c = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal), plan: plan(), now: now, calendar: cal, feeds: [])
-        XCTAssertFalse(c.showsElapsedWord)
-        XCTAssertEqual(c.chip, "down by 3:10")
+        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Left to put down")
+        XCTAssertEqual(c.chip, "☀ Awake 2h 00m")
         XCTAssertFalse(c.hidesChip)
         let late = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal), plan: plan(), now: t(15, 20),
                               calendar: cal, feeds: [])
