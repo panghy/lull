@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
-import { isQuietBottleFollowUp } from "./bottle-follow-up";
+import { bottleFollowUpKind, isQuietBottleFollowUp } from "./bottle-follow-up";
 
 const AT = new Date("2026-12-21T09:10:00.000Z");
 const bottle = (payload: Record<string, unknown>, extra: Partial<EventRow> = {}): EventRow =>
@@ -95,5 +95,84 @@ describe("LUL-81 isQuietBottleFollowUp", () => {
 
   it("no before row (a create) is never quiet", () => {
     expect(isQuietBottleFollowUp(undefined, bottle({ ...logged, followUp: "all" }))).toBe(false);
+  });
+
+  // Review round 2 (must-fix 2): only an answer, or its Undo, is quiet. An edit of the amounts
+  // that keeps the same answer is a normal edit and re-plans.
+  it("an edit of an answered bottle that keeps the same answer re-plans", () => {
+    expect(
+      isQuietBottleFollowUp(
+        bottle({ ...logged, followUp: "all" }),
+        bottle({ ...logged, offeredMl: 200, takenMl: 200, followUp: "all" }),
+      ),
+    ).toBe(false);
+    expect(
+      isQuietBottleFollowUp(
+        bottle({ ...logged, followUp: "all" }),
+        bottle({ ...logged, offeredMl: 120, takenMl: 70, followUp: "all" }),
+      ),
+    ).toBe(false);
+    expect(
+      isQuietBottleFollowUp(
+        bottle({ ...logged, takenMl: 60, followUp: "less" }),
+        bottle({ ...logged, offeredMl: 240, takenMl: 120, followUp: "less" }),
+      ),
+    ).toBe(false);
+  });
+
+  // Must-fix 3: a bottle with no positive amount answered "none" is a re-plan, never quiet.
+  it("Didn't take it on a bottle with no positive amount re-plans", () => {
+    const empty = { milk: "formula", offeredMl: 0, takenMl: 0 };
+    expect(isQuietBottleFollowUp(bottle(empty), bottle({ ...empty, followUp: "none" }))).toBe(false);
+    expect(isQuietBottleFollowUp(bottle({ milk: "formula" }), bottle({ milk: "formula", followUp: "none" }))).toBe(false);
+  });
+});
+
+describe("LUL-81 bottleFollowUpKind", () => {
+  it("an answer at half or more is quiet", () => {
+    expect(bottleFollowUpKind(bottle(logged), bottle({ ...logged, followUp: "all" }))).toBe("quiet");
+  });
+
+  it("a re-planning answer is a re-plan", () => {
+    expect(bottleFollowUpKind(bottle(logged), bottle({ ...logged, takenMl: 0, followUp: "none" }))).toBe(
+      "replan",
+    );
+  });
+
+  // P&D: two phones answering the same bottle in one sync window re-plan once. The second
+  // answer keeps the bottle in the same re-planning outcome: it is a repeat, not a new fact.
+  it("a second re-planning answer of the same kind is a repeat", () => {
+    expect(
+      bottleFollowUpKind(
+        bottle({ ...logged, takenMl: 0, followUp: "none" }),
+        bottle({ ...logged, takenMl: 0, followUp: "none", note: undefined }),
+      ),
+    ).toBe("repeat");
+    expect(
+      bottleFollowUpKind(
+        bottle({ ...logged, takenMl: 40, followUp: "less" }),
+        bottle({ ...logged, takenMl: 50, followUp: "less" }),
+      ),
+    ).toBe("repeat");
+  });
+
+  it("a different offered amount, or crossing half, is not a repeat", () => {
+    expect(
+      bottleFollowUpKind(
+        bottle({ ...logged, takenMl: 40, followUp: "less" }),
+        bottle({ ...logged, offeredMl: 200, takenMl: 50, followUp: "less" }),
+      ),
+    ).toBe("replan");
+    expect(
+      bottleFollowUpKind(
+        bottle({ ...logged, takenMl: 0, followUp: "none" }),
+        bottle({ ...logged, takenMl: 40, followUp: "less" }),
+      ),
+    ).toBe("replan");
+  });
+
+  it("anything that is not a follow-up answer is undefined", () => {
+    expect(bottleFollowUpKind(bottle(logged), bottle({ ...logged, takenMl: 100 }))).toBeUndefined();
+    expect(bottleFollowUpKind(undefined, bottle({ ...logged, followUp: "all" }))).toBeUndefined();
   });
 });
