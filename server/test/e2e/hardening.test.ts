@@ -39,7 +39,8 @@ describe("hardening", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "created"]);
-    expect(res.body.update).toEqual({ activeStatuses: [] });
+    // The turn left a planner state with no line: an explicit null (LUL-82).
+    expect(res.body.update).toEqual({ statusLine: null, activeStatuses: [] });
     expect(log).toHaveBeenCalledWith(
       "the planner failed after an event write",
       expect.any(TypeError),

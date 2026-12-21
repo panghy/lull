@@ -1082,8 +1082,17 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
   const check = (value: unknown): string | undefined =>
     typeof value === "string" ? findInternalLeak(value) : undefined;
   switch (name) {
-    case "edit_plan_rows":
-      return check(obj.statusLine);
+    case "edit_plan_rows": {
+      const fromStatus = check(obj.statusLine);
+      if (fromStatus) return fromStatus;
+      if (Array.isArray(obj.edits)) {
+        for (const edit of obj.edits) {
+          const fromWhy = check((edit as Record<string, unknown> | null)?.why);
+          if (fromWhy) return fromWhy;
+        }
+      }
+      return undefined;
+    }
     case "update_plan": {
       const fromStatus = check(obj.statusLine);
       if (fromStatus) return fromStatus;
@@ -1187,7 +1196,19 @@ export function stripInternalLeaksInTool(
     }
     case "edit_plan_rows": {
       const statusLine = cleanOptional(obj.statusLine);
-      cleaned = { ...obj, ...(statusLine === undefined ? {} : { statusLine }) };
+      cleaned = {
+        ...obj,
+        ...(statusLine === undefined ? {} : { statusLine }),
+        // A why that is sent is checked like update_plan's: nothing left of it is a refusal.
+        edits: Array.isArray(obj.edits)
+          ? obj.edits.map((edit) => {
+              const item = edit as Record<string, unknown>;
+              return item && typeof item === "object" && "why" in item
+                ? { ...item, why: cleanRequired(item.why) }
+                : edit;
+            })
+          : obj.edits,
+      };
       if (statusLine === undefined) delete cleaned.statusLine;
       break;
     }

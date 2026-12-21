@@ -580,7 +580,7 @@ and inside a chat turn.
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
 | `plan.logRev` | Non-negative integer (`0` on older rows): the highest `event.rev` for this baby (including edits and deletions) that the planner turn saw when it prepared (read before loading events, plus any events written by the model in that same chat turn). When a planner turn keeps the plan unchanged (for example, a diaper or cue), it advances the in-force plan's `logRev` in place. Clock-only night updates preserve the previous `logRev`. |
 | `plan.night` | The night: `{ "sleepEventId", "startedAt", "endedAt"? }` or `null`. Always present. The night is open while it has no `endedAt`: the app shows its night view exactly then. See "The night" below. |
-| `statusLine` | The model's one line for the Home status card. |
+| `statusLine` | The model's one line for the Home status card. `null` when the line was cleared (a plan change brought no new line, LUL-82): an app that reads null as "clear" drops its line. Apps that read null as absent keep theirs. Absent before the baby has any planner state. |
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |
 | `question` | The open question set, with only the items still waiting. Absent when none is open. |
 | `activeStatuses` | The kinds of the `status` events that are active now. |

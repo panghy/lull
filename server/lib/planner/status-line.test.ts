@@ -60,7 +60,7 @@ describe("edit_plan_rows why", () => {
   });
 
   it("is refused when nothing is left of the why", () => {
-    expect(stripInternalLeaksInTool("edit_plan_rows", withWhy("let_sleep")).ok).toBe(false);
+    expect(stripInternalLeaksInTool("edit_plan_rows", withWhy("sleepEventId")).ok).toBe(false);
   });
 });
 
