@@ -274,7 +274,8 @@ import SwiftUI
 
     /// The nap 6:50 to 7:25 PM: its tube, right up to its end, is drawn at full strength (the end is 7:40, within the old dissolve's reach).
     func testTheNapTubeNearTheEndIsNotFaded() throws {
-        let m = past
+        // no bottle at 7:30 PM: its badge would cut the ring there
+        let m = ring(day().filter { $0.id != "b1930" }, now: t(19, 40))
         for w in widths {
             let l = DayRingLayout(boxWidth: w)
             let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
