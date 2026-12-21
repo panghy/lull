@@ -13,7 +13,7 @@ enum WatchComplicationBuilder {
         let babies = infos.map { info -> ComplicationPayloadBuilder.Baby in
             let id = info.id.lowercased()
             return ComplicationPayloadBuilder.Baby(id: id, name: BabyLook.label(info.name), events: store.events(ofBaby: id),
-                                                   plan: store.plan(ofBaby: id), dreamFeedOn: info.dreamFeed == .open)
+                                                   plan: store.plan(ofBaby: id), dreamFeedOn: info.dreamFeed == .open, colorIndex: info.colorIndex)
         }
         return ComplicationPayloadBuilder.payload(babies: babies, activeBabyId: store.currentBabyID, now: store.now, isFree: isFree)
     }

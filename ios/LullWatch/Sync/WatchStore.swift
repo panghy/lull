@@ -405,7 +405,7 @@ final class WatchStore {
         let now = clock()
         let babies = snapshot.babies.map { b in
             ComplicationPayloadBuilder.Baby(id: b.id, name: Self.pickerName(b.name), events: snapshot.events[b.id] ?? [], plan: snapshot.plans[b.id]?.plan,
-                                            dreamFeedOn: b.dreamFeed == .open)
+                                            dreamFeedOn: b.dreamFeed == .open, colorIndex: b.colorIndex)
         }
         let payload = ComplicationPayloadBuilder.payload(babies: babies, activeBabyId: activeBabyId, now: now, isFree: false)
         let previous = lastPublished ?? complication.loadPayload()

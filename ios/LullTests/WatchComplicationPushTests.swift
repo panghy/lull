@@ -84,6 +84,20 @@ import XCTest
         XCTAssertTrue(p.isValid)
     }
 
+    /// LUL-70: the rectangular face's colour dot: the iPhone sends each baby's colour slot (never its name on the face).
+    func testThePhoneSendsEachBabysColourSlot() throws {
+        let woke = EventDTO(type: EventKind.sleep, start: now.addingTimeInterval(-7200), end: now.addingTimeInterval(-3600), source: "tap", updatedAt: now)
+        let row = PlanRow(id: "n", kind: PlanKind.nap, earliest: now.addingTimeInterval(-1200), likely: now.addingTimeInterval(600), latest: now.addingTimeInterval(1800))
+        let plan = PlanDTO(rows: [row], dayStart: now.addingTimeInterval(-7200), createdAt: now.addingTimeInterval(-7200))
+        let baby = ComplicationPayloadBuilder.Baby(id: a, name: "Theo", events: [woke], plan: plan, colorIndex: 4)
+        let entry = try XCTUnwrap(ComplicationPayloadBuilder.entry(baby, now: now, isFree: false))
+        XCTAssertEqual(entry.phaseLabel, "Nap soon")
+        XCTAssertEqual(entry.snapshot.babyColorIndex, 4)
+        XCTAssertEqual(entry.snapshot.elapsedSince, now.addingTimeInterval(-3600)); XCTAssertEqual(entry.snapshot.elapsedWord, "Awake")
+        let path = #filePath.replacingOccurrences(of: "LullTests/WatchComplicationPushTests.swift", with: "Lull/Watch/WatchComplicationBuilder.swift")
+        XCTAssertTrue(try String(contentsOfFile: path, encoding: .utf8).contains("colorIndex: info.colorIndex"))
+    }
+
     func testBecomingFreeAndEveryChokepointPublishTheComplication() throws {
         let path = #filePath.replacingOccurrences(of: "LullTests/WatchComplicationPushTests.swift", with: "Lull/App/AppEnvironment.swift")
         let src = try String(contentsOfFile: path, encoding: .utf8)
@@ -293,8 +307,10 @@ import XCTest
         let free = try XCTUnwrap(WatchComplicationBuilder.make(store: store, isFree: true))
         XCTAssertEqual(paid.babies.map(\.id), [a]); XCTAssertEqual(paid.activeBabyId, a)
         XCTAssertEqual(paid.babies[0].name, "Baby", "a blank name is BabyLook.label's Baby, as the Watch writes it")
-        let expectPaid = WatchNowState.compute(events: events, plan: plan, now: store.now).complication(now: store.now)
-        let expectFree = WatchNowState.compute(events: events, plan: nil, now: store.now).complication(now: store.now)
+        var expectPaid = WatchNowState.compute(events: events, plan: plan, now: store.now).complication(now: store.now)
+        var expectFree = WatchNowState.compute(events: events, plan: nil, now: store.now).complication(now: store.now)
+        let seeded = try XCTUnwrap(store.babies.first { $0.id.lowercased() == a }, "the seeded baby")
+        expectPaid.babyColorIndex = seeded.colorIndex; expectFree.babyColorIndex = seeded.colorIndex
         XCTAssertEqual(paid.babies[0].snapshot, expectPaid)
         XCTAssertEqual(free.babies[0].snapshot, expectFree, "Free: plan = nil")
         XCTAssertTrue(ComplicationStore.encodePayload(free) != nil)

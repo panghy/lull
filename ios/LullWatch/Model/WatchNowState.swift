@@ -18,6 +18,11 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var openFeedId: String?
     /// The next planned sleep is the night's, so the switcher says "Bedtime" and not "Nap".
     var isBedtime = false
+    /// LUL-70: when the phase began, for "Awake 2 hr, 5 min" in place of the subline: awake since the last wake (within 18 hours), asleep
+    /// since the sleep began. Nil while nursing (LUL-53's) or with no wake logged. `subline` stays, for VoiceOver.
+    var elapsedSince: Date? = nil
+    /// "Awake" or "Asleep", with `elapsedSince`.
+    var elapsedWord: String? = nil
 
     var isAsleep: Bool { mode == .asleep }
 
@@ -51,11 +56,36 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         var bounds: ClosedRange<Date>?
         if case .progress(let range) = track, range.upperBound > range.lowerBound { bounds = range }
         return ComplicationSnapshot(phaseIcon: icon, targetDate: target, phaseLabel: label, updatedAt: now,
-                                    tint: tint, trackStart: bounds?.lowerBound, trackEnd: bounds?.upperBound)
+                                    tint: tint, trackStart: bounds?.lowerBound, trackEnd: bounds?.upperBound,
+                                    elapsedSince: elapsedSince, elapsedWord: elapsedWord)
     }
 
     /// The state from the cached log and plan.
     static func compute(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool = true) -> WatchNowState {
+        var s = computePhase(events: events, plan: plan, now: now, dreamFeedOn: dreamFeedOn)
+        let live = events.filter { !$0.deleted }
+        switch s.mode {
+        case .asleep:
+            if let id = s.openSleepId, let sleep = live.first(where: { $0.id == id }), now.timeIntervalSince(sleep.startAt) <= Fmt.asleepMax {
+                s.elapsedSince = sleep.startAt; s.elapsedWord = "Asleep"
+            }
+        case .awake:
+            // the same last wake as the awake count-up below; dropped past 18 hours, as the server's `awakeSinceAt`
+            let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
+            if let w = lastWake, now.timeIntervalSince(w) <= Fmt.elapsedMax { s.elapsedSince = w; s.elapsedWord = "Awake" }
+        case .nursing:
+            break
+        }
+        // P&D option A: not where the timer already counts up from the same start (the shared rule); a wake up to 2 minutes ahead reads now
+        if let since = s.elapsedSince, let word = s.elapsedWord {
+            let shown = LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: word, since: since), clock: s.clock)
+            s.elapsedSince = shown.map { min($0.since, now) }; s.elapsedWord = shown?.word
+        }
+        return s
+    }
+
+    /// The phase, the clock, the bar and the subline (everything but the LUL-70 elapsed time).
+    private static func computePhase(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool) -> WatchNowState {
         let live = events.filter { !$0.deleted }
         let openSleep = live.filter { $0.type == EventKind.sleep && $0.endAt == nil && $0.startAt <= now.addingTimeInterval(120) }
             .max { $0.startAt < $1.startAt }

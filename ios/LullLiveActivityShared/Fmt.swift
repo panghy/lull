@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// Times and durations as Lull writes them, in the phone's own 12- or 24-hour style. Shared with the Live Activity, so the Lock Screen
 /// says a time the way the app does.
@@ -63,4 +64,20 @@ nonisolated enum Fmt {
         let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"; f.calendar = calendar
         return f.string(from: d)
     }
+    /// LUL-70: how long a phase has run, as the widgets, the Live Activity and the Watch show it: the system's own live relative wording,
+    /// abbreviated ("2 hr, 5 min"; "42 min, 13 sec" under an hour), with no sign, redrawn by the system with no push or timeline reload.
+    /// (`.offset` spells the units out, "2 hours, 5 minutes", and signs a past date.) One definition for every target.
+    static func elapsedText(since: Date) -> Text {
+        Text(since, style: .relative)
+    }
+
+    /// LUL-70: the digital form ("2:05:13") for a line too narrow for `elapsedText` (Watch Now, the Smart Stack); runs up to `elapsedMax`.
+    static func elapsedDigital(since: Date) -> Text {
+        Text(timerInterval: since...since.addingTimeInterval(elapsedMax), countsDown: false)
+    }
+
+    /// LUL-70: a wake older than this is not shown (the server's `AWAKE_SINCE_MAX_MS`).
+    static let elapsedMax: TimeInterval = 18 * 3600
+    /// LUL-70: a sleep longer than this shows no "Asleep …" line (PR-a's `HomeModel.asleepSinceMax`).
+    static let asleepMax: TimeInterval = 24 * 3600
 }

@@ -107,6 +107,11 @@ struct LullWidgetHero: View {
                     .foregroundStyle(ink.clockColor(display))
                     .widgetAccentable()
                     .lineLimit(1).minimumScaleFactor(0.55)
+                if let e = display.elapsed {
+                    // LUL-70: "Awake 2 hr, 5 min", ticked by the system
+                    LullElapsedText.text(e).font(LullActivityFont.ui(12, .medium)).foregroundStyle(ink.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
                 Spacer(minLength: 6)
                 LullZoneBar(track: display.track, tint: ink.accent(display), height: 3.5).widgetAccentable()
                 Text(display.targetLabel ?? " ").font(LullActivityFont.ui(12, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
@@ -274,7 +279,13 @@ struct LullLockRectangularView: View {
                     Text(display.targetLabel ?? "").font(.system(size: 11, weight: .regular, design: .default)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                         .privacySensitive()
                 }
-                LullZoneBar(track: display.track, tint: .primary, height: 3).padding(.top, 2)
+                if let e = display.elapsed {
+                    // LUL-70: the third line is the elapsed time, in place of the zone bar
+                    LullElapsedText.text(e).font(.system(size: 11, weight: .medium, design: .default)).lineLimit(1).minimumScaleFactor(0.8)
+                        .privacySensitive()
+                } else {
+                    LullZoneBar(track: display.track, tint: .primary, height: 3).padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -292,7 +303,13 @@ struct LullLockInlineView: View {
             Label("Open Lull", systemImage: display.symbol)
         } else {
             Label {
-                if let end = display.clockDate, display.hasRunningClock {
+                let prefixes = display.inlineElapsedPrefixes(redacted: redaction.contains(.privacy))
+                if let e = display.elapsed, !prefixes.isEmpty {
+                    // LUL-70: "Nap 3:35p · awake 2 hr, 5 min"; too long, "Awake 2 hr, 5 min"
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(prefixes, id: \.self) { lead in Text(lead) + Fmt.elapsedText(since: e.since) }
+                    }
+                } else if let end = display.clockDate, display.hasRunningClock {
                     Text("\(display.phaseLabel) · ") + Text(timerInterval: display.inlineRange(end: end), countsDown: display.countsDown, showsHours: true)
                 } else {
                     Text(display.phaseLabel)

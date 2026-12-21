@@ -119,6 +119,21 @@
       "targetKind": "ideal_down",
       "targetTimeAt": 1796763600
     },
+    "put_down_soon_awake_since": {
+      "schemaVersion": 1,
+      "babyName": "Theo",
+      "babyColorIndex": 2,
+      "showBabyName": true,
+      "planRowId": "nap-3",
+      "staleAt": 1796771700,
+      "phase": "put_down_soon",
+      "inCueZone": false,
+      "windowStartAt": 1796760000,
+      "windowEndAt": 1796763600,
+      "targetKind": "ideal_down",
+      "targetTimeAt": 1796763600,
+      "awakeSinceAt": 1796754300
+    },
     "put_down_ideal": {
       "schemaVersion": 1,
       "babyName": "Theo",

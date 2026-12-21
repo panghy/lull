@@ -88,6 +88,7 @@ struct LullComplicationView: View {
         Group {
             switch family {
             case .accessoryCorner: corner
+            case .accessoryRectangular: rectangular
             default: circular
             }
         }
@@ -174,6 +175,31 @@ struct LullComplicationView: View {
             .widgetAccentable()
     }
 
+    // MARK: rectangular (LUL-70): the phase and its timer, the elapsed time, the baby's colour dot. No name (CEO decision, Dec 20).
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                glyph.font(.system(size: 12, weight: .semibold))
+                Text(snapshot?.phaseLabel ?? "Lull").font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(.white).lineLimit(1)
+                if snapshot?.targetDate != nil {
+                    timer.font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 2)
+                if let slot = snapshot?.babyColorIndex {
+                    Circle().fill(full ? LullBabyColours.colour(slot) : Color.white).frame(width: 7, height: 7).widgetAccentable()
+                }
+            }
+            if let since = snapshot?.elapsedSince, let word = snapshot?.elapsedWord {
+                (Text(word + " ") + Fmt.elapsedText(since: since))
+                    .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Color.white.opacity(0.8))
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .privacySensitive()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     // MARK: corner: glyph and timer inside, the gauge along the bezel
 
     @ViewBuilder private var corner: some View {
@@ -253,7 +279,7 @@ struct LullComplication: Widget {
         }
         .configurationDisplayName("Lull")
         .description("Asleep or awake, and for how long. No names on the watch face.")
-        .supportedFamilies([.accessoryCircular, .accessoryCorner])
+        .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular])
     }
 }
 

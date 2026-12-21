@@ -212,6 +212,9 @@ targets:
       - path: LullWatchWidgets
       - path: LullWatchShared
       - path: LullProtectedStorage
+      # LUL-70: the rectangular face's elapsed time and baby colour, from the one definition every surface uses
+      - path: LullLiveActivityShared/Fmt.swift
+      - path: LullLiveActivityShared/LullPalette.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp.widgets

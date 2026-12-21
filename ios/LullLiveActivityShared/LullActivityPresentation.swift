@@ -42,6 +42,12 @@ nonisolated struct LullActivityPresentation: Equatable {
         case none
     }
 
+    /// LUL-70: "Awake 2 hr, 5 min" / "Asleep 42 min": the word and when the phase began; the views draw the time with `Fmt.elapsedText`.
+    struct Elapsed: Equatable, Sendable {
+        var word: String
+        var since: Date
+    }
+
     struct Pill: Equatable {
         var title: String
         var request: LullActivityRequest
@@ -66,6 +72,8 @@ nonisolated struct LullActivityPresentation: Equatable {
     var targetLabel: String?
     /// "Asleep · <timer>" under a feed that runs during a sleep.
     var asleepSince: Date?
+    /// LUL-70: the target line's elapsed time ("Awake 2 hr, 5 min · Ideal 3:35"); nil keeps the plain target line.
+    var elapsed: Elapsed?
     /// "Paused".
     var badge: String?
     var track: Track
@@ -93,6 +101,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         asleepSince = phase == .feedBreast || phase.isFeedPrompt ? s.asleepSince : nil
         clock = Self.clock(phase, s)
         targetLabel = Self.targetLabel(phase, s, calendar: calendar)
+        elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
         undo = s.localUndo
         if let u = s.localUndo {
@@ -103,6 +112,30 @@ nonisolated struct LullActivityPresentation: Equatable {
         }
         accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: targetLabel, undo: s.localUndo,
                                          phase: phase, state: s, now: now, calendar: calendar)
+        // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
+        if s.localUndo == nil, let e = elapsed {
+            accessibilityLabel += ", \(e.word.lowercased()) for \(Self.minutes(now.timeIntervalSince(e.since)))"
+        }
+    }
+
+    /// LUL-70 (P&D option A): the elapsed line only where it adds something: none when the timer already counts up from the same start
+    /// (a plain nap, the plain awake face); kept on awake prompts (counting up from a due time) and on countdowns. Every surface uses it.
+    static func shown(_ e: Elapsed?, clock: Clock) -> Elapsed? {
+        guard let e else { return nil }
+        if case .countUp(let from) = clock, from == e.since { return nil }
+        return e
+    }
+
+    /// LUL-70: asleep since the sleep began; awake since the last wake (`awakeSinceAt`, put-down and feed prompts). None for a breast feed
+    /// (LUL-53's), nor for a feed during a sleep, which keeps "Asleep · <timer>".
+    static func elapsed(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, now: Date) -> Elapsed? {
+        if p.isSleep {
+            // capped at 24 hours (awake is capped at 18 by the projection and the server)
+            guard let start = s.startedDate, now.timeIntervalSince(start) <= Fmt.asleepMax else { return nil }
+            return Elapsed(word: "Asleep", since: start)
+        }
+        guard p.isPutDown || p.isFeedPrompt, s.asleepSince == nil else { return nil }
+        return s.awakeSince.map { Elapsed(word: "Awake", since: $0) }
     }
 
     /// The Island's ring: the bar's progress when it has a range, else a halo.

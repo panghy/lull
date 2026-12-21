@@ -99,6 +99,19 @@ nonisolated struct WidgetDisplay: Equatable {
     var isAsleep = false
     /// The moment this was worked out for (the timeline entry's date).
     var asOf = Date(timeIntervalSince1970: 0)
+    /// LUL-70: "Awake 2 hr, 5 min" / "Asleep 42 min" from the snapshot's `startedAt`; nil when empty, stale, nursing or not known.
+    var elapsed: LullActivityPresentation.Elapsed?
+    /// LUL-70: what the inline Lock Screen line says before the elapsed time ("Nap 3:35p"), dropped first when the line is too long.
+    var inlineLead: String?
+
+    /// The inline line's openings, longest first (for `ViewThatFits`), each followed by the live elapsed time: "Nap 3:35p · awake ",
+    /// then "Awake ". Under privacy redaction only the short one: no clock time on a locked phone. Empty with no elapsed time.
+    func inlineElapsedPrefixes(redacted: Bool) -> [String] {
+        guard let e = elapsed else { return [] }
+        let short = e.word + " "
+        guard !redacted, let lead = inlineLead else { return [short] }
+        return ["\(lead) · \(e.word.lowercased()) ", short]
+    }
 
     /// Where a countdown's range starts: never after `asOf`, so a native timer is never drawn before its range begins (it would sit still at
     /// the range's full length). The bar's own window (`track`) can start later, when the next nap is hours away.
@@ -188,6 +201,28 @@ nonisolated struct WidgetDisplay: Equatable {
 
     /// `snapshot`'s baby `b` at `now`.
     init(baby b: WidgetBabySnapshot, updatedAt: Date, now: Date, calendar: Calendar = .current) {
+        self.init(phase: b, updatedAt: updatedAt, now: now, calendar: calendar)
+        elapsed = LullActivityPresentation.shown(Self.elapsed(b, kind: kind, now: now), clock: clock)
+        if kind == .putDown, let ideal = b.ideal {
+            inlineLead = (b.isBedtime ? "Bedtime " : "Nap ") + WidgetClock.short(ideal, calendar: calendar)
+        } else {
+            inlineLead = targetLabel
+        }
+    }
+
+    /// LUL-70: since `startedAt`: awake since the wake (within 18 hours, as the server's `awakeSinceAt`), asleep since the sleep began.
+    static func elapsed(_ b: WidgetBabySnapshot, kind: Kind, now: Date) -> LullActivityPresentation.Elapsed? {
+        guard kind != .stale, kind != .empty, let since = b.started, since <= now else { return nil }
+        let age = now.timeIntervalSince(since)
+        switch b.phaseKind {
+        case .awake: return age <= Fmt.elapsedMax ? LullActivityPresentation.Elapsed(word: "Awake", since: since) : nil
+        case .asleep: return age <= Fmt.asleepMax ? LullActivityPresentation.Elapsed(word: "Asleep", since: since) : nil
+        case .feeding: return nil
+        }
+    }
+
+    /// The words, the clock and the bar of `b` at `now` (everything but the LUL-70 lines).
+    private init(phase b: WidgetBabySnapshot, updatedAt: Date, now: Date, calendar: Calendar) {
         babyId = b.id; babyName = b.name; colorIndex = b.colorIndex; asOf = now
         feedLine = Self.feedLine(b); nextFeedLine = b.nextFeedLabel; daySummary = b.daySummary
         func state(_ phase: LullActivityPhase, cue: Bool = false) -> LullActivityAttributes.ContentState {
