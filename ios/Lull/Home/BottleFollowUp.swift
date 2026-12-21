@@ -49,6 +49,13 @@ enum BottleFollowUp {
         return last
     }
 
+    /// When the asking card's window runs out for `e`: 20 minutes after its end, or after this phone's log or amount/time edit.
+    static func windowEnds(_ e: EventDTO, loggedHere: Date?) -> Date {
+        let end = e.end ?? e.start
+        let here = loggedHere.flatMap { $0 <= end.addingTimeInterval(loggedLateAtMost) ? $0 : nil }
+        return max(end, here ?? end).addingTimeInterval(window)
+    }
+
     /// Re-plan when under half of what was offered was taken; at half or more it is a quiet fact (the server's rule, LUL-81).
     static func replans(offered: Double, taken: Double) -> Bool { taken * 2 < offered }
 
@@ -161,7 +168,11 @@ extension AppStore {
                 return BottleFollowUpCard(event: e, phase: .updating)
             }
         }
-        return BottleFollowUp.bottle(events: events, now: now, loggedHere: bottleLoggedHere).map { BottleFollowUpCard(event: $0, phase: .asking) }
+        guard let asking = BottleFollowUp.bottle(events: events, now: now, loggedHere: bottleLoggedHere) else { return nil }
+        // the minute timeline alone would leave the card up to a minute past its 20: redraw when it runs out (once per deadline)
+        let until = BottleFollowUp.windowEnds(asking, loggedHere: bottleLoggedHere(asking.id))
+        if bottleRedrawFor != until, until > now { bottleRedrawFor = until; redrawBottleCard(after: until.timeIntervalSince(now)) }
+        return BottleFollowUpCard(event: asking, phase: .asking)
     }
 
     /// What the pinned slot above the big buttons shows now: the first of the decision card, the bottle follow-up, the question card, the
