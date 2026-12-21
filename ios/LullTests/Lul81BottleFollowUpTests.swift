@@ -70,6 +70,18 @@ import SwiftData
         XCTAssertNil(BottleFollowUp.bottle(events: [b], now: now.addingTimeInterval(m(19))), "20 min after it was logged")
     }
 
+    /// Review round 3, should-fix B: a later write that is not the logging (a note edit at 11:00 on an unanswered 9:00 bottle) does
+    /// not bring the card back. The last write counts as when it was logged only within an hour of the bottle.
+    func testANoteEditOnAnOldBottleDoesNotBringTheCardBack() {
+        let nine = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 9, minute: 0))!
+        let eleven = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 11, minute: 0))!
+        var b = bottle(at: nine)
+        b.payload["note"] = "spat up a little"
+        b.updatedAt = eleven
+        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: eleven), "the note edit")
+        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: eleven.addingTimeInterval(m(5))))
+    }
+
     /// Must-fix 3: a bottle with no positive amount has nothing to ask about.
     func testABottleWithNoPositiveAmountIsNotAskedAbout() {
         XCTAssertNil(BottleFollowUp.bottle(events: [bottle(offered: 0, taken: 0)], now: now))
