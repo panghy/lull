@@ -140,7 +140,10 @@ extension LiveActivitiesTests {
 
     /// The longer line fits the SE's Lock Screen (375 pt less 16 pt each side = a 343 pt card, less its own 16 pt padding = 311 pt of text) at
     /// the default text size. The card's line is `lineLimit(1)` + `minimumScaleFactor(0.8)`, so a height check can never see an overflow:
-    /// this measures the text's width at full size against the room, with the widest case, a dream feed at 12:58 PM.
+    /// this measures the whole line (elapsed time included) at full size and asserts w * 0.8 <= room, the 0.8 floor. The widest common case is
+    /// a dream feed after a two-digit-minute wake ("Awake 2 hr, 48 min") due at 12:58 PM.
+    /// Awake 10 h+ with an overdue dream feed is out of scope: an awake window that long is not a real day for a baby this app tracks, so it is
+    /// only measured and printed (10 h 48 min), never asserted.
     func testTheLongerLockScreenLineFitsOneLineOnTheSE() {
         Fmt.use24hOverride = false
         let room: CGFloat = 375 - 2 * 16 - 2 * 16
@@ -149,22 +152,29 @@ extension LiveActivitiesTests {
             let label = p.targetLabel ?? ""
             let text = p.elapsed.map { LullElapsedText.text($0) + Text(" · " + label) } ?? Text(label)
             let host = UIHostingController(rootView: text.font(LullActivityFont.ui(13, .medium)).monospacedDigit().fixedSize().environment(\.dynamicTypeSize, .large))
-            print("LUL-100 r4 measured text: \(p.elapsed.map { $0.word } ?? "-") + \"\(label)\"")
+            print("LUL-100 r5 measured text: \(p.elapsed.map { $0.word } ?? "-") + \"\(label)\"")
             return (host.sizeThatFits(in: CGSize(width: 2000, height: 200)).width, label, p.elapsed != nil)
         }
-        // the real widest line carries "Awake 2 hr, 5 min": the system draws it against the real clock, so the wake is 2 h 05 min before now
-        var dream = base(.feedOverdue); dream.awakeSinceAt = Date().addingTimeInterval(-(2 * 3600 + 5 * 60)).timeIntervalSince1970
-        dream.feedMethod = "bottle"; dream.feedAmountMl = 120; dream.isDreamFeed = true
-        dream.targetKind = "feed_now"; dream.targetTimeAt = sec(t(12, 58))
+        // the system draws the elapsed time against the real clock, so the wake is 2 h 48 min before now
+        func dreamFeed(awakeFor seconds: TimeInterval) -> LullActivityAttributes.ContentState {
+            var d = base(.feedOverdue); d.awakeSinceAt = Date().addingTimeInterval(-seconds).timeIntervalSince1970
+            d.feedMethod = "bottle"; d.feedAmountMl = 120; d.isDreamFeed = true
+            d.targetKind = "feed_now"; d.targetTimeAt = sec(t(12, 58))
+            return d
+        }
+        let dream = dreamFeed(awakeFor: 2 * 3600 + 48 * 60)
         var bottle = dream; bottle.isDreamFeed = nil
         for s in [dream, bottle] {
             let (w, label, hasElapsed) = width(s)
-            print("LUL-100 r3 lock screen SE: \"\(label)\" elapsed=\(hasElapsed) width=\(w) room=\(room) scale needed=\(room / w)")
+            print("LUL-100 r5 lock screen SE: \"\(label)\" elapsed=\(hasElapsed) width=\(w) room=\(room) scale needed=\(room / w)")
             XCTAssertEqual(label, s.isDreamFeed == true ? "Dream feed ~120 ml · was due 12:58 PM" : "Bottle ~120 ml · was due 12:58 PM")
             XCTAssertTrue(hasElapsed, "the measured line must carry the elapsed time")
             // the card's line is minimumScaleFactor(0.8): it may shrink to 80%, so the floor is the bound
             XCTAssertLessThanOrEqual(w * 0.8, room, "\"\(label)\" needs \(w) pt at full size, \(room) pt of room: even at the 0.8 floor it overflows")
         }
+        // report only, out of scope (see the doc comment)
+        let (wLong, labelLong, _) = width(dreamFeed(awakeFor: 10 * 3600 + 48 * 60))
+        print("LUL-100 r5 lock screen SE (10 h 48 min, report only): \"\(labelLong)\" width=\(wLong) room=\(room) w*0.8=\(wLong * 0.8)")
     }
 
 }

@@ -1873,6 +1873,7 @@ import SwiftUI
         var soon = base(.putDownSoon)
         soon.targetKind = LullActivityTargetKind.idealDown.rawValue; soon.targetTimeAt = sec(t(15, 35)); soon.awakeSinceAt = sec(t(13, 25))
         let p = LullActivityPresentation(babyId: "b", style: .full, state: soon, now: t(15, 30), calendar: cal)
+        let watchP = LullActivityPresentation(babyId: "b", style: .compact, state: soon, now: t(15, 30), calendar: cal)
         XCTAssertEqual(p.elapsed, LullActivityPresentation.Elapsed(word: "Awake", since: t(13, 25)))
         XCTAssertEqual(p.targetLabel, "Ideal 3:35 PM", "the plain target stays")
         XCTAssertTrue(p.accessibilityLabel.hasSuffix("awake for 2 hours 5 minutes"), p.accessibilityLabel)
@@ -1917,9 +1918,9 @@ import SwiftUI
         XCTAssertEqual(night.asleepSince, t(19))
 
         // the Smart Stack card: the elapsed time in place of the target, never over "Paused"
-        XCTAssertEqual(LullWatchCard.elapsedLine(p), p.elapsed)
+        XCTAssertEqual(LullWatchCard.elapsedLine(watchP), p.elapsed)
         var paused = base(.feedBreast); paused.localFeedPausedSec = 60
-        XCTAssertNil(LullWatchCard.elapsedLine(LullActivityPresentation(babyId: "b", style: .full, state: paused, calendar: cal)))
+        XCTAssertNil(LullWatchCard.elapsedLine(LullActivityPresentation(babyId: "b", style: .compact, state: paused, calendar: cal)))
     }
 
     func testTheFixtureDecodesAwakeSinceAt() throws {

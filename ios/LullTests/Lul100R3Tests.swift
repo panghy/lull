@@ -1,4 +1,3 @@
-import ActivityKit
 import WidgetKit
 import XCTest
 @testable import Lull

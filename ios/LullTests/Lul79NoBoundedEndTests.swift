@@ -177,26 +177,30 @@ import SwiftUI
     /// window plus one feed countdown ("Nap in", "Feed in"). Test data only: the baby is the fixture's "Theo".
     func testLul79ShotsAreAttached() async throws {
         let now = Date()
-        func s(_ phase: LullActivityPhase, _ edit: (inout State) -> Void) -> LullActivityPresentation {
+        // the Lock Screen draws the .full presentation, the Watch Smart Stack its own .compact one ("Started 2:00p")
+        func both(_ phase: LullActivityPhase, _ edit: (inout State) -> Void) -> (full: LullActivityPresentation, compact: LullActivityPresentation) {
             var st = base(phase); edit(&st)
-            return LullActivityPresentation(babyId: "b", style: .full, state: st, now: now, calendar: .current)
+            return (LullActivityPresentation(babyId: "b", style: .full, state: st, now: now, calendar: .current),
+                    LullActivityPresentation(babyId: "b", style: .compact, state: st, now: now, calendar: .current))
         }
-        let feeding = s(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "left"; $0.startedAt = sec(now.addingTimeInterval(-37)) }
-        let paused = s(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "right"; $0.startedAt = sec(now.addingTimeInterval(-900)); $0.localFeedPausedSec = 754 }
+        let feedingBoth = both(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "left"; $0.startedAt = sec(now.addingTimeInterval(-37)) }
+        let feeding = feedingBoth.full
+        let paused = both(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "right"; $0.startedAt = sec(now.addingTimeInterval(-900)); $0.localFeedPausedSec = 754 }
         let ideal = now.addingTimeInterval(52 * 60)
-        func nap(cue: Bool) -> LullActivityPresentation {
-            s(.putDownSoon) { $0.inCueZone = cue; $0.windowStartAt = sec(now.addingTimeInterval(-20 * 60)); $0.windowEndAt = sec(ideal)
+        func nap(cue: Bool) -> (full: LullActivityPresentation, compact: LullActivityPresentation) {
+            both(.putDownSoon) { $0.inCueZone = cue; $0.windowStartAt = sec(now.addingTimeInterval(-20 * 60)); $0.windowEndAt = sec(ideal)
                 $0.targetKind = "ideal_down"; $0.targetTimeAt = sec(ideal); $0.planRowId = "n1" }
         }
-        let feedIn = s(.feedUpcoming) { $0.feedMethod = "bottle"; $0.feedAmountMl = 120; $0.planRowId = "f2"
+        let feedIn = both(.feedUpcoming) { $0.feedMethod = "bottle"; $0.feedAmountMl = 120; $0.planRowId = "f2"
             $0.windowStartAt = sec(now.addingTimeInterval(-40 * 60)); $0.windowEndAt = sec(now.addingTimeInterval(20 * 60))
             $0.targetKind = "feed_at"; $0.targetTimeAt = sec(now.addingTimeInterval(20 * 60)) }
-        let cards: [(String, LullActivityPresentation)] = [("nursing", feeding), ("nursing-paused", paused), ("nap-before-cue", nap(cue: false)),
+        let cards: [(String, (full: LullActivityPresentation, compact: LullActivityPresentation))] = [("nursing", feedingBoth), ("nursing-paused", paused), ("nap-before-cue", nap(cue: false)),
                                                            ("nap-in-cue", nap(cue: true)), ("feed-in", feedIn)]
-        for (name, p) in cards {
+        for (name, pair) in cards {
+            let p = pair.full
             let lock = LullLockScreenCard(p: p).frame(width: 370).background(LullPalette.bg).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             attach(try await render(lock, width: 370), "LUL-79 lock \(name)")
-            attach(try await render(LullWatchCard(p: p).frame(width: 170).background(Color.black), width: 170), "LUL-79 smart-stack \(name)")
+            attach(try await render(LullWatchCard(p: pair.compact).frame(width: 170).background(Color.black), width: 170), "LUL-79 smart-stack \(name)")
         }
         let island = HStack(spacing: 16) {
             HStack(spacing: 0) {
