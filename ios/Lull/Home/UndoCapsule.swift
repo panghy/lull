@@ -110,7 +110,7 @@ struct UndoCapsule<Mark: View>: View {
             if canUndo {
                 Rectangle().fill(Theme.line).frame(width: 1, height: 20).accessibilityHidden(true)
                 Button("Undo", action: onUndo).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).accessibilityIdentifier(undoID)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).accessibilityIdentifier(undoID).layoutProbe(undoID)
             }
         }
         .padding(.leading, 14).padding(.trailing, canUndo ? 8 : 16)

@@ -81,22 +81,8 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "still there after a scroll")
     }
 
-    /// On any phone: a two-line banner. Where the zone bar is pinned it says the time left; where it scrolls under the ring (a short
-    /// phone) it does not, so no half-faded line peeks out above the banner. The ring's anchor times stay above the pinned section.
-    @MainActor func testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft() {
-        let app = launch(now: "2026-12-08T14:35", extra: ["LULL_DECISION": "putdown"])
-        let banner = app.descendants(matching: .any)["decisionBanner"].firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 8))
-        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
-        let bar = app.descendants(matching: .any)["zoneBar"].firstMatch
-        XCTAssertTrue(bar.exists)
-        XCTAssertLessThanOrEqual(ring.frame.maxY, min(banner.frame.minY, bar.frame.minY) + 0.5, "the anchors are above what is pinned")
-        if app.windows.firstMatch.frame.width < 380 {   // an SE (375 wide): the bar scrolls under the ring and says no time left
-            XCTAssertFalse(app.staticTexts["zoneLeft"].exists, "no half-faded 'opens in' above the banner")
-        } else {
-            XCTAssertTrue(app.staticTexts["zoneLeft"].exists, "a pinned bar says the time left")
-        }
-    }
+    // With a tall banner the zone bar is pinned between the ring and the banner, on every phone (P&D): HomeLayoutTests.
+    // testWithATallBannerTheZoneBarIsPinnedBetweenTheRingAndTheBanner (LUL-84 step 6b): rendered, no launch.
 
     /// Offline the pulls fail, so the plan is stale: one quiet line, "Plan not refreshed · Try again", its note saying offline. The offline
     /// line steps aside for it.
@@ -117,69 +103,11 @@ final class HomeUITests: LullUITestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
-    @MainActor func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStaysAboveTheButtons() {
-        // the status box is the decision banner, the same text at both times (the countdown headline is longer than the other one, and a
-        // taller status box shrinks the ring on its own)
-        let near = launch(now: "2026-12-08T14:40", extra: ["LULL_DECISION": "1"])   // 55 minutes before the nap's ideal 3:35: the bar
-        let ring = near.descendants(matching: .any)["dayRing"].firstMatch
-        XCTAssertTrue(ring.waitForExistence(timeout: 8))
-        sleep(1)
-        XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists)
-        // the big buttons are hidden while the decision asks: the card is the bottom of the pinned section
-        XCTAssertFalse(near.buttons["btn.asleep"].exists)
-        let withBar = ring.frame, boxBottom = near.descendants(matching: .any)["decisionBanner"].firstMatch.frame.maxY
-        near.terminate()
-        let far = launch(now: "2026-12-08T14:10", extra: ["LULL_DECISION": "1"])   // 85 minutes before it: no bar
-        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
-        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
-        sleep(1)
-        XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists, "no bar")
-        let f = farRing.frame
-        // the bar's room is not kept: without it the ring is centred in the space there is, so it sits lower (by about half the bar) and
-        // never smaller; it stays centred across the page
-        XCTAssertEqual(f.midX, withBar.midX, accuracy: 0.5)
-        XCTAssertGreaterThanOrEqual(f.width, withBar.width - 0.5, "no smaller without the bar")
-        XCTAssertGreaterThanOrEqual(f.minY, withBar.minY - 0.5, "the ring moves down, not up, when the bar goes")
-        // the status box (the decision card: the buttons are hidden while it asks) stays where it was, at the bottom of the pinned section
-        let box = far.descendants(matching: .any)["decisionBanner"].firstMatch
-        XCTAssertTrue(box.exists)
-        XCTAssertGreaterThanOrEqual(box.frame.minY, f.maxY, "under the ring, not over it")
-        XCTAssertEqual(box.frame.maxY, boxBottom, accuracy: 0.5, "the status box does not move")
-        // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
-        far.scrollViews["homeScroll"].swipeUp()
-        XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
-    }
+    // Without the zone bar the ring keeps its size and the status box stays: HomeLayoutTests.
+    // testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays (LUL-84 step 6b): rendered, no launch.
 
-    @MainActor func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() {
-        let far = launch(now: "2026-12-08T14:30")   // 65 minutes before the nap's ideal 3:35
-        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
-        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
-        sleep(1)
-        let farFrame = farRing.frame, farHeadline = far.staticTexts["headline"].frame
-        let farBar = far.descendants(matching: .any)["zoneBar"].firstMatch.exists
-        far.terminate()
-        let near = launch(now: "2026-12-08T14:40")   // 55 minutes: the countdown, the longest case (a nap with its length)
-        let headline = near.staticTexts["headline"]
-        XCTAssertTrue(headline.waitForExistence(timeout: 8))
-        sleep(1)
-        XCTAssertTrue(headline.label.hasPrefix("Next nap in 55 minutes, around 3:35"), "VoiceOver reads the sentence: \(headline.label)")
-        let ring = near.descendants(matching: .any)["dayRing"].firstMatch.frame
-        if near.windows.firstMatch.frame.width >= 400 {   // a 17 Pro and wider: one line, as the line beyond the hour
-            XCTAssertEqual(headline.frame.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.frame.height) vs \(farHeadline.height)")
-            XCTAssertLessThan(headline.frame.height, 30)
-        }
-        // the zone bar comes within the hour too, and the ring is centred in the space left (it moves up by half the bar): compare the ring
-        // where only the headline differs
-        let nearBar = near.descendants(matching: .any)["zoneBar"].firstMatch.exists
-        if abs(headline.frame.height - farHeadline.height) < 0.5 {
-            if nearBar == farBar {
-                XCTAssertEqual(ring.width, farFrame.width, accuracy: 0.5, "the ring does not shrink for the countdown")
-                XCTAssertEqual(ring.minY, farFrame.minY, accuracy: 0.5)
-            } else {
-                XCTAssertGreaterThanOrEqual(ring.width, min(farFrame.width, 230) - 0.5, "only the bar may shrink it, never below 230 pt")
-            }
-        }
-    }
+    // The countdown headline is one line and the ring does not shrink for it: HomeLayoutTests.
+    // testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt (LUL-84 step 6b): rendered, no launch.
 
     @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {
         // the mock's next nap: ideal put-down 3:35; at 2:40 that is 55 minutes away
