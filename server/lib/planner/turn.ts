@@ -29,6 +29,7 @@ import {
   WORK_TEXT,
   type ChatRow,
   type NewChatRow,
+  type SafetyOrigin,
 } from "../chat/store";
 import {
   createStreamTextGate,
@@ -355,6 +356,8 @@ export interface TurnInput {
   reason: ReplanReason;
   /** What starts the turn. A parent's words are shown in the chat; a trigger is hidden. */
   opening: { from: "parent" | "server"; text: string };
+  /** Where the parent's words were given, stored on any doctor line they trigger (LUL-86). */
+  safetyOrigin?: SafetyOrigin;
   /** Extra words for the model in this turn only, after the context. */
   instruction?: string;
   memberId: string | null;
@@ -1345,6 +1348,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           text: parentSupportLine(),
           safety: "doctor",
           byServer: true,
+          ...(input.safetyOrigin ? { origin: input.safetyOrigin } : {}),
         },
       });
     }
@@ -1356,6 +1360,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           text: doctorLine(input.opening.text, babyAgeDays, context.baby),
           safety: "doctor",
           byServer: true,
+          ...(input.safetyOrigin ? { origin: input.safetyOrigin } : {}),
         },
       });
     }

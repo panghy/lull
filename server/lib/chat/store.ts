@@ -79,6 +79,18 @@ export async function insertChatRows(
 /** How many of the last visible rows `GET /api/chat` returns. */
 const VISIBLE_LIMIT = 300;
 
+/**
+ * Where the words that triggered a doctor line were given (LUL-86): a chat message, an answer on Home, or an
+ * onboarding answer. Stored as `content.origin` on the doctor row and sent as `safetyOrigin`; rows written
+ * before LUL-86 have none.
+ */
+export const SAFETY_ORIGINS = ["home", "chat", "onboarding"] as const;
+export type SafetyOrigin = (typeof SAFETY_ORIGINS)[number];
+
+export function isSafetyOrigin(value: unknown): value is SafetyOrigin {
+  return typeof value === "string" && (SAFETY_ORIGINS as readonly string[]).includes(value);
+}
+
 /** A chat row the way the app reads it (ios/API.md "ChatMessage"). */
 export interface ChatMessageJson {
   id: string;
@@ -88,6 +100,8 @@ export interface ChatMessageJson {
   undo?: unknown;
   question?: unknown;
   safety?: "doctor";
+  /** On a doctor line only, when known: where its trigger was given (LUL-86). */
+  safetyOrigin?: SafetyOrigin;
   suggestion?: string;
   /** Who sent it; on a parent row only, and only when the row has an author. */
   memberId?: string;
@@ -118,6 +132,9 @@ function rowJson(row: ChatRow, questions: Map<string, QuestionRow>, now: Date): 
         kind: "model",
         text,
         ...(content.safety === "doctor" ? { safety: "doctor" as const } : {}),
+        ...(content.safety === "doctor" && isSafetyOrigin(content.origin)
+          ? { safetyOrigin: content.origin }
+          : {}),
         ...(typeof content.suggestion === "string" && content.suggestion.length > 0
           ? { suggestion: content.suggestion }
           : {}),

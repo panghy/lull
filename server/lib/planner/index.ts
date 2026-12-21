@@ -7,7 +7,13 @@
 import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 
 import { babyNotFound } from "../account";
-import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
+import {
+  insertChatRows,
+  toChatJson,
+  type ChatMessageJson,
+  type ChatRow,
+  type SafetyOrigin,
+} from "../chat/store";
 import type { ChatStreamEvent } from "../chat/stream";
 import { DEFAULT_CHAT_SUGGESTION } from "../chat/suggestion";
 import { compactIfNeeded } from "../chat/compact";
@@ -1680,7 +1686,10 @@ async function parentTurn(
   familyId: string,
   babyId: string,
   deviceId: string,
-  input: Pick<TurnInput, "purpose" | "reason" | "instruction" | "sourceDevice" | "onStreamEvent"> & {
+  input: Pick<
+    TurnInput,
+    "purpose" | "reason" | "instruction" | "sourceDevice" | "onStreamEvent" | "safetyOrigin"
+  > & {
     text: string;
     memberId: string;
   },
@@ -1708,6 +1717,7 @@ async function parentTurn(
       purpose: input.purpose,
       reason: input.reason,
       opening: { from: "parent", text: input.text },
+      safetyOrigin: input.safetyOrigin,
       instruction: input.instruction,
       memberId: input.memberId,
       sourceDevice: input.sourceDevice,
@@ -1748,6 +1758,7 @@ export async function chatTurn(
   const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: "chat",
     reason: { kind: "chat" },
+    safetyOrigin: "chat",
     text,
     memberId,
     sourceDevice,
@@ -1813,6 +1824,8 @@ export async function answerQuestion(
   setId: string,
   answers: QuestionAnswer[],
   sourceDevice?: string,
+  /** Where the app shows the question this answers: `X-Lull-Surface` (LUL-86); an app that does not say is Home. */
+  surface?: Exclude<SafetyOrigin, "onboarding">,
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const prepared = await prepare(familyId, babyId, deviceId);
@@ -1833,6 +1846,8 @@ export async function answerQuestion(
   const said = outcome.lines.join("\n");
   const parentSupport = needsParentSupport(said);
   const set: QuestionRow = outcome.set;
+  const onboarding = set.purpose === "onboarding";
+  const safetyOrigin: SafetyOrigin = onboarding ? "onboarding" : (surface ?? "home");
 
   const persistAnswersWithoutModel = async (): Promise<ChatTurnJson> => {
     const rows = await insertChatRows(
@@ -1849,6 +1864,7 @@ export async function answerQuestion(
                   text: parentSupportLine(),
                   safety: "doctor",
                   byServer: true,
+                  origin: safetyOrigin,
                 },
               },
             ]
@@ -1866,6 +1882,7 @@ export async function answerQuestion(
                   ),
                   safety: "doctor",
                   byServer: true,
+                  origin: safetyOrigin,
                 },
               },
             ]
@@ -1892,13 +1909,13 @@ export async function answerQuestion(
     return persistAnswersWithoutModel();
   }
 
-  const onboarding = set.purpose === "onboarding";
   const all = `All answers of this set:\n${answeredLines(set).join("\n")}`;
   let turn: TurnResult;
   try {
     turn = await parentTurn(familyId, babyId, deviceId, {
       purpose: onboarding ? "onboarding_answers" : "chat",
       reason: { kind: "answers", questionId: set.id },
+      safetyOrigin,
       text: said,
       instruction:
         (onboarding
