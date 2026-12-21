@@ -543,7 +543,7 @@ final class IPadUITests: XCTestCase {
     /// Stirring from Chat's glance on the iPad opens the same card, and −5 then Log records a stir 5 minutes ago.
     @MainActor func testStirringFromTheGlanceLogsAtThePickedTime() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
-        let app = try launch()   // 2:10 pm
+        let app = try launch()   // 2:10 PM
         app.buttons["btn.asleep"].tap()
         app.buttons["start.minus5"].tap(); app.buttons["start.minus5"].tap()
         app.buttons["confirm.asleep"].tap()
@@ -559,7 +559,7 @@ final class IPadUITests: XCTestCase {
         app.buttons["tab.history"].tap()
         let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.contains("2:05 pm"), row.label)
+        XCTAssertTrue(row.label.contains("2:05 PM"), row.label)
         XCUIDevice.shared.orientation = .portrait
     }
 

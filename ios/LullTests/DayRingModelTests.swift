@@ -211,7 +211,7 @@ import SwiftUI
         XCTAssertEqual(h.chip(now: t(14, 10), calendar: cal), "next nap about 3:35")
         let target = try XCTUnwrap(m.targets(layout: DayRingLayout(boxWidth: 360), calendar: cal).first { $0.action == .planned(rowID: "n3") })
         XCTAssertEqual(target.label, "Planned nap about 3:35 PM")
-        XCTAssertTrue(try XCTUnwrap(PlannedSleepCard(row: n, calendar: cal)).summary.hasPrefix("~3:35 pm"))
+        XCTAssertTrue(try XCTUnwrap(PlannedSleepCard(row: n, calendar: cal)).summary.hasPrefix("~3:35 PM"))
         // bedtime too: the ring ends, its badge says and VoiceOver reads the ideal put-down time
         let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 40), likely: t(19, 10), latest: t(19, 30),
                           gradient: Gradient(cueFrom: t(18, 40), idealDown: t(18, 50), mustDownBy: t(19, 30)))

@@ -13,7 +13,7 @@ final class ChatUITests: LullUITestCase {
         input.typeText("he fell asleep at 2:10")
         tap(app, "chatSend")
         XCTAssertTrue(app.descendants(matching: .any)["receipt"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Logged sleep from 2:10"].exists)
+        XCTAssertTrue(app.staticTexts["Logged sleep from 2:10 PM"].exists)
         // the Undo in the chat's own receipt (the iPad keeps Home's saved line in the tree too)
         let chatUndo = app.scrollViews["chatScroll"].buttons["undo"].firstMatch
         XCTAssertTrue(chatUndo.waitForExistence(timeout: 5)); chatUndo.tap()
@@ -40,13 +40,13 @@ final class ChatUITests: LullUITestCase {
         XCTAssertTrue(waitHittable(newest), "the keyboard does not cover the newest message")
         input.typeText("he fell asleep at 2:10")
         tap(app, "chatSend")
-        let receipt = app.staticTexts["Logged sleep from 2:10"]
+        let receipt = app.staticTexts["Logged sleep from 2:10 PM"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 8))
         XCTAssertTrue(waitHittable(receipt), "a new message scrolls into view")
         // away and back: still at the newest
         receipt.tap()   // a tap on the messages puts the keyboard away
         tap(app, "tab.home"); tap(app, "tab.chat")
-        XCTAssertTrue(waitHittable(app.staticTexts["Logged sleep from 2:10"]))
+        XCTAssertTrue(waitHittable(app.staticTexts["Logged sleep from 2:10 PM"]))
         XCTAssertTrue(app.descendants(matching: .any)["chatStatePill"].firstMatch.label.hasPrefix("Asleep"), "the pill follows the logged sleep")
     }
 
@@ -65,11 +65,11 @@ final class ChatUITests: LullUITestCase {
         XCTAssertTrue(waitKeyboardSettled(app), "the keyboard came up")
         let pill = app.descendants(matching: .any)["chatStatePill"].firstMatch
         var seen: [String] = [pill.label]
-        for time in ["11:15", "12:05", "12:40", "1:05", "1:50", "2:10"] {
+        for (time, shown) in [("11:15", "11:15 AM"), ("12:05", "12:05 PM"), ("12:40", "12:40 PM"), ("1:05", "1:05 PM"), ("1:50", "1:50 PM"), ("2:10", "2:10 PM")] {
             input.typeText("he fell asleep at \(time)")
             let start = Date()
             tap(app, "chatSend")
-            let receipt = app.staticTexts["Logged sleep from \(time)"]
+            let receipt = app.staticTexts["Logged sleep from \(shown)"]
             XCTAssertTrue(receipt.waitForExistence(timeout: 8), "the reply to \(time) arrives")
             // a hung app answers the tap (and this) only after XCUITest's 60 s wait for it to idle
             XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the app answered promptly after sending \(time)")

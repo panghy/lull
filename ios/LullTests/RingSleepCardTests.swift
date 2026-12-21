@@ -86,7 +86,7 @@ import SwiftUI
     func testAPlannedNapsCardIsTheTimeAndTheLengthWithNoWindow() throws {
         let c = try XCTUnwrap(PlannedSleepCard(row: nap2(), calendar: cal))
         XCTAssertEqual(c.title, "Next nap")
-        XCTAssertEqual(c.summary, "~2:55 pm for ~50 min", "the ideal time and the predicted length")
+        XCTAssertEqual(c.summary, "~2:55 PM for ~50 min", "the ideal time and the predicted length")
         XCTAssertFalse(c.summary.contains("–"), "no put-down window")
         XCTAssertEqual(c.why, "Wake window about 2 h 15 for this age.")
         XCTAssertNil(c.actionTitle, "no main action: Ask about this nap is a quiet link")
@@ -96,7 +96,7 @@ import SwiftUI
     func testABedtimeCardAndAPlanRowWithoutAnExplanation() throws {
         let b = try XCTUnwrap(PlannedSleepCard(row: bed(), calendar: cal))
         XCTAssertEqual(b.title, "Bedtime")
-        XCTAssertEqual(b.summary, "~7:00 pm for ~11 h 50 min")
+        XCTAssertEqual(b.summary, "~7:00 PM for ~11 h 50 min")
         XCTAssertEqual(b.askText, "About bedtime at about 7:00 PM (about 11 h 50 min): ")
         XCTAssertNil(try XCTUnwrap(PlannedSleepCard(row: nap2(why: nil), calendar: cal)).why, "no explanation: times only")
         XCTAssertNil(PlannedSleepCard(row: PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: t(22), likely: t(22), latest: t(22)), calendar: cal), "not a sleep")
@@ -105,7 +105,7 @@ import SwiftUI
     func testAPlannedNapWithNoGradientUsesItsOwnTime() throws {
         let row = PlanRow(id: "n", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(15, 10))
         let c = try XCTUnwrap(PlannedSleepCard(row: row, calendar: cal))
-        XCTAssertEqual(c.summary, "~2:55 pm for ~1 h 5 min", "no should-wake: the length the ring draws (65 min), as Coming up says")
+        XCTAssertEqual(c.summary, "~2:55 PM for ~1 h 5 min", "no should-wake: the length the ring draws (65 min), as Coming up says")
     }
 
     func testTheCurrentSleepsCardSaysWhenItBeganHowLongAndTheWakeWindow() throws {

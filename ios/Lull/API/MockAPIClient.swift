@@ -689,7 +689,7 @@ final class MockAPIClient: APIClient {
             let t = clock(), other = members.first { $0.id != me.id }?.id
             chat = [
                 ChatMessageDTO(id: "cg1", kind: "parent", text: "He fell asleep at 1:20 in the car.", createdAt: t.addingTimeInterval(-3000), memberId: me.id),
-                ChatMessageDTO(id: "cg2", kind: "model", text: "Got it. I will plan the wake around 2:55.", createdAt: t.addingTimeInterval(-2990)),
+                ChatMessageDTO(id: "cg2", kind: "model", text: "Got it. I will plan the wake around 2:55 PM.", createdAt: t.addingTimeInterval(-2990)),
                 ChatMessageDTO(id: "cg3", kind: "parent", text: "He just finished a 120 ml bottle and seems happy.", createdAt: t.addingTimeInterval(-900), memberId: other),
                 ChatMessageDTO(id: "cg4", kind: "model", text: "Thanks. His next nap is still planned near 3:35.", createdAt: t.addingTimeInterval(-890)),
             ]
@@ -698,8 +698,8 @@ final class MockAPIClient: APIClient {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),
                     ChatMessageDTO(id: "s2", kind: "parent", text: "he fell asleep at 1:20", createdAt: t.addingTimeInterval(-3000)),
-                    ChatMessageDTO(id: "s3", kind: "receipt", text: "Logged sleep from 1:20", createdAt: t.addingTimeInterval(-2990), undo: UndoOp(op: "delete", eventId: "x", event: nil)),
-                    ChatMessageDTO(id: "s4", kind: "model", text: "Got it. I will plan the wake around 2:55.", createdAt: t.addingTimeInterval(-2980)),
+                    ChatMessageDTO(id: "s3", kind: "receipt", text: "Logged sleep from 1:20 PM", createdAt: t.addingTimeInterval(-2990), undo: UndoOp(op: "delete", eventId: "x", event: nil)),
+                    ChatMessageDTO(id: "s4", kind: "model", text: "Got it. I will plan the wake around 2:55 PM.", createdAt: t.addingTimeInterval(-2980)),
                     ChatMessageDTO(id: "s5", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-600)),
                     ChatMessageDTO(id: "s6", kind: "model", text: "Today he is on track. His next nap is planned near 3:45, a little after his usual window.", createdAt: t.addingTimeInterval(-590))]
         }
@@ -786,9 +786,9 @@ final class MockAPIClient: APIClient {
             let start = parseTime(lower) ?? now
             let e = EventDTO(type: EventKind.sleep, start: start, end: nil, payload: ["location": "crib"], source: "chat", updatedAt: now)
             put(e); evs.append(e)
-            out.append(ChatMessageDTO(kind: "receipt", text: "Logged sleep from \(Fmt.clock(start))", createdAt: now,
+            out.append(ChatMessageDTO(kind: "receipt", text: "Logged sleep from \(Fmt.time(start))", createdAt: now,
                                       undo: UndoOp(op: "delete", eventId: e.id, event: nil)))
-            out.append(ChatMessageDTO(kind: "model", text: "Got it. I will plan the wake around \(Fmt.clock(start.addingTimeInterval(95 * 60))).", createdAt: now))
+            out.append(ChatMessageDTO(kind: "model", text: "Got it. I will plan the wake around \(Fmt.time(start.addingTimeInterval(95 * 60))).", createdAt: now))
         } else if lower.contains("teething") {
             let q = QuestionDTO(id: "tq", items: [QuestionItem(id: "t1", text: "What signs are you seeing?", options: ["Drooling", "Chewing hands", "Waking more", "Not yet"], allowText: true)], askedAt: now, expiresAt: now.addingTimeInterval(900))
             out.append(ChatMessageDTO(kind: "question", text: "A quick question about teething.", createdAt: now, question: q))
