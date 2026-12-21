@@ -143,6 +143,64 @@ struct DayRingLayout: Equatable {
         return (point(a, radius: labelRadius), .degrees(flipped ? mock + 180 : mock))
     }
 
+    /// A drawn time label's footprint: its text's box (width by line height at the text size), turned as the label is.
+    struct LabelBox: Equatable {
+        var center: CGPoint
+        var corners: [CGPoint]
+        /// The box's own axes (unit vectors along its width and its height).
+        var axes: [CGVector]
+
+        /// Whether two boxes share any area (separating axis test: they are apart if some box edge's direction separates their corners).
+        func intersects(_ o: LabelBox) -> Bool {
+            for axis in axes + o.axes {
+                let a = corners.map { $0.x * axis.dx + $0.y * axis.dy }, b = o.corners.map { $0.x * axis.dx + $0.y * axis.dy }
+                if a.max()! <= b.min()! || b.max()! <= a.min()! { return false }
+            }
+            return true
+        }
+    }
+    static func uiCategory(_ t: DynamicTypeSize) -> UIContentSizeCategory {
+        switch t {
+        case .xSmall: .extraSmall
+        case .small: .small
+        case .medium: .medium
+        case .large: .large
+        case .xLarge: .extraLarge
+        case .xxLarge: .extraExtraLarge
+        case .xxxLarge: .extraExtraExtraLarge
+        case .accessibility1: .accessibilityMedium
+        case .accessibility2: .accessibilityLarge
+        case .accessibility3: .accessibilityExtraLarge
+        case .accessibility4: .accessibilityExtraExtraLarge
+        case .accessibility5: .accessibilityExtraExtraExtraLarge
+        @unknown default: .large
+        }
+    }
+    /// The label's text size and weight as `DayRing.draw` sets them (a planned time is 12.5 u semibold, the rest 12 u medium), scaled to the
+    /// text size the ring is drawn at (the ring stops growing at `Theme.ringTypeLimit`).
+    func labelFont(_ style: DayRingModel.Label.Style, typeSize: DynamicTypeSize) -> UIFont {
+        let design = (style == .planned ? 12.5 : 12) * u
+        let size = Theme.scaledSize(design, category: Self.uiCategory(min(typeSize, Theme.ringTypeLimit)))
+        let w: UIFont.Weight = style == .planned ? .semibold : .medium
+        let d = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: w]])
+        let f = UIFont(descriptor: d, size: size)
+        return f.familyName == "Inter" ? f : .systemFont(ofSize: size, weight: w)
+    }
+    /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures).
+    func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, typeSize: DynamicTypeSize = .large) -> LabelBox {
+        let font = labelFont(style, typeSize: typeSize)
+        let measured = String(text.map { $0.isNumber ? "0" : $0 })
+        let size = (measured as NSString).size(withAttributes: [.font: font])
+        let place = labelPlacement(at: .degrees(degrees))
+        let r = place.rotation.radians, c = CGFloat(cos(r)), s = CGFloat(sin(r))
+        let ax = CGVector(dx: c, dy: s), ay = CGVector(dx: -s, dy: c)
+        let hw = size.width / 2, hh = font.lineHeight / 2
+        let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].map {
+            CGPoint(x: place.point.x + $0.0 * ax.dx + $0.1 * ay.dx, y: place.point.y + $0.0 * ax.dy + $0.1 * ay.dy)
+        }
+        return LabelBox(center: place.point, corners: corners, axes: [ax, ay])
+    }
+
     /// Degrees after the time at which its label is centred.
     enum LabelKind { case past, open, planned }
     static func labelOffset(_ k: LabelKind) -> Double { k == .planned ? 6 : 5 }

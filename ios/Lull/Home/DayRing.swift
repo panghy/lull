@@ -33,6 +33,8 @@ struct DayRingModel: Equatable {
     struct Label: Equatable {
         enum Style: Equatable { case past, open, planned }
         var time: Date; var text: String; var style: Style
+        /// How long the sleep (or planned nap) is: when two labels would overprint, the longer one stays (LUL-105).
+        var length: TimeInterval = 0
     }
     struct Anchor: Equatable {
         enum Kind: Equatable { case sun, sunset }
@@ -80,7 +82,7 @@ struct DayRingModel: Equatable {
     /// A label and where it is drawn, in degrees.
     struct PlacedLabel: Equatable { var label: Label; var degrees: Double }
     /// The labels where they are drawn. A planned time within one badge width of a badge (or a ghost) moves aside, or is left out.
-    func placedLabels(layout l: DayRingLayout) -> [PlacedLabel] {
+    func placedLabels(layout l: DayRingLayout, typeSize: DynamicTypeSize = .large) -> [PlacedLabel] {
         let badges = markers(layout: l).map(\.degrees) + predictedFeeds.map { ghostDegrees($0, layout: l) }
         return labels.compactMap { lab in
             switch lab.style {
@@ -152,13 +154,13 @@ struct DayRingModel: Equatable {
 
         // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
         var labels: [Label] = []
-        for p in planned { labels.append(Label(time: p.at, text: "~" + Fmt.clock(p.at, calendar: calendar), style: .planned)) }
+        for p in planned { labels.append(Label(time: p.at, text: "~" + Fmt.clock(p.at, calendar: calendar), style: .planned, length: p.end.timeIntervalSince(p.start))) }
         for e in sleepEvents {
             if e.end == nil {
                 // by night an open sleep that began within minutes of the ring's start has the anchor's time already
                 if DayRingLayout.dropsOpenLabel(minutesAfterStart: e.start.timeIntervalSince(g.start) / 60, night: g.isNight) { continue }
-                labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open))
-            } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
+                labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open, length: max(0, now.timeIntervalSince(e.start))))
+            } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past, length: max(0, (e.end ?? e.start).timeIntervalSince(e.start)))) }
         }
         let shown = Set(RingLabels.visible(labels.map(\.time)))
         labels = labels.filter { shown.contains($0.time) }.sorted { $0.time < $1.time }
