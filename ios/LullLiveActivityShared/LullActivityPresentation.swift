@@ -22,8 +22,14 @@ nonisolated struct LullActivityPresentation: Equatable {
     enum Track: Equatable {
         /// `ProgressView(timerInterval:)` over the semantic track.
         case progress(ClosedRange<Date>)
-        /// A phase with no bounded end: a solid accent bar, never a frozen countdown.
+        /// A phase with no bounded end (no `windowStart`/`windowEnd`). LUL-79: no bar at all (a full bar read as "done" 37 seconds into a
+        /// feed); the Island's ring and the Watch's Always-On ring show their still halo.
         case solid
+
+        /// The bar's range, or nil when there is no bar to draw.
+        var bar: ClosedRange<Date>? { if case .progress(let r) = self { r } else { nil } }
+        /// LUL-79: no bounded end, no bar. A zero-length range is still bounded: an empty bar (LUL-54).
+        var showsBar: Bool { bar != nil }
     }
 
     /// LUL-57: the Island's mini ring around the phase icon.
@@ -100,6 +106,8 @@ nonisolated struct LullActivityPresentation: Equatable {
         badge = s.localFeedPausedSec != nil && phase == .feedBreast ? "Paused" : nil
         asleepSince = phase == .feedBreast || phase.isFeedPrompt ? s.asleepSince : nil
         clock = Self.clock(phase, s)
+        // LUL-79: "… in" only beside a number; with nothing to count to, "… soon"
+        if clock == .none { phaseLabel = Self.withoutNumber(phaseLabel) }
         targetLabel = Self.targetLabel(phase, s, calendar: calendar)
         elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
@@ -184,17 +192,22 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .napWakeOpen: return "Can wake"
         case .napShouldWake: return "Time to wake"
         case .napMustWake: return "Wake now"
-        case .putDownSoon:
-            if s.inCueZone == true { return bed ? "Bedtime soon" : "Nap soon" }
-            return bed ? "Bedtime in" : "Next nap in"
+        // LUL-79 (P&D): a label beside a countdown number says "… in", before and inside the cue zone (the tint marks the cue zone)
+        case .putDownSoon: return bed ? "Bedtime in" : "Nap in"
         case .putDownIdeal: return bed ? "Bedtime now" : "Nap now"
         case .putDownOverdue: return bed ? "Bedtime overdue" : "Nap overdue"
-        case .feedUpcoming: return dream ? "Dream feed soon" : "Feed soon"
+        case .feedUpcoming: return dream ? "Dream feed in" : "Feed in"
         case .feedDue: return dream ? "Dream feed now" : "Feed now"
         case .feedOverdue: return dream ? "Dream feed overdue" : "Feed overdue"
         case .feedBreast:
             switch s.feedSide { case "left": return "Feeding · Left"; case "right": return "Feeding · Right"; default: return "Feeding" }
         }
+    }
+
+    /// LUL-79: the label where no number shows beside it (the Watch face, a widget's VoiceOver line): "Nap in" → "Nap soon",
+    /// "Dream feed in" → "Dream feed soon". Every other label is unchanged.
+    static func withoutNumber(_ label: String) -> String {
+        label.hasSuffix(" in") ? String(label.dropLast(3)) + " soon" : label
     }
 
     static func clock(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState) -> Clock {
@@ -328,8 +341,8 @@ nonisolated struct LullActivityPresentation: Equatable {
             // LUL-54: "Time to wake, 25 minutes left", "Can wake, 55 minutes left" (never "Time to wake in 25 minutes")
             parts.append("\(label), \(minutes(to.timeIntervalSince(now))) left")
         case .countDown(let to):
-            // "Nap soon" reads "Nap in 52 minutes"; "Next nap in" already has its "in".
-            let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) + " in" : (label.hasSuffix(" in") ? label : label + " in")
+            // "Nap in 52 minutes", "Feed in 20 minutes" (LUL-79: the label already has its "in")
+            let lead = label.hasSuffix(" in") ? label : label + " in"
             parts.append("\(lead) \(minutes(to.timeIntervalSince(now)))")
         case .countUp(let from):
             let since = minutes(now.timeIntervalSince(from))

@@ -53,7 +53,7 @@ final class HistoryEditUITests: LullUITestCase {
         for _ in 0..<14 { tap(app, "minutes.right.minus") }
         tap(app, "minutes.left.add")
         XCTAssertEqual(app.staticTexts["minutes.left.value"].label, "14 min", "the 14 minutes the right side leaves")
-        XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Feeding 20 min"), app.staticTexts["feedSummary"].label)
+        XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Fed 20 min"), app.staticTexts["feedSummary"].label)
         // the time card is under the Delete bar now: the form shows through the bar's fade, so XCUITest would call it hittable and
         // tap Delete; scroll it up first, as a person would
         app.swipeUp()

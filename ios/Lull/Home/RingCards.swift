@@ -24,7 +24,8 @@ struct RingCardView: View {
                        actionTitle: "Log it", actionTint: Theme.accent, actionID: "predictedFeed.log", actionLabel: c.logLabel,
                        scrolls: !inPopover, width: width, onAction: onLog) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(c.summary).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).monospacedDigit()
+                    Text(Fmt.keepingAmountsTogether(c.summary)).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).monospacedDigit()
+                        .accessibilityLabel(c.summary)
                         .accessibilityIdentifier("predictedFeed.summary")
                     if let why = c.why { Self.reason(why, id: "predictedFeed.why") }
                 }
@@ -33,7 +34,8 @@ struct RingCardView: View {
             ActionCard(kind: "planned", eyebrow: "PLAN", title: c.title, titleID: "ringCard.title",
                        actionTitle: c.actionTitle, actionID: "ringCard.action", scrolls: !inPopover, width: width, onAction: {}) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(c.summary).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).monospacedDigit()
+                    Text(Fmt.keepingAmountsTogether(c.summary)).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).monospacedDigit()
+                        .accessibilityLabel(c.summary)
                         .accessibilityIdentifier("ringCard.summary")
                     if let why = c.why { Self.reason(why, id: "ringCard.why") }
                     Self.link(c.isBedtime ? "Ask about bedtime" : "Ask about this nap", systemImage: "bubble.left", id: "ringCard.ask") { onAsk(c.askText) }

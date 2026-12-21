@@ -57,18 +57,18 @@ final class WatchReplanParityTests: XCTestCase {
 
     func testATieGoesToTheSleepAndASleepSoonerKeepsItsCountdown() {
         let tie = state(plan(row("n", likely: 40 * 60), row("f", kind: PlanKind.feed, likely: 40 * 60)))
-        XCTAssertEqual(tie.phaseLabel, "Next nap in")
-        XCTAssertEqual(state(plan(row("n", likely: 30 * 60), row("f", kind: PlanKind.feed, likely: 45 * 60))).phaseLabel, "Next nap in")
+        XCTAssertEqual(tie.phaseLabel, "Nap in")
+        XCTAssertEqual(state(plan(row("n", likely: 30 * 60), row("f", kind: PlanKind.feed, likely: 45 * 60))).phaseLabel, "Nap in")
     }
 
     func testSleepWithinTheHourIsAwakeMintBeforeCueFromAndTheCueAfterIt() {
         var r = row("n", likely: 30 * 60); r.gradient = Gradient(cueFrom: now.addingTimeInterval(10 * 60), idealDown: now.addingTimeInterval(30 * 60))
         let pre = state(plan(r))
-        XCTAssertEqual(pre.phaseLabel, "Next nap in")
+        XCTAssertEqual(pre.phaseLabel, "Nap in")
         XCTAssertEqual(pre.complication(now: now).tint, .awake); XCTAssertEqual(pre.complication(now: now).phaseIcon, "sun.max.fill")
         XCTAssertEqual(pre.complication(now: now).targetDate, now.addingTimeInterval(30 * 60))
         let cue = state(plan(r), at: 10 * 60)
-        XCTAssertEqual(cue.phaseLabel, "Nap soon")
+        XCTAssertEqual(cue.phaseLabel, "Nap in"); XCTAssertEqual(cue.complication(now: now).phaseLabel, "Nap soon")
         XCTAssertEqual(cue.complication(now: now).tint, .cue); XCTAssertEqual(cue.complication(now: now).phaseIcon, "moon.stars.fill")
     }
 

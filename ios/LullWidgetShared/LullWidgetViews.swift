@@ -30,7 +30,8 @@ extension WidgetDisplay {
     func spoken(includingName: Bool, includingTarget: Bool = true) -> String {
         var parts: [String] = []
         if includingName, let babyName { parts.append(babyName) }
-        parts.append(phaseLabel)
+        // LUL-79: no number is read here, so "Nap soon", not a bare "Nap in"
+        parts.append(LullActivityPresentation.withoutNumber(phaseLabel))
         if includingTarget, let targetLabel { parts.append(targetLabel) }
         return parts.joined(separator: ". ")
     }
@@ -113,9 +114,10 @@ struct LullWidgetHero: View {
                         .lineLimit(1).minimumScaleFactor(0.75)
                 }
                 Spacer(minLength: 6)
-                LullZoneBar(track: display.track, tint: ink.accent(display), height: 3.5).widgetAccentable()
+                // LUL-79: no end, no bar: the target line moves up into its place
+                if display.track.showsBar { LullZoneBar(track: display.track, tint: ink.accent(display), height: 3.5).widgetAccentable() }
                 Text(display.targetLabel ?? " ").font(LullActivityFont.ui(12, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
-                    .padding(.top, 5).privacySensitive()
+                    .padding(.top, display.track.showsBar ? 5 : 0).privacySensitive()
             }
         }
     }
@@ -283,7 +285,7 @@ struct LullLockRectangularView: View {
                     // LUL-70: the third line is the elapsed time, in place of the zone bar
                     LullElapsedText.text(e).font(.system(size: 11, weight: .medium, design: .default)).lineLimit(1).minimumScaleFactor(0.8)
                         .privacySensitive()
-                } else {
+                } else if display.track.showsBar {
                     LullZoneBar(track: display.track, tint: .primary, height: 3).padding(.top, 2)
                 }
             }
@@ -312,7 +314,7 @@ struct LullLockInlineView: View {
                 } else if let end = display.clockDate, display.hasRunningClock {
                     Text("\(display.phaseLabel) · ") + Text(timerInterval: display.inlineRange(end: end), countsDown: display.countsDown, showsHours: true)
                 } else {
-                    Text(display.phaseLabel)
+                    Text(LullActivityPresentation.withoutNumber(display.phaseLabel))
                 }
             } icon: {
                 Image(systemName: display.symbol)

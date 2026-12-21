@@ -151,7 +151,8 @@ import SwiftUI
         XCTAssertEqual(p.pills.map(\.request.action), [.tenMore, .wakeNow])
         XCTAssertEqual(p.pills[0].request.point, "must_wake_by", "the server's prompt point (parsePromptId)")
         XCTAssertEqual(p.pills[1].request.point, "must_wake_by", "Awake's waking_now answers the same prompt")
-        XCTAssertEqual(p.track, .solid)
+        XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: no bounded end, no bar")
+        XCTAssertEqual(p.islandTrack, .halo)
         XCTAssertEqual(p.clock, .countUp(from: start))
 
         var over = base(.putDownOverdue); over.planRowId = "nap-3"; over.isBedtime = true; over.targetKind = "nap_overdue"; over.targetTimeAt = sec(t(19))
@@ -183,7 +184,9 @@ import SwiftUI
         p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Feeding · Right")
         XCTAssertEqual(p.pills.map(\.title), ["Pause", "Done"])
-        XCTAssertEqual(p.track, .solid)
+        XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: a breast feed has no end, so no bar (it read as done)")
+        XCTAssertEqual(p.islandTrack, .halo, "the Island keeps its still halo")
+        XCTAssertEqual(p.targetLabel, "Started 2:00", "the line under the bar moves up into its place")
         feeding.localFeedPausedSec = 754
         p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
         XCTAssertEqual(p.clock, .paused(seconds: 754))
@@ -216,7 +219,7 @@ import SwiftUI
         XCTAssertEqual(p.phaseLabel, "Feed overdue")
         XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00")
         XCTAssertEqual(p.clock, .countUp(from: t(15)), "how long it has been due")
-        XCTAssertEqual(p.track, .solid)
+        XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: no bounded end, no bar")
         XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Log 120 ml"])
         XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/feed/feed-2")
         XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .logBottle); XCTAssertEqual(p.pills[1].request.amountMl, 120)
@@ -926,7 +929,7 @@ import SwiftUI
         XCTAssertNil(project([nap], [sleep("s", t(13, 50), t(14, 40))], at: t(14, 50)))
     }
 
-    /// LUL-20: before `cueFrom` the card says "Next nap in" / "Bedtime in"; from `cueFrom` it says "Nap soon" / "Bedtime soon". Same phase on the wire.
+    /// LUL-20: the projection flags the cue zone from `cueFrom` (LUL-79: the words no longer change there; the tint and symbol do).
     func testPutDownSoonFlagsTheCueZoneFromCueFrom() throws {
         let nap = napRow(ideal: t(14), must: t(14, 15), should: t(15, 30))   // cueFrom 13:45
         let pre = try XCTUnwrap(project([nap], at: t(13, 30)))
@@ -943,20 +946,21 @@ import SwiftUI
         let old = #"{"schemaVersion":1,"babyName":"Theo","babyColorIndex":2,"showBabyName":false,"phase":"put_down_soon"}"#
         let s = try JSONDecoder().decode(State.self, from: Data(old.utf8))
         XCTAssertNil(s.inCueZone)
-        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Next nap in")
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Nap in")
     }
 
-    func testPutDownSoonLabelsSplitAtTheCueZone() throws {
+    /// LUL-79 (P&D): a label beside a countdown number always says "… in", before and inside the cue zone.
+    func testPutDownSoonSaysInEitherSideOfTheCueZone() throws {
         var s = base(.putDownSoon)
-        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Next nap in")
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Nap in")
         s.inCueZone = false
-        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Next nap in")
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Nap in")
         s.isBedtime = true
         XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Bedtime in")
         s.inCueZone = true
-        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Bedtime soon")
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Bedtime in")
         s.isBedtime = nil
-        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Nap soon")
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Nap in")
     }
 
     func testVoiceOverNeverSaysInTwice() throws {
@@ -964,8 +968,8 @@ import SwiftUI
         var s = base(.putDownSoon)
         s.windowStartAt = sec(t(13)); s.windowEndAt = sec(ideal); s.targetKind = "ideal_down"; s.targetTimeAt = sec(ideal)
         let pre = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
-        XCTAssertEqual(pre.phaseLabel, "Next nap in")
-        XCTAssertTrue(pre.accessibilityLabel.contains("Next nap in 52 minutes"), pre.accessibilityLabel)
+        XCTAssertEqual(pre.phaseLabel, "Nap in")
+        XCTAssertTrue(pre.accessibilityLabel.contains("Nap in 52 minutes"), pre.accessibilityLabel)
         XCTAssertFalse(pre.accessibilityLabel.contains("in in"), pre.accessibilityLabel)
         s.isBedtime = true
         let bed = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
@@ -973,7 +977,7 @@ import SwiftUI
         XCTAssertFalse(bed.accessibilityLabel.contains("in in"), bed.accessibilityLabel)
         s.inCueZone = true
         let cue = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
-        XCTAssertEqual(cue.phaseLabel, "Bedtime soon")
+        XCTAssertEqual(cue.phaseLabel, "Bedtime in")
         XCTAssertTrue(cue.accessibilityLabel.contains("Bedtime in 52 minutes"), cue.accessibilityLabel)
     }
 
@@ -1504,9 +1508,10 @@ import SwiftUI
         XCTAssertGreaterThan(try brightPixels(held, from: 0.03, to: 0.5), 0)
     }
 
-    /// Every phase the cards can show (`LullActivityPresentation.phaseLabel`). LUL-54: "Wake soon" is now "Wake in".
-    static let allPhaseLabels = ["Asleep", "Stirring", "Wake in","Can wake", "Time to wake", "Wake now", "Next nap in", "Bedtime in", "Nap soon", "Bedtime soon", "Nap now",
-                                 "Bedtime now", "Nap overdue", "Bedtime overdue", "Feed soon", "Dream feed soon", "Feed now", "Dream feed now",
+    /// Every phase the cards can show (`LullActivityPresentation.phaseLabel`). LUL-54: "Wake soon" is now "Wake in". LUL-79: "Next nap in",
+    /// "Nap soon" and "Feed soon" are "Nap in" and "Feed in"; the "… soon" forms stay only where no number shows.
+    static let allPhaseLabels = ["Asleep", "Stirring", "Wake in","Can wake", "Time to wake", "Wake now", "Nap in", "Bedtime in", "Nap soon", "Bedtime soon", "Nap now",
+                                 "Bedtime now", "Nap overdue", "Bedtime overdue", "Feed in", "Dream feed in", "Feed soon", "Dream feed soon", "Feed now", "Dream feed now",
                                  "Feed overdue", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right"]
 
     /// A text's natural one-line width in the Watch card's phase font.

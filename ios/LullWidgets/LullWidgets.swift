@@ -56,7 +56,7 @@ struct LullLiveActivityWidget: Widget {
                                 Text(context.isStale ? p.staleLine : (p.targetLabel ?? ""))
                                     .font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
                                     .layoutPriority(1)   // the bar gives way, so "… · was due 4:50" is not cut short
-                                LullZoneBar(track: p.track, tint: p.tint.color, height: 4)
+                                if p.track.showsBar { LullZoneBar(track: p.track, tint: p.tint.color, height: 4) }
                             }
                         }
                         HStack(spacing: 8) { ForEach(Array(p.pills.enumerated()), id: \.offset) { LullActivityPillButton(pill: $0.element) } }

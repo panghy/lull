@@ -63,8 +63,8 @@ struct EventDraft: Equatable {
     /// On: no end. Off: it ended now, or at the start when that is later.
     mutating func setStillGoing(_ on: Bool, now: Date) { end = on ? nil : max(now, start) }
 
-    /// The line under the times card: "Slept 1 h 27 min" or "Asleep for 11 h 26 min"; a breast feed's "Feeding 22 min" (with its
-    /// pauses) when it has minutes per side. Nil otherwise.
+    /// The line under the times card: "Slept 1 h 27 min" or "Asleep for 11 h 26 min"; a breast feed's "Fed 22 min" (with its pauses)
+    /// once it has ended, "Feeding for 22 min" while "Still feeding" is on (LUL-79), each with its pauses, when it has minutes per side. Nil otherwise.
     func timesSummary(now: Date) -> String? {
         switch type {
         case EventKind.sleep:
@@ -72,8 +72,9 @@ struct EventDraft: Equatable {
             return "Asleep for \(HomeModel.durationText(now.timeIntervalSince(start)))"
         case EventKind.breast:
             guard let f = feedingMinutes else { return nil }
-            let paused = pausedMinutes.map { $0 > 0 ? " · paused \($0) min" : "" } ?? ""
-            return "Feeding \(f) min\(paused)"
+            // P&D L3: a feed still going shows its pauses so far too ("Feeding for 20 min · paused 3 min")
+            let paused = pausedMinutes(until: end ?? now).map { $0 > 0 ? " · paused \($0) min" : "" } ?? ""
+            return (end == nil ? "Feeding for \(f) min" : "Fed \(f) min") + paused
         default:
             return nil
         }
@@ -97,9 +98,11 @@ struct EventDraft: Equatable {
         return used.isEmpty ? nil : used.reduce(0, +)
     }
     /// The feed's length less the feeding time: the pauses. Nil when that is not known, also while a used side is untimed.
-    var pausedMinutes: Int? {
-        guard let f = feedingMinutes, let end, sides.allSatisfy({ sideMinutes[$0] != nil }) else { return nil }
-        return max(0, Int((end.timeIntervalSince(start) / 60).rounded()) - f)
+    var pausedMinutes: Int? { pausedMinutes(until: end) }
+    /// The pauses up to `stop` (the end, or now while the feed still runs).
+    func pausedMinutes(until stop: Date?) -> Int? {
+        guard let f = feedingMinutes, let stop, sides.allSatisfy({ sideMinutes[$0] != nil }) else { return nil }
+        return max(0, Int((stop.timeIntervalSince(start) / 60).rounded()) - f)
     }
 
     private static func minutes(_ seconds: Double) -> Int { Int((seconds / 60).rounded()) }

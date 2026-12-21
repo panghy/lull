@@ -28,7 +28,7 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var isNight: Bool?
         var isBedtime: Bool?
         var isDreamFeed: Bool?
-        /// `put_down_soon` only: true once `now >= cueFrom` ("Nap soon"); nil/false before it ("Next nap in"). Optional so v1.0 payloads still decode.
+        /// `put_down_soon` only: true once `now >= cueFrom` ; nil/false before it. LUL-79: the words are "Nap in" either way; the Watch face's "Nap soon" and tint follow it. Optional so v1.0 payloads still decode.
         var inCueZone: Bool? = nil
         /// "bottle" or "breast".
         var feedMethod: String?

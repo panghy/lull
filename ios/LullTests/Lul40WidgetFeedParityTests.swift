@@ -164,8 +164,8 @@ import SwiftUI
         XCTAssertEqual(d.targetLabel, "Feed 3:00p"); XCTAssertEqual(d.tint, .mint)
     }
     func testAwakeTieGoesToSleep() {
-        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 35), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Next nap in")
-        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 40), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Next nap in")
+        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 35), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Nap in")
+        XCTAssertEqual(disp(awakeFeed(feedAt: t(15, 40), ideal: t(15, 35)), t(14, 45)).phaseLabel, "Nap in")
     }
     func testAwakeFeedBeyondAnHourStaysAwake() {
         XCTAssertEqual(disp(awakeFeed(feedAt: t(17, 0)), t(14, 30)).phaseLabel, "Awake")
@@ -309,7 +309,7 @@ import SwiftUI
     func testRedactedVoiceOverOmitsNameAndTargetOnCircularAndInline() {
         let d = disp(asleepDream(), t(22, 5), updated: t(20))
         let redacted = d.spoken(includingName: false, includingTarget: false)
-        XCTAssertEqual(redacted, "Dream feed in")
+        XCTAssertEqual(redacted, "Dream feed soon", "LUL-79: the redacted line reads no number, so \"soon\", not \"in\"")
         XCTAssertFalse(redacted.contains("Theo")); XCTAssertFalse(redacted.contains("10:30"))
         XCTAssertTrue(d.spoken(includingName: false, includingTarget: true).contains("10:30p"))
     }
