@@ -9,7 +9,9 @@ import {
   statusLineFromReply,
   stripInternalLeaksInTool,
 } from "./guards";
+import { planRowsDiffer } from "./plans";
 import { SYSTEM_PROMPT } from "./prompt";
+import type { PlanRow } from "./types";
 
 const edits = [{ rowId: "feed-3", likely: "2026-12-08T12:00:00-05:00" }];
 
@@ -98,7 +100,8 @@ describe("statusLineFromReply skips filler (review)", () => {
     ["Sure!\nThe next bottle is now around 12:00.", "The next bottle is now around 12:00."],
     ["Done.\nThe next bottle is now around 12:00.\nAnything else?", "The next bottle is now around 12:00."],
     ["Here's what I changed:\n- The next bottle is now around 12:00.", "The next bottle is now around 12:00."],
-    ["Okay, done!\nNap two moves to 12:30. Bedtime stays at 7:00.", "Nap two moves to 12:30."],
+    // Review of b4ccb60: a whole line after a filler line, when it fits.
+    ["Okay, done!\nNap two moves to 12:30. Bedtime stays at 7:00.", "Nap two moves to 12:30. Bedtime stays at 7:00."],
     ["Sure! I moved the next bottle to around 12:00. " + "It keeps the rest of the day as it was planned. ".repeat(4), "I moved the next bottle to around 12:00."],
   ])("%j -> %j", (reply, line) => {
     expect(statusLineFromReply(reply)).toBe(line);
@@ -110,6 +113,93 @@ describe("statusLineFromReply skips filler (review)", () => {
       expect(statusLineFromReply(reply)).toBeUndefined();
     },
   );
+});
+
+describe("statusLineFromReply keeps inner dots (review of b4ccb60)", () => {
+  const first = "I moved the next bottle to 12:30 and made it 2.5 oz so she gets enough before her nap.";
+
+  it("(a) a decimal amount stays whole: the full first sentence", () => {
+    const reply =
+      `${first} That keeps the afternoon calm, and the nap after it can stay where it was ` +
+      "planned this morning, so bedtime does not have to move at all tonight.";
+    expect(reply.length).toBeGreaterThan(160);
+    expect(statusLineFromReply(reply)).toBe(first);
+  });
+
+  it("(a) a first sentence over 160 characters gives nothing, never a fragment", () => {
+    const long =
+      "I moved the next bottle to 12:30 and made it 2.5 oz so she gets enough before her nap, " +
+      "and I kept the rest of the afternoon and the evening just as they were planned this morning.";
+    expect(long.length).toBeGreaterThan(160);
+    expect(statusLineFromReply(`${long} Bedtime stays at 7.`)).toBeUndefined();
+  });
+
+  it("(b) p.m. does not end the line", () => {
+    expect(statusLineFromReply("Sure!\nNext bottle at 12:30 p.m. now.")).toBe(
+      "Next bottle at 12:30 p.m. now.",
+    );
+  });
+
+  it("(c) the whole line after a filler line", () => {
+    const line = "Nap two now starts around 1 p.m. and runs about an hour, then bedtime stays at 7.";
+    expect(statusLineFromReply(`Done!\n${line}`)).toBe(line);
+  });
+
+  it("12.30 stays whole in a sentence", () => {
+    const sentence = "The next bottle moves to 12.30 so the nap can start on time.";
+    const reply = `${sentence} ${"The rest of the day stays exactly as planned this morning. ".repeat(3)}`;
+    expect(statusLineFromReply(reply)).toBe(sentence);
+  });
+});
+
+describe("planRowsDiffer (review of b4ccb60)", () => {
+  const feed = (extra: Partial<PlanRow> = {}): PlanRow => ({
+    id: "feed-3",
+    kind: "feed",
+    earliest: "2026-12-08T16:15:00.000Z",
+    likely: "2026-12-08T16:30:00.000Z",
+    latest: "2026-12-08T16:45:00.000Z",
+    method: "bottle",
+    volumeMl: { min: 120, max: 130 },
+    why: "Before the midday nap.",
+    ...extra,
+  });
+  const nap = (extra: Partial<PlanRow> = {}): PlanRow => ({
+    id: "nap-2",
+    kind: "nap",
+    earliest: "2026-12-08T16:50:00.000Z",
+    likely: "2026-12-08T17:15:00.000Z",
+    latest: "2026-12-08T17:30:00.000Z",
+    durationMin: 60,
+    ...extra,
+  });
+
+  it("the same rows (other time spelling, other why) do not differ", () => {
+    expect(planRowsDiffer([feed(), nap()], [feed({ why: "New words.", likely: "2026-12-08T11:30:00-05:00" }), nap()])).toBe(false);
+  });
+
+  it.each<[string, PlanRow[]]>([
+    ["no rows before", []],
+    ["a removed row", [feed()]],
+    ["a new start", [feed({ likely: "2026-12-08T16:40:00.000Z" }), nap()]],
+    ["a new volume (150 ml)", [feed({ volumeMl: { min: 150, max: 150 } }), nap()]],
+    ["a volume max only", [feed({ volumeMl: { min: 120, max: 150 } }), nap()]],
+    ["a volume removed", [feed({ volumeMl: undefined }), nap()]],
+    ["a new method", [feed({ method: "breast" }), nap()]],
+    ["a new duration", [feed(), nap({ durationMin: 90 })]],
+    ["a hardLimit added", [feed(), nap({ hardLimit: "2026-12-08T17:45:00.000Z" })]],
+    ["dueNow set", [feed({ dueNow: true }), nap()]],
+  ])("%s differs", (_label, after) => {
+    const before = _label === "no rows before" ? null : [feed(), nap()];
+    expect(planRowsDiffer(before, after.length ? after : [feed(), nap()])).toBe(true);
+  });
+
+  it("a feed due now before and after: likely and latest pinned to now are not a change", () => {
+    const before = feed({ dueNow: true, likely: "2026-12-08T16:30:00.000Z", latest: "2026-12-08T16:45:00.000Z" });
+    const after = feed({ dueNow: true, likely: "2026-12-08T16:50:00.000Z", latest: "2026-12-08T16:50:00.000Z" });
+    expect(planRowsDiffer([before, nap()], [after, nap()])).toBe(false);
+    expect(planRowsDiffer([before, nap()], [{ ...after, earliest: "2026-12-08T16:20:00.000Z" }, nap()])).toBe(true);
+  });
 });
 
 describe("plan row ids never reach the status line (review)", () => {

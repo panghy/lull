@@ -214,6 +214,18 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     expect(res.body.update).toHaveProperty("statusLine", null);
   });
 
+  it("12. a chat edit of a bottle's volume alone is a plan change (review of b4ccb60)", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [{ rowId: "feed-3", volumeMl: { min: 150, max: 150 } }] })),
+      say("The next bottle is now 150 ml.\nSuggest: When is the next nap?"),
+    );
+
+    const res = await chat(session.token, "Make the next bottle 150 ml.");
+
+    expect(res.body.update.statusLine).toBe("The next bottle is now 150 ml.");
+  });
+
   it("8. an update with no planner state yet has no statusLine at all", async () => {
     const session = await ctx.signInReady({ toolManifest: [] });
     ctx.setNow(utc("09:00"));
