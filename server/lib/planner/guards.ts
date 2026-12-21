@@ -1493,16 +1493,28 @@ const CANT_WAKE_FOR_PURPOSE = new RegExp(
  */
 const BUMPER =
   "(?:he|she|they|it|baby|the baby|(?:my|our) (?:son|daughter|baby|boy|girl|little one|lo))";
-const BUMPED = "(?:bumped|banged|bashed|hit|knocked|fell|rolled|whacked)";
+/**
+ * A fall or a knock, never sleep (review of a5815e8): "fell" with off, out, down, over, onto, on,
+ * from or "and" (not "fell asleep", "fell off to sleep"), or at the end of the clause; "rolled"
+ * only off or out of; a hit, bump, bang or knock only against something ("hit his head", "bumped
+ * into the table"; not "hit 3 days of fever").
+ */
+const KNOCK_OBJECT =
+  "\\s+(?:his|her|their|the|a|an|its|it|my|our|into|against|on|(?:him|her|them)sel(?:f|ves))\\b";
+const BUMPED =
+  "(?:(?:fell|fallen)(?=\\s+(?:off(?!\\s+to\\s+sleep)|out|down|over|onto|on|from|and)\\b|\\s*(?:[.,;!?]|$))" +
+  "|rolled(?=\\s+(?:off|out of)\\b)" +
+  `|(?:bumped|banged|bashed|hit|knocked|whacked)(?=${KNOCK_OBJECT}))`;
 const FROM_A_BUMP =
-  `\\s+(?:(?:(?:from|after)\\s+)?(?:(?:where|when)\\s+)?${BUMPER}\\s+${BUMPED}\\b` +
+  `\\s+(?:(?:(?:from|after)\\s+)?(?:(?:where|when)\\s+)?${BUMPER}\\s+${BUMPED}` +
   "|(?:from|after)\\s+(?:the|a|his|her|their|that)\\s+(?:fall|bump|knock|tumble|bang)\\b" +
-  "|(?:from|after)\\s+(?:falling|bumping|banging|hitting|knocking)\\b)";
+  "|(?:from|after)\\s+falling\\s+(?:off|out|down|over)\\b" +
+  `|(?:from|after)\\s+(?:bumping|banging|hitting|knocking)(?=${KNOCK_OBJECT}))`;
 
 /** After a noise: it happens in sleep (LUL-90), "whimpers in her sleep", "moans as he falls asleep". */
 const IN_SLEEP =
   "[^.;,?!]{0,20}?\\b(?:in (?:his|her|their) sleep|while (?:asleep|sleeping|dozing)|when (?:asleep|sleeping|dreaming)" +
-  "|(?:as|when|before|while) (?:(?:he|she|they|baby)\\s+)?(?:falls?|fell|falling|drifts?|drifted|drifting|goes|went|going|dozes|dozed|dozing) (?:asleep|off|to sleep))";
+  "|(?:as|when|before|while) (?:(?:he|she|they|baby)\\s+)?(?:falls?|fell|falling|drifts?|drifted|drifting|goes|went|going|dozes|dozed|dozing) (?:asleep|to sleep|off(?!\\s+(?:his|her|their|the|a|an|its|my|our|milk|food|feeds?|bottles?|solids|breast|formula|bed|sofa|couch|chair)\\b)))";
 
 /** Builds one case-insensitive, global pattern from a list of alternatives. */
 function anyOf(alternatives: string[]): RegExp {
@@ -1585,7 +1597,7 @@ const FUSSING =
  * awake" or "cooing", moaning in sleep, or a parent "moaning about" something.
  */
 const VAGUE_SIGNS = anyOf([
-  `(?:he|she|they|baby|the baby|my baby|lo|something)(?:['’]s|['’]re|\\s+(?:is|are|was|has been|seems?|looks?))?(?:\\s+(?:just|really|definitely|still|quite|been))*\\s+${NOT_WORD}(?:\\s+(?:just|quite|really|been|acting|seem(?:ing)?|look(?:ing)?))*\\s+right(?![- ](?:now|away|side|handed|hand|there|here|size|amount|time|way|on|for)\\b)(?!\\s+(?:with|about|in|on)\\s+(?!(?:him|her|them|my baby|the baby|baby)\\b))`,
+  `(?:he|she|they|baby|the baby|my baby|lo|something)(?:['’]s|['’]re|\\s+(?:is|are|was|has been|seems?|looks?))?(?:\\s+(?:just|really|definitely|still|quite|been))*\\s+${NOT_WORD}(?:\\s+(?:just|quite|really|been|acting|seem(?:ing)?|look(?:ing)?))*\\s+right(?![- ](?:now|away|side|handed|hand|there|here|size|amount|time|way|on|for)\\b)(?!\\s+(?:with|about|in|on)\\s+(?!(?:(?:him|her|them)sel(?:f|ves)|him|her|them|my baby|the baby|baby)\\b))`,
   "listless(?:ness)?",
   `(?:just|only) (?:lying|lies|lay|laying|lie) (?:there|around|about)(?!\\s+(?:(?:so|very|quite)\\s+)?(?:awake|wide awake|babbling|cooing|smiling|happily|happy|chatting|kicking|playing|content(?:ed(?:ly)?)?|looking around|talking|singing|giggling|laughing|calmly))(?!${AWAKE_IN_BED})`,
   `(?:moan(?:s|ing|ed)?|whimper(?:s|ing|ed)?)(?!\\s+(?:about|at|that|on)\\b)(?!${IN_SLEEP})(?!${FUSSING})`,
@@ -1594,18 +1606,38 @@ const VAGUE_SIGNS = anyOf([
 /** Hard to wake (LUL-90, P&D): the emergency line when the baby is ill, generic otherwise. */
 const HARD_TO_WAKE =
   /\b(?:(?:hard|difficult|impossible|tough) to (?:wake|rouse)|(?:can['’]?t|cannot|couldn['’]?t|could not) (?:wake|rouse))\b/gi;
-const ILL = /\b(?:ill|unwell|poorly|sick(?!\s+(?:of|and tired)\b)|infection|virus|bug|flu|feverish)\b/gi;
+const ILL =
+  /\b(?:ill|unwell|poorly|sick(?!\s+(?:of|and tired)\b)|infection|virus|(?<!\b(?:love|bed)\s+)bug|flu(?!\s+(?:jabs?|vaccines?|vaccinations?|shots?|injections?)\b)|feverish)\b/gi;
 
 /** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
 const HEAD_BUMP =
-  /\b(?:(?:bump|bang|bash|hit|knock|whack)(?:ed|s|ing)?\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair))\b/i;
+  /\b(?:(?:bump|bang|bash|hit|knock|whack)(?:ed|s|ing)?\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)|(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)|(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps))\b/i;
+/**
+ * After "sleepy" or "drowsy": the usual sleepiness of a routine ("very sleepy at bedtime", "drowsy
+ * after her bottle"), not a sign after a head injury (review of a5815e8).
+ */
+const ROUTINE_SLEEPY =
+  "\\s+(?:at (?:bedtime|bed time|nap(?:time| time)?|night)|after (?:lunch|dinner|tea|(?:a|the|his|her|their) (?:feed|bottle|milk|lunch|bath))|before (?:bed|bedtime|(?:a|his|her|their) nap))";
+/** "Drowsy but awake": how a baby is put down to sleep. Removed before the clauses are split. */
+const DROWSY_BUT_AWAKE = /\bdrowsy[,]?\s+but\s+(?:still\s+)?awake\b/gi;
+/**
+ * A head injury that is clearly old ("last week", "a month ago"). Not "yesterday" or "a few days
+ * ago": NHS says signs in the days after a head injury still need help.
+ */
+const OLD_BUMP =
+  /\b(?:last (?:week|month|year)|(?:weeks|months) ago|a (?:month|year) ago|(?:a couple of|a few|two|three|several|\d+) (?:weeks|months) ago)\b/i;
+
 /**
  * After a head injury, the emergency line (NHS): vomiting, drowsiness, floppy or unresponsive,
  * knocked out, a fit, inconsolable crying, or blood or fluid from the nose or ears. A lump or a
  * bruise on its own is not one. Negation-guarded: "hasn't vomited" does not count.
  */
-const HEAD_RED_FLAG =
-  /\b(?:vomit\w*|(?:been|being|is|was) sick|threw up|throw(?:s|ing)? up|thrown up|drows\w*|(?:very|really|so) sleepy|floppy|limp|unresponsive|knocked out|unconscious|passed out|blacked out|(?:had|having|has) (?:a )?fit|fitting|seizures?|convuls\w*|won['’]?t stop crying|inconsolable|(?:bleeding|blood|fluid) (?:from|out of|coming from) (?:his|her|their|the) (?:nose|ears?))\b/gi;
+const HEAD_RED_FLAG = new RegExp(
+  "\\b(?:vomit\\w*|(?:been|being|is|was) sick|(?:threw|thrown|throw(?:s|ing)?) up(?!\\s+(?:some |a bit of |a little )?milk after (?:a|the|his|her|their) (?:feed|bottle))" +
+    `|(?<!\\bdown\\s+)drows\\w*(?!${ROUTINE_SLEEPY})|(?:very|really|so) sleepy(?!${ROUTINE_SLEEPY})|` +
+    "floppy|limp|unresponsive|knocked out|unconscious|passed out|blacked out|(?:had|having|has) (?:a )?fit|fitting|seizures?|convuls\\w*|won['’]?t stop crying|inconsolable|(?:bleeding|blood|fluid) (?:from|out of|coming from) (?:his|her|their|the) (?:nose|ears?))\\b",
+  "gi",
+);
 
 /** "Glass test" counts unless the answer says the rash faded. */
 const GLASS_TEST = /\b(?:glass|tumbler) test\b/gi;
@@ -1737,12 +1769,21 @@ function namesMeningitisFear(said: string): boolean {
   return false;
 }
 
+/** A head injury in the answer that is not said to be weeks or more ago (the clause around it). */
+function recentHeadBump(said: string): boolean {
+  const match = HEAD_BUMP.exec(said);
+  if (!match) return false;
+  const before = said.slice(Math.max(0, match.index - 40), match.index).split(/[.;!?]/).at(-1) ?? "";
+  const after = said.slice(match.index + match[0].length, match.index + match[0].length + 40).split(/[,.;!?]|\b(?:and|but|now|today)\b/i)[0] ?? "";
+  return !OLD_BUMP.test(before) && !OLD_BUMP.test(after);
+}
+
 /** Emergency signs, a glass test that didn't fade, or tiny red dots that aren't heat rash. */
 function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
     (matchesGuarded(said, [HARD_TO_WAKE]) && (mentionsFever(said) || matchesGuarded(said, [ILL]))) ||
-    (HEAD_BUMP.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
+    (recentHeadBump(said) && matchesGuarded(said.replace(DROWSY_BUT_AWAKE, " "), [HEAD_RED_FLAG])) ||
     (!HEAT_RASH.test(said) && matchesGuarded(said, [TINY_DOTS])) ||
     PARTIAL_FADE.test(said) ||
     (GLASS_STILL_VISIBLE.test(said) && !FADED.test(said.match(GLASS_STILL_VISIBLE)?.[0] ?? "")) ||
