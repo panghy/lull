@@ -4,6 +4,7 @@ import {
   addDays,
   clock,
   clock12,
+  clock24,
   daysBetween,
   duration,
   instantOfLocal,
@@ -63,6 +64,9 @@ describe("local time", () => {
     const afternoon = new Date("2026-12-08T20:05:00Z");
     expect(clock(afternoon, "America/New_York")).toBe("15:05");
     expect(clock12(afternoon, "America/New_York")).toBe("3:05");
+    expect(clock24(afternoon, "America/New_York")).toBe("15:05");
+    expect(clock24(new Date("2026-12-08T12:05:00Z"), "America/New_York")).toBe("07:05");
+    expect(clock24(new Date("2026-12-08T05:30:00Z"), "America/New_York")).toBe("00:30");
     expect(clock12(new Date("2026-12-08T05:30:00Z"), "America/New_York")).toBe("12:30");
     expect(clock12(new Date("2026-12-08T17:00:00Z"), "America/New_York")).toBe("12:00");
     expect([duration(32), duration(60), duration(95), duration(0), duration(-5)]).toEqual([

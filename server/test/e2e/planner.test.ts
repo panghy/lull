@@ -167,7 +167,7 @@ describe("the planner call", () => {
     });
     expect(call.context.eventsLast24h).toHaveLength(2);
     expect(call.last.content).toContain(
-      "Trigger: Logged: night sleep 7:30–7:00. Sleep ended at 11:00 after 1 h 30 min",
+      "Trigger: Logged: night sleep 19:30–07:00. Sleep ended at 11:00 after 1 h 30 min",
     );
   });
 
@@ -492,7 +492,7 @@ describe("the events API with a planner", () => {
     const deleted = await request("DELETE", `/api/events/${nap!.id}`, { token });
     expect(deleted.body.update.statusLine).toBe("Without that nap he will be tired soon.");
     expect(ctx.openrouter.chats.at(-1)!.last.content).toContain(
-      "Removed from the log: nap 9:30–10:45.",
+      "Removed from the log: nap 09:30–10:45.",
     );
   });
 

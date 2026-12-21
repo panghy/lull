@@ -42,7 +42,7 @@ import { formatVolume, normalizePlannedVolumeMl } from "../planner/volume";
 import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
-import { addDays, clock, clock12, daysBetween, instantOfLocal } from "../time";
+import { addDays, clock, clock24, daysBetween, instantOfLocal } from "../time";
 
 import type { TurnPurpose } from "./registry";
 import { TOOL_ARGS, type ToolArgs, type ToolName } from "./schemas";
@@ -775,16 +775,21 @@ async function setProfileFact(
 
 /* ------------------------------------------------------------------------------------------ */
 
-/** "nap 2:10-3:05", "bottle 130 ml at 3:48" / "bottle 4 oz at 3:48": an event in the words of a receipt. */
+/**
+ * "nap 14:10–15:05", "bottle 130 ml at 15:48" / "bottle 4 oz at 15:48": an event in the words
+ * of a receipt. LUL-93: its times are 24-hour, two digits for the hour. That is how a receipt
+ * is stored and how the planner reads it; the app gets it in its own hour cycle
+ * (`receiptInHourCycle`, when a chat row is sent).
+ */
 export function describeEvent(
   row: EventRow,
   timeZone: string,
   volumeUnit: VolumeUnit = "ml",
 ): string {
-  const start = clock12(row.startAt, timeZone);
+  const start = clock24(row.startAt, timeZone);
   const span =
     row.endAt && row.endAt.getTime() !== row.startAt.getTime()
-      ? `${start}–${clock12(row.endAt, timeZone)}`
+      ? `${start}–${clock24(row.endAt, timeZone)}`
       : undefined;
   const payload = row.payload;
   switch (row.type) {
