@@ -1349,7 +1349,7 @@ const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${O
  * "the nursery has a temperature around 19C".
  */
 const HAS_A_TEMPERATURE =
-  /(?:^\s*|(?<![\w'’])(?:[Hh]e|[Ss]he|[Tt]hey|[Bb]aby|[A-Z][a-z]+)(?:['’](?:s|ve|re))?\s+)(?:(?:[Hh]as|[Hh]ave|[Hh]ad|[Gg]ot|[Ii]s|[Ww]as|[Bb]een|[Rr]unning|[Rr]uns|[Rr]an|[Dd]evelop(?:ed|s)?|[Ss]till|[Nn]ow|[Aa]lso|[Jj]ust|[Dd]efinitely)\s+){1,3}(?:[Aa]\s+)?(?:bit of a\s+|slight\s+|high\s+|little\s+)?(?:[Tt]emperature|[Tt]emp)\b/g;
+  /(?:^\s*|(?<![\w'’])(?:he|she|they|He|She|They|[Bb]aby|[A-Z][a-z]+)(?:['’](?:s|ve|re))?\s+)(?:(?:[Hh]as|[Hh]ave|[Hh]ad|[Gg]ot|[Ii]s|[Ww]as|[Bb]een|[Rr]unning|[Rr]uns|[Rr]an|[Dd]evelop(?:ed|s)?|[Ss]till|[Nn]ow|[Aa]lso|[Jj]ust|[Dd]efinitely)\s+){1,3}(?:[Aa]\s+)?(?:bit of a\s+|slight\s+|high\s+|little\s+)?(?:[Tt]emperature|[Tt]emp)\b/g;
 /** Words that make a temperature the room's, the bath's or a reading. */
 const NOT_A_BODY_TEMPERATURE =
   /\b(?:room|nursery|bedroom|bath|water|reading|around|between|thermostat|heating|house|outside|degrees in)\b/i;
