@@ -33,6 +33,10 @@ import XCTest
     /// Weak: once the window lets go of it, the rendered view must go too (close() waits for it).
     private weak var host: UIViewController?
     let device: Device
+    /// Where the rendered view sits in the window: .zero, except for a device with less room at the top than the host's screen (below).
+    private var viewOrigin = CGPoint.zero
+
+    struct SafeAreaError: Error, CustomStringConvertible { let description: String }
 
     /// `typeSize`: the Dynamic Type size, as the UI tests' -UIPreferredContentSizeCategoryName (nil: the simulator's own).
     init(_ view: some View, device: Device = .iPhone17Pro, typeSize: DynamicTypeSize? = nil) throws {
@@ -40,7 +44,11 @@ import XCTest
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "the test host's window scene")
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: device.size)
-        let sink: (String, CGRect) -> Void = { [weak self] id, frame in self?.record(id, frame) }
+        // the probes report in the window's space; the tests read the rendered view's (the same, unless it is offset: below)
+        let sink: (String, CGRect) -> Void = { [weak self] id, frame in
+            guard let self else { return }
+            record(id, frame.offsetBy(dx: -viewOrigin.x, dy: -viewOrigin.y))
+        }
         let root: AnyView
         if let typeSize {
             root = AnyView(view.environment(\.dynamicTypeSize, typeSize).environment(\.layoutProbe, sink))
@@ -52,19 +60,42 @@ import XCTest
         window.rootViewController = host
         window.isHidden = false
         window.layoutIfNeeded()
-        // a device with less room at the top than the host's screen (the SE's 20 pt status bar under the 17 Pro's 62 pt island): the
-        // window starts lower on the screen, so it overlaps only as much of the screen's top inset as the device has (a safe area can
-        // be added to, not taken away)
-        if window.safeAreaInsets.top > device.safeArea.top {
-            window.frame.origin.y = window.safeAreaInsets.top - device.safeArea.top
+        let offset = window.safeAreaInsets.top - device.safeArea.top
+        if offset > 0 {
+            // A device with less room at the top than the host's screen (the SE's 20 pt status bar under the 17 Pro's 62 pt island). A
+            // safe area can be added to, not taken away, and a window keeps the screen's top inset wherever it sits (NoMac, Dec 21: an
+            // SE window moved 42 pt down still had 62). A view's safe area is its overlap with its window's: so the window stays at the
+            // top, `offset` taller, and the rendered view sits `offset` down in it, in a container, overlapping only the device's inset.
+            // Frames are reported in the rendered view's space.
+            let container = UIViewController()
+            window.rootViewController = container
+            window.frame = CGRect(x: 0, y: 0, width: device.size.width, height: offset + device.size.height)
+            container.addChild(host)
+            host.view.autoresizingMask = []
+            host.view.frame = CGRect(origin: CGPoint(x: 0, y: offset), size: device.size)
+            container.view.addSubview(host.view)
+            host.didMove(toParent: container)
+            viewOrigin = host.view.frame.origin
             window.layoutIfNeeded()
         }
-        // the device's safe area: what the window does not already get from the screen it is on
-        let has = window.safeAreaInsets
+        // the device's safe area: what the rendered view does not already get from the window it is in
+        let has = offset > 0 ? host.view.safeAreaInsets : window.safeAreaInsets
         host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, device.safeArea.top - has.top), left: max(0, device.safeArea.left - has.left),
                                                      bottom: max(0, device.safeArea.bottom - has.bottom), right: max(0, device.safeArea.right - has.right))
         window.layoutIfNeeded()
+        if offset > 0 {
+            // before any layout check: the device's own safe area, or no render at all
+            let got = host.view.safeAreaInsets
+            guard abs(got.top - device.safeArea.top) < 0.5, abs(got.bottom - device.safeArea.bottom) < 0.5 else {
+                window.isHidden = true
+                window.rootViewController = nil
+                throw SafeAreaError(description: "\(device.name): the rendered view's safe area is \(got), not the device's \(device.safeArea) (host screen top \(device.safeArea.top + offset))")
+            }
+        }
     }
+
+    /// The rendered view's size: the device's.
+    var viewSize: CGSize { host?.view.bounds.size ?? .zero }
 
     /// The safe area the rendered view got: the device's, if the host's screen allowed it (the SE test checks it; a window taller than
     /// the screen, the Pro Max's on the 17 Pro, may get another bottom inset: the tests that need it print or check it).

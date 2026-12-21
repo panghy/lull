@@ -371,12 +371,12 @@ import XCTest
         let safe = h.safeArea
         XCTAssertEqual(safe.top, 20, accuracy: 0.5, "the SE's status bar: \(safe)")
         XCTAssertEqual(safe.bottom, 0, accuracy: 0.5, "no home indicator: \(safe)")
-        XCTAssertEqual(h.window.bounds.size, CGSize(width: 375, height: 667))
+        XCTAssertEqual(h.viewSize, CGSize(width: 375, height: 667))
         let chip = h.frame("babyChip"), ring = h.frame("dayRing")
-        print("LUL-84 layout: testHomeRendersOnTheSE window=\(h.window.frame) safe=\(safe) babyChip=\(chip) dayRing=\(ring)")
-        // the chip starts a margin below the status bar; frames are in the window's space even though it sits lower on the screen
+        print("LUL-84 layout: testHomeRendersOnTheSE window=\(h.window.frame) view=\(h.viewSize) safe=\(safe) babyChip=\(chip) dayRing=\(ring)")
+        // the chip starts a margin below the status bar; frames are in the rendered view's space, though it sits lower in its window
         XCTAssertGreaterThanOrEqual(chip.minY, 20, "below the status bar: \(chip)")
-        XCTAssertLessThanOrEqual(chip.minY, 20 + 40, "in the window's space, not the screen's: \(chip)")
+        XCTAssertLessThanOrEqual(chip.minY, 20 + 40, "in the rendered view's space, not the window's: \(chip)")
         XCTAssertLessThanOrEqual(ring.maxX, 375, "in the 375 pt window: \(ring)")
     }
 }
