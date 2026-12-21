@@ -330,8 +330,8 @@ final class GlassContrastUITests: XCTestCase {
         }
     }
 
-    /// Screenshots for the iOS 27 glass review (LUL-62): the bottle and sleep sheets by day and at night (Log sleep is off at night: it
-    /// overlaps the open night), and the Asleep card (the picked chip, +1 and +5 at now). Set TEST_RUNNER_LULL_SHOT_DIR; skipped otherwise.
+    /// Screenshots for the iOS 27 glass review (LUL-62): the bottle and sleep sheets by day and at night (the night mock's sleep is
+    /// still open), and the Asleep card (the picked chip, +1 and +5 at now). Set TEST_RUNNER_LULL_SHOT_DIR; skipped otherwise.
     @MainActor func testGlassReviewShots() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
         let env = ProcessInfo.processInfo.environment
@@ -377,7 +377,7 @@ final class GlassContrastUITests: XCTestCase {
             app.buttons["logButton"].tap(); app.buttons["tile.sleep"].tap()
             XCTAssertTrue(app.buttons["sleep.save"].waitForExistence(timeout: 8))
             checkText(app, ["card.title", "card.eyebrow", "start.readout", "start.hint"], "sleep, \(when)")
-            // the night mock's sleep is still open, so a new one overlaps and Log sleep is off (disabled controls are exempt): by day only
+            // Log sleep is measured by day only (at night the mock's sleep is still open; since LUL-112 a new open sleep asks instead of overlapping)
             check(app, when == "day" ? ["sleep.save", "start.minus5"] : ["start.minus5"], "sleep, \(when)")
             app.terminate()
         }
@@ -415,13 +415,21 @@ final class GlassContrastUITests: XCTestCase {
         XCTAssertGreaterThan(on, off * factor, "\(what): clearly fainter than on", file: file, line: line)
     }
 
-    /// The Sleep entry's Log sleep is off while the new sleep overlaps one already logged (the night mock's open night).
+    /// The Sleep entry's Log sleep is off while the new sleep overlaps one already logged (the night mock's open night). Since LUL-112 a
+    /// new sleep that is still going is not an overlap with the open one (saving asks "still going?"), so this logs a finished sleep
+    /// (2:40 to now) inside the open night: that still overlaps.
     @MainActor func testADisabledLogActionIsVisiblyDimmed() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
         let app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
         app.buttons["logButton"].tap(); app.buttons["tile.sleep"].tap()
         let save = app.buttons["sleep.save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 8)); XCTAssertTrue(app.descendants(matching: .any)["overlapWarning"].exists)
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertTrue(save.isEnabled, "still going: not an overlap with the open night (LUL-112 asks instead)")
+        app.buttons["start.minus5"].tap(); app.buttons["start.minus5"].tap()
+        let still = app.switches["stillAsleep"]
+        if (still.value as? String) != "0" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        XCTAssertEqual(still.value as? String, "0", "Still asleep is off: the sleep ended now")
+        XCTAssertTrue(app.descendants(matching: .any)["overlapWarning"].waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled, "off while it overlaps")
         sleep(2)
         let shot = XCUIScreen.main.screenshot()
