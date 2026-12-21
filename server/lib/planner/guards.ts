@@ -1610,8 +1610,29 @@ const ILL =
   /\b(?:ill|unwell|poorly|sick(?!\s+(?:of|and tired)\b)|infection|virus|(?<!\b(?:love|bed)\s+)bug|flu(?!\s+(?:jabs?|vaccines?|vaccinations?|shots?|injections?)\b)|feverish)\b/gi;
 
 /** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
-const HEAD_BUMP =
-  /\b(?:(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+(?:his|her|their|the)\s+head|(?:bump|knock|bang|blow|injury) (?:on|to) (?:his|her|their|the) head|head (?:bump|injury|knock|bang)|head (?:hit|banged|bumped|knocked|smacked)\s+(?:the|a|an|his|her|their|on|against|into)\b|fell (?:on|onto) (?:his|her|their) head|(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |his |her |our )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)|(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)|(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps))\b/i;
+/** The head, the forehead, or the back, side, front or top of the head (review of 2dee79d). */
+const HEAD_NOUN =
+  "(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?(?:fore)?head";
+/** Soft things a head lands on when falling asleep ("his head hit the pillow"). */
+const SOFT_LANDING = "(?!\\s*(?:the |his |her |their )?(?:pillow|mattress|bed|cot mattress|sheets?|blanket|muslin)\\b)";
+const HEAD_BUMP = new RegExp(
+  "\\b(?:" +
+    [
+      `(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\\s+${HEAD_NOUN}`,
+      `(?:bump|knock|bang|blow|injury) (?:on|to) ${HEAD_NOUN}`,
+      "(?:fore)?head (?:bump|injury|knock|bang)",
+      `(?:fore)?head (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
+      `fell (?:on|onto) ${HEAD_NOUN}`,
+      // A lump or swelling on the head, with no injury verb.
+      `(?:lump|swelling|bump|bruise|egg|goose egg|mark) on ${HEAD_NOUN}`,
+      "(?:fore)?head(?:['’]s|\\s+is)?\\s+(?:all\\s+)?swell\\w*",
+      "(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |our |his |her |their )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)",
+      "(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)",
+      "(?:fell|fallen|tumbled) down (?:the |some |a few )?(?:stairs|steps)",
+    ].join("|") +
+    ")\\b",
+  "i",
+);
 /**
  * After "sleepy" or "drowsy": the usual sleepiness of a routine ("very sleepy at bedtime", "drowsy
  * after her bottle"), not a sign after a head injury (review of a5815e8).
@@ -1779,14 +1800,14 @@ function namesMeningitisFear(said: string): boolean {
 
 /** An injury to "it" (CEO review of #346): "banged it", "hit it again". The head only if named first. */
 const PRONOUN_INJURY = /\b(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b/i;
-const HEAD_WORD = /\bhead\b/i;
+const HEAD_WORD = /\b(?:fore)?head\b/i;
 /**
  * A bruise, swelling or lump that changes (CEO review of #346): spreading, getting bigger or
  * darker, more appearing. Not "looks a bit bigger". Negation-guarded: "isn't spreading" does not
  * count.
  */
 const WORSENING =
-  /\b(?:spread(?:s|ing)?|getting (?:bigger|darker|larger|worse)|got (?:bigger|darker|larger|worse)|grow(?:s|ing) (?:bigger|darker|larger)|(?:it|bruise|swelling|lump|mark)(?:['’]s|\s+is|\s+keeps?)\s+growing|more\s+(?:\w+\s+){0,2}?(?:appear\w*|coming up|popping up|showing up))\b/gi;
+  /\b(?:spread(?:s|ing)?(?!\s+(?:some\s+|a bit of\s+|a little\s+)?(?:cream|arnica|ointment|lotion|gel|balm|vaseline|it|on)\b)|getting (?:bigger|darker|larger|worse)|got (?:bigger|darker|larger|worse)|grow(?:s|ing) (?:bigger|darker|larger)|(?:it|bruise|swelling|lump|mark)(?:['’]s|\s+is|\s+keeps?)\s+growing|swell(?:s|ing|ed)? up|swollen up|more\s+(?!(?:\w+\s+)?(?:teeth|tooth|words?|naps?|smiles?|sounds?)\b)(?:\w+\s+){0,2}?(?:appear\w*|coming up|popping up|showing up))\b/gi;
 const BRUISE_WORD = /\bbruis\w*/i;
 const SWELLING_WORD = /\b(?:bruis\w*|swell\w*|swollen|lumps?|bumps?)\b/i;
 /** The bruise-like rash with no bump exemption: used when the bruise is changing. */
