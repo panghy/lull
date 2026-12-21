@@ -507,6 +507,11 @@ final class AppStore {
         if v { onboardingBackfillDone = false; saveBlob("onboardingBackfillDone", false) }
     }
 
+    #if DEBUG
+    /// Tests: the flag is gone (a restart before it was saved), so the step's own guards are what stop a second write.
+    func clearBackfillDoneForTests() { onboardingBackfillDone = false; saveBlob("onboardingBackfillDone", false) }
+    #endif
+
     func markBackfillDone() { onboardingBackfillDone = true; saveBlob("onboardingBackfillDone", true) }
 
     func markNotificationPromptDone() { notificationPromptDone = true; promptedThisLaunch = true; saveBlob("notificationPromptDone", true) }

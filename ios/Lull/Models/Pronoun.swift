@@ -59,6 +59,14 @@ enum LogText {
 }
 
 enum OnboardingText {
+    // LUL-121: the night card
+    static let nightTitle = "How's tonight going?"
+    static let nightSubtitle = "So the first plan starts from right now."
+    static func rightNow(_ b: BabyRef) -> String { "Right now, \(b.nameOr("your baby")) is…" }
+    static func asleepSince(_ d: Date, calendar: Calendar) -> String { "Asleep since \(Fmt.time(d, calendar: calendar))" }
+    static let nightExample = "For example: a 40-minute nap around 3."
+    static let napAfterBedtime = "A nap can't be after bedtime."
+    static func napAfterWake(_ b: BabyRef) -> String { "A nap can't be after \(b.subject) woke up." }
     static func nameField(_ b: BabyRef) -> String { BabyLook.name(b.name) == nil ? "\(b.Possessive) name" : "Name" }
     static func tellMeAbout(_ b: BabyRef) -> String { "Tell me about \(b.object)" }
     static func tellSubtitle(_ b: BabyRef) -> String { "A few facts, so the plan fits \(b.possessive) age." }

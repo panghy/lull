@@ -217,7 +217,7 @@ final class OnboardingUITests: LullUITestCase {
         // the time selector: a nudge sticks the first time, and the one-line box goes
         XCTAssertTrue(exists(app, "bedtime.readout"))
         let hint = app.staticTexts["bedtime.hint"]
-        let hintBefore = hint.label
+        let hintBefore = hint.label   // compared with itself only: the id's text may carry the label too (timeBelow layout), so no bare-hint assertion
         tap(app, "bedtime.minus5")
         XCTAssertNotEqual(hint.label, hintBefore, "the first nudge was kept")
         XCTAssertTrue(app.descendants(matching: .any)["backfillText"].waitForNonExistence(timeout: 2), "a time was entered: the box is gone")

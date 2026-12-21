@@ -104,6 +104,8 @@ struct TimeSelector: View {
     var id: String = "time"
     /// The card's colour, for Now's stroke: lavender for sleep, mint for feeds.
     var accent: Color = Theme.lavender
+    /// The label and "7 h 45 min ago" on one line, the big time below it (the night card, whose labels are long).
+    var timeBelow = false
 
     @State private var limitAt: Date?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -169,7 +171,22 @@ struct TimeSelector: View {
             Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim)
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("\(id).hint")
         }
-        if Self.stacksTime(typeSize) {
+        if timeBelow {
+            VStack(alignment: .leading, spacing: 2) {
+                // One line "label · hint"; when it would wrap (the largest text sizes) two lines "label" / "hint", so no "·" dangles at a line end.
+                ViewThatFits(in: .horizontal) {
+                    (Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text) + Text(" · ").font(Theme.ui(15)).foregroundStyle(Theme.sheetDim)
+                        + Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text)
+                        Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim)
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine).accessibilityIdentifier("\(id).hint")
+                timeButton(s)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } else if Self.stacksTime(typeSize) {
             VStack(alignment: .leading, spacing: 4) { labels; timeButton(s) }.frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s) }
@@ -178,11 +195,17 @@ struct TimeSelector: View {
 
     private func timeButton(_ s: TimeSelection) -> some View {
         Button { wheelValue = min(date, now()); wheelOpen = true } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let day = s.dayLabel { Text(day).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun) }
-                Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
-                Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sheetDim)
+            // at the accessibility sizes of the night card the day sits above the time ("Yester / day" would wrap beside it)
+            let dayAbove = timeBelow && Self.stacksTime(typeSize)
+            let dayText = s.dayLabel.map { Text($0).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun) }
+            VStack(alignment: .leading, spacing: 0) {
+                if dayAbove, let dayText { dayText }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if !dayAbove, let dayText { dayText }
+                    Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sheetDim)
+                }
             }
             .frame(minHeight: 44).contentShape(Rectangle())
         }

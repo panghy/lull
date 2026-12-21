@@ -923,3 +923,21 @@ struct BabyList: Decodable, Equatable {
     var babies: [BabyDTO]
     var maxBabies: Int? = nil
 }
+
+extension PlanDTO {
+    /// The bedtime row that is the night in progress, else the last bedtime row. With a night going the plan holds two: this one (the
+    /// morning wake in its gradient) and tonight's, a day later. The ring, the morning window, the centre's wake and the plan-ready line
+    /// all read this one. The server ties the night's row to the sleep IN PROGRESS (server/lib/planner/night-plan.ts), which after a
+    /// waking and a re-settle is a later sleep than the one that began the night: so a row tied to the night's own sleep wins, else the
+    /// first row tied to any sleep that began inside the night (from 90 minutes before it began, as the model may plan a later sleep a little early, to before the next evening). An ended night, or no
+    /// match, is the last bedtime row, as before.
+    var nightBedtimeRow: PlanRow? {
+        let bedtimes = rows.filter { $0.kind == PlanKind.bedtime }
+        if let night, night.isOpen {
+            if let r = bedtimes.first(where: { $0.sleepEventId == night.sleepEventId }) { return r }
+            let end = night.startedAt.addingTimeInterval(24 * 3600)
+            if let r = bedtimes.first(where: { $0.sleepEventId != nil && $0.likely >= night.startedAt.addingTimeInterval(-90 * 60) && $0.likely < end }) { return r }
+        }
+        return bedtimes.last
+    }
+}
