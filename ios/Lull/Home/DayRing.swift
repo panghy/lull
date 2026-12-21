@@ -269,6 +269,21 @@ struct DayRing: View {
         }
     }
 
+    /// A sleep's neon tube: its outline on the track (the capped arc stroked at the pill's width).
+    struct SleepTube { var id: String; var isOpen: Bool; var path: Path }
+    /// Every sleep's tube, as the Canvas draws them: from its start (never before the ring's) to its end (never after the ring's), the open
+    /// one to now.
+    static func sleepTubes(model m: DayRingModel, layout l: DayRingLayout) -> [SleepTube] {
+        func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
+        let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
+        let nowA = ang(m.now)
+        return m.sleeps.map { s in
+            let from = ang(max(s.start, m.start))
+            let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
+            return SleepTube(id: s.id, isOpen: s.end == nil, path: l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke))
+        }
+    }
+
     /// An endpoint time is drawn only when it has text: the landing screen's empty ring (`DayRingModel.landing`) has none, so its ends
     /// dissolve straight into the sunrise and the moon.
     static func drawsAnchorText(_ a: DayRingModel.Anchor) -> Bool { !a.text.isEmpty }
@@ -332,12 +347,7 @@ struct DayRing: View {
                 L.stroke(line, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
             }
             // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
-            let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
-            let tubes: [(pill: Path, color: Color)] = m.sleeps.map { s in
-                let from = ang(max(s.start, m.start))
-                let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
-                return (l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke), s.end == nil ? p.napNow : p.nap)
-            }
+            let tubes: [(pill: Path, color: Color)] = Self.sleepTubes(model: m, layout: l).map { ($0.path, $0.isOpen ? p.napNow : p.nap) }
             Self.neonTubes(&L, tubes, backdrop: p.bg, glow: style.glow, u: u)
             // the running feed's arc, its round end at the shading's edge
             if let rf = m.runningFeed, rf.start <= m.now {
