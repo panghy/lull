@@ -1,9 +1,7 @@
 # The device tier (LUL-84): UI tests whose subject needs a device the gate does not run (it runs the iPhone 17 Pro and the 13-inch
-# iPad Air). On the gate's devices they launch the app and then skip, or never reach what they guard, so test-gate.sh leaves them
+# iPad Air). On the gate's devices they launch the app and then skip, so test-gate.sh leaves them
 # out (-skip-testing) and prints them with their reason; --include-device-tier runs them. They are kept, not deleted: run them on
 # the device named here (with --include-device-tier and that simulator) when its layout changes.
 # One test per line: LullUITests class/test<TAB>device<TAB>why it is not run on the gate's devices.
-VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus	iPhone Duo, folded (the system vertical bar)	LUL-30 lives in the system's vertical bar, which only the folded Duo's outer display has; the iPhone 17 Pro keeps the floating bar, whose single + testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere checks
-VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlusWhenTheLayoutChanges	iPhone Duo, folded (the system vertical bar)	LUL-30 lives in the system's vertical bar, which only the folded Duo's outer display has; the iPhone 17 Pro keeps the floating bar
 IPadUITests/testOnAnIPadMiniALowBadgeOpensTheCardAndAWellPlacedOneAFullPopover	iPad mini	launches, then skips on a window of 800 pt or more (the 13-inch iPad): the card-instead-of-popover rule needs an iPad mini's room
 BabiesUITests/testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear	iPhone SE	launches, then skips on a window 380 pt wide or more (the iPhone 17 Pro): the one-row pronoun card is a short phone's layout

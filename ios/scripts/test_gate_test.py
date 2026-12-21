@@ -277,6 +277,11 @@ class DeviceTierTests(unittest.TestCase):
             cls, method = test.split("/")
             self.assertIn(method, found.get(cls, set()), f"{test} is not a test in LullUITests")
 
+    def test_the_lul30_guards_stay_in_the_gate(self):
+        """On the iPhone 17 Pro they still check the floating bar's single + through tab switches, paging, sheets and rotation."""
+        rows = {t for t, _, _ in test_gate.read_device_tier(DEVICE_TIER.read_text())}
+        self.assertFalse({t for t in rows if t.startswith("VerticalBarUITests/")}, "VerticalBarUITests runs on the gate's iPhone")
+
     def test_the_tier_is_not_also_on_the_ipad_list(self):
         rows = {t for t, _, _ in test_gate.read_device_tier(DEVICE_TIER.read_text())}
         self.assertFalse(rows & set(pad_tests()))
@@ -285,7 +290,7 @@ class DeviceTierTests(unittest.TestCase):
         out = subprocess.run([sys.executable, str(HERE / "test_gate.py"), "device-tier", str(DEVICE_TIER)],
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus\t", out.stdout)
+        self.assertIn("IPadUITests/testOnAnIPadMiniALowBadgeOpensTheCardAndAWellPlacedOneAFullPopover\t", out.stdout)
         with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
             f.write("AUITests/testOne\tno reason\n")
         try:

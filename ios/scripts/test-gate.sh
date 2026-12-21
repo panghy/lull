@@ -20,8 +20,8 @@
 #
 # The iPhone UI suite is every LullUITests class (the iPad-only ones skip themselves in ~0.2 s). The iPad UI suite is the iPad classes
 # plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests are not run on the iPad.
-# The device tier (LUL-84, gate/device-tier.tsv) is left out of both: tests whose subject needs a device the gate does not run (the
-# folded iPhone Duo, an iPad mini, an iPhone SE); on the gate's devices they launch and then skip or never reach it. The run prints
+# The device tier (LUL-84, gate/device-tier.tsv) is left out of both: tests whose subject needs a device the gate does not run (an
+# iPad mini, an iPhone SE); on the gate's devices they launch and then skip. The run prints
 # each with its device and reason; --include-device-tier runs them, as does naming one in --only.
 #
 # Writes OUT_DIR/dd (DerivedData) and, per run and iOS version, OUT_DIR/run-K/<os>/: expected (the jobs), <suite>-<os>.xcresult,

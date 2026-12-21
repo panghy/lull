@@ -387,15 +387,15 @@ tier_gate() { # out_dir [flags...]: phone + pad on 26.5, short tests, no stagger
 rc=0; out="$(tier_gate "$tmp/t18")" || rc=$?
 [ "$rc" -eq 0 ] || fail "18: the run passes: $out"
 tier_tests="$(grep -v '^#' "$here/gate/device-tier.tsv" | grep . | cut -f1)"
-[ "$(echo "$tier_tests" | wc -l)" -ge 4 ] || fail "18: the tier has its tests: $tier_tests"
+[ "$(echo "$tier_tests" | wc -l)" -ge 2 ] || fail "18: the tier has its tests: $tier_tests"
 for t in $tier_tests; do
   for job in phone-26.5 pad-26.5; do
     args_of "$job" | grep -q -- "-skip-testing:LullUITests/$t\( \|$\)" || fail "18: $job skips $t: $(args_of "$job")"
   done
   echo "$out" | grep -q "device tier, not run: $t (" || fail "18: the run says $t is left out, and why: $out"
 done
-echo "$out" | grep -q "LUL-30 lives in the system's vertical bar" || fail "18: with the reason: $out"
-args_of pad-26.5 | grep -q "only-testing:LullUITests/VerticalBarUITests" && fail "18: the iPad runs no VerticalBarUITests test (they skip there): $(args_of pad-26.5)"
+echo "$out" | grep -q "launches, then skips on a window 380 pt wide or more" || fail "18: with the reason: $out"
+grep -q "VerticalBarUITests" "$tmp/state/args" && fail "18: the LUL-30 guards run on the iPhone (no skip), and the iPad runs no VerticalBarUITests test: $(cat "$tmp/state/args")"
 args_of pad-26.5 | grep -q -- "-only-testing:LullUITests/IPadUITests " || fail "18: the iPad list is still run: $(args_of pad-26.5)"
 args_of phone-26.5 | grep -q -- "-only-testing:LullUITests " || fail "18: the phone runs every UI class: $(args_of phone-26.5)"
 : > "$tmp/state/args"
@@ -405,10 +405,10 @@ grep -q -- "-skip-testing" "$tmp/state/args" && fail "18: --include-device-tier 
 echo "$out" | grep -q "device tier, not run" && fail "18: and says so: $out"
 # --only naming a tier test runs it (an explicit ask); its class alone does not
 : > "$tmp/state/args"
-rc=0; out="$(tier_gate "$tmp/t18c" --only "BabiesUITests/testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear VerticalBarUITests")" || rc=$?
+rc=0; out="$(tier_gate "$tmp/t18c" --only "BabiesUITests/testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear IPadUITests")" || rc=$?
 [ "$rc" -eq 0 ] || fail "18: the --only run passes: $out"
 args_of phone-26.5 | grep -q "skip-testing:LullUITests/BabiesUITests/" && fail "18: a tier test named in --only runs: $(args_of phone-26.5)"
-args_of phone-26.5 | grep -q "skip-testing:LullUITests/VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus " || fail "18: a class in --only keeps its tier tests out: $(args_of phone-26.5)"
+args_of phone-26.5 | grep -q "skip-testing:LullUITests/IPadUITests/testOnAnIPadMiniALowBadgeOpensTheCardAndAWellPlacedOneAFullPopover " || fail "18: a class in --only keeps its tier tests out: $(args_of phone-26.5)"
 # a resume across the flag, or with a changed tier, is refused; a bad tier file stops the gate before any work
 make_repo "$tmp/r18"
 rc=0; out="$(gate_in "$tmp/r18" "$tmp/o18")" || rc=$?
