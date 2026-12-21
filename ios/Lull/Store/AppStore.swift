@@ -175,6 +175,8 @@ final class AppStore {
     /// that line runs out.
     var bottleAnswer: BottleAnswer?
     var bottleTick = 0
+    /// When the asking card's 20 minutes run out and a redraw is already scheduled for it (not observed: set while Home draws).
+    @ObservationIgnored var bottleRedrawFor: Date?
 
     var now: Date { clock() }
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }

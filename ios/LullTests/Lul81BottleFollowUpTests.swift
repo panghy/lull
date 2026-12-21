@@ -581,6 +581,19 @@ import SwiftData
         XCTAssertEqual(slot(s2, at: 9).isBottle, true, "Undo: asking again")
         XCTAssertEqual(s2.bottleFollowUp(now: now)?.phase, .asking)
     }
+
+    /// Nit: the asking card has no redraw of its own when its 20 minutes run out (only the minute timeline), so one is scheduled for it.
+    func testTheAskingCardSchedulesItsOwnRedrawForWhenTheWindowRunsOut() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(bottle())
+        await store.refresh()
+        XCTAssertNil(store.bottleRedrawFor)
+        XCTAssertEqual(store.bottleFollowUp(now: now)?.phase, .asking)
+        XCTAssertEqual(store.bottleRedrawFor, bottle().start.addingTimeInterval(BottleFollowUp.window), "redrawn when it runs out")
+        let tick = store.bottleTick
+        _ = store.bottleFollowUp(now: now)
+        XCTAssertEqual(store.bottleTick, tick, "drawing again does not stack another")
+    }
 }
 
 private extension HomeSlot { var isBottle: Bool { if case .bottle = self { true } else { false } } }
