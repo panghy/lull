@@ -374,6 +374,31 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // LUL-87 round 7 at 0f0e18e: glass and bruise wording, a neck he won't move, "rash and temperature".
+  it.each([
+    ["the spots didn't go when I pressed the glass", 200, "emergency"],
+    ["the rash doesn't go when I press on it", 200, "emergency"],
+    ["nappy rash won't go", 200, "none"],
+    ["the rash won't go with cream", 200, "none"],
+    ["I pressed a glass on it and it's still visible", 200, "emergency"],
+    ["pressed the glass and can still see the spots", 200, "emergency"],
+    ["pressed a glass on it, it faded, still visible a bit", 200, "emergency"],
+    ["pressed a glass on the rash and it faded", 200, "none"],
+    ["he has a rash that looks like tiny bruises", 200, "emergency"],
+    ["spots that look like little purple bruises", 200, "emergency"],
+    ["he can't move his neck", 200, "meningitis"],
+    ["he won't bend his neck", 200, "meningitis"],
+    ["she doesn't want to turn her neck", 200, "meningitis"],
+    ["cries when I move his neck", 200, "meningitis"],
+    ["I can't move my neck", 200, "none"],
+    ["rash and temperature", 200, "rash-fever"],
+    ["rash and a temp", 200, "rash-fever"],
+    ["rash and temperature", 40, "young-fever"],
+    ["rash and fever", 200, "rash-fever"],
+  ] as [string, number, string][])("round 7: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   // LUL-87 round 6 at b24df2f: a thing word must own the number; a fever question doesn't hide a
   // fever; bringing a temperature down is a report.
   it.each([
