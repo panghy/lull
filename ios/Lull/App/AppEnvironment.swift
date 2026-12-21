@@ -123,7 +123,8 @@ final class AppEnvironment {
             }
             if env["LULL_HAS_DATA"] == "0" || firstRun { mock.hasFamilyData = false }
             // LULL_CHAT_STREAM=1: the chat reply streams (dots, then words); =reset: words, a reset, then the words again; =slow: the dots
-            // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled); =long: a reply several screens long.
+            // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled); =long: a reply several screens long;
+            // =longtokens: that reply a word at a time (LUL-67, for measuring).
             // LULL_CHAT_REPLY: the mock's reply text (a short one, or paragraphs with blank lines between them)
             // LULL_CHAT_SUGGESTIONS=0: an older server, no suggested follow-ups
             if env["LULL_CHAT_SUGGESTIONS"] == "0" { mock.chatSuggestions = [] }
@@ -155,6 +156,12 @@ final class AppEnvironment {
                     mock.streamScript = parts.map { .delta($0) }
                     // its waits (700 ms a paragraph, 1500 ms first) are set above, from the mode
                     mock.chatReplyOverride = parts.joined()
+                case "longtokens":
+                    // LUL-67 (measuring only): the same long reply a word at a time, as a model streams it, to time each token's redraw
+                    let paragraphs = (1...30).map { "Paragraph \($0): his naps were steady today, so the plan keeps the next one near 3:45 and bedtime at 7:00.\n\n" }
+                    let text = paragraphs.joined() + "That is the end of the reply."
+                    mock.streamScript = text.split(separator: " ", omittingEmptySubsequences: false).enumerated().map { i, w in .delta(i == 0 ? String(w) : " " + w) }
+                    mock.chatReplyOverride = text
                 default: mock.streamScript = words.map { .delta($0) }
                 }
             }

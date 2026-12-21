@@ -26,6 +26,8 @@ final class UITestSwitchesTests: XCTestCase {
         // as before: the long reply sets its own first wait, whatever LULL_CHAT_FIRST_TOKEN_MS says
         XCTAssertEqual(UITestSwitches.streamTiming(mode: "long", env: ["LULL_CHAT_FIRST_TOKEN_MS": "150"]), T(delayMs: 700, firstDelayMs: 1500))
         XCTAssertEqual(UITestSwitches.streamTiming(mode: "1", env: ["LULL_CHAT_STREAM_SPEED": "1"]), T(delayMs: 2500, firstDelayMs: 4000))
+        // LUL-67: the long reply a word at a time, at a fast model's pace, whatever the speed switch says
+        XCTAssertEqual(UITestSwitches.streamTiming(mode: "longtokens", env: ["LULL_CHAT_STREAM_SPEED": "5"]), T(delayMs: 20, firstDelayMs: 1500))
     }
 
     func testASpeedDividesTheWaitsButNotTheSlowServersOrAnExplicitFirstWait() {

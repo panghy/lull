@@ -5,6 +5,7 @@ import { and, eq, lt } from "drizzle-orm";
 import type { Db, Tx } from "../db/client";
 import { device, member, type DevicePlatform, type MemberRole } from "../db/schema";
 import { getDeps } from "../deps";
+import { hourCycleOf, LULL_HOUR_CYCLE_HEADER, type HourCycle } from "../hour-cycle";
 import { HttpError, ownerRequired, route, unauthorized } from "../http";
 
 /**
@@ -36,6 +37,8 @@ export interface Session {
   babyHeader?: string;
   /** Value of `X-Lull-Widget-Action`, when `commit` or `undo`. */
   widgetAction?: WidgetAction;
+  /** `X-Lull-Hour-Cycle` (LUL-75): how the app writes a clock; "h12" when not sent (older apps). */
+  hourCycle?: HourCycle;
 }
 
 export function newDeviceToken(): { token: string; tokenHash: string } {
@@ -94,6 +97,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
     ...(deviceHeader ? { deviceHeader } : {}),
     ...(babyHeader ? { babyHeader } : {}),
     ...(widgetAction ? { widgetAction } : {}),
+    hourCycle: hourCycleOf(request.headers.get(LULL_HOUR_CYCLE_HEADER)),
   };
 }
 
