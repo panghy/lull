@@ -47,20 +47,20 @@ final class ComposerProbeVerdictTests: XCTestCase {
     /// work (the work can resume at that very tick, before a commit). With "commit ran 0" it is proven: the observer runs right after
     /// Core Animation's commit, and the work had not run by then. That is a pass; anything less stays inconclusive.
     func testAMissedCommitPassesOnlyWhenTheWorkHadNotRunAtTheCommit() {
-        XCTAssertEqual(ProbeVerdict.judge("failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame, commit ran 0) armed aw@7.1"), .pass)
-        for mark in ["failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame, commit ran 1) armed bw",
+        XCTAssertEqual(ProbeVerdict.judge("failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame; commit ran 0) armed aw@7.1"), .pass)
+        for mark in ["failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame; commit ran 1) armed bw",
                      "failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame)",
-                     "failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 1 ran 0 via frame, commit ran 0)"] {
+                     "failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 1 ran 0 via frame; commit ran 0)"] {
             guard case .retry = ProbeVerdict.judge(mark) else { XCTFail("inconclusive: \(mark)"); continue }
         }
         // "commit ran 1" is not the skipped tick's "ran 1": it does not fail on its own
-        guard case .retry = ProbeVerdict.judge("failed missed-commit 0/20 early - first 65ms gap 20ms skip 1 (sent 0 ran 0 via fallback, commit ran 1)")
+        guard case .retry = ProbeVerdict.judge("failed missed-commit 0/20 early - first 65ms gap 20ms skip 1 (sent 0 ran 0 via fallback; commit ran 1)")
         else { return XCTFail("commit ran 1 alone is inconclusive") }
         // stale frames after the commit fail first
-        guard case .fail = ProbeVerdict.judge("failed missed-commit 2/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame, commit ran 0)")
+        guard case .fail = ProbeVerdict.judge("failed missed-commit 2/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame; commit ran 0)")
         else { return XCTFail("stale frames fail") }
         // and the LUL-60 ordering at the skipped tick fails, with any commit
-        guard case .fail = ProbeVerdict.judge("failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 1 via frame, commit ran 1)")
+        guard case .fail = ProbeVerdict.judge("failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 1 via frame; commit ran 1)")
         else { return XCTFail("ran 1 via frame fails") }
     }
 
@@ -73,9 +73,35 @@ final class ComposerProbeVerdictTests: XCTestCase {
 
     /// A skip diagnosis that is there but cannot be read fails closed, never a retry (it could hide "ran 1").
     func testAnUnreadableSkipDiagnosisFails() {
-        guard case .fail(let why) = ProbeVerdict.judge("failed missed-commit 0/20 early - first 40ms gap 90ms skip 1 (sent 0 ran 1 via weird, commit ran 1) armed bw")
+        guard case .fail(let why) = ProbeVerdict.judge("failed missed-commit 0/20 early - first 40ms gap 90ms skip 1 (sent 0 ran 1 via weird; commit ran 1) armed bw")
         else { return XCTFail("an unreadable diagnosis fails") }
         XCTAssertTrue(why.contains("unreadable probe diagnosis"), why)
+    }
+
+    /// TF43 rerun: the UI test splits the trace on "," (ChatTrace joins its steps with it), so a mark must come back whole: full marks
+    /// in the app's format, joined as the trace joins them, split as the UI test splits them, then judged.
+    func testFullMarksRoundTripThroughTheTraceSplit() {
+        let marks = [
+            "composer1:0/22 early 0 first 18ms gap 33ms skip 0 armed bw",
+            "composer2:failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame; commit ran 0) armed aw",
+            "composer3:failed missed-commit 0/17 early - first 423ms gap 82ms skip 2 (sent 0 ran 0 via frame; commit ran 1) armed bw",
+            "composer4:failed missed-commit 0/20 early - first 40ms gap 90ms skip 1 (sent 0 ran 1 via frame; commit ran 1) armed bw",
+        ]
+        let trace = (["send@1.00", "kb-show@1.10"] + marks.enumerated().map { "\($1)@\(2 + $0).00" }).joined(separator: ",")
+        let steps = ProbeVerdict.traceSteps(trace)
+        for (i, mark) in marks.enumerated() {
+            let key = "composer\(i + 1):"
+            let step = steps.first { $0.hasPrefix(key) }
+            XCTAssertEqual(step, "\(mark)@\(2 + i).00", "the mark came back whole")
+        }
+        func judged(_ i: Int) -> ProbeVerdict {
+            let key = "composer\(i):"
+            return ProbeVerdict.judge(String(steps.first { $0.hasPrefix(key) }!.dropFirst(key.count)))
+        }
+        XCTAssertEqual(judged(1), .pass)
+        XCTAssertEqual(judged(2), .pass, "a missed commit with the order proven")
+        XCTAssertTrue(judged(3).retrying, "commit ran 1: inconclusive")
+        guard case .fail = judged(4) else { return XCTFail("ran 1 via frame fails") }
     }
 
     func testAnUnreadableMarkFails() {

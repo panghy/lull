@@ -99,9 +99,9 @@ import XCTest
         XCTAssertEqual(count.result, "failed missed-commit 0/20")
         XCTAssertNil(ComposerProbe.Count.parse(count.result), "a test reading it fails, with the reason in the mark")
         // what the skipped tick saw, for the diagnosis: the sent text in the view (1/0) and whether the send's work had run (1/0)
-        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via -, commit ran 1)", "the work had not resumed at the skipped tick")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via -; commit ran 1)", "the work had not resumed at the skipped tick")
         count.resumed(byFrame: true)
-        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame, commit ran 1)")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame; commit ran 1)")
     }
 
     /// How OneFrame resumed the send's work (by a frame, or its 250 ms fallback) goes with the skipped tick's diagnosis: "ran 1" is
@@ -111,7 +111,7 @@ import XCTest
         frame.resumed(byFrame: true)
         frame.tick(text: "", ran: true)
         frame.committed(text: "", ran: true)
-        XCTAssertEqual(frame.skipText, "skip 1 (sent 0 ran 1 via frame, commit ran 1)")
+        XCTAssertEqual(frame.skipText, "skip 1 (sent 0 ran 1 via frame; commit ran 1)")
         var fallback = ComposerProbe.Count(sent: "q5 is the bedtiem")
         fallback.tick(text: "q5 is the bedtiem", ran: false)
         fallback.resumed(byFrame: false)
@@ -149,7 +149,26 @@ import XCTest
         XCTAssertTrue(count.missedCommit)
         XCTAssertEqual(count.ranAtCommit, false)
         XCTAssertNil(count.early, "still not judged as early: frame 0 was missed")
-        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame, commit ran 0)")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame; commit ran 0)")
+    }
+
+    /// TF43 rerun: a "," inside the mark ("via frame, commit ran 0") was cut by the trace, which joins its steps with ",", and the UI
+    /// test read "(sent 0 ran 0 via frame" (unreadable). A full mark, every field set, goes through ChatTrace and back whole.
+    func testAFullMarkRoundTripsThroughTheTrace() {
+        var count = ComposerProbe.Count(sent: "q2 is the feedin")
+        count.tick(text: "", ran: false)
+        count.resumed(byFrame: true)
+        count.committed(text: "", ran: false)
+        for _ in 0..<5 { count.tick(text: "", ran: true) }
+        let mark = count.mark(index: 3, firstMs: 61, maxGapMs: 165, armedBy: "aw")
+        XCTAssertEqual(mark, "composer3:failed missed-commit 0/6 early - first 61ms gap 165ms skip 1 (sent 0 ran 0 via frame; commit ran 0) armed aw")
+        XCTAssertFalse(mark.contains(","), "the trace's delimiter")
+        let trace = ChatTrace(enabled: true, foldDiag: false)
+        trace.probe(mark)
+        trace.probe(mark)
+        let steps = trace.focusText.split(separator: ",").map(String.init)
+        XCTAssertEqual(steps.count, 2)
+        XCTAssertTrue(steps.allSatisfy { $0.hasPrefix(mark + "@") }, "\(steps)")
     }
 
     /// The probe arms after the send's turn: not in the same turn, but once the main run loop has gone round (past its commit).
