@@ -216,7 +216,12 @@ describe("LUL-75 cardTimes in the device's hour cycle", () => {
     ["Up by 07:25", "Up by 7:25 AM", "Up by 07:25"],
     ["Already 4:55 PM", "Already 4:55 PM", "Already 16:55"],
     ["Already 5:45pm", "Already 5:45pm", "Already 17:45"],
-    ["Wake by 4:55 a.m.", "Wake by 4:55 a.m.", "Wake by 04:55"],
+    ["Wake by 4:55 a.m.", "Wake by 4:55 a.m.", "Wake by 04:55."],
+    // A dot after AM/PM can end the sentence: it stays.
+    ["Bedtime 7:00 PM.", "Bedtime 7:00 PM.", "Bedtime 19:00."],
+    ["Bedtime 16:55pm.", "Bedtime 4:55 PM.", "Bedtime 16:55."],
+    ["Up at 4:55 a.m. Then a feed.", "Up at 4:55 a.m. Then a feed.", "Up at 04:55. Then a feed."],
+    ["Up at 4:55 a.m. then a feed", "Up at 4:55 a.m. then a feed", "Up at 04:55 then a feed"],
     ["Feed at 12:10 AM, nap at 12:05 PM", "Feed at 12:10 AM, nap at 12:05 PM", "Feed at 00:10, nap at 12:05"],
     ["Wake by ~4:30", "Wake by ~4:30 PM", "Wake by ~16:30"],
     ["Wake by ≈16:55", "Wake by ≈4:55 PM", "Wake by ≈16:55"],
