@@ -68,9 +68,6 @@ final class LocalNudges {
     /// Bumped by every schedule and clear. A slower callback from an older call does nothing.
     private var generation = 0
 
-    /// The calendar (and zone) the nudges' clock times are written in.
-    var calendar: Calendar = .current
-
     init(center: NudgeCenter = SystemNudgeCenter()) { self.center = center }
 
     struct Point: Equatable {
