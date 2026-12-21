@@ -272,6 +272,8 @@ import SwiftData
         await store.flush()
         // the mock keeps the moved feed row: the second re-plan brings a plan with the same rows
         let rows = store.plan?.rows
+        // a second later (the mock's plan is stamped with its clock; this phone's writes are stamped after its earlier ones)
+        now = now.addingTimeInterval(1)
         store.answerBottle(bottle(), .none)
         XCTAssertEqual(store.bottleFollowUp(now: now)?.phase, .updating)
         await store.flush()

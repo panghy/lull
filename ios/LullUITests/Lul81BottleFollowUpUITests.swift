@@ -39,26 +39,24 @@ final class Lul81BottleFollowUpUITests: XCTestCase {
         XCTAssertEqual(el(app, "bottleFollowUp.title").label, "How did the 4:10 bottle go?")
         XCTAssertEqual(el(app, "bottleFollowUp.detail").label, "120 ml formula")
 
-        // Took it all: Noted, then it folds away
+        // Took it all: Noted while its Undo lasts; Undo: asked again
         tap(app, "bottleFollowUp.all")
         XCTAssertTrue(lineText(app).contains("Noted"), lineText(app))
-        XCTAssertTrue(card(app).waitForNonExistence(timeout: 5), "folds away after 2 s")
-        // Undo: asked again
         tap(app, "undo")
         XCTAssertTrue(el(app, "bottleFollowUp.all").waitForExistence(timeout: 5), "Undo brings the question back")
 
-        // Took less: the editor, Save off until Took is under Offered
+        // Took less: the editor; Took equal to Offered saves as Took it all
         tap(app, "bottleFollowUp.less")
         let save = app.buttons["tookLess.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertEqual(el(app, "tookLess.offered.value").label, "120 ml")
         XCTAssertEqual(el(app, "tookLess.took.value").label, "120 ml")
-        XCTAssertFalse(save.isEnabled, "Took equals Offered: nothing to save")
+        XCTAssertEqual(save.label, "Took it all", "Took equals Offered: Save is Took it all")
         tap(app, "tookLess.took.plus")
         XCTAssertEqual(el(app, "tookLess.took.value").label, "120 ml", "Took cannot pass Offered")
         for _ in 0..<5 { tap(app, "tookLess.took.minus") }
         XCTAssertEqual(el(app, "tookLess.took.value").label, "95 ml")
-        XCTAssertTrue(save.isEnabled)
+        XCTAssertEqual(save.label, "Save")
         save.tap()
         XCTAssertTrue(lineText(app).contains("Noted"), "95 of 120 is over half: a quiet fact")
         tap(app, "undo")
@@ -70,6 +68,11 @@ final class Lul81BottleFollowUpUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(moved).firstMatch.waitForExistence(timeout: 10), lineText(app))
         tap(app, "undo")
         XCTAssertTrue(el(app, "bottleFollowUp.all").waitForExistence(timeout: 5), "Undo of Didn't take it asks again")
+
+        // P&D (d): without Undo, the line stays as long as the Undo, then the card goes
+        tap(app, "bottleFollowUp.all")
+        XCTAssertTrue(lineText(app).contains("Noted"), lineText(app))
+        XCTAssertTrue(card(app).waitForNonExistence(timeout: 12), "gone once the Undo has run out (8 s)")
     }
 
     /// P&D: the card at the default and XXXL sizes, the Took less editor, Didn't take it with the new time, and the dark Home at night.

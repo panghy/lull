@@ -133,7 +133,7 @@ struct HomeView: View {
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
         .sheet(item: $statusFull) { f in StatusFullCard(full: f, now: store.now, calendar: store.calendar).formSheet() }
         .sheet(item: $tookLessFor) { e in
-            TookLessSheet(event: e, unit: store.volumeUnit) { d in store.answerBottle(e, .less, offered: d.offered, took: d.took) }
+            TookLessSheet(event: e, unit: store.volumeUnit) { d in store.answerBottle(e, d.answer, offered: d.offered, took: d.took) }
         }
         .sheet(item: $nightCard) { c in
             switch c {

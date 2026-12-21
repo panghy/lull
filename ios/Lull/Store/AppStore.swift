@@ -795,6 +795,7 @@ final class AppStore {
         guard let rev else { return }
         writeRevs[eventID.lowercased()] = rev
         setBarrier(baby ?? currentKey) { $0.minRev = max($0.minRev, rev) }
+        bottlePlanChanged()   // LUL-81: the plan in force may already have seen this write
     }
 
     /// The answer to a write (POST, PATCH or DELETE): `replanPending` false with an answer plan older than the write means the turn ended

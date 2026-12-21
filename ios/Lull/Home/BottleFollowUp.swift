@@ -10,10 +10,10 @@ import SwiftUI
 enum BottleFollowUp {
     /// How long the card asks after the bottle ended.
     static let window: TimeInterval = 20 * 60
-    /// "Noted" folds away after this.
-    static let notedFor: TimeInterval = 2
-    /// "Got it. Next feed moved to ~3:10" stays this long after the new plan came (and at least this long after the answer).
-    static let movedFor: TimeInterval = 10
+    /// The line after an answer ("Noted", the new time) stays as long as its Undo (8 s), then the card goes.
+    static var lineFor: TimeInterval { AppStore.savedLineSeconds }
+    /// A new time that comes after the Undo ran out is still shown this long.
+    static let lateMovedFor: TimeInterval = 3
     /// "Updating the plan…" waits at most this long for the new plan.
     static let waitAtMost: TimeInterval = 60
 
@@ -30,12 +30,16 @@ enum BottleFollowUp {
         return t < o
     }
 
-    /// The bottle the card asks about now, if any: the latest feed is a bottle that ended in the last 20 minutes, not answered, not saved
+    /// The bottle the card asks about now, if any: the latest feed is a bottle that ended (its start, for one with no end) in the last 20
+    /// minutes, or was logged in the last 20 (a bottle back-filled late still gets its 20 minutes), with an amount, not answered, not saved
     /// as unfinished. A feed started since (a bottle, or a breast feed running or done) takes its place.
     static func bottle(events: [EventDTO], now: Date) -> EventDTO? {
         let feeds = events.filter { !$0.deleted && ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now }
-        guard let last = feeds.max(by: { ($0.start, $0.id) < ($1.start, $1.id) }), last.type == EventKind.bottle,
-              let end = last.end, end <= now, now.timeIntervalSince(end) < window,
+        guard let last = feeds.max(by: { ($0.start, $0.id) < ($1.start, $1.id) }), last.type == EventKind.bottle else { return nil }
+        let end = last.end ?? last.start
+        // the app has no created time for an event: its last write is when it was logged (a bottle not edited since)
+        let from = max(end, last.updatedAt)
+        guard end <= now, now.timeIntervalSince(from) < window, loggedMl(last) > 0 || (offered(last) ?? 0) > 0,
               last.payload["followUp"] == nil, !didntFinish(last) else { return nil }
         return last
     }
@@ -55,14 +59,14 @@ enum BottleFollowUp {
         let off = offered(e) ?? logged
         switch a {
         case .all:
-            let full = max(off, logged)
+            let full = o.map(Double.init) ?? max(off, logged)
             e.payload["offeredMl"] = .number(full); e.payload["takenMl"] = .number(full)
         case .less:
             let newOffered = o.map(Double.init) ?? off
             e.payload["offeredMl"] = .number(newOffered)
             e.payload["takenMl"] = .number(min(newOffered, t.map(Double.init) ?? logged))
         case .none:
-            e.payload["offeredMl"] = .number(off); e.payload["takenMl"] = .number(0)
+            e.payload["offeredMl"] = .number(o.map(Double.init) ?? off); e.payload["takenMl"] = .number(0)
         }
         e.payload["followUp"] = .string(a.rawValue)
         return e
@@ -87,8 +91,8 @@ enum BottleFollowUp {
     }
 }
 
-/// Took less: "Offered" and "Took", both from the logged amount. Took never goes above Offered (lowering Offered pulls it down); Save only
-/// once Took is under Offered.
+/// Took less: "Offered" and "Took", both from the logged amount. Took never goes above Offered (lowering Offered pulls it down). Save is
+/// the answer Took gives: Took = Offered is Took it all (and Save says so), Took = 0 is Didn't take it, in between Took less.
 struct TookLessDraft: Equatable {
     var offered: Int
     var took: Int
@@ -96,10 +100,8 @@ struct TookLessDraft: Equatable {
         let ml = Int(BottleFollowUp.loggedMl(event).rounded())
         offered = ml; took = ml
     }
-    var canSave: Bool { took < offered }
-    // stub (tests first): filled in by the fix commit
-    var answer: BottleFollowUp.Answer { .less }
-    var saveTitle: String { "Save" }
+    var answer: BottleFollowUp.Answer { took >= offered ? .all : took <= 0 ? .none : .less }
+    var saveTitle: String { answer == .all ? "Took it all" : "Save" }
     mutating func stepOffered(by delta: Double, unit: VolumeUnit) {
         offered = BottleAmount.stepped(offered, by: delta, unit: unit)
         took = min(took, offered)
@@ -115,9 +117,7 @@ struct BottleAnswer: Equatable {
     var answer: BottleFollowUp.Answer
     var at: Date
     var replans: Bool
-    /// The plan's rows when it was answered: a re-planning answer waits until they change.
-    var rowsBefore: [PlanRow]
-    /// When the new plan came.
+    /// When a plan that saw the answer came (its `logRev` reached the answer's revision): "Updating the plan…" ends then.
     var planAt: Date?
 }
 
@@ -133,9 +133,9 @@ extension AppStore {
         _ = bottleTick   // redrawn when a line runs out
         if let a = bottleAnswer, let e = event(id: a.eventID), e.payload["followUp"] != nil {
             if !a.replans {
-                if now.timeIntervalSince(a.at) < BottleFollowUp.notedFor { return BottleFollowUpCard(event: e, phase: .noted) }
+                if now.timeIntervalSince(a.at) < BottleFollowUp.lineFor { return BottleFollowUpCard(event: e, phase: .noted) }
             } else if let planAt = a.planAt {
-                if now < max(planAt, a.at).addingTimeInterval(BottleFollowUp.movedFor) {
+                if now < max(a.at.addingTimeInterval(BottleFollowUp.lineFor), planAt.addingTimeInterval(BottleFollowUp.lateMovedFor)) {
                     let next = BottleFollowUp.nextFeed(rows: plan?.rows ?? [], after: e.end ?? e.start)
                     return BottleFollowUpCard(event: e, phase: .moved(BottleFollowUp.movedText(next: next, calendar: calendar)))
                 }
@@ -152,10 +152,10 @@ extension AppStore {
         guard let current = event(id: e.id), current.payload["followUp"] == nil else { return }
         let new = BottleFollowUp.answered(current, answer, offered: offered, took: took)
         let replans = BottleFollowUp.replans(new)
-        bottleAnswer = BottleAnswer(eventID: current.id, answer: answer, at: now, replans: replans, rowsBefore: plan?.rows ?? [])
+        bottleAnswer = BottleAnswer(eventID: current.id, answer: answer, at: now, replans: replans)
         update(new)
         lastSaved = SavedLine(text: Self.bottleSavedText(answer), eventIDs: [], at: now, revert: current)
-        redrawBottleCard(after: replans ? BottleFollowUp.waitAtMost : BottleFollowUp.notedFor)
+        redrawBottleCard(after: replans ? BottleFollowUp.waitAtMost : BottleFollowUp.lineFor)
     }
 
     static func bottleSavedText(_ a: BottleFollowUp.Answer) -> String {
@@ -166,12 +166,14 @@ extension AppStore {
         }
     }
 
-    /// The plan changed: a re-planning answer that was waiting has its new time now.
+    /// A plan came, or a write was answered: a re-planning answer that was waiting has its new time once the plan in force saw the
+    /// answer (its `logRev` reached the answer's revision; the rows may be the same).
     func bottlePlanChanged() {
-        guard var a = bottleAnswer, a.replans, a.planAt == nil, (plan?.rows ?? []) != a.rowsBefore else { return }
+        guard var a = bottleAnswer, a.replans, a.planAt == nil, let p = plan, let e = event(id: a.eventID),
+              feedKnowledge.planSaw(e, plan: p) else { return }
         a.planAt = now
         bottleAnswer = a
-        redrawBottleCard(after: BottleFollowUp.movedFor)
+        redrawBottleCard(after: max(a.at.addingTimeInterval(BottleFollowUp.lineFor).timeIntervalSince(now), BottleFollowUp.lateMovedFor))
     }
 
     /// Undo of an answer: the card's line goes, the bottle is put back.
@@ -257,19 +259,25 @@ struct BottleFollowUpBanner: View {
         }
     }
 
+    private var stacked: Bool { Theme.stacksRows(dynamicTypeSize) }
+
     private func pill(_ c: Choice, fill: Bool) -> some View {
         Button { Haptics.ok(); c.act() } label: {
-            Text(c.title).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
-                .padding(.horizontal, 14).frame(maxWidth: fill ? .infinity : nil, minHeight: 44)
-                .background(Capsule().fill(c.primary ? tint.opacity(0.3) : .white.opacity(0.08)))
-                .overlay(Capsule().stroke(c.primary ? tint : .white.opacity(0.18), lineWidth: c.primary ? 1.5 : 0.5))
+            // a row of pills keeps each on one line (ViewThatFits stacks them when they do not fit); stacked at the accessibility sizes,
+            // a long title may wrap. Took it all has a tinted fill, never a ring: nothing looks picked before a tap.
+            Text(c.title).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                .lineLimit(stacked ? nil : 1).multilineTextAlignment(.center)
+                .fixedSize(horizontal: !stacked, vertical: stacked)
+                .padding(.horizontal, 14).padding(.vertical, stacked ? 10 : 0).frame(maxWidth: fill ? .infinity : nil, minHeight: 44)
+                .background(Capsule().fill(c.primary ? tint.opacity(0.22) : .white.opacity(0.08)))
+                .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.5))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain).accessibilityIdentifier("bottleFollowUp.\(c.id)")
     }
 }
 
-/// Took less: two steppers, "Offered" and "Took", and Save (off until Took is under Offered).
+/// Took less: two steppers, "Offered" and "Took", and Save (Took it all when Took = Offered; Didn't take it when Took = 0). A medium sheet.
 struct TookLessSheet: View {
     let event: EventDTO
     let unit: VolumeUnit
@@ -294,10 +302,10 @@ struct TookLessSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("tookLess.cancel") }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(draft); dismiss() }.disabled(!draft.canSave).accessibilityIdentifier("tookLess.save")
+                    Button(draft.saveTitle) { onSave(draft); dismiss() }.disabled(draft.offered <= 0).accessibilityIdentifier("tookLess.save")
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium])
     }
 }
