@@ -8,6 +8,7 @@
 #   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 2; raise it only after measuring peak swap)
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
+#   --include-device-tier       also run the device tier (gate/device-tier.tsv, below), which is left out by default
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
 #   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
@@ -19,6 +20,9 @@
 #
 # The iPhone UI suite is every LullUITests class (the iPad-only ones skip themselves in ~0.2 s). The iPad UI suite is the iPad classes
 # plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests are not run on the iPad.
+# The device tier (LUL-84, gate/device-tier.tsv) is left out of both: tests whose subject needs a device the gate does not run (an
+# iPad mini, an iPhone SE); on the gate's devices they launch and then skip. The run prints
+# each with its device and reason; --include-device-tier runs them, as does naming one in --only.
 #
 # Writes OUT_DIR/dd (DerivedData) and, per run and iOS version, OUT_DIR/run-K/<os>/: expected (the jobs), <suite>-<os>.xcresult,
 # .log and .time, mem.log (swap, free memory and load every 15 s; the memory guard stops the run past --swap-limit-gb or under --min-free-pct) and summary.txt: simulator boot time, wall time per suite, the test
@@ -42,6 +46,7 @@ SUITES="phone pad unit watch"
 PHONE_WORKERS=2
 PAD_WORKERS=1
 ONLY=""
+INCLUDE_DEVICE_TIER=0
 REPEAT=1
 SKIP_BUILD=0
 RESUME=0
@@ -55,6 +60,7 @@ while [ $# -gt 0 ]; do
     --phone-workers) PHONE_WORKERS="$2"; shift 2 ;;
     --pad-workers) PAD_WORKERS="$2"; shift 2 ;;
     --only) ONLY="$2"; shift 2 ;;
+    --include-device-tier) INCLUDE_DEVICE_TIER=1; shift ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --resume) RESUME=1; shift ;;
@@ -67,6 +73,9 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$OUT_ARG" ] || { echo "usage: $0 [options] OUT_DIR" >&2; exit 2; }
 GATE_PY="$(cd "$(dirname "$0")" && pwd)/test_gate.py"
+DEVICE_TIER_FILE="$(dirname "$GATE_PY")/gate/device-tier.tsv"
+# read (and checked) before any work: a row it cannot read stops the gate, it never leaves a test in or out by accident
+DEVICE_TIER="$(python3 "$GATE_PY" device-tier "$DEVICE_TIER_FILE")" || exit 2
 python3 "$GATE_PY" number "$SWAP_LIMIT_GB" || { echo "--swap-limit-gb must be a number (GB, decimals allowed): $SWAP_LIMIT_GB" >&2; exit 2; }
 python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a number: $MIN_FREE_PCT" >&2; exit 2; }
 # the settle cap (s) and the stagger between suite starts (s, LUL-80): whole numbers, checked before any work (an empty value is the
@@ -92,7 +101,6 @@ PAD_TESTS="IPadUITests DuoLayoutUITests
   StatsUITests/testOnTheIPadStatsIsARailItem
   UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
   UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
-  VerticalBarUITests/testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere
   HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
   LogTileContrastUITests ChatComposerUITests
   LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear"
@@ -112,7 +120,7 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -215,6 +223,16 @@ if [ -n "$ONLY" ]; then
 else
   phone_filters+=("-only-testing:LullUITests")
   for t in $PAD_TESTS; do pad_filters+=("-only-testing:LullUITests/$t"); done
+fi
+# the device tier: out of both UI suites unless --include-device-tier, or the test itself is named in --only
+if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad; }; then
+  while IFS=$'\t' read -r t device reason; do
+    [ -n "$t" ] || continue
+    named=0; for o in $ONLY; do [ "$o" = "$t" ] && named=1; done
+    [ "$named" = 0 ] || continue
+    phone_filters+=("-skip-testing:LullUITests/$t"); pad_filters+=("-skip-testing:LullUITests/$t")
+    echo "device tier, not run: $t ($device): $reason"
+  done <<< "$DEVICE_TIER"
 fi
 
 run_job() { # suite os udid rundir
