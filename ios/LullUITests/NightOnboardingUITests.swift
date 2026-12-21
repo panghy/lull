@@ -85,7 +85,7 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertTrue(heading.waitForExistence(timeout: 8), "Add yesterday's naps")
         XCTAssertFalse(has(app, "addNap"), "collapsed")
         keepLayoutShot("naps collapsed")
-        heading.tap()
+        tap(app, "addNapsDisclosure")
         XCTAssertTrue(exists(app, "addNap"))
         keepLayoutShot("naps open")
     }

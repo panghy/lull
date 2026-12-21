@@ -393,12 +393,17 @@ struct BackfillStep: View {
         }
         if model.nightMode {
             // Naps are optional at night: collapsed, "today's" before midnight and "yesterday's" after it.
-            DisclosureGroup(isExpanded: Binding(get: { napsOpen || !model.backfill.naps.isEmpty }, set: { napsOpen = $0 })) {
-                napRows
-            } label: {
-                Text(model.napsHeading).font(Theme.ui(17, weight: .semibold))
+            let open = napsOpen || !model.backfill.naps.isEmpty
+            Button { napsOpen.toggle() } label: {
+                HStack {
+                    Text(model.napsHeading).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(Theme.textDim).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .tint(Theme.lavender).accessibilityIdentifier("addNapsDisclosure")
+            .buttonStyle(.plain).accessibilityIdentifier("addNapsDisclosure").accessibilityValue(open ? "expanded" : "collapsed")
+            if open { napRows }
         } else {
             napRows
         }
