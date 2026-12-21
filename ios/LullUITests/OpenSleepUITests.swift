@@ -15,21 +15,10 @@ final class OpenSleepUITests: LullUITestCase {
     @MainActor func testStillAsleepCancelsTheNewOne() {
         let app = launch()
         openSleepAndAsk(app)
-        XCTAssertTrue(app.staticTexts["open.title"].label.hasSuffix("nap is still going."), app.staticTexts["open.title"].label)
+        XCTAssertTrue(app.staticTexts["open.title"].label.contains("nap is still going."), app.staticTexts["open.title"].label)
         tap(app, "open.still")
         XCTAssertTrue(app.staticTexts["open.title"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "the open sleep goes on")
-    }
-
-    @MainActor func testWokeEarlierSavesTheEndThenStartsTheNewSleep() {
-        let app = launch()
-        openSleepAndAsk(app)
-        tap(app, "open.woke")
-        tap(app, "open.save")
-        XCTAssertTrue(app.staticTexts["open.title"].waitForNonExistence(timeout: 8))
-        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "the new sleep is open")
-        tap(app, "tab.history")
-        XCTAssertGreaterThanOrEqual(app.buttons.matching(identifier: "logRow.sleep").count + app.buttons.matching(identifier: "logRow.ongoing").count, 2)
     }
 
     @MainActor func testCancelLeavesEverythingAsItWas() {

@@ -193,7 +193,15 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openLogSleep)) { _ in sheet = .logEntry(.sleep) }
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
-        .onChange(of: store.openSleepAsk) { _, a in if let a { sheet = .openSleep(a) } }
+        .onChange(of: store.openSleepAsk) { _, a in
+            guard let a else { return }
+            sheet = .openSleep(a)
+            // A sheet that a tab presented itself (History's +) is still closing: a sheet set meanwhile can be dropped, so set it again
+            Task {
+                try? await Task.sleep(for: .milliseconds(700))
+                if store.openSleepAsk?.id == a.id, sheet?.id != "openSleep" { sheet = .openSleep(a) }
+            }
+        }
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             Group {
                 switch s {
