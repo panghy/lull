@@ -288,7 +288,7 @@ struct ChatView: View {
             // its own view, compared by value: a redraw of this page leaves the bubble and an open Copy menu alone (ParentMessage)
             ParentMessage(text: m.text, sender: LoggedBy.text(memberId: m.memberId, account: store.familyAccount())).equatable()
         case "work":
-            Text("\(m.text) · \(Fmt.clock(m.createdAt))").font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+            Text(ChatWorkRow.text(m.text, at: m.createdAt)).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
                 .frame(maxWidth: .infinity).padding(.vertical, 2).accessibilityIdentifier("workRow")
         case "receipt":
             HStack {
@@ -857,4 +857,9 @@ private struct SendGlass: ViewModifier {
     func body(content: Content) -> some View {
         if on { content.glassEffect(.regular.tint(ChatColors.send).interactive(), in: .circle) } else { content.disabledGlass(in: Circle()) }
     }
+}
+
+/// The small centred line for work the app did in the chat ("Logged a feed · 2:35").
+enum ChatWorkRow {
+    static func text(_ text: String, at: Date, calendar: Calendar = .current) -> String { "\(text) · \(Fmt.clock(at, calendar: calendar))" }
 }

@@ -55,6 +55,7 @@ enum LogText {
     static func awakeButton(_ b: BabyRef) -> String { "\(b.Contraction) awake" }
     static func alreadyAsleep(_ b: BabyRef) -> String { "\(b.Is) already asleep (another phone logged it)." }
     static func feedEnded(_ time: String, _ b: BabyRef) -> String { "Feed ended at \(time) when \(b.nameOr(b.subject)) fell asleep" }
+    static func feedEnded(at: Date, calendar: Calendar = .current, _ b: BabyRef) -> String { feedEnded(Fmt.clock(at, calendar: calendar), b) }
 }
 
 enum OnboardingText {

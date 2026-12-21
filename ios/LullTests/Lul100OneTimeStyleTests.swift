@@ -97,6 +97,8 @@ import XCTest
         Fmt.use24hOverride = false
         let want = Fmt.time(t(14, 35), calendar: gb)
         XCTAssertEqual(want, "2:35 PM")
+        // the time editor's readout read the locale's own style ("2:35 pm" in en_GB): it is the same string now
+        XCTAssertEqual(TimeSelection(value: t(14, 35), now: t(15), calendar: gb, locale: Locale(identifier: "en_GB")).readout, want)
         XCTAssertEqual(Fmt.headlineClock(t(14, 35), calendar: gb), want)
         XCTAssertEqual(Fmt.clockAmPm(t(14, 35), calendar: gb), want)
         XCTAssertEqual(StatsBaby.clock(t(14, 35), calendar: gb), want)
@@ -122,15 +124,15 @@ import XCTest
         let g = Gradient(cueFrom: t(15, 30), idealDown: t(16, 30), mustDownBy: t(17), shouldWakeBy: t(16, 0), mustWakeBy: t(16, 30))
         let plan = PlanDTO(rows: [PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(15, 30), likely: t(16, 30), latest: t(17), gradient: g)], dayStart: t(7), createdAt: t(7))
         let sleep = EventDTO(id: "s", type: EventKind.sleep, start: t(14, 30), end: nil, updatedAt: t(14, 30))
-        let pts = LocalNudges(center: PlannerFieldsTests.FakeCenter()).points(plan: plan, events: [sleep], now: t(6))
+        var nudges = LocalNudges(center: PlannerFieldsTests.FakeCenter()); nudges.calendar = cal
+        let pts = nudges.points(plan: plan, events: [sleep], now: t(6))
         return pts.first { $0.id == "n1.should" }?.title ?? "none"
     }
 
     func testTheWakeByNudgeUsesTheOneTimeStyle() {
         Fmt.use24hOverride = false
-        XCTAssertEqual(wakeTitle(), "Wake them by " + Fmt.time(t(16, 0)))
-        XCTAssertNotNil(wakeTitle().range(of: #"by \d{1,2}:\d\d [AP]M$"#, options: .regularExpression), wakeTitle())
+        XCTAssertEqual(wakeTitle(), "Wake them by 4:00 PM")
         Fmt.use24hOverride = true
-        XCTAssertNotNil(wakeTitle().range(of: #"by \d\d:\d\d$"#, options: .regularExpression), wakeTitle())
+        XCTAssertEqual(wakeTitle(), "Wake them by 16:00")
     }
 }
