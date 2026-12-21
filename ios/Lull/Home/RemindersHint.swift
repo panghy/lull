@@ -79,7 +79,7 @@ nonisolated enum RemindersHint {
     }
 
     static func decide(now: Date, auth: UNAuthorizationStatus, plan: PlanDTO?, state: State, onboardingSession: Bool,
-                       others: Others = .none, events: [EventDTO] = [], systemPrompt: Bool = false) -> Decision {
+                       others: Others = .none, events: [EventDTO] = [], systemPrompt: Bool = false, planFresh: Bool = true) -> Decision {
         guard !onboardingSession, !systemPrompt, !others.any, !state.granted, !isOn(auth), state.notNowCount < 2, let plan else { return .hidden }
         let upcoming = limits(plan).contains { $0 > now && $0 < now.addingTimeInterval(window) }
         guard state.notNowCount == 1 else { return upcoming ? .standard : .hidden }
@@ -169,7 +169,7 @@ nonisolated enum RemindersHint {
 
     /// `systemPrompt`: Home's own ask is about to run, or ran in this launch.
     func decision(plan: PlanDTO?, events: [EventDTO] = [], onboardingSession: Bool, others: RemindersHint.Others,
-                  systemPrompt: Bool = false) -> RemindersHint.Decision {
+                  systemPrompt: Bool = false, planFresh: Bool = true) -> RemindersHint.Decision {
         guard let auth else { return .hidden }
         return RemindersHint.decide(now: clock(), auth: auth, plan: plan, state: state, onboardingSession: onboardingSession,
                                     others: others, events: events, systemPrompt: systemPrompt || promptAnswered)
@@ -205,6 +205,9 @@ extension RemindersHint {
     static let customActionNames = ["Turn on reminders", "Not now"]
     /// Turn on opens iOS Settings only when the permission was denied; otherwise it asks (no hint).
     static func turnOnHint(_ auth: UNAuthorizationStatus?) -> String? { auth == .denied ? "Opens Settings" : nil }
+    /// STUBS (red): r3 names.
+    static func actionNames(_ auth: UNAuthorizationStatus?) -> [String] { customActionNames }
+    static func notNowHint(count: Int) -> String { "Hides this reminder for a week" }
 }
 
 /// LUL-108: the hint under Home's ring, when nothing else is in the notice stack. Full where the whole card fits in the room under the

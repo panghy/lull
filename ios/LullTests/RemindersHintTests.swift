@@ -19,8 +19,8 @@ import XCTest
     }
     func asleepSince(_ d: Date) -> EventDTO { EventDTO(id: "up", type: EventKind.sleep, start: d, end: nil, payload: [:], updatedAt: d) }
     func decide(_ p: PlanDTO?, auth: UNAuthorizationStatus = .denied, state: RemindersHint.State = .init(), at: Date? = nil,
-                onboarding: Bool = false, others: RemindersHint.Others = .none, events: [EventDTO] = [], systemPrompt: Bool = false) -> RemindersHint.Decision {
-        RemindersHint.decide(now: at ?? now, auth: auth, plan: p, state: state, onboardingSession: onboarding, others: others, events: events, systemPrompt: systemPrompt)
+                onboarding: Bool = false, others: RemindersHint.Others = .none, events: [EventDTO] = [], systemPrompt: Bool = false, planFresh: Bool = true) -> RemindersHint.Decision {
+        RemindersHint.decide(now: at ?? now, auth: auth, plan: p, state: state, onboardingSession: onboarding, others: others, events: events, systemPrompt: systemPrompt, planFresh: planFresh)
     }
 
     // MARK: show / hide
@@ -165,10 +165,44 @@ import XCTest
     // 2) VoiceOver on the full card: one element, two actions
     func testFullCardVoiceOverWords() {
         XCTAssertEqual(RemindersHint.fullCardLabel(title: "Turn on reminders", body: "Get a nudge."), "Turn on reminders. Get a nudge.")
-        XCTAssertEqual(RemindersHint.customActionNames, ["Turn on reminders", "Not now"])
-        XCTAssertEqual(RemindersHint.turnOnHint(.denied), "Opens Settings")
-        XCTAssertNil(RemindersHint.turnOnHint(.notDetermined), "no hint unless Settings opens")
-        XCTAssertNil(RemindersHint.turnOnHint(nil))
+        XCTAssertEqual(RemindersHint.actionNames(.notDetermined), ["Turn on reminders", "Not now"])
+        XCTAssertEqual(RemindersHint.actionNames(.denied), ["Turn on reminders in Settings", "Not now"], "the action says where it goes")
+        XCTAssertNil(RemindersHint.turnOnHint(.denied), "no element hint: the action name says it")
+    }
+    func testNotNowHintSaysWhatReallyHappens() {
+        XCTAssertEqual(RemindersHint.notNowHint(count: 0), "Hides this reminder for a week")
+        XCTAssertEqual(RemindersHint.notNowHint(count: 1), "Hides this reminder")
+    }
+    // r3 MUST 1: no false "missed" card from a cached plan
+    func testMissedIsHiddenUntilThePlanIsFreshFromThisForeground() {
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
+        let p = plan(mustDown: t(14, 5))
+        XCTAssertEqual(decide(p, state: s, events: [], planFresh: false), .hidden, "cached plan, no pull yet")
+        XCTAssertEqual(decide(p, state: s, events: [], planFresh: true), .missed(.init(kind: .downBy, date: t(14, 5))))
+        XCTAssertEqual(decide(p, state: s, events: [sleep("partner", t(13, 58), nil)], planFresh: true), .hidden, "after the pull, the partner's sleep")
+        XCTAssertEqual(decide(plan(mustDown: t(15)), planFresh: false), .standard, "the plain hint does not wait for the pull")
+    }
+    func testAHiddenMissedDecisionIsNotRecorded() async {
+        let spy = Spy(); spy.auth = .denied; let m = model(spy, clock: { self.t(14, 10) }); await m.refresh()
+        m.notNow()
+        let d = m.decision(plan: plan(mustDown: t(14, 5)), events: [], onboardingSession: false, others: .none, planFresh: false)
+        XCTAssertEqual(d, .hidden); m.shown(d)
+        XCTAssertNil(m.state.missedShownFor)
+    }
+    // r3 SHOULD 4: a sleep running at the must-down limit answers it, however early it began
+    func testASleepRunningAtMustDownIsAnswered() {
+        let s = RemindersHint.State(notNowCount: 1, lastNotNow: t(13, day: 7))
+        XCTAssertEqual(decide(plan(mustDown: t(14, 5)), state: s, events: [sleep("long", t(11), nil)]), .hidden, "running since 11:00")
+        XCTAssertEqual(decide(plan(mustDown: t(14, 5)), state: s, events: [sleep("long", t(11), t(14, 30))]), .hidden)
+        XCTAssertEqual(decide(plan(mustDown: t(14, 5)), state: s, events: [sleep("old", t(11), t(13, 30))]), .missed(.init(kind: .downBy, date: t(14, 5))),
+                       "ended before the limit: not running at it")
+    }
+    // r3 nit 8: a refusal at the system prompt is a Not now
+    func testARefusalAtTheSystemPromptRecordsNotNow() async {
+        let spy = Spy(); spy.grant = false; let m = model(spy); await m.refresh()
+        await m.turnOn()
+        XCTAssertEqual(m.state.notNowCount, 1); XCTAssertEqual(m.state.lastNotNow, now)
+        XCTAssertEqual(m.decision(plan: plan(mustDown: t(15)), onboardingSession: false, others: .none), .hidden, "quiet for 24 h")
     }
     // 4) not before Home's own prompt, not right after a system prompt
     func testHiddenWhileTheSystemPromptIsPendingOrJustAnswered() {
@@ -288,11 +322,12 @@ import XCTest
         spy.auth = .denied; await m.refresh()   // even if it is later turned off again
         XCTAssertEqual(m.decision(plan: plan(mustDown: t(15)), onboardingSession: false, others: .none), .hidden)
     }
-    func testRefusedPromptKeepsTheHintAndDoesNotRegister() async {
+    func testRefusedPromptDoesNotRegisterAndTheNextTurnOnOpensSettings() async {
         let spy = Spy(); spy.grant = false; let m = model(spy); await m.refresh()
         spy.auth = .denied
         await m.turnOn()
         XCTAssertEqual(spy.registered, 0); XCTAssertFalse(m.state.granted)
+        XCTAssertEqual(spy.opened, 1, "denied now: Turn on links to Settings")
     }
     func testComingBackFromSettingsWithPermissionRegistersAndHides() async {
         let spy = Spy(); spy.auth = .denied; let m = model(spy); await m.refresh()
