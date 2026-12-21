@@ -1890,11 +1890,14 @@ const EAR_TOUCHING =
 const EAR_DROWSY = new RegExp(
   `(?<!\\b(?:put|puts|putting|lay|lays|laying|laid|settle|settles|settled|settling|went|go|goes|going)\\s+(?:(?:him|her|them|baby|the baby)\\s+)?down\\s+)drows\\w*\\b(?!${ROUTINE_SLEEPY})`, "gi");
 
+/** A temperature named ("temp 38.4", "has a temperature"); negation-guarded, not "temper". */
+const TEMPERATURE_WORD = /\btemp(?:erature)?s?\b/gi;
+
 /** Ear touching with drowsiness or a temperature: the generic line (an ear infection). */
 function earTouchingWithSign(said: string): boolean {
   return (
     matchesGuarded(said, [EAR_TOUCHING]) &&
-    (matchesGuarded(said, [EAR_DROWSY]) || mentionsFever(said) || /\btemp/i.test(said))
+    (matchesGuarded(said, [EAR_DROWSY, TEMPERATURE_WORD]) || mentionsFever(said))
   );
 }
 
