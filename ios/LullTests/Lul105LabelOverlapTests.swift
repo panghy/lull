@@ -88,7 +88,7 @@ import SwiftUI
         }
     }
 
-    /// No regression: at the default text size both labels fit and both show (with a space's width between them), on every ring size
+    /// No regression: at the default text size both labels fit and both show (with 3/4 of a space between them), on every ring size
     /// and at the smaller sizes.
     func testAtTheDefaultTextSizeBothLabelsStillShow() {
         for fixture in [lul103(), lul103(t(11, 8))] {
@@ -173,7 +173,7 @@ import SwiftUI
 
     /// Touching is overlapping: two labels need a clear gap of at least 3/4 of a space (at their own font size) along the ring. (P&D: 3/4 is
     /// the floor, below it long labels' boxes cross at their inner edge.)
-    func testTouchingLabelsOverlapAndOneSpaceOfGapIsClear() throws {
+    func testTouchingLabelsOverlapAndThreeQuartersOfASpaceOfGapIsClear() throws {
         let l = DayRingLayout(boxWidth: 362)
         let fonts = l.labelFonts(typeSize: .large)
         let space = ("0 0" as NSString).size(withAttributes: [.font: fonts.regular]).width - 2 * ("0" as NSString).size(withAttributes: [.font: fonts.regular]).width
