@@ -55,7 +55,7 @@ import SwiftUI
 
     /// The exact call the Canvas makes for a finished sleep: a capped arc, stroked at the pill's width. A zero-length arc strokes to nothing.
     func testEveryLoggedSleepsTubeHasAnOutline() throws {
-        for minutes in [23, 10, 1] {
+        for minutes in [23, 10, 5, 1] {
             let m = ring(events(lateNap: minutes))
             for w in [335.0, 362.0, 760.0] {
                 let l = DayRingLayout(boxWidth: CGFloat(w))
@@ -80,9 +80,9 @@ import SwiftUI
     }
 
     /// The late nap's middle is drawn in the nap's colour, not left as the elapsed track (sampled at 4:20 PM, clear of every badge), on the
-    /// SE's ring (335 pt), the 17 Pro's (362), the smallest shrunk ring (230) and the iPad's largest (760), for a 23 and a 10 minute nap.
+    /// SE's ring (335 pt), the 17 Pro's (362), the smallest shrunk ring (230) and the iPad's largest (760), for a 23, 10 and 5 minute nap.
     func testTheLateNapDrawsPixelsOnEveryRingSize() throws {
-        for minutes in [23, 10] {
+        for minutes in [23, 10, 5] {
             let m = ring(events(lateNap: minutes))
             let mid = t(17, 9).addingTimeInterval(Double(minutes) * 30)
             for w in [230.0, 335.0, 362.0, 760.0] {
@@ -97,5 +97,79 @@ import SwiftUI
                 XCTAssertNotEqual(onNap, track, "the \(minutes) min nap at 5:09 draws on the \(w) pt ring, not bare track: \(onNap) vs \(track)")
             }
         }
+    }
+
+    // MARK: P&D's rule: a minimum visible pill, centred; close short naps touch
+
+    func span(_ m: DayRingModel, _ l: DayRingLayout, _ id: String) throws -> DayRingLayout.TubeSpan {
+        try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == id }).span
+    }
+
+    func testAShortNapIsDrawnAtTheMinimumLengthCentredOnItsMiddle() throws {
+        let l = DayRingLayout(boxWidth: 362)
+        XCTAssertEqual(l.minSleepTubeLength, 1.5 * l.pillWidth)
+        for minutes in [23, 10, 5] {
+            let m = ring(events(lateNap: minutes))
+            let s = try span(m, l, "s1709")
+            let mid = m.degrees(at: t(17, 9).addingTimeInterval(Double(minutes) * 30))
+            XCTAssertEqual(s.to - s.from, l.minSleepTubeDegrees, accuracy: 1e-9, "\(minutes) min: the minimum length")
+            XCTAssertEqual((s.from + s.to) / 2, mid, accuracy: 1e-9, "\(minutes) min: centred on the nap")
+            XCTAssertEqual(s.width, l.pillWidth, "the normal pill")
+            XCTAssertLessThanOrEqual(s.from, m.degrees(at: t(17, 9))); XCTAssertGreaterThanOrEqual(s.to, m.degrees(at: t(17, 9).addingTimeInterval(Double(minutes) * 60)))
+        }
+        // a nap longer than the minimum keeps its own ends
+        let m = ring(events())
+        let long = try span(m, l, "s1316")
+        XCTAssertEqual(long.from, m.degrees(at: t(13, 16)), accuracy: 1e-9); XCTAssertEqual(long.to, m.degrees(at: t(15, 23)), accuracy: 1e-9)
+    }
+
+    /// Two 5 minute naps 5 minutes apart (4:00 to 4:05, 4:10 to 4:15) would overlap at the minimum: they touch at 4:07:30 instead, each
+    /// still covering its own times, and each is drawn.
+    func testTwoCloseShortNapsTouchRatherThanMerge() throws {
+        let ev = events() + [sleep("a", t(16), t(16, 5)), sleep("b", t(16, 10), t(16, 15))]
+        let m = ring(ev)
+        for w in [230.0, 335.0, 362.0, 760.0] {
+            let l = DayRingLayout(boxWidth: CGFloat(w))
+            let a = try span(m, l, "a"), b = try span(m, l, "b")
+            let cut = m.degrees(at: t(16, 7).addingTimeInterval(30))
+            XCTAssertEqual(a.to, cut, accuracy: 1e-9, "they meet in the middle of the gap"); XCTAssertEqual(b.from, cut, accuracy: 1e-9)
+            XCTAssertLessThanOrEqual(a.from, m.degrees(at: t(16))); XCTAssertGreaterThanOrEqual(b.to, m.degrees(at: t(16, 15)))
+            XCTAssertEqual(a.to - a.from, b.to - b.from, accuracy: 1e-9, "symmetrical")
+            for s in [a, b] { XCTAssertLessThanOrEqual(s.width, CGFloat((s.to - s.from) * .pi / 180) * l.radius + 1e-6, "no cap pokes past the cut") }
+            let tubes = DayRing.sleepTubes(model: m, layout: l).filter { ["a", "b"].contains($0.id) }
+            let pa = tubes[0].path, pb = tubes[1].path
+            XCTAssertFalse(pa.boundingRect.isEmpty); XCTAssertFalse(pb.boundingRect.isEmpty)
+            let probeA = l.point(.degrees(cut - 0.3), radius: l.radius), probeB = l.point(.degrees(cut + 0.3), radius: l.radius)
+            XCTAssertTrue(pa.contains(probeA) && !pa.contains(probeB), "a stops at the cut (\(w) pt)")
+            XCTAssertTrue(pb.contains(probeB) && !pb.contains(probeA), "b starts at the cut (\(w) pt)")
+            // rendered: both naps draw
+            let r = ImageRenderer(content: DayRing(model: m, palette: .day, boxWidth: CGFloat(w))); r.scale = 1
+            let image = try XCTUnwrap(r.cgImage)
+            let track = pixel(image, l.point(.degrees(m.degrees(at: t(16, 50))), radius: l.radius))
+            for at in [t(16, 2).addingTimeInterval(30), t(16, 12).addingTimeInterval(30)] {
+                XCTAssertNotEqual(pixel(image, l.point(.degrees(m.degrees(at: at)), radius: l.radius)), track, "\(at) draws on the \(w) pt ring")
+            }
+        }
+    }
+
+    /// A short nap next to a long one grows only into the gap's half on that side.
+    func testAShortNapNextToALongOneStopsAtTheGapsMiddle() throws {
+        let l = DayRingLayout(boxWidth: 362)
+        let m = ring(events() + [sleep("c", t(15, 27), t(15, 33))])   // 4 minutes after the 1:16 to 3:23 nap
+        let long = try span(m, l, "s1316"), c = try span(m, l, "c")
+        let cut = m.degrees(at: t(15, 25))
+        XCTAssertEqual(long.to, m.degrees(at: t(15, 23)), accuracy: 1e-9, "the long nap keeps its end")
+        XCTAssertEqual(c.from, cut, accuracy: 1e-9, "the short one stops at the gap's middle"); XCTAssertGreaterThan(c.from, long.to)
+    }
+
+    /// An open sleep that has just begun is a pill-wide dot whose tip is now (the shading's edge), never nothing.
+    func testAJustStartedSleepIsADotEndingAtNow() throws {
+        let l = DayRingLayout(boxWidth: 362)
+        let m = ring(events() + [sleep("open", t(18, 53), nil)])
+        let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "open" })
+        XCTAssertTrue(tube.isOpen)
+        XCTAssertEqual(tube.span.to, m.degrees(at: now), accuracy: 1e-9, "its tip is now")
+        XCTAssertEqual(tube.span.to - tube.span.from, 2 * l.capDegrees(l.pillWidth), accuracy: 1e-9, "a dot as wide as the pill")
+        XCTAssertFalse(tube.path.boundingRect.isEmpty)
     }
 }

@@ -269,19 +269,17 @@ struct DayRing: View {
         }
     }
 
-    /// A sleep's neon tube: its outline on the track (the capped arc stroked at the pill's width).
-    struct SleepTube { var id: String; var isOpen: Bool; var path: Path }
+    /// A sleep's neon tube: where it is drawn (`DayRingLayout.TubeSpan`) and its outline on the track.
+    struct SleepTube { var id: String; var isOpen: Bool; var span: DayRingLayout.TubeSpan; var path: Path }
     /// Every sleep's tube, as the Canvas draws them: from its start (never before the ring's) to its end (never after the ring's), the open
-    /// one to now.
+    /// one to now; a short one at least `DayRingLayout.minSleepTubeLength` long (`DayRingLayout.sleepTubeSpans`).
     static func sleepTubes(model m: DayRingModel, layout l: DayRingLayout) -> [SleepTube] {
-        func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
-        let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
-        let nowA = ang(m.now)
-        return m.sleeps.map { s in
-            let from = ang(max(s.start, m.start))
-            let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
-            return SleepTube(id: s.id, isOpen: s.end == nil, path: l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke))
+        let now = m.degrees(at: m.now)
+        let raw = m.sleeps.map { s -> (from: Double, to: Double, isOpen: Bool) in
+            let from = m.degrees(at: max(s.start, m.start))
+            return (from, s.end.map { m.degrees(at: min($0, m.end)) } ?? l.arcEndAtNow(start: from, now: now), s.end == nil)
         }
+        return zip(m.sleeps, l.sleepTubeSpans(raw)).map { s, span in SleepTube(id: s.id, isOpen: s.end == nil, span: span, path: l.tubePath(span)) }
     }
 
     /// An endpoint time is drawn only when it has text: the landing screen's empty ring (`DayRingModel.landing`) has none, so its ends
