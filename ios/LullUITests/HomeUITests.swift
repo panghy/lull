@@ -117,38 +117,8 @@ final class HomeUITests: LullUITestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
-    @MainActor func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStaysAboveTheButtons() {
-        // the status box is the decision banner, the same text at both times (the countdown headline is longer than the other one, and a
-        // taller status box shrinks the ring on its own)
-        let near = launch(now: "2026-12-08T14:40", extra: ["LULL_DECISION": "1"])   // 55 minutes before the nap's ideal 3:35: the bar
-        let ring = near.descendants(matching: .any)["dayRing"].firstMatch
-        XCTAssertTrue(ring.waitForExistence(timeout: 8))
-        sleep(1)
-        XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists)
-        // the big buttons are hidden while the decision asks: the card is the bottom of the pinned section
-        XCTAssertFalse(near.buttons["btn.asleep"].exists)
-        let withBar = ring.frame, boxBottom = near.descendants(matching: .any)["decisionBanner"].firstMatch.frame.maxY
-        near.terminate()
-        let far = launch(now: "2026-12-08T14:10", extra: ["LULL_DECISION": "1"])   // 85 minutes before it: no bar
-        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
-        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
-        sleep(1)
-        XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists, "no bar")
-        let f = farRing.frame
-        // the bar's room is not kept: without it the ring is centred in the space there is, so it sits lower (by about half the bar) and
-        // never smaller; it stays centred across the page
-        XCTAssertEqual(f.midX, withBar.midX, accuracy: 0.5)
-        XCTAssertGreaterThanOrEqual(f.width, withBar.width - 0.5, "no smaller without the bar")
-        XCTAssertGreaterThanOrEqual(f.minY, withBar.minY - 0.5, "the ring moves down, not up, when the bar goes")
-        // the status box (the decision card: the buttons are hidden while it asks) stays where it was, at the bottom of the pinned section
-        let box = far.descendants(matching: .any)["decisionBanner"].firstMatch
-        XCTAssertTrue(box.exists)
-        XCTAssertGreaterThanOrEqual(box.frame.minY, f.maxY, "under the ring, not over it")
-        XCTAssertEqual(box.frame.maxY, boxBottom, accuracy: 0.5, "the status box does not move")
-        // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
-        far.scrollViews["homeScroll"].swipeUp()
-        XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
-    }
+    // Without the zone bar the ring keeps its size and the status box stays: HomeLayoutTests.
+    // testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays (LUL-84 step 6b): rendered, no launch.
 
     @MainActor func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() {
         let far = launch(now: "2026-12-08T14:30")   // 65 minutes before the nap's ideal 3:35

@@ -968,7 +968,7 @@ struct DecisionBanner: View {
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular.tint(tint.opacity(0.08)), in: .rect(cornerRadius: 26))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 0.75))
-        .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner")
+        .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner").layoutProbe("decisionBanner")
     }
 
     @ViewBuilder private var icon: some View {

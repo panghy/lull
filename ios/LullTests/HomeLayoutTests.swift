@@ -20,14 +20,16 @@ import XCTest
         harness = nil
     }
 
-    /// The app's mock store as `LULL_MOCK=1 LULL_NOW=<now>` builds it (AppEnvironment), with `LULL_BABIES=2` when `babies` is 2, pulled.
-    func mockStore(now: String = "2026-12-08T14:10", babies: Int = 1) async throws -> AppStore {
+    /// The app's mock store as `LULL_MOCK=1 LULL_NOW=<now>` builds it (AppEnvironment), with `LULL_BABIES=2` when `babies` is 2 and
+    /// `LULL_DECISION=<decision>` ("1", "putdown") when set, pulled.
+    func mockStore(now: String = "2026-12-08T14:10", babies: Int = 1, decision: String? = nil) async throws -> AppStore {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
         f.locale = Locale(identifier: "en_US_POSIX")
         let base = try XCTUnwrap(f.date(from: now))
         let clock: () -> Date = { base }
-        let mock = MockAPIClient(clock: clock)
+        let mock = MockAPIClient(clock: clock, decision: decision == "1" || decision == "putdown")
+        mock.decisionIsPutDown = decision == "putdown"
         if babies == 2 {
             mock.baby = BabyDTO(id: mock.baby.id, name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast", "formula"], pronoun: "he")
             mock.addBaby(BabyDTO(id: MockAPIClient.secondBabyID, name: "Mia", birthDate: "2026-02-14", dueDate: "2026-03-08",
@@ -114,6 +116,31 @@ import XCTest
         XCTAssertGreaterThanOrEqual(capsule.minX, chip.maxX + 7, "right of the chip, with a gap")
         XCTAssertEqual(capsule.maxX, width - 20, accuracy: 2, "at the row's trailing edge")
         XCTAssertGreaterThan(ring.minY, capsule.maxY - 1, "it covers nothing under the row")
+    }
+
+    /// Was HomeUITests.testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStaysAboveTheButtons. The status box is the decision banner
+    /// (LULL_DECISION=1: the same text at both times; the big buttons are hidden while it asks). At 14:40, 55 minutes before the nap's
+    /// ideal 3:35, the zone bar shows; at 14:10, 85 minutes before, it does not, above or below the fold. Without the bar its room is
+    /// not kept: the ring is centred in the space there is, so it sits lower or grows (the UI test's comment said so; this checks it), is
+    /// never smaller and never higher, and stays centred across the page; the banner stays under it and does not move.
+    /// The ring is its box (as in testTheRingIsCentredWhenThereIsNoZoneBar); the UI test read the accessibility frame.
+    func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays() async throws {
+        let near = try await render(try await mockStore(now: "2026-12-08T14:40", decision: "1"), settled: ["dayRing", "zoneBar", "decisionBanner"])
+        XCTAssertNil(near.frames["btn.asleep"], "the big buttons are hidden while the decision asks")
+        let withBar = near.frame("dayRing"), boxBottom = near.frame("decisionBanner").maxY
+        print("LUL-84 layout: testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays 14:40 dayRing=\(withBar) zoneBar=\(near.frame("zoneBar")) decisionBanner=\(near.frame("decisionBanner"))")
+        await near.close()
+        harness = nil
+        let far = try await render(try await mockStore(decision: "1"), settled: ["dayRing", "decisionBanner"])
+        let f = far.frame("dayRing"), box = far.frame("decisionBanner")
+        print("LUL-84 layout: testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays 14:10 dayRing=\(f) decisionBanner=\(box)")
+        XCTAssertNil(far.frames["zoneBar"], "no bar, on the page or below the fold")
+        XCTAssertEqual(f.midX, withBar.midX, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(f.width, withBar.width - 0.5, "no smaller without the bar")
+        XCTAssertGreaterThanOrEqual(f.minY, withBar.minY - 0.5, "the ring moves down, not up, when the bar goes")
+        XCTAssertTrue(f.minY > withBar.minY + 1 || f.width > withBar.width + 1, "the bar's room is used: \(withBar) -> \(f)")
+        XCTAssertGreaterThanOrEqual(box.minY, f.maxY, "under the ring, not over it")
+        XCTAssertEqual(box.maxY, boxBottom, accuracy: 0.5, "the status box does not move")
     }
 
     /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
