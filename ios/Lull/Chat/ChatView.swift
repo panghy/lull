@@ -581,6 +581,9 @@ extension UIResponder {
         private(set) var early: Bool?
         /// What the first skipped tick saw: the sent text still in the view, and the send's work already run.
         private(set) var firstSkip: (sent: Bool, ran: Bool)?
+        /// Whether the send's work had run when the commit observer fired, judged or missed (nil until it fires). On a missed commit,
+        /// false still proves the order: the observer runs right after Core Animation's commit, so that commit held the empty box first.
+        private(set) var ranAtCommit: Bool?
         /// How OneFrame resumed the send's work: by a frame (true) or its 250 ms fallback (false); nil until it has.
         private(set) var byFrame: Bool?
         mutating func resumed(byFrame: Bool) { if self.byFrame == nil { self.byFrame = byFrame } }
@@ -590,6 +593,7 @@ extension UIResponder {
         mutating func committed(text: String, ran: Bool) {
             missedCommit = skipped > 0
             armed = true
+            ranAtCommit = ran
             early = missedCommit ? nil : ran
             tick(text: text)
         }
@@ -604,7 +608,8 @@ extension UIResponder {
         var skipText: String {
             guard let f = firstSkip else { return "skip \(skipped)" }
             let via = byFrame.map { $0 ? "frame" : "fallback" } ?? "-"
-            return "skip \(skipped) (sent \(f.sent ? 1 : 0) ran \(f.ran ? 1 : 0) via \(via))"
+            let atCommit = ranAtCommit.map { ", commit ran \($0 ? 1 : 0)" } ?? ""
+            return "skip \(skipped) (sent \(f.sent ? 1 : 0) ran \(f.ran ? 1 : 0) via \(via)\(atCommit))"
         }
         /// A mark's result as a test reads it (ProbeVerdict.counts in the UI tests has the same rule): nil unless it is "<stale>/<frames>" with a frame.
         static func parse(_ s: String) -> (stale: Int, frames: Int)? {
@@ -630,9 +635,16 @@ extension UIResponder {
     /// Runs `body` once, after the current main run-loop turn's commit: a one-shot before-waiting observer ordered after Core
     /// Animation's commit (2000000), where SwiftUI's pending updates (the field's "") have reached UIKit. Not a main-queue hop: the run
     /// loop can drain the main queue and go round again without reaching before-waiting, so a hop can still land before the commit.
-    static func afterCommit(_ body: @escaping @MainActor () -> Void) {
-        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_100_000) { _, _ in
-            MainActor.assumeIsolated { body() }
+    /// Also after-waiting (TF43, iPad button sends): a send from a gesture recognizer's action runs inside UIKit's own before-waiting
+    /// observer (low order), and an observer added during a before-waiting callout is not called in that pass, while Core Animation's
+    /// commit (2000000) still is. Its first chance is then after the wait, ahead of the next frame's display-link callbacks; an
+    /// after-waiting always follows a before-waiting pass, so it never comes ahead of a commit the observer could have seen.
+    /// `body` gets which one fired: "bw" or "aw".
+    static func afterCommit(_ body: @escaping @MainActor (String) -> Void) {
+        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
+        let o = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_100_000) { _, activity in
+            let how = activity == .afterWaiting ? "aw" : "bw"
+            MainActor.assumeIsolated { body(how) }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
     }
@@ -645,6 +657,8 @@ extension UIResponder {
     private var link: CADisplayLink?
     private let start = CACurrentMediaTime()
     private var last: CFTimeInterval?, firstMs = 0, maxGapMs = 0
+    /// Which run-loop activity armed the probe: "bw" (before waiting) or "aw" (after waiting); for the diagnosis.
+    private var armedBy = "-"
 
     private init(sent: String, sendRan: @escaping () -> Bool) { counted = Count(sent: sent); self.sendRan = sendRan }
 
@@ -654,7 +668,7 @@ extension UIResponder {
         let p = ComposerProbe(sent: sent, sendRan: sendRan)
         running = p
         let l = CADisplayLink(target: p, selector: #selector(tick)); l.add(to: .main, forMode: .common); p.link = l
-        afterCommit { [weak p] in p?.commit() }
+        afterCommit { [weak p] how in p?.commit(how) }
     }
 
     /// The send's work resumed (ChatView.send, after nextFrame): by a frame, or by OneFrame's fallback. For the skip diagnosis.
@@ -666,8 +680,9 @@ extension UIResponder {
     }
 
     /// The send's turn committed: what it drew is frame 0, and "early" is read now (deterministic: the commit, not a later tick).
-    private func commit() {
+    private func commit(_ how: String) {
         guard link != nil else { return }   // the second is over
+        armedBy = how
         counted.committed(text: Self.text, ran: sendRan())
         frameCounted(at: CACurrentMediaTime())
     }
@@ -690,7 +705,7 @@ extension UIResponder {
         l.invalidate(); link = nil
         Self.count += 1
         let c = counted
-        ChatTrace.shared.probe("composer\(Self.count):\(c.result) early \(c.earlyText) first \(firstMs)ms gap \(maxGapMs)ms \(c.skipText)")
+        ChatTrace.shared.probe("composer\(Self.count):\(c.result) early \(c.earlyText) first \(firstMs)ms gap \(maxGapMs)ms \(c.skipText) armed \(armedBy)")
         if Self.running === self { Self.running = nil }
     }
 }

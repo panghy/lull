@@ -22,17 +22,20 @@ enum ProbeVerdict: Equatable {
         // what the first tick before the commit saw, "(sent <0|1> ran <0|1> via <frame|fallback|->)": the send's work already run
         // there ("ran 1") means it ran before any frame after the send, the LUL-60 ordering, whatever "sent" says. The one benign path
         // is OneFrame's 250 ms fallback (no frame came in that time), so only "via fallback" is exempt.
-        if let diag = body.range(of: "(sent ", options: .backwards).map({ String(body[$0.lowerBound...]) }), diag.contains(" ran 1"),
-           !diag.contains(" via fallback") {
-            return .fail("the send's work had run at the first tick after the send \(diag), before any frame: the LUL-60 ordering: \(body)")
+        let skip = SkipDiagnosis(body)
+        if let skip, skip.ran, skip.via != "fallback" {
+            return .fail("the send's work had run at the first tick after the send \(skip.text), before any frame: the LUL-60 ordering: \(body)")
         }
-        // the commit's frame missed: inconclusive, unless frames counted after the commit still showed the sent text (that is proof
-        // whatever frame 0 was)
+        // the commit's frame missed: frames counted after the commit that still showed the sent text are proof whatever frame 0 was.
+        // Otherwise it passes only when the order is proven: the first tick found the field empty and the work not run, and the work
+        // still had not run when the observer fired right after Core Animation's commit ("commit ran 0"): that commit held the empty
+        // box before the work. "sent 0 ran 0" alone is not enough (the work can resume at that very tick, ahead of a commit).
         if body.hasPrefix("failed missed-commit ") {
             let counts = counts(String(body.dropFirst("failed missed-commit ".count)))
             if let counts, counts.stale > 0 {
                 return .fail("\(counts.stale) of \(counts.frames) frames after the commit still showing the sent text: \(body)")
             }
+            if counts != nil, let skip, !skip.sent, !skip.ran, skip.commitRan == false { return .pass }
             return .retry(body)
         }
         if body.hasPrefix("failed 0/0") { return .retry(body) }
@@ -52,6 +55,22 @@ enum ProbeVerdict: Equatable {
                 + tried.compactMap { if case .retry(let m) = $0 { return m } else { return nil } }.joined(separator: " | "))
         }
         return last
+    }
+
+    /// The first skipped tick's diagnosis: "(sent <0|1> ran <0|1>[ via <frame|fallback|->][, commit ran <0|1>])".
+    struct SkipDiagnosis {
+        let text: String, sent: Bool, ran: Bool, via: String?, commitRan: Bool?
+        init?(_ body: String) {
+            let pattern = #"\(sent ([01]) ran ([01])(?: via (frame|fallback|-))?(?:, commit ran ([01]))?\)"#
+            guard let re = try? NSRegularExpression(pattern: pattern),
+                  let m = re.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) else { return nil }
+            func group(_ i: Int) -> String? { Range(m.range(at: i), in: body).map { String(body[$0]) } }
+            text = group(0) ?? ""
+            sent = group(1) == "1"
+            ran = group(2) == "1"
+            via = group(3)
+            commitRan = group(4).map { $0 == "1" }
+        }
     }
 
     /// "<frames with the sent text>/<frames>" with at least one frame (the app's ComposerProbe.Count.parse has the same rule).
