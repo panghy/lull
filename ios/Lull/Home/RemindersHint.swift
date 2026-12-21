@@ -362,6 +362,6 @@ struct RemindersHintSheet: View {
             }
             .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .presentationDetents([.medium, .large]).presentationBackground(Theme.bg)
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationBackground(Theme.bg)
     }
 }
