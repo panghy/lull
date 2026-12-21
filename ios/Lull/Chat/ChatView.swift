@@ -638,7 +638,9 @@ extension UIResponder {
     /// Also after-waiting (TF43, iPad button sends): a send from a gesture recognizer's action runs inside UIKit's own before-waiting
     /// observer (low order), and an observer added during a before-waiting callout is not called in that pass, while Core Animation's
     /// commit (2000000) still is. Its first chance is then after the wait, ahead of the next frame's display-link callbacks; an
-    /// after-waiting always follows a before-waiting pass, so it never comes ahead of a commit the observer could have seen.
+    /// after-waiting always follows a before-waiting pass, so it never comes ahead of a commit the observer could have seen. That
+    /// "aw" arming means "after the commit" only when the send ran before Core Animation's commit in that pass (gesture actions run at
+    /// order ~0); a send from an observer ordered after 2000000 would arm "aw" with its "" not yet committed.
     /// `body` gets which one fired: "bw" or "aw".
     static func afterCommit(_ body: @escaping @MainActor (String) -> Void) {
         let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
