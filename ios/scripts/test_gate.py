@@ -280,18 +280,27 @@ def area_classes(areas, names):
     return [c for a, classes in areas if a in wanted for c in classes]
 
 
+SUITE_CLASS = re.compile(r"^\w+$")
+
+
 def read_smoke(text):
-    """gate/smoke.tsv: "suite<TAB>Class/testName" per line (suite: phone or pad), # comments. Returns [(suite, test)]."""
-    rows = []
+    """gate/smoke.tsv: "suite<TAB>test<TAB>area,area" per line, # comments. Returns [(suite, test, (areas))].
+    phone and pad rows name a LullUITests Class/testName (run in the smoke pass); unit rows name a LullTests class (the unit suite
+    runs whole on every version: the row only says what covers an area there)."""
+    rows, seen = [], set()
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         parts = [p.strip() for p in line.split("\t")]
-        if len(parts) != 2 or parts[0] not in ("phone", "pad") or not TEST_ID.match(parts[1]):
-            raise ValueError(f"line {n}: want phone|pad<TAB>Class/testName: {line!r}")
-        if tuple(parts) in rows:
+        areas = tuple(a.strip() for a in parts[2].split(",")) if len(parts) == 3 else ()
+        ok = (len(parts) == 3 and parts[0] in ("phone", "pad", "unit") and areas and all(AREA_NAME.match(a) for a in areas)
+              and (SUITE_CLASS.match(parts[1]) if parts[0] == "unit" else TEST_ID.match(parts[1])))
+        if not ok:
+            raise ValueError(f"line {n}: want phone|pad<TAB>Class/testName<TAB>areas or unit<TAB>Class<TAB>areas: {line!r}")
+        if (parts[0], parts[1]) in seen:
             raise ValueError(f"line {n}: {parts[1]} is listed twice for {parts[0]}")
-        rows.append(tuple(parts))
+        seen.add((parts[0], parts[1]))
+        rows.append((parts[0], parts[1], areas))
     return rows
 
 
@@ -331,7 +340,7 @@ def main(argv):
             print(f"--areas: {e}", file=sys.stderr)
             sys.exit(2)
     elif cmd == "smoke":         # smoke FILE SUITE: that suite's smoke tests, one per line; exit 2 on a bad file
-        for suite, test in _cli_rows(read_smoke, argv[2]):
+        for suite, test, _ in _cli_rows(read_smoke, argv[2]):
             if suite == argv[3]:
                 print(test)
     elif cmd == "summary":

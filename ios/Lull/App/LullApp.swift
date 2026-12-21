@@ -54,6 +54,7 @@ struct LullApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.lavender)
             .uiTestNoAnimations(env.uiTestNoAnimations)
+            .liveActivityReadout()
         }
         .onChange(of: scenePhase) { _, p in
             if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
@@ -69,6 +70,27 @@ struct LullApp: App {
 
 
 extension View {
+    /// LULL_LA_READOUT=1 (LUL-84, debug builds on the mock server only): a hidden 1 pt element, "liveActivityReadout", whose value is
+    /// the Live Activities running and the last request's error (`LiveActivityManager.testReadout`), read every half second. On the
+    /// root and on RootView's sheets (the feed timer is in one), so a UI test finds it under a sheet too.
+    @ViewBuilder func liveActivityReadout() -> some View {
+        #if DEBUG
+        if UITestSwitches.liveActivityReadoutOn(ProcessInfo.processInfo.environment, isMock: AppEnvironment.shared.isMock) {
+            overlay(alignment: .topLeading) {
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("live activity readout")
+                        .accessibilityValue(AppEnvironment.shared.liveActivities.testReadout).accessibilityIdentifier("liveActivityReadout")
+                }
+                .allowsHitTesting(false)
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     /// LULL_UITEST_NO_ANIM=1 (LUL-84, debug builds only): SwiftUI's animations off below this view, so a UI test waits for no transition.
     @ViewBuilder func uiTestNoAnimations(_ off: Bool) -> some View {
         #if DEBUG

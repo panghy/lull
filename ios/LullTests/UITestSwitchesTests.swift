@@ -52,5 +52,21 @@ final class UITestSwitchesTests: XCTestCase {
         XCTAssertFalse(UITestSwitches.startsOnTodayStep([:], isMock: true))
         XCTAssertFalse(UITestSwitches.startsOnTodayStep(["LULL_ONBOARDING_STEP": "questions"], isMock: true), "only the step a test uses")
     }
+
+    func testTheLiveActivityReadoutShowsOnlyWhenATestAsksOnTheMockServer() {
+        XCTAssertTrue(UITestSwitches.liveActivityReadoutOn(["LULL_LA_READOUT": "1"], isMock: true))
+        XCTAssertFalse(UITestSwitches.liveActivityReadoutOn(["LULL_LA_READOUT": "1"], isMock: false))
+        XCTAssertFalse(UITestSwitches.liveActivityReadoutOn([:], isMock: true))
+    }
+
+    /// What FeedUITests reads: the running cards' phases, the switches that can stop a card, and the last request's error.
+    func testTheLiveActivityReadout() {
+        XCTAssertEqual(UITestSwitches.liveActivityReadout(phases: ["feed_breast"], enabled: true, systemEnabled: true, error: nil),
+                       "running=1 phases=feed_breast enabled=1 system=1 error=none")
+        XCTAssertEqual(UITestSwitches.liveActivityReadout(phases: [], enabled: false, systemEnabled: true, error: "denied"),
+                       "running=0 phases=none enabled=0 system=1 error=denied")
+        XCTAssertEqual(UITestSwitches.liveActivityReadout(phases: ["nap", "feed_due"], enabled: true, systemEnabled: false, error: nil),
+                       "running=2 phases=nap,feed_due enabled=1 system=0 error=none")
+    }
 }
 #endif

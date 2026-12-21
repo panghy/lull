@@ -99,11 +99,31 @@ final class FeedUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "and Breast is one tap away")
     }
 
+    /// LUL-84: the app's Live Activity readout (LULL_LA_READOUT, debug builds on the mock server): "running=N phases=... enabled=1
+    /// system=1 error=...", polled until `until` holds or the time is up; returns the last value read.
+    @MainActor func liveActivity(_ app: XCUIApplication, timeout: TimeInterval = 8, until: (String) -> Bool) -> String {
+        let e = app.descendants(matching: .any)["liveActivityReadout"].firstMatch
+        let end = Date().addingTimeInterval(timeout)
+        var v = ""
+        repeat {
+            v = (e.exists ? e.value as? String : nil) ?? ""
+            if until(v) { return v }
+            usleep(250_000)
+        } while Date() < end
+        return v
+    }
+
+    /// The breast timer, and its Live Activity (LUL-84): a card for the feed while it runs, none for it after Done, and no request
+    /// ActivityKit refused. Other cards (another phase, a card left from an earlier test) may run beside it, so it looks for the feed's.
     @MainActor func testBreastTimerFromFeedingSwitchPauseAndDone() {
-        let app = launch()
+        let app = launch(extra: ["LULL_LA_READOUT": "1"])
         tap(app, "btn.feeding")
         tap(app, "side.left")
         XCTAssertTrue(app.staticTexts["feed.timer"].waitForExistence(timeout: 5))
+        let during = liveActivity(app) { $0.contains("feed_breast") }
+        XCTAssertTrue(during.contains("feed_breast"), "the feed's Live Activity is running: \(during)")
+        XCTAssertEqual(during.components(separatedBy: "feed_breast").count - 1, 1, "one card for the feed: \(during)")
+        XCTAssertTrue(during.hasSuffix("error=none"), "ActivityKit started it: \(during)")
         tap(app, "side.right")   // switch side
         tap(app, "side.right")   // the running side: pause
         XCTAssertTrue(app.staticTexts["feed.paused"].waitForExistence(timeout: 5))
@@ -113,6 +133,10 @@ final class FeedUITests: LullUITestCase {
         tap(app, "feed.done")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
+        let after = liveActivity(app) { !$0.isEmpty && !$0.contains("feed_breast") }
+        XCTAssertFalse(after.isEmpty, "the readout is there")
+        XCTAssertFalse(after.contains("feed_breast"), "no card for the feed after Done: \(after)")
+        XCTAssertTrue(after.hasSuffix("error=none"), after)
     }
 
     @MainActor func testTheTimerOpensTheSameFromThePlusTile() {
