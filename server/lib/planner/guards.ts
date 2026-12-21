@@ -1609,8 +1609,6 @@ const HARD_TO_WAKE =
 const ILL =
   /\b(?:ill|unwell|poorly|sick(?!\s+(?:of|and tired)\b)|infection|virus|(?<!\b(?:love|bed)\s+)bug|flu(?!\s+(?:jabs?|vaccines?|vaccinations?|shots?|injections?)\b)|feverish)\b/gi;
 
-/** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
-/** The head, the forehead, or the back, side, front or top of the head (review of 2dee79d). */
 /**
  * The parts of the head and face (LUL-96, P&D: the face counts as the head for the head-injury
  * tier): head, forehead, face, temple, eye, eyebrow, nose, cheek, chin, mouth, lip, jaw, ear.
@@ -1625,14 +1623,22 @@ const SKULL_NOUN =
   "(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?(?:fore)?head";
 /** Soft things a head lands on when falling asleep ("his head hit the pillow"). */
 const SOFT_LANDING = "(?!\\s*(?:the |his |her |their )?(?:pillow|mattress|bed|cot mattress|sheets?|blanket|muslin)\\b)";
+/** A face-plant into something soft: falling asleep ("face-plants into the mattress"). */
+const SOFT_FACE_PLANT =
+  "(?!\\s+(?:into|onto|on|in)\\s+(?:(?:the|my|his|her|their)\\s+)?(?:pillow|cot mattress|mattress|bed|sheets?|blanket|muslin|chest|me|lap)\\b)";
+/**
+ * A head injury (LUL-89, LUL-96): a bump, knock or fall on the head or face, a lump on it, or a
+ * fall from furniture or down the stairs.
+ */
 const HEAD_BUMP = new RegExp(
   "\\b(?:" +
     [
       `(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\\s+${HEAD_NOUN}`,
       // A split lip is an injury to the mouth.
       "split (?:his|her|their) lips?",
-      "face[- ]?plant\\w*",
-      `(?:bump|knock|bang|blow|injury) (?:on|to) ${HEAD_NOUN}`,
+      `face[- ]?plant\\w*${SOFT_FACE_PLANT}`,
+      // "A blow to the head", not "I blow on his face" (a wake-up trick).
+      `(?:bump|knock|bang|injury|(?:a|the) blow) (?:on|to) ${HEAD_NOUN}`,
       "(?:fore)?head (?:bump|injury|knock|bang)",
       `(?:(?:fore)?head|face) (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
       `fell (?:on|onto) ${HEAD_NOUN}`,
@@ -1815,7 +1821,23 @@ function namesMeningitisFear(said: string): boolean {
 
 /** An injury to "it" (CEO review of #346): "banged it", "hit it again". The head only if named first. */
 const PRONOUN_INJURY = /\b(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b/i;
-const HEAD_WORD = new RegExp(`\\b${HEAD_PART}\\b`, "i");
+/** The antecedent that makes "it" the head (review of 7c1d0f5): only the head or face. */
+const HEAD_WORD = /\b(?:(?:fore)?head|face)\b/i;
+/**
+ * Something else "it" may be (review of 7c1d0f5): another part of the face, a limb or a thing
+ * ("he rubs his eyes and bangs it", "blocked nose; he knocked it on the toy").
+ */
+const OTHER_ANTECEDENT =
+  /\b(?:temples?|eyes?|eyebrows?|nose|cheeks?|chin|mouth|lips?|jaw|ears?|hands?|arms?|legs?|feet|foot|knees?|elbows?|fingers?|toes?|toys?|bottles?|cups?|spoons?|dummy|pacifier|rattle|teether)\b/i;
+
+/**
+ * An injury to "it" with no head named and nothing else for "it" to be: the head is likely, so
+ * a head-injury sign gives the generic line (CEO review of #346).
+ */
+function bareItInjury(said: string): boolean {
+  const match = PRONOUN_INJURY.exec(said);
+  return match !== null && !OTHER_ANTECEDENT.test(said.slice(0, match.index));
+}
 /**
  * A bruise, swelling or lump that changes (CEO review of #346): spreading, getting bigger or
  * darker, more appearing. Not "looks a bit bigger". Negation-guarded: "isn't spreading" does not
@@ -1955,7 +1977,7 @@ export function needsDoctor(text: string, ageDays?: number | null): boolean {
       // with a head-injury sign (CEO review of #346).
       (namesHeadInjury(said) && headInjurySign(said)) ||
       earTouchingWithSign(said) ||
-      (PRONOUN_INJURY.test(said) && headInjurySign(said)) ||
+      (bareItInjury(said) && headInjurySign(said)) ||
       bruiseWorsening(said) ||
       (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
       (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
