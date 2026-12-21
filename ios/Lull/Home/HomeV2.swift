@@ -536,7 +536,9 @@ extension HomeModel {
     /// The planner's own line under the headline, when it says more than the headline; none while a nap (or bedtime) is overdue (its
     /// "Nap near 3:45" would contradict "Nap now").
     static func statusDetail(statusLine: String?, headline: String, home: HomeModel, plan: PlanDTO?, now: Date) -> String? {
-        guard let s = statusLine, s != headline else { return nil }
+        // the headline's clock has a no-break space before AM/PM (LUL-100); the planner's line has a plain one: same words, same line
+        func plain(_ t: String) -> String { t.replacingOccurrences(of: "\u{00A0}", with: " ") }
+        guard let s = statusLine, plain(s) != plain(headline) else { return nil }
         return OverdueSleep.find(home: home, plan: plan, now: now) == nil ? s : nil
     }
 
@@ -666,7 +668,8 @@ extension HomeModel {
     /// A specific status line from the plan, for example "Wake by 1:10."
     /// The headline as VoiceOver should say it: "~" is "about", "h" and "min" are hours and minutes.
     static func spoken(_ headline: String) -> String {
-        var t = headline.replacingOccurrences(of: "~", with: "about ")
+        // VoiceOver reads a plain space, not the headline's no-break one (LUL-100)
+        var t = headline.replacingOccurrences(of: "\u{00A0}", with: " ").replacingOccurrences(of: "~", with: "about ")
         t = t.replacingOccurrences(of: #"\b1 h\b"#, with: "1 hour", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\b(\d+) h\b"#, with: "$1 hours", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\b(\d+) min\b(?!utes)"#, with: "$1 minutes", options: .regularExpression)

@@ -29,8 +29,8 @@ import XCTest
         let row = PlanRow(id: "n", kind: "nap", earliest: t(14, 35), likely: t(14, 35), latest: t(14, 35), gradient: g)
         let p = PlanDTO(rows: [row], dayStart: t(7), createdAt: t(7))
         let h = HomeModel.make(events: [sleep("s", t(11), t(12, 38))], plan: p, now: t(14, 20), calendar: cal)
-        each("Put them down by 2:35 PM.", "Put them down by 14:35.") { h.headline(now: t(14, 20), calendar: cal, baby: .they) ?? "" }
-        each("2:35 PM", "14:35") { Fmt.headlineClock(self.t(14, 35), calendar: self.cal) }
+        each("Put them down by 2:35 PM.", "Put them down by 14:35.") { h.headline(now: t(14, 20), calendar: cal, baby: .they) ?? "" }
+        each("2:35 PM", "14:35") { Fmt.headlineClock(self.t(14, 35), calendar: self.cal) }
     }
 
     func testTheComingUpRow() {
@@ -99,16 +99,16 @@ import XCTest
         XCTAssertEqual(want, "2:35 PM")
         // the time editor's readout read the locale's own style ("2:35 pm" in en_GB): it is the same string now
         XCTAssertEqual(TimeSelection(value: t(14, 35), now: t(15), calendar: gb, locale: Locale(identifier: "en_GB")).readout, want)
-        XCTAssertEqual(Fmt.headlineClock(t(14, 35), calendar: gb), want)
+        XCTAssertEqual(Fmt.headlineClock(t(14, 35), calendar: gb), "2:35\u{00A0}PM", "the headline joins the suffix with a no-break space")
         XCTAssertEqual(Fmt.clockAmPm(t(14, 35), calendar: gb), want)
         XCTAssertEqual(StatsBaby.clock(t(14, 35), calendar: gb), want)
     }
 
     func testTheHelpersAreOneStringAtEveryHour() {
         each("12:05 AM", "00:05") { Fmt.clockAmPm(self.t(0, 5), calendar: self.cal) }
-        each("12:00 PM", "12:00") { Fmt.headlineClock(self.t(12), calendar: self.cal) }
+        each("12:00 PM", "12:00") { Fmt.headlineClock(self.t(12), calendar: self.cal) }
         for h in 0..<24 {
-            XCTAssertEqual(Fmt.headlineClock(t(h, 35), calendar: cal), Fmt.time(t(h, 35), calendar: cal))
+            XCTAssertEqual(Fmt.headlineClock(t(h, 35), calendar: cal).replacingOccurrences(of: "\u{00A0}", with: " "), Fmt.time(t(h, 35), calendar: cal))
             XCTAssertEqual(Fmt.clockAmPm(t(h, 35), calendar: cal), Fmt.time(t(h, 35), calendar: cal))
         }
     }

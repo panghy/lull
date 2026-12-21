@@ -121,7 +121,7 @@ import XCTest
             let times = [Fmt.clock(t(16, 55), calendar: cal), Fmt.clockAmPm(t(16, 55), calendar: cal),
                          Fmt.headlineClock(t(16, 55), calendar: cal), Fmt.zoneClock(t(16, 55), calendar: cal).text]
             if use24h { XCTAssertEqual(Set(times), ["16:55"]); times.forEach { noAmPm($0) } }
-            else { XCTAssertEqual(times, ["4:55", "4:55 PM", "4:55 PM", "4:55 PM"]) }
+            else { XCTAssertEqual(times, ["4:55", "4:55 PM", "4:55 PM", "4:55 PM"]) }
         }
     }
 
@@ -142,7 +142,7 @@ import XCTest
         var s = LullActivityAttributes.ContentState(babyName: "Theo", babyColorIndex: 2, showBabyName: false, phase: .feedBreast)
         s.openEventId = "f1"; s.startedAt = floor(t(16, 55).timeIntervalSince1970)
         Fmt.use24hOverride = false
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel, "Started 4:55")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel, "Started 4:55 PM")
         Fmt.use24hOverride = true
         let label = LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel
         XCTAssertEqual(label, "Started 16:55")

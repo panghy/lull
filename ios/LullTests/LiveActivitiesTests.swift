@@ -132,7 +132,7 @@ import SwiftUI
         XCTAssertEqual(p.tint, .lavender)
         XCTAssertEqual(p.clock, .countDown(to: ideal))
         XCTAssertEqual(p.track, .progress(t(14)...ideal))
-        XCTAssertEqual(p.targetLabel, "Ideal wake 2:30")
+        XCTAssertEqual(p.targetLabel, "Ideal wake 2:30 PM")
         XCTAssertEqual(p.pills.map(\.title), ["Stirring", "Awake"])
         XCTAssertEqual(p.pills[1].tint, .sun, "the Awake button is sun")
         XCTAssertEqual(p.pills[1].request, LullActivityRequest(babyId: "b", action: .awake, eventId: "s1", rowId: "nap-2"))
@@ -174,7 +174,7 @@ import SwiftUI
         XCTAssertEqual(p.pills[1].link?.absoluteString, "lull://baby/b/feed/feed-2")
         bottle.feedAmountMl = 120
         p = LullActivityPresentation(babyId: "b", state: bottle, calendar: cal)
-        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · 3:00")
+        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · 3:00 PM")
         XCTAssertEqual(p.pills[1].request.action, .logBottle)
         XCTAssertEqual(p.pills[1].request.amountMl, 120)
         bottle.feedMethod = "breast"
@@ -186,7 +186,7 @@ import SwiftUI
         XCTAssertEqual(p.pills.map(\.title), ["Pause", "Done"])
         XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: a breast feed has no end, so no bar (it read as done)")
         XCTAssertEqual(p.islandTrack, .halo, "the Island keeps its still halo")
-        XCTAssertEqual(p.targetLabel, "Started 2:00", "the line under the bar moves up into its place")
+        XCTAssertEqual(p.targetLabel, "Started 2:00 PM", "the line under the bar moves up into its place")
         feeding.localFeedPausedSec = 754
         p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
         XCTAssertEqual(p.clock, .paused(seconds: 754))
@@ -217,7 +217,7 @@ import SwiftUI
         var p = LullActivityPresentation(babyId: "b", state: bottle, now: t(15, 20), calendar: cal)
         XCTAssertEqual(p.tint, .overdue); XCTAssertEqual(p.symbol, "drop.fill")
         XCTAssertEqual(p.phaseLabel, "Feed overdue")
-        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00")
+        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00 PM")
         XCTAssertEqual(p.clock, .countUp(from: t(15)), "how long it has been due")
         XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: no bounded end, no bar")
         XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Log 120 ml"])
@@ -1229,7 +1229,7 @@ import SwiftUI
         XCTAssertEqual(p.phaseLabel, "Time to wake")
         XCTAssertEqual(p.clock, .countDown(to: t(15)), "counts down to the must-wake, not up from the put-down")
         XCTAssertEqual(p.track, .progress(t(14, 30)...t(15)))
-        XCTAssertEqual(p.targetLabel, "Wake by 3:00")
+        XCTAssertEqual(p.targetLabel, "Wake by 3:00 PM")
         XCTAssertEqual(p.accessibilityLabel, "Theo, Time to wake, 25 minutes left, wake by 3:00 PM, asleep for 1 hour 35 minutes")
         // the projection gives the same state
         let row = napRow(ideal: t(13), must: t(13, 15), should: t(14, 30), mustWake: t(15))
@@ -1868,7 +1868,7 @@ import SwiftUI
         soon.targetKind = LullActivityTargetKind.idealDown.rawValue; soon.targetTimeAt = sec(t(15, 35)); soon.awakeSinceAt = sec(t(13, 25))
         let p = LullActivityPresentation(babyId: "b", state: soon, now: t(15, 30), calendar: cal)
         XCTAssertEqual(p.elapsed, LullActivityPresentation.Elapsed(word: "Awake", since: t(13, 25)))
-        XCTAssertEqual(p.targetLabel, "Ideal 3:35", "the plain target stays")
+        XCTAssertEqual(p.targetLabel, "Ideal 3:35 PM", "the plain target stays")
         XCTAssertTrue(p.accessibilityLabel.hasSuffix("awake for 2 hours 5 minutes"), p.accessibilityLabel)
         soon.awakeSinceAt = nil
         let none = LullActivityPresentation(babyId: "b", state: soon, now: t(15, 30), calendar: cal)

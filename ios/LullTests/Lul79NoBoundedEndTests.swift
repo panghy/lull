@@ -44,7 +44,7 @@ import SwiftUI
         XCTAssertEqual(p.phaseLabel, "Feeding · Left")
         XCTAssertFalse(p.track.showsBar, "37 seconds into a feed a full bar read as done")
         XCTAssertEqual(p.islandTrack, .halo)
-        XCTAssertEqual(p.targetLabel, "Started 4:40")
+        XCTAssertEqual(p.targetLabel, "Started 4:40 PM")
         // paused: still no bar
         s.localFeedPausedSec = 120
         XCTAssertFalse(LullActivityPresentation(babyId: "b", state: s, calendar: cal).track.showsBar)
