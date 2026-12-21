@@ -61,6 +61,8 @@ nonisolated struct WatchPlannedLog: Equatable, Sendable {
     var title: String
     /// "120 ml", "Wet", "Left", "14m".
     var detail: String?
+    /// LUL-112: "Already asleep since 2:10 PM": a sleep was open, so nothing is written and the Watch says so.
+    var notice: String? = nil
 }
 
 nonisolated enum WatchQuickLog {
@@ -176,6 +178,12 @@ nonisolated enum WatchQuickLog {
         }
         switch a {
         case .asleep:
+            // LUL-112: a sleep is open: nothing is written; the Watch says since when
+            if let id = state.openSleepId {
+                let since = snapshot.events.values.joined().first { $0.id == id }?.startAt
+                return WatchPlannedLog(ops: [], undo: nil, title: "Already asleep", detail: nil,
+                                       notice: since.map { "Asleep since \(WatchFmt.short($0))" } ?? "Already asleep")
+            }
             return created(event(EventKind.sleep, payload: ["location": .string(snapshot.lastLocation)]), "Asleep")
         case .wokeUp:
             guard let id = state.openSleepId else { return nil }

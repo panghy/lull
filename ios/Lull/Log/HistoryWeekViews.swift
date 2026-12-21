@@ -302,6 +302,9 @@ struct HistoryRow: View {
             Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
             let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar, unit: unit)
             if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.85) }
+            if let a = HistoryRowText.autoEndedNote(event) {
+                Text(a).font(Theme.ui(12)).foregroundStyle(Theme.sand).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("history.autoEnded")
+            }
             // the note, on one line
             if let n = EventText.note(event) {
                 Text(n).font(Theme.ui(13).italic()).foregroundStyle(Theme.text.opacity(0.8)).oneLine().truncationMode(.tail)

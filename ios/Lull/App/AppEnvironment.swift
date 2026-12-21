@@ -184,6 +184,9 @@ final class AppEnvironment {
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
             if env["LULL_PARTNER"] == "1" { mock.addPartner() }
+            // LUL-112: LULL_OPEN_SLEEP_BY=sam (Sam started the open sleep), LULL_OPEN_SLEEP_RACE=1 (another phone has one open on the server: a new
+            // sleep is answered 409 open_sleep), LULL_AUTO_ENDED=1 (the latest ended sleep was closed by the server)
+            mock.applyOpenSleepSwitches(env)
             // LULL_DEMO=day|replan: the App Store screenshot demo family (ScreenshotDemo); =replan also shows the authored re-plan line
             if let demo = env["LULL_DEMO"], demo == "day" || demo == "replan" { mock.useScreenshotDemo(replan: demo == "replan") }
             // LULL_TIER=free|byok|standard|pro|grace|transition|comped: configure mock entitlement state.

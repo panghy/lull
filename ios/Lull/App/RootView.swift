@@ -39,6 +39,8 @@ struct RootView: View {
         case stir(String?)
         /// The confirm sheet is built when it opens, from the sleep as it was then.
         case awake(SleepConfirm)
+        /// LUL-112: a sleep is open and a new one was started: the ask.
+        case openSleep(OpenSleepAsk)
         /// One per route and prefill: a Log Actual link (or another prediction's Log it) while a Log or Feeding sheet is open replaces it,
         /// rather than leaving the open one's route or prefill on screen.
         var id: String {
@@ -49,6 +51,7 @@ struct RootView: View {
             case .predictedFeed(let f): "feed.\(f.id)"
             case .asleep: "asleep"
             case .awake: "awake"
+            case .openSleep: "openSleep"
             case .stir: "stir"
             }
         }
@@ -190,7 +193,16 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openLogSleep)) { _ in sheet = .logEntry(.sleep) }
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
-        .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
+        .onChange(of: store.openSleepAsk) { _, a in
+            guard let a else { return }
+            sheet = .openSleep(a)
+            // The sheet reports when it appears. If it never did, the presentation was dropped (a tab's own sheet was still closing):
+            // the store closes the root's sheet and presents the ask again, leaving the ask and a pending decision alone meanwhile.
+            Task {
+                await store.presentOpenSleepAsk(a, present: { show in sheet = show ? .openSleep(a) : nil }, wait: { try? await Task.sleep(for: $0) })
+            }
+        }
+        .sheet(item: $sheet, onDismiss: { store.rootSheetDismissed() }) { s in
             Group {
                 switch s {
                 case .log: LogSheet(store: store).formSheet()
@@ -199,6 +211,7 @@ struct RootView: View {
                 case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).logFormSheet(regular: hSizeClass == .regular)
                 case .asleep: AsleepConfirmSheet(store: store).formSheet()
                 case .awake(let c): AwakeConfirmSheet(store: store, confirm: c).formSheet()
+                case .openSleep(let a): OpenSleepSheet(store: store, ask: a).formSheet()
                 case .stir(let id): StirDetailsSheet(store: store, sleepID: id).formSheet()
                 }
             }

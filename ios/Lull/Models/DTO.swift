@@ -73,6 +73,8 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
     var plannedRow: PlanRow? = nil
     /// The family member who logged it (lower-cased), or nil: unknown, or logged without a member. Read only: never sent back.
     var memberId: String?
+    /// LUL-112: "auto" when the server closed this sleep because a later one started. Read only: never sent back; editing the end removes it.
+    var endedBy: String? = nil
 
     var start: Date { get { startAt } set { startAt = newValue } }
     var end: Date? { get { endAt } set { endAt = newValue } }
@@ -89,7 +91,7 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         self.memberId = memberId?.lowercased()
     }
 
-    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt, plannedRow, memberId }
+    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt, plannedRow, memberId, endedBy }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -103,6 +105,7 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
         plannedRow = try? c.decodeIfPresent(PlanRow.self, forKey: .plannedRow)
         memberId = (try? c.decodeIfPresent(String.self, forKey: .memberId))?.lowercased()
+        endedBy = try? c.decodeIfPresent(String.self, forKey: .endedBy)
     }
 
     func encode(to encoder: Encoder) throws {

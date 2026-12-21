@@ -778,6 +778,13 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).accessibilityIdentifier("babyNotice").accessibilityHint("Dismiss")
         }
+        if let notice = store.openSleepNotice {
+            // LUL-112: a double tap was dropped and another caregiver had started this sleep
+            Button { store.openSleepNotice = nil } label: {
+                Label(notice, systemImage: "info.circle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).accessibilityIdentifier("openSleepNotice").accessibilityHint("Dismiss")
+        }
         if let err = store.lastError {
             Button { store.lastError = nil } label: {
                 Label(err, systemImage: "exclamationmark.triangle").font(Theme.ui(14)).foregroundStyle(Theme.sand)

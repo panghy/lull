@@ -88,6 +88,21 @@ final class AppStore {
     /// Bumped when a question answer could not be sent, so the question views reset and can be answered again.
     private(set) var answerAttempt = 0
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
+    /// LUL-112: the open sleep a new one ran into, while the sheet asks what to do.
+    var openSleepAsk: OpenSleepAsk?
+    /// LUL-112: one line on Home when a double tap was dropped and another caregiver had started the open sleep.
+    var openSleepNotice: String?
+    /// The id of the ask whose sheet is on screen (set by the sheet; the root checks it before presenting again).
+    var openSleepShownID: String?
+    /// The sheet instance that is on screen (a late onDisappear of an older one must not touch it).
+    var openSleepShownToken: UUID?
+    /// True while the root's retry closes and re-presents the ask's sheet: that dismissal is the app's own, so it keeps the ask and the
+    /// pending decision.
+    /// How many retries are closing and re-presenting an ask's sheet right now (a counter: a second ask's retry is not cleared by the first's end).
+    var openSleepRepresentingCount = 0
+    @ObservationIgnored var openSleepAnnounceDelay: Duration = .milliseconds(600)
+    @ObservationIgnored var voiceOverRunning: () -> Bool = { UIAccessibility.isVoiceOverRunning }
+    @ObservationIgnored var openSleepNoticeLifetime: Duration = .seconds(8)
     var lastError: String? { didSet { if lastError != nil { ratingPrompt?.errorOccurred() } } }
     var sessionExpired = false
     /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family
@@ -903,13 +918,15 @@ final class AppStore {
         return e
     }
 
-    func update(_ e: EventDTO) {
+    /// `forcePut`: sent with POST /events even though the server has the event, so it can go in one batch with the next write (LUL-112).
+    func update(_ e: EventDTO, forcePut: Bool = false) {
         var e = e; e.updatedAt = stamp(after: cached(e.id)?.updatedAt)
+        if let c = cached(e.id), c.end != e.end { e.endedBy = nil }   // LUL-112: a new end removes the server's "closed automatically" mark
         // An edit of an event the server has is a PATCH, so it cannot bring back an event another phone deleted.
         // A new event, an event the server may not have, and a restore of a deleted event are pushed with POST.
         var kind = "put"
         if let c = cached(e.id) {
-            if !c.localOnly && !c.tombstone { kind = "patch" }
+            if !c.localOnly && !c.tombstone && !forcePut { kind = "patch" }
             markEditedHere(c, as: e)
             c.apply(e)
         } else { context.insert(Self.loggedHere(CachedEvent(e, localOnly: true, babyId: currentKey), at: now)) }
@@ -1111,6 +1128,16 @@ final class AppStore {
                     await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
                     continue
                 }
+                if let e = error as? APIError, case .openSleep(let found) = e {
+                    // LUL-112: a sleep is open on the server (another phone started it): nothing was saved. One by one, to find the new sleep.
+                    if batch.count > 1 { batchLimit = 1; continue }
+                    let rejected = batch[0].event
+                    dropRejected(opID: batch[0].opID, eventID: rejected.id, kind: "put", quiet: true)
+                    needsPlan = true
+                    if onScreen { askAfterConflict(found, rejected: rejected); sleepStateChanged() }
+                    else { lastError = OpenSleepAsk.offScreenMessage(baby: BabyRef(baby: babies.first { $0.id.lowercased() == opBaby.lowercased() })) }
+                    continue
+                }
                 if let e = error as? APIError, Self.isRefusal(e) {
                     // The server refused the whole push (400 or 413): send them one by one to find the culprit.
                     if batch.count > 1 { batchLimit = 1; continue }
@@ -1279,6 +1306,13 @@ final class AppStore {
                 try? context.save(); reloadEvents()
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
+            case .openSleep(let found):
+                // LUL-112: re-opening a sleep while another is open: nothing changed on the server. The op is removed whatever the parent
+                // answers (cursor reset: the next pull brings the server's copy back), and the same sheet asks.
+                dropRejected(opID: opID, eventID: eventID, kind: "patch", quiet: true)
+                if op.babyId == currentKey { askAfterConflict(found, rejected: event, reopening: true) }
+                else { lastError = OpenSleepAsk.offScreenMessage(baby: BabyRef(baby: babies.first { $0.id.lowercased() == op.babyId.lowercased() })) }
+                return .done(needsPlan: true)
             default:
                 if e.isBabyNotFound { return .babyGone }
                 if Self.isEventNotFound(e) {
@@ -1309,7 +1343,8 @@ final class AppStore {
         return nil
     }
 
-    private func dropRejected(opID: UUID, eventID: String, kind: String, reason: String? = nil) {
+    /// `quiet`: an open-sleep 409 is answered by its own sheet or message, not by this line.
+    private func dropRejected(opID: UUID, eventID: String, kind: String, reason: String? = nil, quiet: Bool = false) {
         if let o = op(withID: opID) { context.delete(o) }
         if let c = cached(eventID), c.localOnly {
             // The server never had it: drop the local copy too, so the cache matches the server.
@@ -1324,6 +1359,7 @@ final class AppStore {
         try? context.save()
         refreshPendingCount(); reloadEvents()
         // the server's own words when it gave them ("payload.takenMl: must be a number from 0 to 1000")
+        if quiet { return }
         lastError = reason.map { "Lull could not save that change: \($0)" } ?? "Lull could not save a change: the server rejected it."
     }
 

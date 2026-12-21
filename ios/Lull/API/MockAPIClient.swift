@@ -122,6 +122,10 @@ final class MockAPIClient: APIClient {
     private(set) var chatHistoryCalls = 0
     /// Whole next push refused with this error (for example a 400), before any event is looked at.
     var failBatchOnce: APIError?
+    /// LUL-112: another phone has this sleep open on the server (`LULL_OPEN_SLEEP_RACE=1`): a new open sleep is answered 409 `open_sleep`.
+    var openSleepConflict: OpenSleepInfo?
+    /// LUL-112: answer the 409 without its `openSleep` body
+    var openSleepConflictBodyless = false
     /// Smaller pages than the app asks for, to test paging.
     var pageLimit: Int?
     /// Answers carry the plan `update` (the planner's proposal). Off, the server is as it is today.
@@ -499,6 +503,16 @@ final class MockAPIClient: APIClient {
         pushHeaders.append((events.map(\.id), BabyScope.current))
         widgetActions.append(("put", events.map(\.id), WidgetActionScope.current))
         if let err = failBatchOnce { failBatchOnce = nil; throw err }
+        // LUL-112: with the capability, a batch that would start a second open sleep gets 409 for the whole batch; one that ends the open
+        // sleep first and then starts the new one passes (the events are checked in order).
+        if let open = openSleepConflict {
+            var stillOpen = true
+            for e in events where e.type == EventKind.sleep && !e.deleted {
+                if e.id == open.id { if e.end != nil { stillOpen = false } }
+                else if e.end == nil && stillOpen { seedConflictSleep(open); throw APIError.openSleep(openSleepConflictBodyless ? nil : open) }
+            }
+            if !stillOpen { openSleepConflict = nil }
+        }
         putCount += events.count
         // A 5xx for one event fails the whole push, like a database error would.
         for e in events { if let err = rejectPut(e), case .server(let code, _) = err, code >= 500 { throw err } }
@@ -547,6 +561,9 @@ final class MockAPIClient: APIClient {
     func patchEvent(_ e: EventDTO) async throws -> EventResponse {
         try gate("put"); try gate("patch"); try scope(write: true)
         patchRequests.append(e); putCount += 1
+        if e.id == openSleepConflict?.id, e.end != nil { openSleepConflict = nil }
+        // LUL-112: re-opening a sleep while another is open is 409 `open_sleep`, like a new one
+        if let c = openSleepConflict, e.type == EventKind.sleep, e.end == nil, e.id != c.id { throw APIError.openSleep(openSleepConflictBodyless ? nil : c) }
         widgetActions.append(("patch", [e.id], WidgetActionScope.current))
         if let err = rejectPut(e) {
             if case .server(let code, _) = err, code >= 500 { throw err }
@@ -558,6 +575,7 @@ final class MockAPIClient: APIClient {
         if let problem = Self.validate(e) { rejectedByValidation.append("\(e.id): \(problem)"); throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(problem)"}}"#) }
         if e.updatedAt <= old.updatedAt { throw APIError.stale(old) }
         var n = e; n.source = old.source; n.deletedAt = nil; n.memberId = old.memberId; n.plannedRow = plannedRow(for: n, old: old)
+        n.endedBy = e.end == old.end ? old.endedBy : nil   // the server owns the mark: a new end removes it
         put(n)
         plan.status = "fresh"
         replanAfterBottleFollowUp(n)
@@ -1163,6 +1181,42 @@ final class MockAPIClient: APIClient {
     }
     func revokeWatchToken(watchKey: String?) async throws {
         try gate("revokeWatchToken"); watchRevokeKeys.append(watchKey); watchRevokes += 1; lastWatchToken = nil
+    }
+
+    /// The sleep a 409 names is on the server: a refresh brings it in.
+    private func seedConflictSleep(_ o: OpenSleepInfo) {
+        guard stored[o.id] == nil else { return }
+        var e = EventDTO(id: o.id, type: EventKind.sleep, start: o.start, payload: ["location": "crib"], source: "tap", updatedAt: o.start, memberId: o.startedBy?.memberId)
+        e.deletedAt = nil
+        put(e)
+    }
+
+    /// LUL-112: a sleep the server has (another phone started it).
+    func seedServerEvent(_ e: EventDTO) { put(e) }
+
+    /// LUL-112's switches (see AppEnvironment).
+    func applyOpenSleepSwitches(_ env: [String: String]) {
+        if env["LULL_OPEN_SLEEP_BY"] == "sam" {
+            addPartner()
+            for id in [Self.seedOpenNapID, Self.seedNightID] { if var e = stored[id]?.event, e.end == nil { e.memberId = "m-sam"; put(e) } }
+        }
+        if env["LULL_OPEN_SLEEP_RACE"] == "1" {
+            // LULL_OPEN_SLEEP_AGE=<seconds>: how long ago the other phone started it (default 30 minutes)
+            let age = TimeInterval(env["LULL_OPEN_SLEEP_AGE"] ?? "") ?? 30 * 60
+            let t = clock().addingTimeInterval(-age)
+            openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t, isNight: false, expectedWakeAt: nil,
+                                              startedBy: .init(memberId: "m-sam", name: "Sam"))
+        }
+        if env["LULL_OPEN_SLEEP_OLD"] == "1" {
+            // Only a sleep forgotten open since the evening before last: the days between are empty, so History's + is offered there
+            stored.removeAll()
+            let t = clock().addingTimeInterval(-44 * 3600)
+            put(EventDTO(id: "7a7a7a7a-0000-4000-8000-0000000000b1", type: EventKind.sleep, start: t, payload: ["location": "crib"], source: "tap", updatedAt: t))
+        }
+        if env["LULL_AUTO_ENDED"] == "1",
+           var e = stored.values.map(\.event).filter({ $0.type == EventKind.sleep && $0.end != nil && !$0.deleted }).max(by: { $0.start < $1.start }) {
+            e.endedBy = "auto"; put(e)
+        }
     }
 
     // MARK: Family (members, invites, roles)

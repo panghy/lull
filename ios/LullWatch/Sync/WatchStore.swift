@@ -36,6 +36,8 @@ final class WatchStore {
 
     private(set) var snapshot: WatchSnapshot
     private(set) var undoPill: WatchUndoPill?
+    /// LUL-112: set when Asleep was tapped with a sleep open; the Now pane shows it with Done.
+    var alreadyAsleepNotice: String?
     private(set) var pendingCount = 0
     private(set) var isSignedIn: Bool
     /// The screen the Watch is on (a deep link lands on Now).
@@ -111,6 +113,11 @@ final class WatchStore {
         guard isSignedIn, let babyId = activeBabyId else { return nil }
         let now = clock()
         guard let planned = WatchQuickLog.plan(action, now: now, state: nowState(for: babyId, at: now), snapshot: snapshot) else { return nil }
+        if let notice = planned.notice {
+            alreadyAsleepNotice = notice; haptic(.directionDown)
+            Task { [weak self] in await self?.refresh() }   // the Watch may be behind: bring the server's sleep in
+            return nil
+        }
         for op in planned.ops {
             queue.enqueue(op, babyId: babyId)
             snapshot.apply(op, babyId: babyId)
@@ -314,7 +321,14 @@ final class WatchStore {
                     pendingCount = queue.count
                     await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
                     failures += 1
-                case .server(let code, _):
+                case .server(let code, let body):
+                    // LUL-112: another device has a sleep open: this one was not saved. It leaves the snapshot, the pull brings the server's sleep in, and the
+                    // Watch says "Asleep since …". (A queued Woke up for it is then a 404 and is dropped too: that nap is lost.)
+                    if code == 409, body.contains("open_sleep") {
+                        queue.complete(head.id); pendingCount = queue.count
+                        await refuseOpenSleep(head)
+                        continue
+                    }
                     if code >= 500 || code == 408 || code == 429 {
                         pendingCount = queue.count
                         await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
@@ -328,6 +342,22 @@ final class WatchStore {
         }
         pendingCount = queue.count
         persist()
+    }
+
+    /// The server has another sleep open: this write was not saved. A sleep that was created here leaves the cache; a re-open gives the
+    /// server's copy back (the cursor restarts, so the pull returns it, and it overwrites the local one even if that is newer).
+    private func refuseOpenSleep(_ p: PendingOp) async {
+        switch p.op {
+        case .upsert(let e): snapshot.remove(eventId: e.id, babyId: p.babyId)
+        case .reopenEnd(let id, _), .patchEnd(let id, _, _): snapshot.remove(eventId: id, babyId: p.babyId)
+        case .delete: break
+        }
+        snapshot.cursors[p.babyId] = nil
+        try? await pull(p.babyId)
+        if let open = snapshot.liveEvents(for: p.babyId).first(where: { $0.type == EventKind.sleep && $0.endAt == nil }) {
+            alreadyAsleepNotice = "Asleep since \(WatchFmt.short(open.startAt))"
+        } else { alreadyAsleepNotice = "Already asleep" }
+        changed()
     }
 
     private func send(_ p: PendingOp) async throws {

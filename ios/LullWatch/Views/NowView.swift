@@ -51,6 +51,12 @@ struct NowView: View {
             case .breast: BreastSheet(store: store) { sheet = nil }
             }
         }
+        .sheet(isPresented: Binding(get: { store.alreadyAsleepNotice != nil }, set: { if !$0 { store.alreadyAsleepNotice = nil } })) {
+            VStack(spacing: 10) {
+                Text(store.alreadyAsleepNotice ?? "Already asleep").font(.headline).multilineTextAlignment(.center).accessibilityIdentifier("alreadyAsleep")
+                Button("Done") { store.alreadyAsleepNotice = nil }.accessibilityIdentifier("alreadyAsleep.done")
+            }
+        }
         .sheet(isPresented: $showBabies) { BabySwitcherSheet(store: store) { showBabies = false } }
     }
 
