@@ -887,3 +887,32 @@ describe("review: a past feed row that the last logged feed answers", () => {
     expect(minutesFromNow(rows).slice(0, 2)).toEqual([114, 294]);
   });
 });
+
+describe("review (live-check s10): a perfect plan of the model and a baby who is overdue", () => {
+  // 49 days, formula: 3 h 30 by day, up to 4 h at night. Bedtime at 300, the morning at 900.
+  const bed = sleep("bedtime", "bedtime", 300, { gradient: { shouldWakeBy: t(900), ladder: [] } });
+  const own = [200, 410, 650, 890, 1100, 1310].map((at, i) => feed(`feed-${i + 1}`, at));
+  const model = [...own.slice(0, 1), bed, ...own.slice(1)];
+  const modelFeeds = (rows: PlanRow[]) => rows.filter((row) => row.why === "The model's own.");
+
+  it("last fed 4 h 15 ago, a feed is due since 45 min: only that feed is added, and no feed of the model moves", () => {
+    const rows = fillNewbornFeeds(model, planFor(49, { types: ["formula"], events: bottles(-255) }));
+    expect(modelFeeds(rows)).toEqual(own);
+    expect(minutesFromNow(rows)).toEqual([-45, 200, 410, 650, 890, 1100, 1310]);
+  });
+
+  it("last fed 4 h 35 ago, nothing is due any more: only the feed at now is added, and no feed of the model moves", () => {
+    const rows = fillNewbornFeeds(model, planFor(49, { types: ["formula"], events: bottles(-275) }));
+    expect(modelFeeds(rows)).toEqual(own);
+    expect(minutesFromNow(rows)).toEqual([0, 200, 410, 650, 890, 1100, 1310]);
+  });
+
+  it("a feed of the model more than the longest gap from now does move, and only as far as that gap", () => {
+    const late = [feed("feed-1", 230), bed, ...own.slice(1)];
+    for (const fed of [-255, -275]) {
+      const rows = fillNewbornFeeds(late, planFor(49, { types: ["formula"], events: bottles(fed) }));
+      expect(feeds(rows).find((row) => row.id === "feed-1")!.likely).toBe(t(210));
+      expect(modelFeeds(rows)).toEqual(own.slice(1));
+    }
+  });
+});
