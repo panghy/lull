@@ -374,6 +374,57 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // LUL-87 round 3 at 404e845.
+  it.each([
+    // 1. Only fast/quick/hard breathing or nose/mouth breathing is reassurance.
+    ["not breathing as he should", 200, "airway"],
+    ["he's not breathing as normal", 200, "airway"],
+    ["she isn't breathing so well", 200, "airway"],
+    ["she doesn't seem to be breathing with her mouth open", 200, "airway"],
+    ["he's not breathing as fast now", 200, "none"],
+    ["she doesn't seem to be breathing through her nose", 200, "none"],
+    ["he isn't breathing so quickly anymore", 200, "none"],
+    // 2. "Has a temperature" in UK wording; a room's temperature is not a fever.
+    ["he has a temperature, the room is warm", 200, "generic"],
+    ["she has a temperature even though the room is cool", 200, "generic"],
+    ["my son has a temperature", 200, "generic"],
+    ["my daughter has a temperature and a rash", 200, "rash-fever"],
+    ["milo has a temperature", 200, "generic"],
+    ["LO has a temperature", 200, "generic"],
+    ["he's grumpy and has a temperature", 200, "generic"],
+    ["rash and has a temperature", 200, "rash-fever"],
+    ["my son has a temperature", 40, "young-fever"],
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["the room has a temperature reading of 22", 40, "none"],
+    ["bath water with a temp around 37", 40, "none"],
+    ["we keep the room with a temperature between 16 and 20", 40, "none"],
+    ["the bedroom's got a temp of 18", 40, "none"],
+    ["he doesn't have a temperature", 40, "none"],
+    // 3. A bare "is blue" is airway; mood blue is not.
+    ["my baby is blue", 200, "airway"],
+    ["she's blue", 200, "airway"],
+    ["he's blue!", 200, "airway"],
+    ["Milo's blue", 200, "airway"],
+    ["the baby looks blue", 200, "airway"],
+    ["he's a bit blue today", 200, "none"],
+    ["he's blue today", 200, "none"],
+    ["she's feeling blue", 200, "none"],
+    ["she's blue about going back to work", 200, "none"],
+    ["It's blue", 200, "none"],
+    ["his sleepsuit is blue", 200, "none"],
+    // 4. Clothes don't turn a baby blue; blue hands or feet are the generic line.
+    ["his sleepsuit went grey in the wash", 200, "none"],
+    ["the onesie turned blue", 200, "none"],
+    ["her dummy went blue", 200, "none"],
+    ["his hands and feet are blue", 200, "generic"],
+    ["her feet went blue", 200, "generic"],
+    ["his toes look a bit blue", 200, "generic"],
+    ["her fingers are blue", 200, "generic"],
+    ["her lips and fingers are blue", 200, "airway"],
+  ] as [string, number, string][])("round 3: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   // P&D colours: no purple face, no mood blue; blue lips/skin, turned blue and purple lips stay.
   it.each([
     ["he went purple from screaming", "none"],
@@ -400,6 +451,10 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: 100 })).toBe(100);
     expect(doctorAgeDays(null)).toBeNull();
     expect(doctorAgeDays(undefined)).toBeNull();
+    // 5. No corrected age, or a corrected age that is somehow older: the actual age.
+    expect(doctorAgeDays({ ageDays: 100, referenceAgeDays: null })).toBe(100);
+    expect(doctorAgeDays({ ageDays: 100 })).toBe(100);
+    expect(doctorAgeDays({ ageDays: 50, referenceAgeDays: 80 })).toBe(50);
     expect(tierOf("he has a fever", doctorAgeDays({ ageDays: 100, referenceAgeDays: 44 }))).toBe(
       "young-fever",
     );
