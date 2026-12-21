@@ -101,6 +101,22 @@ extension HomeLayoutTests {
 }
 
 extension LiveActivitiesTests {
+    // MARK: Review of the no-break space
+
+    /// The planner's own line (plain space) under the headline (no-break space) repeats it when they say the same words: not shown twice.
+    func testTheHeadlineAndAnEqualStatusLineAreNotShownTwice() {
+        Fmt.use24hOverride = false
+        let h = HomeModel.make(events: [], plan: nil, now: t(14), calendar: cal)
+        let headline = "Put them down by 3:10\u{00A0}PM."
+        XCTAssertNil(HomeModel.statusDetail(statusLine: "Put them down by 3:10 PM.", headline: headline, home: h, plan: nil, now: t(14)))
+        XCTAssertEqual(HomeModel.statusDetail(statusLine: "Keep the room dim.", headline: headline, home: h, plan: nil, now: t(14)), "Keep the room dim.")
+    }
+
+    /// VoiceOver reads a plain space: the spoken sentence has no no-break space.
+    func testTheSpokenSentenceHasNoNoBreakSpace() {
+        XCTAssertEqual(HomeModel.spoken("Next nap around 3:35\u{00A0}PM."), "Next nap around 3:35 PM.")
+    }
+
     // MARK: The Lock Screen target line
 
     func testTheLockScreenTargetLineIsTheFullStyle() {
