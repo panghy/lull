@@ -83,6 +83,34 @@ nonisolated enum WatchAODRing {
         return ComplicationFormatter.spokenDuration(hours: total / 60, minutes: total % 60)
     }
 
+    /// TF45 (P&D): a label with a side ("Feeding · Left") that cannot fit one line wraps as its two parts, the dot dropped: "Feeding" /
+    /// "Left". Nil for every other label (they wrap at a space as before; "Feeding" alone never wraps). On screen only: VoiceOver reads the
+    /// model's words.
+    /// P&D (B): how far the one-line label may shrink before it wraps (keeps "Feeding · Right" on one line at default text, 42 and 49 mm).
+    /// The wrapped form never shrinks.
+    static let oneLineMinimumScale: CGFloat = 0.9
+
+    /// P&D (B, NoMac run 3): the label whose width decides one line or two, and the shrink: for "Feeding · <side>" the wider
+    /// "Feeding · Right", so Left and Right render the same and Switch never changes the text. Any other label is its own reference.
+    static func fitReference(_ label: String) -> String {
+        guard let parts = wrappedLabel(label) else { return label }
+        return parts[0] + " · Right"
+    }
+
+    /// The one scale a line is drawn at: 1 when the reference fits `available`, down to `minimum`; nil past that (two lines).
+    static func sharedLineScale(available: Double, referenceWidth: Double, minimum: Double) -> Double? {
+        guard referenceWidth > 0 else { return 1 }
+        let s = available / referenceWidth
+        if s >= 1 { return 1 }
+        return s >= minimum - 1e-9 ? s : nil
+    }
+
+    static func wrappedLabel(_ label: String) -> [String]? {
+        let parts = label.components(separatedBy: " · ")
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return parts
+    }
+
     /// Every label the ring can show: Watch Now's phases (`WatchNowState`), with "Awake for" for the plain awake count-up and plain "Awake"
     /// when there is no clock (no wake logged).
     static let allowedLabels: Set<String> = [

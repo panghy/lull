@@ -11,6 +11,10 @@ struct WatchAODRingView: View {
     static func lineWidth(compact: Bool) -> CGFloat { compact ? 7 : 8 }
     /// The text block inside the ring: the square inscribed in the ring's inner circle, a little smaller.
     static let textInset: CGFloat = 0.68
+    /// The side of that text block for a ring `d` across.
+    static func textBlockSide(diameter d: CGFloat, compact: Bool) -> CGFloat { (d - 2 * lineWidth(compact: compact)) * textInset }
+    /// How far the label, the timer and the subline may shrink before anything truncates.
+    static let minimumTextScale: CGFloat = 0.5
 
     var body: some View {
         GeometryReader { g in
@@ -19,20 +23,21 @@ struct WatchAODRingView: View {
             ZStack {
                 ring(diameter: d, width: w)
                 VStack(spacing: 1) {
-                    Text(model.label)
-                        .font(LullActivityFont.ui(compact ? 14 : 15, .semibold)).foregroundStyle(model.tint.color)
-                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.5)
+                    WatchAODRingLabel(label: model.label, compact: compact)
+                        .foregroundStyle(model.tint.color)
+                        // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
+                        .layoutPriority(1)
                     Text(model.timer)
                         .font(.system(size: compact ? 30 : 34, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(model.overdue ? LullPalette.overdue : LullPalette.text)
-                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .lineLimit(1).minimumScaleFactor(Self.minimumTextScale)
                     if let sub = model.subline {
                         Text(sub)
                             .font(LullActivityFont.ui(compact ? 12 : 13, .medium)).foregroundStyle(LullPalette.dim)
-                            .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.5)
+                            .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(Self.minimumTextScale)
                     }
                 }
-                .frame(width: (d - 2 * w) * Self.textInset, height: (d - 2 * w) * Self.textInset)
+                .frame(width: Self.textBlockSide(diameter: d, compact: compact), height: Self.textBlockSide(diameter: d, compact: compact))
             }
             .frame(width: d, height: d)
             .position(x: g.size.width / 2, y: g.size.height / 2)
@@ -67,6 +72,61 @@ struct WatchAODRingView: View {
         return Circle().fill(tint).overlay(Circle().stroke(Color.black, lineWidth: 2))
             .frame(width: w * 1.7, height: w * 1.7)
             .position(x: d / 2 + r * CGFloat(cos(angle)), y: d / 2 + r * CGFloat(sin(angle)))
+    }
+}
+
+/// TF45 (P&D): the ring's label. One line when it fits, shrunk by at most 10% (`oneLineMinimumScale`); otherwise "Feeding · Left" reads
+/// "Feeding" / "Left", the dot dropped, at full size (it never shrinks); other labels wrap at a space and may shrink to `minimumTextScale`.
+/// One view for Now and the breast sheet.
+struct WatchAODRingLabel: View {
+    let label: String
+    var compact = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            // ViewThatFits judges a child by its ideal width; ShrinkableLine offers 90% of its reference's ("Feeding · Right" for either
+            // side), so a line that fits once shrunk is chosen, and the label is drawn at the reference's scale: Switch changes nothing
+            ShrinkableLine(minimumScale: WatchAODRing.oneLineMinimumScale) {
+                Text(WatchAODRing.fitReference(label)).lineLimit(1).hidden()
+                Text(label).lineLimit(1).minimumScaleFactor(WatchAODRing.oneLineMinimumScale)
+            }
+            if let lines = WatchAODRing.wrappedLabel(label) {
+                VStack(spacing: 0) {
+                    ForEach(lines, id: \.self) { Text($0).lineLimit(1) }
+                }
+            } else {
+                Text(label).lineLimit(2).minimumScaleFactor(WatchAODRingView.minimumTextScale)
+            }
+        }
+        .font(LullActivityFont.ui(compact ? 14 : 15, .semibold))
+        .multilineTextAlignment(.center)
+    }
+}
+
+/// Two children: the hidden reference line, then the shown line. Its ideal width is `minimumScale` of the reference's, so ViewThatFits
+/// takes it whenever the reference fits once shrunk; the shown line is then drawn at the reference's scale
+/// (`WatchAODRing.sharedLineScale`), so two labels with one reference render the same. Its size is the reference's.
+struct ShrinkableLine: Layout {
+    let minimumScale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let reference = subviews.first else { return .zero }
+        let ideal = reference.sizeThatFits(.unspecified)
+        guard let width = proposal.width, width != .infinity else { return CGSize(width: ideal.width * minimumScale, height: ideal.height) }
+        return CGSize(width: min(width, ideal.width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let reference = subviews.first else { return }
+        let ideal = reference.sizeThatFits(.unspecified)
+        let scale = WatchAODRing.sharedLineScale(available: Double(bounds.width), referenceWidth: Double(ideal.width),
+                                                 minimum: Double(minimumScale)) ?? Double(minimumScale)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        reference.place(at: center, anchor: .center, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        for shown in subviews.dropFirst() {
+            let own = shown.sizeThatFits(.unspecified)
+            shown.place(at: center, anchor: .center, proposal: ProposedViewSize(width: own.width * CGFloat(scale), height: bounds.height))
+        }
     }
 }
 

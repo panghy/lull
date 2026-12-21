@@ -38,7 +38,7 @@ struct NowView: View {
             switch WatchDemo.scenario {
             case "diaper": sheet = .diaper
             case "bottle": sheet = .bottle
-            case "breast", "breastrun": sheet = .breast
+            case "breast", "breastrun", "breastrunright": sheet = .breast
             default: break
             }
             if WatchDemo.scenario == "babies" { showBabies = true }
