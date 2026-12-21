@@ -346,6 +346,7 @@ final class HomeUITests: LullUITestCase {
         let summary = app.staticTexts["timeline.summary"].firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 5), "Earlier today")
         XCTAssertTrue(summary.exists, "the day's summary")
+        keepLayoutShot("earlier-today")   // kept for the design review (LUL-80), before the checks so a failure keeps it too
         XCTAssertGreaterThanOrEqual(summary.frame.minY, heading.frame.maxY - 1, "under the heading: \(heading.frame) \(summary.frame)")
         XCTAssertEqual(summary.frame.minX, heading.frame.minX, accuracy: 2, "at the heading's left: \(heading.frame) \(summary.frame)")
     }

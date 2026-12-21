@@ -25,6 +25,13 @@
 # phase's wall time, the lowest free memory and every failing test. Exit status is 0 only if every expected suite reported, ran at
 # least one test and nothing failed (test_gate.py summary). Benchmarking aids: --repeat, the boot timing and the memory log.
 #
+# Every suite's attachments (screenshots a test keeps with lifetime .keepAlways, e.g. the layout tests') are exported next to its
+# result bundle: <suite>-<os>-attachments/ (xcresulttool export attachments; its manifest.json maps the files to the tests).
+# The suites start one after the other (LUL-80): each later one waits LULL_GATE_STAGGER s (30), then for the load to settle again
+# (as after the boots) for at most LULL_GATE_STAGGER_SETTLE_MAX s, unless every earlier suite has finished. Its default is 0, the
+# stagger only: in TF43 the running phone suite kept the load at 60-176 and every later settle hit a 120 s cap for nothing.
+# starts.log and the summary give each suite's start and the load then.
+#
 # Simulators: the script creates fresh ones named lull-gate-<pid>-* and deletes them when it ends, and deletes any lull-gate-<pid>-*
 # whose gate process is gone (a stopped run's). It never touches other simulators (test_gate_test.py checks the name rules).
 set -euo pipefail
@@ -53,7 +60,7 @@ while [ $# -gt 0 ]; do
     --resume) RESUME=1; shift ;;
     --swap-limit-gb) SWAP_LIMIT_GB="$2"; shift 2 ;;
     --min-free-pct) MIN_FREE_PCT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo/{/^#/p;}' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) OUT_ARG="$1"; shift ;;
   esac
@@ -62,6 +69,15 @@ done
 GATE_PY="$(cd "$(dirname "$0")" && pwd)/test_gate.py"
 python3 "$GATE_PY" number "$SWAP_LIMIT_GB" || { echo "--swap-limit-gb must be a number (GB, decimals allowed): $SWAP_LIMIT_GB" >&2; exit 2; }
 python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a number: $MIN_FREE_PCT" >&2; exit 2; }
+# the settle cap (s) and the stagger between suite starts (s, LUL-80): whole numbers, checked before any work (an empty value is the
+# default); a typo is never read as no wait or as the default
+SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-480}"
+case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a positive whole number of seconds: \"$SETTLE_MAX\"" >&2; exit 2 ;; esac
+STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-0}"   # 0: no settle before a later suite, the stagger only
+case "$STAGGER_SETTLE_MAX" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
+STAGGER="${LULL_GATE_STAGGER:-30}"
+# 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
+case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do
   case "$s" in phone|pad|unit|watch) ;; *) echo "unknown suite $s (phone, pad, unit, watch)" >&2; exit 2 ;; esac
 done
@@ -218,7 +234,11 @@ run_job() { # suite os udid rundir
   xcodebuild test-without-building "${args[@]}" -destination "id=$udid" \
     -resultBundlePath "$rd/$suite-$os.xcresult" > "$rd/$suite-$os.log" 2>&1 || rc=$?
   t1="$(now)"
+  # the result first: the export below never holds up or changes the suite's verdict, and the wall time leaves it out
   echo "$suite $os $rc $t0 $t1" > "$rd/$suite-$os.time"
+  # the screenshots the tests kept (P&D reviews them from the gate): an export that fails is logged and never fails the suite
+  xcrun xcresulttool export attachments --path "$rd/$suite-$os.xcresult" --output-path "$rd/$suite-$os-attachments" \
+    > "$rd/$suite-$os-attachments.log" 2>&1 || echo "attachments export failed (exit $?)" >> "$rd/$suite-$os-attachments.log"
 }
 
 sim_for() { # suite os -> udid (a fresh simulator)
@@ -269,25 +289,57 @@ stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours
 # After the boots, the fresh simulators' first-boot work drives the load far past the cores (LUL-62 full10: 1-min load ~650 on 20
 # cores for 8-10 min from each version's start), and a UI test launched into it can wait ~100 s for the app to idle and time out.
 # So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (480). An unreadable load does
-# not hold the run. Prints the wait and the last load; the test-phase wall time leaves the wait out.
+# not hold the run. Prints the wait and the last load; the test-phase wall time leaves the wait out. It also stops waiting once the
+# memory guard has fired (RD/memory-guard), so that a stop is never held up by a wait. settle [CAP]: CAP s instead of SETTLE_MAX.
+load_limit() { # 2x the cores (10 cores if unreadable)
+  local cores; cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
+  echo $((2 * cores))
+}
+load_now() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'; }
 settle() {
-  local cores limit end l
-  cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
-  limit=$((2 * cores)); end=$(( $(date +%s) + ${LULL_GATE_SETTLE_MAX:-480} ))
+  local limit end l
+  limit="$(load_limit)"; end=$(( $(date +%s) + ${1:-$SETTLE_MAX} ))
   while :; do
-    l="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+    l="$(load_now)"
     SETTLE_LOAD="${l:-unknown} (limit $limit)"
     python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$l" "$limit" 2>/dev/null && return 0
     case "$l" in ''|*[!0-9.]*) return 0 ;; esac
+    sampler_check
+    [ ! -f "$RD/memory-guard" ] || return 0
     [ "$(date +%s)" -lt "$end" ] || { SETTLE_LOAD="$SETTLE_LOAD, still over it at the cap"; return 0; }
     sleep "${LULL_GATE_SETTLE_STEP:-10}"
   done
 }
 
+# A memory sampler that died cannot guard anything: that stops the run (checked wherever the gate waits).
+sampler_check() {
+  if [ -n "$MEM_PID" ] && [ ! -f "$RD/memory-guard" ] && ! kill -0 "$MEM_PID" 2>/dev/null; then
+    echo "the memory sampler stopped" > "$RD/memory-guard"
+  fi
+}
+
+# Before every suite but the first (LUL-80): wait STAGGER s, then settle again, at most STAGGER_SETTLE_MAX s (0, the default: no
+# settle); the earlier suites' runners and clones are what drive the load now (TF42: 4 suites started at once took the 1-min load
+# to 113-340 for ~6 min, and load-sensitive tests timed out in it). Once every earlier suite has finished nothing of ours drives the load: no wait then. Stops
+# at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
+stagger() {
+  local end=$(( $(date +%s) + STAGGER ))
+  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep 1; done
+  if [ "$STAGGER_SETTLE_MAX" = 0 ]; then
+    SETTLE_LOAD="$(load_now)"
+    SETTLE_LOAD="${SETTLE_LOAD:-unknown} (limit $(load_limit)), no settle (stagger only)"
+  elif jobs_running; then
+    settle "$STAGGER_SETTLE_MAX"
+  else
+    SETTLE_LOAD="$(load_now)"
+    SETTLE_LOAD="${SETTLE_LOAD:-unknown} (limit $(load_limit)), the earlier suites have finished"
+  fi
+}
+
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
-# The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
-# runs at the same time. The watch suite rides with the first version.
+# The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version the suites
+# run side by side, started one after the other (stagger). The watch suite rides with the first version.
 overall=0
 RAN_ANY=0
 for k in $(seq 1 "$REPEAT"); do
@@ -317,7 +369,7 @@ for k in $(seq 1 "$REPEAT"); do
     [ "${#JOBS[@]}" -gt 0 ] || continue
     if [ -n "$KEEP" ]; then
       # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
-      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time"; done
+      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
       rm -f "$RD/memory-guard" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
@@ -334,16 +386,26 @@ for k in $(seq 1 "$REPEAT"); do
     T_BOOTED="$(now)"
     settle
     T_SETTLED="$(now)"
+    FIRST_SETTLE_LOAD="$SETTLE_LOAD"
     JOB_PIDS=()
+    : > "$RD/starts.log"
+    first_job=1
     for j in "${JOBS[@]}"; do
       set -- $j
+      if [ "$first_job" = 0 ]; then
+        stagger
+        # the memory guard fired while waiting: start nothing more (a suite that never started fails the summary as unreported)
+        [ ! -f "$RD/memory-guard" ] || break
+      fi
+      first_job=0
+      echo "start $1 $2 +$(python3 -c 'import sys; print(round(float(sys.argv[2]) - float(sys.argv[1])))' "$T_SETTLED" "$(now)")s: load $SETTLE_LOAD" >> "$RD/starts.log"
       run_job "$1" "$2" "$3" "$RD" &
       JOB_PIDS+=($!)
     done
     # poll (no signals): stop the jobs as soon as the memory guard writes its reason
     while jobs_running; do
       # a sampler that died cannot guard anything: that stops the run too
-      if [ ! -f "$RD/memory-guard" ] && ! kill -0 "$MEM_PID" 2>/dev/null; then echo "the memory sampler stopped" > "$RD/memory-guard"; fi
+      sampler_check
       if [ -f "$RD/memory-guard" ]; then stop_jobs; fi
       sleep 1
     done
@@ -357,7 +419,8 @@ for k in $(seq 1 "$REPEAT"); do
       echo "== run $k, iOS $os"
       [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
-      python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$SETTLE_LOAD"
+      python3 -c 'import sys; print(f"settle: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min, load {sys.argv[3]} (not in the test phase)")' "$T_BOOTED" "$T_SETTLED" "$FIRST_SETTLE_LOAD"
+      cat "$RD/starts.log"
       # the test phase's clock: the boot counts, the settle wait does not
       T0_PHASE="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) + float(sys.argv[3]) - float(sys.argv[2]):.1f}")' "$T0" "$T_BOOTED" "$T_SETTLED")"
       python3 "$GATE_PY" summary "$RD" "$T0_PHASE" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides

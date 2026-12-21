@@ -13,7 +13,9 @@ final class MarginAuditUITests: XCTestCase {
     @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     override func tearDown() {
-        MainActor.assumeIsolated { XCUIDevice.shared.orientation = .portrait }
+        // the screen each layout test ended on, kept in the result bundle for the design review (LUL-80)
+        nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
+        MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped(); XCUIDevice.shared.orientation = .portrait }
         super.tearDown()
     }
 

@@ -3,6 +3,13 @@ import XCTest
 /// The layout beside the rail (the unfolded iPhone Duo and windows like it). The Duo's simulator runtime (27.1) is not installed on this
 /// Mac, so these run on an iPad simulator with LULL_WINDOW making the app lay out in a window of the Duo's size, centred on the screen.
 final class DuoLayoutUITests: XCTestCase {
+    /// The screen each layout test ended on, kept in the result bundle for the design review (LUL-80).
+    override func tearDown() {
+        nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
+        MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped() }
+        super.tearDown()
+    }
+
     @MainActor func launch(_ window: String, landscape: Bool = false, extra: [String: String] = [:]) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad simulator only (a window stands in for the Duo)")
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait

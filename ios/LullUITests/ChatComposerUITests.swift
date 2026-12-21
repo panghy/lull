@@ -7,9 +7,13 @@ final class ChatComposerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"]
         if trace { app.launchEnvironment["LULL_CHAT_TRACE"] = "1" }
+        // the LUL-62 focus steps in the trace: only in a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1), LUL-80
+        if trace && Self.foldDiag { app.launchEnvironment["LULL_FOLD_DIAG"] = "1" }
         app.launch()
         return app
     }
+    /// A fold diagnosis run (TEST_RUNNER_LULL_FOLD_DIAG=1): the iPad-on-27 tests run, and the app records the focus steps.
+    static var foldDiag: Bool { ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] == "1" }
     @MainActor func input(_ app: XCUIApplication) -> XCUIElement {
         let f = app.textFields["chatInput"]
         return f.exists ? f : app.textViews["chatInput"]
@@ -122,48 +126,56 @@ final class ChatComposerUITests: XCTestCase {
         // typeText's key events count as a hardware keyboard on the iPad on iOS 27 and fold its keyboard mid-test (system UI), as in
         // testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway
         let fold = UIDevice.current.userInterfaceIdiom == .pad && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-        if fold && ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] != "1" {
+        if fold && !Self.foldDiag {
             throw XCTSkip("typeText's hardware-keyboard events fold the iPad keyboard (system UI), see TF42 real-iPad check")
         }
         let app = launch(trace: true)
         XCTAssertTrue(input(app).waitForExistence(timeout: 10))
         input(app).tap()
         let trace = app.descendants(matching: .any)["chatFocusTrace"].firstMatch
+        // the probe's marks count every send, retries included
+        var probeIndex = 0
         for (i, viaButton) in [true, false, true, false, true, false].enumerated() {
-            let tag = "q\(i) is the"
-            input(app).typeText("\(tag) \(["napp", "teh", "feedin", "wakign", "sleepi", "bedtiem"][i])")
-            // the previous reply may still be on its way (Send is off until it lands)
-            XCTAssertTrue(app.buttons["chatSend"].waitFor(enabled: true, timeout: 10), "send #\(i) can send")
-            if viaButton { app.buttons["chatSend"].tap() } else { input(app).typeText("\n") }
             let how = viaButton ? "button" : "return"
-            let seen = samples(app, for: 1.5)
-            // either case: the field may capitalize the first letter (as in the tap-after-send test)
-            let leaked = seen.filter { $0.range(of: tag, options: .caseInsensitive) != nil }
-            XCTAssertTrue(leaked.isEmpty, "\(how) send #\(i): the sent text showed in \(leaked.count)/\(seen.count) samples: \(Set(leaked))")
-            // and the field ends empty (its value is then the placeholder): nothing came back, not even a part of a word (a pending
-            // autocorrection or prediction applied after the send)
-            let left = (input(app).value as? String) ?? ""
-            XCTAssertTrue(left.isEmpty || left == input(app).placeholderValue, "\(how) send #\(i): the field ended with \"\(left)\"")
-            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", tag)).firstMatch
-            XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(how) send #\(i) sent")
-            // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>"
-            let key = "composer\(i + 1):"
-            let end = Date().addingTimeInterval(5)
-            var steps: [String] = []
-            while Date() < end {
-                steps = ((trace.value as? String) ?? "").split(separator: ",").map(String.init)
-                if steps.contains(where: { $0.hasPrefix(key) }) { break }
-                usleep(100_000)
+            // LUL-80 (TF43): a send the probe could not judge (the commit's frame missed under load) is sent again, up to 3 attempts;
+            // a judged send that fails, a skipped tick with the LUL-60 ordering, or 3 unjudged attempts fail the test. Never skipped.
+            var tried: [ProbeVerdict] = []
+            for attempt in 0..<ProbeVerdict.attempts {
+                let tag = attempt == 0 ? "q\(i) is the" : "q\(i)r\(attempt) is the"
+                let what = "\(how) send #\(i)" + (attempt == 0 ? "" : " (attempt \(attempt + 1))")
+                input(app).typeText("\(tag) \(["napp", "teh", "feedin", "wakign", "sleepi", "bedtiem"][i])")
+                // the previous reply may still be on its way (Send is off until it lands)
+                XCTAssertTrue(app.buttons["chatSend"].waitFor(enabled: true, timeout: 10), "\(what) can send")
+                if viaButton { app.buttons["chatSend"].tap() } else { input(app).typeText("\n") }
+                probeIndex += 1
+                let seen = samples(app, for: 1.5)
+                // either case: the field may capitalize the first letter (as in the tap-after-send test)
+                let leaked = seen.filter { $0.range(of: tag, options: .caseInsensitive) != nil }
+                XCTAssertTrue(leaked.isEmpty, "\(what): the sent text showed in \(leaked.count)/\(seen.count) samples: \(Set(leaked))")
+                // and the field ends empty (its value is then the placeholder): nothing came back, not even a part of a word (a
+                // pending autocorrection or prediction applied after the send)
+                let left = (input(app).value as? String) ?? ""
+                XCTAssertTrue(left.isEmpty || left == input(app).placeholderValue, "\(what): the field ended with \"\(left)\"")
+                let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", tag)).firstMatch
+                XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(what) sent")
+                // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>", or, when it could not
+                // judge, "composer<n>:failed missed-commit <s>/<n> early - ... skip <k> (sent <0|1> ran <0|1>)" / "composer<n>:failed 0/0 ..."
+                let key = "composer\(probeIndex):"
+                let end = Date().addingTimeInterval(5)
+                var steps: [String] = []
+                while Date() < end {
+                    steps = ProbeVerdict.traceSteps((trace.value as? String) ?? "")
+                    if steps.contains(where: { $0.hasPrefix(key) }) { break }
+                    usleep(100_000)
+                }
+                let step = steps.first { $0.hasPrefix(key) }
+                let verdict = step.map { ProbeVerdict.judge(String($0.dropFirst(key.count))) } ?? .fail("the probe did not report (trace \(steps))")
+                tried.append(verdict)
+                // every attempt is logged, the unjudged ones with what the skipped tick saw (sent x ran y), for the LUL-60 diagnosis
+                print("LUL60 \(what): \(step ?? "-") samples \(leaked.count)/\(seen.count) -> \(verdict)")
+                if !ProbeVerdict.step(tried).retrying { break }
             }
-            let step = steps.first { $0.hasPrefix(key) }
-            XCTAssertNotNil(step, "\(how) send #\(i): the probe reported (trace \(steps))")
-            if let step {
-                XCTAssertTrue(step.dropFirst(key.count).hasPrefix("0/"), "\(how) send #\(i): frames still showing the sent text: \(step)")
-                // the empty box is on screen before the send's work: that work (the new bubble, the thread's layout) does not hold the
-                // screen with the sent text still showing. Before the fix the keyboard's Send ran it first, holding the text ~200 ms.
-                XCTAssertTrue(step.contains(" early 0 "), "\(how) send #\(i): the bubble's work ran before the empty box was drawn (\(step))")
-            }
-            print("LUL60 \(how) send #\(i): \(step ?? "-") samples \(leaked.count)/\(seen.count)")
+            if case .fail(let why) = ProbeVerdict.step(tried) { XCTFail("\(how) send #\(i): \(why)") }
         }
     }
 
@@ -191,14 +203,14 @@ final class ChatComposerUITests: XCTestCase {
 
     /// The same with typeText, whose key events count as a hardware keyboard: the path a person with a keyboard attached takes. On the
     /// iPad on iOS 27 they fold the on-screen keyboard to its small bar and back mid-test (system UI): skipped there, see the TF42
-    /// real-iPad check. It records the focus trace (ChatTrace.mark) and prints it, for the LUL-62 diagnosis
-    /// (TEST_RUNNER_LULL_FOLD_DIAG=1 runs it on the 27.3 iPad too).
+    /// real-iPad check. In a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1, which runs it on the 27.3 iPad too) it records the focus
+    /// trace (ChatTrace.mark) and prints it, for LUL-62; otherwise it traces nothing (LUL-80).
     @MainActor func testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway() throws {
         let fold = UIDevice.current.userInterfaceIdiom == .pad && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-        if fold && ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] != "1" {
+        if fold && !Self.foldDiag {
             throw XCTSkip("typeText's hardware-keyboard events fold the iPad keyboard (system UI), see TF42 real-iPad check")
         }
-        let app = launch(trace: true)
+        let app = launch(trace: Self.foldDiag)
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap(); field.typeText("first")
@@ -207,6 +219,7 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(focusSoon(app))
         tapTheMessagesAndCheckTheKeyboardStaysAway(app)
         // failures above do not stop the test (continueAfterFailure), so the trace is printed either way
+        guard Self.foldDiag else { return }
         print("LUL62-FOCUS-TRACE: \((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "none")")
     }
 
