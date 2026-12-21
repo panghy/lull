@@ -6,7 +6,7 @@ final class OpenSleepUITests: LullUITestCase {
         tap(app, "logButton"); tap(app, "tile.sleep"); tap(app, "sleep.save")
     }
     @MainActor private func openSleepAndAsk(_ app: XCUIApplication) {
-        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        tap(app, "btn.asleep"); tap(app, "start.minus5"); tap(app, "confirm.asleep")   // 5 min ago: a second start right away would be a double tap
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
         startSecondSleep(app)
         XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 8), "the sheet asks")
@@ -61,5 +61,33 @@ final class OpenSleepUITests: LullUITestCase {
         XCTAssertTrue(app.staticTexts["open.title"].waitForNonExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["open.failure"].exists)
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "the new sleep is open")
+    }
+
+    /// History's own "+" presents the Log sheet from History. The open sleep began the evening before last; the new start (yesterday, an
+    /// empty day) is AFTER it, so Save is enabled and the ask must appear (the parent must never see the sheet close with nothing saved).
+    @MainActor func testTheAskAppearsWhenStartedFromHistorysPlus() {
+        let app = launch(extra: ["LULL_OPEN_SLEEP_OLD": "1"])
+        tap(app, "tab.history")
+        tap(app, "dayChip.2026-12-07")
+        tap(app, "addForDay")
+        tap(app, "tile.sleep")
+        let still = app.switches["stillAsleep"]
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
+        if (still.value as? String) != "1" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        XCTAssertEqual(still.value as? String, "1", "Still asleep is on")
+        XCTAssertTrue(app.buttons["sleep.save"].isEnabled, "no overlap: the new start is after the open sleep's start")
+        tap(app, "sleep.save")
+        XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 10), "the ask appears")
+        XCTAssertTrue(app.buttons["open.still"].exists)
+    }
+
+    /// A second Asleep right after the first is a double tap: no question, the open sleep stays.
+    @MainActor func testADoubleTapOnAsleepDoesNotAsk() {
+        let app = launch()
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
+        tap(app, "logButton"); tap(app, "tile.sleep"); tap(app, "sleep.save")
+        XCTAssertFalse(app.staticTexts["open.title"].waitForExistence(timeout: 3), "no question for a double tap")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
     }
 }

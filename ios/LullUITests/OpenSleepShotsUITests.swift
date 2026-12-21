@@ -10,7 +10,7 @@ final class OpenSleepShotsUITests: LullUITestCase {
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         if let category { app.launchArguments = ["-UIPreferredContentSizeCategoryName", category] }
         app.launch()
-        if openFirst { tap(app, "btn.asleep"); tap(app, "confirm.asleep") }
+        if openFirst { tap(app, "btn.asleep"); tap(app, "start.minus5"); tap(app, "confirm.asleep") }
         tap(app, "logButton"); tap(app, "tile.sleep"); tap(app, "sleep.save")
         XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 8))
         return app
