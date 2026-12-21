@@ -599,7 +599,11 @@ describe("LUL-112: a sleep starts while one is open", () => {
         endAt: new Date(utc("16:10")),
         payload: { location: "crib", endedBy: "auto" },
         source: "tap",
+        rev: 2,
+        createdAt: new Date(utc("14:10")),
+        updatedAt: new Date(utc("18:00")),
         deletedAt: null,
+        plannedRow: null,
       } as unknown as EventRow;
 
       expect(eventForModel(row, TIME_ZONE)).toMatchObject({
@@ -610,7 +614,11 @@ describe("LUL-112: a sleep starts while one is open", () => {
       expect(eventForModel({ ...row, payload: { location: "crib" } }, TIME_ZONE)).not.toHaveProperty(
         "endAtApproximate",
       );
+      expect(eventForModel(row, TIME_ZONE).payload).not.toHaveProperty("endedBy");
+      expect(eventJson(row)).toMatchObject({ endedBy: "auto" });
       expect(eventJson({ ...row, payload: {} } as EventRow)).not.toHaveProperty("endedBy");
+      // An open sleep never carries the mark, whatever its payload holds.
+      expect(eventJson({ ...row, endAt: null } as EventRow)).not.toHaveProperty("endedBy");
     });
   });
 

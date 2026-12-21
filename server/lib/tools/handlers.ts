@@ -12,7 +12,13 @@ import type { z } from "zod";
 
 import type { Db } from "../db/client";
 import { event, profileFact, type VolumeUnit } from "../db/schema";
-import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
+import { OpenSleepConflict } from "../events/open-sleep";
+import {
+  deleteEvent,
+  patchEvent,
+  upsertEventsWithBefore,
+  type EventWriter,
+} from "../events/store";
 import { HttpError } from "../http";
 import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
@@ -42,7 +48,7 @@ import { formatVolume, normalizePlannedVolumeMl } from "../planner/volume";
 import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
-import { addDays, clock, clock24, daysBetween, instantOfLocal } from "../time";
+import { addDays, clock, clock24, daysBetween, instantOfLocal, toLocalIso } from "../time";
 
 import type { TurnPurpose } from "./registry";
 import { TOOL_ARGS, type ToolArgs, type ToolName } from "./schemas";
@@ -59,6 +65,11 @@ export interface TurnDraft {
   context: PlanningContext;
   purpose: TurnPurpose;
   writer: EventWriter;
+  /**
+   * The app sent `X-Lull-Caps: open-sleep-ask` on the chat request (LUL-112): log_event does
+   * not start a sleep while one is open, and tells the model to ask when the baby woke.
+   */
+  openSleepAsk?: boolean;
   /** The working plan: the current plan's rows until the model changes them. */
   rows: PlanRow[] | null;
   /**
@@ -846,25 +857,59 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
     );
   }
   const id = randomUUID();
-  const [result] = await upsertEvents(
-    draft.db,
-    draft.writer,
-    [
-      {
-        id,
-        type: args.type,
-        startAt: args.startAt,
-        endAt: args.endAt ?? null,
-        payload: args.payload ?? {},
-        source: "model",
+  let stored: Awaited<ReturnType<typeof upsertEventsWithBefore>>;
+  try {
+    stored = await upsertEventsWithBefore(
+      draft.db,
+      draft.writer,
+      [
+        {
+          id,
+          type: args.type,
+          startAt: args.startAt,
+          endAt: args.endAt ?? null,
+          payload: args.payload ?? {},
+          source: "model",
+        },
+      ],
+      context.now,
+      { openSleepAsk: draft.openSleepAsk === true },
+    );
+  } catch (error) {
+    if (!(error instanceof OpenSleepConflict)) throw error;
+    // LUL-112: not a mistake of the call, so not a refusal to repair: the model gets the
+    // open sleep as the result and asks the parent.
+    const open = error.openSleep;
+    return done({
+      logged: false,
+      error: "open_sleep",
+      openSleep: {
+        ...open,
+        start: toLocalIso(new Date(open.start), context.timeZone),
+        expectedWakeAt: open.expectedWakeAt
+          ? toLocalIso(new Date(open.expectedWakeAt), context.timeZone)
+          : null,
       },
-    ],
-    context.now,
-  );
+      note:
+        "A sleep is already in progress, so nothing was logged. Ask the parent when the baby " +
+        "woke up from it. When they answer, set its endAt with edit_event, then log the new " +
+        "sleep. Do not log a second open sleep and do not guess the wake-up time.",
+    });
+  }
+  const [result] = stored.results;
   if (!result || result.status === "rejected") {
     return fail(
       result?.status === "rejected" ? result.error.message : "The event could not be stored.",
     );
+  }
+  // LUL-112, an older build: the server closed the sleep that was in progress. The parent
+  // sees it as a receipt of its own, with an Undo that opens the sleep again.
+  for (const closed of stored.autoClosed) {
+    draft.events.set(closed.event.id, closed.event);
+    draft.receipts.push({
+      text: `Ended ${describeEvent(closed.event, context.timeZone, volumeUnit)} (the end is a guess)`,
+      undo: { op: "restore", event: eventJson(closed.before) },
+    });
   }
   draft.events.set(id, result.event);
   draft.planMayChange = true;
@@ -872,7 +917,22 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
     text: `Logged ${describeEvent(result.event, context.timeZone, volumeUnit)}`,
     undo: { op: "delete", eventId: id },
   });
-  return done({ logged: true, eventId: id });
+  return done({
+    logged: true,
+    eventId: id,
+    ...(stored.autoClosed.length > 0
+      ? {
+          autoClosed: stored.autoClosed.map((closed) => ({
+            eventId: closed.event.id,
+            endAt: toLocalIso(closed.event.endAt!, context.timeZone),
+            endAtApproximate: true,
+          })),
+          note:
+            "A sleep was still in progress: the server ended it at a guessed time. Tell the " +
+            "parent, and ask when the baby really woke if it matters for the plan.",
+        }
+      : {}),
+  });
 }
 
 async function findEvent(draft: TurnDraft, id: string): Promise<EventRow | undefined> {

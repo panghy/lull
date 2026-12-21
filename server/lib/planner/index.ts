@@ -1690,7 +1690,13 @@ async function parentTurn(
   deviceId: string,
   input: Pick<
     TurnInput,
-    "purpose" | "reason" | "instruction" | "sourceDevice" | "onStreamEvent" | "safetyOrigin"
+    | "purpose"
+    | "reason"
+    | "instruction"
+    | "sourceDevice"
+    | "onStreamEvent"
+    | "safetyOrigin"
+    | "openSleepAsk"
   > & {
     text: string;
     memberId: string;
@@ -1726,6 +1732,7 @@ async function parentTurn(
       sourceDeviceId: deviceId,
       fallback: false,
       onStreamEvent: input.onStreamEvent,
+      openSleepAsk: input.openSleepAsk,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
@@ -1756,7 +1763,12 @@ export async function chatTurn(
   text: string,
   sourceDevice?: string,
   /** `hourCycle`: the app's 12/24-hour setting, for the receipts of the turn (LUL-93). */
-  options?: { onStreamEvent?: (event: ChatStreamEvent) => void; hourCycle?: HourCycle },
+  options?: {
+    onStreamEvent?: (event: ChatStreamEvent) => void;
+    hourCycle?: HourCycle;
+    /** `X-Lull-Caps: open-sleep-ask` came with the chat request (LUL-112). */
+    openSleepAsk?: boolean;
+  },
 ): Promise<ChatTurnJson> {
   const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: "chat",
@@ -1766,6 +1778,7 @@ export async function chatTurn(
     memberId,
     sourceDevice,
     onStreamEvent: options?.onStreamEvent,
+    openSleepAsk: options?.openSleepAsk,
   });
   return chatTurnJson(familyId, babyId, turn, {
     suppressSuggestion: needsParentSupport(text),

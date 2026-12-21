@@ -7,16 +7,25 @@
  * "after rev N" can never miss a write. (A plain sequence or a timestamp can: a slow
  * transaction may commit a lower value after a reader has already seen a higher one.)
  */
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 
 import { babyNotFound, findBabyById } from "../account";
 import type { Db, Tx } from "../db/client";
-import { baby, event, family, plan } from "../db/schema";
+import { baby, event, family, member, plan } from "../db/schema";
 import { HttpError, notFound, unauthorized } from "../http";
 import { matchPlannedRow } from "../planner/plans";
 import type { PlanRow } from "../planner/types";
 import { eventJson, type EventRow } from "../serialize";
 
+import {
+  autoCloseEnd,
+  ENDED_BY_AUTO,
+  ENDED_BY_KEY,
+  OpenSleepConflict,
+  openSleepInfo,
+  ownEndedBy,
+  type OpenSleepContext,
+} from "./open-sleep";
 import {
   eventIdOf,
   parseEventInput,
@@ -45,6 +54,24 @@ export type UpsertResult =
     };
 
 const ID_IN_USE = "This event id is already in use.";
+
+export interface UpsertOptions {
+  /**
+   * The caller sent `X-Lull-Caps: open-sleep-ask` (LUL-112): a new sleep while one is in
+   * progress is refused with `OpenSleepConflict` and nothing of the push is stored. Without
+   * it the new sleep is stored and the server closes the earlier one (see open-sleep.ts).
+   */
+  openSleepAsk?: boolean;
+}
+
+/** A sleep the server closed because a push started a new one (LUL-112). */
+export interface AutoClosedSleep {
+  event: EventRow;
+  before: EventRow;
+}
+
+const isOpenSleep = (row: Pick<EventRow, "type" | "endAt" | "deletedAt">) =>
+  row.type === "sleep" && row.endAt === null && row.deletedAt === null;
 
 /**
  * Locks the family for event writes and returns its current rev. The lock is the one an
@@ -165,13 +192,25 @@ function wonTimes(time: WriteTime, stored: EventRow | undefined) {
  *
  * One bad event is "rejected" on its own and the rest are stored, so an offline queue never
  * gets stuck. The caller must have checked that every raw event has a UUID id.
+ *
+ * A new sleep with no end while the baby has a sleep in progress (LUL-112): the events are
+ * judged in the order of the push, so a push that ends the open sleep first is fine. Else,
+ * with `openSleepAsk`, the whole push is refused (`OpenSleepConflict`); without it the
+ * earlier sleep is closed here, in the same transaction, and comes back in `autoClosed`
+ * unless the push itself wrote that sleep (then it is in `results`). The family lock makes
+ * two such pushes wait for each other, so they never leave two open sleeps.
  */
 export async function upsertEventsWithBefore(
   db: Db,
   session: EventWriter,
   rawEvents: unknown[],
   now: Date,
-): Promise<{ results: UpsertResult[]; beforeById: Map<string, EventRow> }> {
+  options: UpsertOptions = {},
+): Promise<{
+  results: UpsertResult[];
+  beforeById: Map<string, EventRow>;
+  autoClosed: AutoClosedSleep[];
+}> {
   const parsed = rawEvents.map((raw) => ({ id: eventIdOf(raw)!, input: parseEventInput(raw) }));
   const ids = [...new Set(parsed.map((item) => item.id))];
 
@@ -216,6 +255,38 @@ export async function upsertEventsWithBefore(
     }
     const claimedRowIds = new Set<string>();
 
+    // LUL-112: the sleeps in progress that this push does not name, read only when the push
+    // may start a sleep. `state` holds the ones it does name.
+    const startsOpenSleep = (id: string, input: EventInput) =>
+      !state.has(id) && isOpenSleep(input);
+    const openOutside = new Map<string, EventRow>();
+    let openSleepContext: OpenSleepContext | undefined;
+    if (parsed.some(({ id, input }) => input.ok && !foreign.has(id) && startsOpenSleep(id, input.value))) {
+      const openRows = await tx
+        .select()
+        .from(event)
+        .where(
+          and(
+            eq(event.babyId, babyRow.id),
+            eq(event.type, "sleep"),
+            isNull(event.endAt),
+            isNull(event.deletedAt),
+          ),
+        );
+      for (const row of openRows) if (!state.has(row.id)) openOutside.set(row.id, row);
+      const [familyRow] = await tx
+        .select({ timeZone: family.timeZone })
+        .from(family)
+        .where(eq(family.id, session.familyId));
+      openSleepContext = {
+        timeZone: familyRow?.timeZone ?? "UTC",
+        birthDate: babyRow.birthDate,
+        dueDate: babyRow.dueDate,
+        planRows: latestPlanRows,
+      };
+    }
+    const autoBefore = new Map<string, EventRow>();
+
     const dirty = new Set<string>();
     const outcomes: { id: string; status: UpsertResult["status"]; message?: string }[] = [];
     for (const { id, input } of parsed) {
@@ -226,6 +297,36 @@ export async function upsertEventsWithBefore(
       if (foreign.has(id)) {
         outcomes.push({ id, status: "rejected" });
         continue;
+      }
+      if (openSleepContext && startsOpenSleep(id, input.value)) {
+        const inProgress = [...openOutside.values(), ...state.values()]
+          .filter((row) => row.id !== id && isOpenSleep(row))
+          .sort((a, b) => b.startAt.getTime() - a.startAt.getTime());
+        if (inProgress.length > 0 && options.openSleepAsk) {
+          // Thrown inside the transaction: nothing of this push is stored.
+          const latest = inProgress[0]!;
+          const [starter] = latest.memberId
+            ? await tx
+                .select({ name: member.displayName })
+                .from(member)
+                .where(eq(member.id, latest.memberId))
+            : [];
+          throw new OpenSleepConflict(
+            openSleepInfo(latest, openSleepContext, starter?.name ?? null),
+          );
+        }
+        for (const row of inProgress) {
+          if (!autoBefore.has(row.id)) autoBefore.set(row.id, beforeById.get(row.id) ?? row);
+          state.set(row.id, {
+            ...row,
+            endAt: autoCloseEnd(row, input.value.startAt, openSleepContext),
+            payload: { ...row.payload, [ENDED_BY_KEY]: ENDED_BY_AUTO },
+            // The server's own write: stamped "now", so a late copy from a phone loses.
+            ...wonTimes(writeTime(undefined, now), row),
+          });
+          openOutside.delete(row.id);
+          dirty.add(row.id);
+        }
       }
       // `state` holds what this push has applied so far, so a second version of one event in
       // the same push is compared with the first one, not with the row in the database.
@@ -281,7 +382,16 @@ export async function upsertEventsWithBefore(
       }
       return { id, status, event: state.get(id)! };
     });
-    return { results, beforeById };
+    // A sleep the push itself created or changed is in `results` already.
+    const written = new Set(
+      outcomes
+        .filter(({ status }) => status === "created" || status === "updated")
+        .map(({ id }) => id),
+    );
+    const autoClosed = [...autoBefore]
+      .filter(([id]) => !written.has(id) && !foreign.has(id))
+      .map(([id, before]) => ({ event: state.get(id)!, before }));
+    return { results, beforeById, autoClosed };
   });
 }
 
@@ -290,21 +400,24 @@ export async function upsertEvents(
   session: EventWriter,
   rawEvents: unknown[],
   now: Date,
+  options: UpsertOptions = {},
 ): Promise<UpsertResult[]> {
-  return (await upsertEventsWithBefore(db, session, rawEvents, now)).results;
+  return (await upsertEventsWithBefore(db, session, rawEvents, now, options)).results;
 }
 
 /** Applies one parsed event to the in-memory state of this push and says what happened. */
 function applyInput(
   state: Map<string, EventRow>,
-  input: EventInput,
+  rawInput: EventInput,
   babyId: string,
   memberId: string | null,
   now: Date,
   latestPlanRows: PlanRow[],
   claimedRowIds: Set<string>,
 ): "created" | "updated" | "unchanged" | "stale" {
-  const current = state.get(input.id);
+  const current = state.get(rawInput.id);
+  // The mark of a sleep the server closed is the server's: see `ownEndedBy`.
+  const input = { ...rawInput, payload: ownEndedBy(rawInput, current) };
   const time = writeTime(input.updatedAt, now);
 
   if (!current) {
@@ -404,15 +517,17 @@ export async function patchEventWithBefore(
       payload: patch.payload ?? current.payload,
     });
     if (!next.ok) throw new HttpError(400, "invalid_request", next.message);
-    if (sameContent(current, { ...next.value, deletedAt: null })) {
+    // Editing the end of a sleep the server closed removes its mark (LUL-112).
+    const content = { ...next.value, payload: ownEndedBy(next.value, current) };
+    if (sameContent(current, { ...content, deletedAt: null })) {
       return { event: current, before: current };
     }
 
     const time = writeTime(patch.updatedAt, now);
     if (isStale(time, current, now)) throw staleError(current);
     const updated = await writeEvent(tx, session, rev, id, {
-      ...next.value,
-      ...(next.value.type !== "sleep" && current.plannedRow !== null ? { plannedRow: null } : {}),
+      ...content,
+      ...(content.type !== "sleep" && current.plannedRow !== null ? { plannedRow: null } : {}),
       ...wonTimes(time, current),
     });
     return { event: updated, before: current };

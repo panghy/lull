@@ -4,6 +4,7 @@ import { and, eq, lt, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { device, member, type DevicePlatform, type MemberRole } from "../db/schema";
+import { capsOf, LULL_CAPS_HEADER, OPEN_SLEEP_ASK_CAP } from "../events/open-sleep";
 import { getDeps } from "../deps";
 import {
   hourCycleOf,
@@ -44,6 +45,11 @@ export interface Session {
   widgetAction?: WidgetAction;
   /** `X-Lull-Hour-Cycle` (LUL-75): how the app writes a clock; "h12" when not sent (older apps). */
   hourCycle?: HourCycle;
+  /**
+   * `X-Lull-Caps` lists `open-sleep-ask` (LUL-112): this build asks the parent itself when a
+   * sleep is started while one is open. Absent for older builds, widgets and the Watch.
+   */
+  openSleepAsk?: boolean;
 }
 
 export function newDeviceToken(): { token: string; tokenHash: string } {
@@ -120,6 +126,9 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
     ...(babyHeader ? { babyHeader } : {}),
     ...(widgetAction ? { widgetAction } : {}),
     hourCycle: hourCycleOf(hourCycleHeader),
+    ...(capsOf(request.headers.get(LULL_CAPS_HEADER)).has(OPEN_SLEEP_ASK_CAP)
+      ? { openSleepAsk: true }
+      : {}),
   };
 }
 
