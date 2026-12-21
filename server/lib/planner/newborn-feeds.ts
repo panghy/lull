@@ -617,11 +617,16 @@ export function fillNewbornFeeds(
 
   // `last`: the feed before the gap looked at. Null: no feed is known, the gap starts now.
   let last: number | null = fedMs;
+  // `last` is a feed that is due and not given yet (a planned time in the past, not a feed):
+  // it will be given now at the earliest, so the gap to a feed of the model after it is
+  // counted from now. No feed of the model is moved because of a time in the past.
+  let lastIsDue = false;
   let index = 0;
   while (rows.length + added.length < MAX_PLAN_ROWS) {
     while (index < planned.length && last !== null && planned[index]! <= last) index += 1;
     const next = index < planned.length ? planned[index]! : null;
     const base: number = last ?? nowMs;
+    const from = lastIsDue ? Math.max(base, nowMs) : base;
     // Counted from the last logged feed, and a feed has come due since.
     const overdue = last !== null && last === fedMs && cameDue !== null;
     // The same for a baby who is past the longest gap with nothing shown as due: see `staleFed`.
@@ -638,19 +643,22 @@ export function fillNewbornFeeds(
       if (inReach && clear) {
         added.push(keep <= nowMs ? dueRowAt(keep) : rowAt(keep));
         last = keep;
+        lastIsDue = keep <= nowMs;
         continue;
       }
     }
     // A feed of the model stands when it is within the longest gap, and when it is the feed
     // for a baby who is due: one planned for now, give or take.
-    if (next !== null && (next - base <= maxGapBefore(next, night, band) || (overdue && next <= soon))) {
+    if (next !== null && (next - from <= maxGapBefore(next, night, band) || (overdue && next <= soon))) {
       last = next;
+      lastIsDue = next <= nowMs;
       index += 1;
       continue;
     }
     if (stale) {
       added.push(overdueFeedRow());
       last = nowMs;
+      lastIsDue = false;
       continue;
     }
     if (overdue && cameDue !== null && fedMs !== null) {
@@ -665,17 +673,18 @@ export function fillNewbornFeeds(
         next - fedMs <= maxGapBefore(next, night, band) + SOON_MS;
       if (!ownSoon) added.push(dueRowAt(cameDue));
       last = cameDue;
+      lastIsDue = true;
       continue;
     }
     if (base + dayMax >= end) break;
     const late = next !== null ? movable.get(next) : undefined;
-    if (next !== null && late && next - base < 2 * minGap) {
+    if (next !== null && late && next - from < 2 * minGap) {
       // The model's feed is past the longest gap by so little that no feed fits before it
       // (it would be less than the shortest spacing from one of the two): two feeds a few
       // minutes apart help nobody. Its own feed comes earlier, and only as far as it has to:
       // to the longest gap of the night when that is in the night, of the day otherwise.
-      const byNight = base + band.maxGapNightMin * MINUTE;
-      let to = inNight(byNight) && byNight < next ? byNight : base + dayMax;
+      const byNight = from + band.maxGapNightMin * MINUTE;
+      let to = inNight(byNight) && byNight < next ? byNight : from + dayMax;
       // With nothing logged the gap is counted from now, which moves on: the time this feed
       // was brought to in the plan in force is kept, so it does not slide later.
       const was = plan.keepTimes ? (previous ?? []).find((row) => row.id === late.id && isAnyFeed(row)) : undefined;
@@ -684,6 +693,7 @@ export function fillNewbornFeeds(
       if (to < next && canMoveTo(late, to)) {
         moveEarlier(late, to);
         last = to;
+        lastIsDue = false;
         index += 1;
         continue;
       }
@@ -703,6 +713,7 @@ export function fillNewbornFeeds(
     at = outsideNaps(at, base, next);
     added.push(rowAt(at));
     last = at;
+    lastIsDue = false;
   }
   if (added.length === 0 && moved.size === 0) return rows;
   return byLikely([...rows.map((row) => moved.get(row.id) ?? row), ...added]);
