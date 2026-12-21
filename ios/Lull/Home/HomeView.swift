@@ -396,6 +396,7 @@ struct HomeView: View {
         // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned. A
         // decision card is pinned in the buttons' place (they are hidden while it asks), so its choices are never under the zone bar
         let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize) && store.homeDecision(now: now) == nil
+            && store.bottleFollowUp(now: store.now) == nil   // LUL-81: the bottle card is pinned as a decision card is
         // the part under the ring is about 330 points; the top bar and the fade take another 60
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
         // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to

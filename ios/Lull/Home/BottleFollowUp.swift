@@ -70,9 +70,9 @@ enum BottleFollowUp {
 
     /// "How did the 4:10 bottle go?": the logged time, in the app's time style.
     static func title(_ e: EventDTO, calendar: Calendar) -> String { "How did the \(Fmt.clock(e.start, calendar: calendar)) bottle go?" }
-    /// "120 ml formula": the amount and the milk.
+    /// "120 ml formula": the bottle as given (offered; the same as taken for a finished one, and still that after an answer) and the milk.
     static func detail(_ e: EventDTO, unit: VolumeUnit) -> String {
-        let amount = unit.format(loggedMl(e))
+        let amount = unit.format(offered(e) ?? loggedMl(e))
         guard let milk = e.payload["milk"]?.stringValue, !milk.isEmpty else { return amount }
         return "\(amount) \(milk.replacingOccurrences(of: "_", with: " "))"
     }
