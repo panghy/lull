@@ -2,8 +2,9 @@ import XCTest
 import SwiftUI
 @testable import Lull
 
-/// An iPad ring popup is a popover only when its ideal size fits from the tapped target, below it (preferred) or above it; otherwise it opens
-/// as a card (the sheet the iPhone uses). Decided from the window's space, not the device, so Split View is covered too.
+/// An iPad ring popup is a popover only when its ideal size fits from the tapped target: under it (preferred), over it, or beside it (LUL-73);
+/// otherwise it opens as a card (the sheet the iPhone uses). Decided from the window's space, not the device, so Split View is covered too.
+/// The order and its three conditions in full: RingPopoverOrderTests.
 @MainActor final class RingPopoverFitTests: XCTestCase {
     // iPad mini (6th generation): 744 × 1133 points, 24 pt status bar and 20 pt home indicator
     let miniPortrait = CGRect(x: 0, y: 24, width: 744, height: 1133 - 24 - 20)
@@ -20,11 +21,11 @@ import SwiftUI
         XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 500, height: 377), anchor: target(300, 900), container: miniPortrait), .above)
     }
 
-    func testACardWhenNeitherFits() {
-        // the 9:10 nap low on the left in landscape: 470 tall fits neither under (299 pt) nor over it (303 pt)
-        XCTAssertNil(RingPopover.placement(ideal: CGSize(width: 500, height: 470), anchor: target(158, 352), container: miniLandscape))
-        // a bottom-left badge in portrait: the editor fits neither under nor over it
-        XCTAssertNil(RingPopover.placement(ideal: CGSize(width: 440, height: 700), anchor: target(106, 480), container: miniPortrait))
+    func testBesideWhenNeitherUnderNorOverFitsAndACardWhenNothingDoes() {
+        // LUL-73: the 9:10 nap low on the left in landscape: 470 tall fits neither under (299 pt) nor over it (303 pt), but beside it
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 500, height: 470), anchor: target(158, 352), container: miniLandscape), .trailing)
+        // a bottom-left badge in portrait: the editor fits neither under nor over it, but beside it
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 700), anchor: target(106, 480), container: miniPortrait), .trailing)
         // taller than the window: never a popover
         XCTAssertNil(RingPopover.placement(ideal: CGSize(width: 440, height: 700), anchor: target(400, 200), container: miniLandscape))
     }

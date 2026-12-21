@@ -345,6 +345,9 @@ enum RingPopover {
         return CGRect(origin: origin, size: ideal)
     }
 
+    /// The editor's (and the decision's) ideal size in a popover at a text size: 440 × 700.
+    static func editorIdealSize(_ textSize: DynamicTypeSize) -> CGSize { CGSize(width: PadPopover.width(.editor), height: 700) }
+
     /// The ring's centre, where its label and countdown are: the middle 56% across, 24% to 84% down the sky dome.
     static func centre(ofRing ring: CGRect) -> CGRect {
         CGRect(x: ring.minX + ring.width * 0.22, y: ring.minY + ring.height * 0.24, width: ring.width * 0.56, height: ring.height * 0.60)
