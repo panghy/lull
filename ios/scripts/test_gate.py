@@ -177,7 +177,9 @@ def summary_text(run_dir, t0, t1, build=0.0, load_summary=xcresult_summary):
     guard = os.path.join(run_dir, "memory-guard")
     if os.path.exists(guard):
         ok = False
-        lines.append("memory guard: " + open(guard).read().strip() + " (the run was stopped)")
+        # RD/memory-guard-at-end: the guard's last word tripped once every suite had ended (nothing was stopped; the run still fails)
+        when = "after the suites ended" if os.path.exists(os.path.join(run_dir, "memory-guard-at-end")) else "the run was stopped"
+        lines.append("memory guard: " + open(guard).read().strip() + f" ({when})")
     if build:
         lines.append(f"build-for-testing: {build / 60:.1f} min")
     if not expected:

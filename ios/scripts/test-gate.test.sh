@@ -582,7 +582,8 @@ rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECO
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/late" 2>&1)" || rc=$?
 rm -f "$tmp/state/swap"
 [ "$rc" -ne 0 ] || fail "22: swap over the limit at the end fails the run: $out"
-echo "$out" | grep -q "memory guard: swap 11366 MB over the 10240 MB limit (the run was stopped)" || fail "22: with the reason: $out"
+echo "$out" | grep -q "memory guard: swap 11366 MB over the 10240 MB limit (after the suites ended)" || fail "22: with the reason, and when: $out"
+[ -f "$tmp/late/run-1/26.5/memory-guard-at-end" ] || fail "22: the run records that the trip came at the end"
 echo "$out" | grep -q "peak swap: 11.1 GB" || fail "22: the last sample is in the peak: $out"
 echo "$out" | grep -q "^RESULT: FAIL" || fail "22: RESULT FAIL: $out"
 [ "$(grep -c 'swap=' "$tmp/late/run-1/26.5/mem.log")" -ge 2 ] || fail "22: one sample at the start, one at the end: $(cat "$tmp/late/run-1/26.5/mem.log")"

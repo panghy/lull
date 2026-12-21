@@ -165,7 +165,20 @@ class RunDirTests(unittest.TestCase):
         os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
         self.write("memory-guard", "swap 10500 MB over the 10240 MB limit\n")
         text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
-        self.assertIn("memory guard: swap 10500 MB", text)
+        self.assertIn("memory guard: swap 10500 MB over the 10240 MB limit (the run was stopped)", text)
+        self.assertTrue(text.endswith("RESULT: FAIL"), text)
+
+    def test_a_memory_guard_trip_after_the_suites_ended_says_so(self):
+        # the guard's last word (LUL-84): nothing was stopped, every suite had ended; the run still fails
+        self.healthy_mem()
+        self.write("expected", "unit 26.5\n")
+        self.write("unit-26.5.time", "unit 26.5 0 100.0 160.0\n")
+        os.mkdir(os.path.join(self.d, "unit-26.5.xcresult"))
+        self.write("memory-guard", "swap 11366 MB over the 10240 MB limit\n")
+        self.write("memory-guard-at-end", "")
+        text = test_gate.summary_text(self.d, 100.0, 160.0, load_summary=lambda b: summary(5, 0))
+        self.assertIn("memory guard: swap 11366 MB over the 10240 MB limit (after the suites ended)", text)
+        self.assertNotIn("the run was stopped", text)
         self.assertTrue(text.endswith("RESULT: FAIL"), text)
 
     def test_the_summary_reports_peak_swap_and_lowest_free_memory(self):

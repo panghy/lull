@@ -396,7 +396,7 @@ mem_check() { # RUN_DIR: the guard over the whole mem.log; true (and RD/memory-g
 mem_last_word() { # RUN_DIR
   [ ! -f "$1/memory-guard" ] || return 0
   mem_sample "$1"
-  mem_check "$1" || true
+  if mem_check "$1"; then : > "$1/memory-guard-at-end"; fi   # the summary says when: after the suites ended, nothing was stopped
 }
 
 GUARD_SINCE=""
@@ -483,7 +483,7 @@ for k in $(seq 1 "$REPEAT"); do
     fi
     if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
       RAN_ANY=1
-      rm -f "$RD/memory-guard"   # a stop that came after every suite had finished green does not count against them
+      rm -f "$RD/memory-guard" "$RD/memory-guard-at-end"   # a stop that came after every suite had finished green does not count against them
       { echo "== run $k, iOS $os (resumed: every suite already green)"
         python3 "$GATE_PY" summary "$RD" 0 0 || true; } | tee "$RD/summary.txt"
       grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
@@ -494,7 +494,7 @@ for k in $(seq 1 "$REPEAT"); do
     if [ -n "$KEEP" ]; then
       # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
       for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
-      rm -f "$RD/memory-guard" "$RD/summary.txt"
+      rm -f "$RD/memory-guard" "$RD/memory-guard-at-end" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
       echo "$RUN_STAMP" > "$RD/head"
@@ -537,11 +537,13 @@ for k in $(seq 1 "$REPEAT"); do
     for p in "${JOB_PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
     JOB_PIDS=()
     T1="$(now)"
-    # stop the sampler, then what it had started (its sleep would hold the output open), before the guard's last word
+    # stop the sampler and what it had started (its sleep would hold the output open), before the guard's last word. Frozen first, so
+    # it cannot start another child between the list and the kill; the TERM it gets while frozen ends it once it runs again.
+    kill -STOP "$MEM_PID" 2>/dev/null || true
     mem_kids="$(pgrep -P "$MEM_PID" 2>/dev/null || true)"
-    kill "$MEM_PID" 2>/dev/null || true
+    kill "$MEM_PID" $mem_kids 2>/dev/null || true
+    kill -CONT "$MEM_PID" 2>/dev/null || true
     wait "$MEM_PID" 2>/dev/null || true
-    for p in $mem_kids; do kill "$p" 2>/dev/null || true; done
     MEM_PID=""
     mem_last_word "$RD"
     {

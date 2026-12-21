@@ -14,8 +14,8 @@
 #   unit: a LullTests class. The unit suite runs whole on every version; these rows only say what covers an area there.
 #
 # The Watch: the watch suite runs on its own watch simulator (the newest watchOS, not paired with any iPhone), so the iOS version
-# does not reach it, and running it with both passes would test the same thing: it runs once, with the smoke pass. What the iOS version can change is the
-# phone's side: the Watch bridge and the complication pushes, in the unit suite (below).
+# does not reach it, and running it with both passes would test the same thing: it runs once, with the smoke pass. What the iOS
+# version can change is the phone's side: the Watch bridge and the complication pushes, in the unit suite (below).
 # The Live Activity: FeedUITests/testBreastTimerFromFeedingSwitchPauseAndDone checks the real card (UI tests run the app with
 # ActivityKit) through the app's debug readout (LULL_LA_READOUT): a feed_breast card while the feed runs, none for it after Done,
 # and no request ActivityKit refused. The card's content is checked by LiveActivitiesTests. LiveActivityUITests only saves
