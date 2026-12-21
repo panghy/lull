@@ -746,17 +746,12 @@ struct HomeView: View {
             DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
         }
         if let n = store.planNotice {
-            let line = n.text(calendar: store.calendar)
-            switch n {
-            case .flagged:
+            let line = n.text(calendar: store.calendar, now: store.now)
+            if n.showsFlag {
                 Label(line, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
                     .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
-            case .unloggedSleep:
-                Button { Haptics.tap(); PlanNotice.openSleepLog() } label: {
-                    Text(line).font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(line)
-                    .accessibilityHint(n.accessibilityHint ?? "").accessibilityAddTraits(.isButton).accessibilityIdentifier("unloggedSleepLine")
+            } else {
+                UnloggedSleepLine(notice: n, calendar: store.calendar, now: store.now)
             }
         }
         if let notice = store.babyNotice {

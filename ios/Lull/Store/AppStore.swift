@@ -775,15 +775,15 @@ final class AppStore {
         saveBlob("doctorDismissed", dismissedDoctorIDs)
     }
 
-    /// Why the plan is flagged, while it is.
-    var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
-
     /// LUL-110: the one line Home shows in the plan-note spot. A plan flagged for another reason gets the plain flagged line, never the
-    /// server's note (that stays in `planNote`), and keeps the spot even if the hint is there too; else the unlogged-sleep line.
+    /// server's note, and keeps the spot even if the hint is there too; else the unlogged-sleep line. The hint is as old as the plan
+    /// (the store refuses older plans after a write, and the local shift copies the old plan, field and all), so a sleep in the local log
+    /// that is still going, or that ended after the wake, hides the line at once.
     var planNotice: PlanNotice? {
         if plan?.status == "flagged" { return .flagged }
-        if let u = plan?.likelyUnloggedSleep { return .unloggedSleep(since: u.lastWakeAt) }
-        return nil
+        guard let u = plan?.likelyUnloggedSleep else { return nil }
+        let logged = events.contains { $0.type == EventKind.sleep && !$0.deleted && ($0.end == nil || $0.end! > u.lastWakeAt) }
+        return logged ? nil : .unloggedSleep(since: u.lastWakeAt)
     }
 
     /// The decision banner to show: none once its deadline has passed.

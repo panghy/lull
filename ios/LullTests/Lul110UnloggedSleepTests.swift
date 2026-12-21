@@ -6,6 +6,7 @@ import SwiftData
 @MainActor final class Lul110UnloggedSleepTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     var containers: [ModelContainer] = []
+    var noon: Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 14, minute: 10))! }
     let raw = "The wake window before a planned nap is 6 h. That is more than twice the top of the usual range at this age (1 h)."
     override func tearDown() { Fmt.use24hOverride = nil }
 
@@ -39,7 +40,77 @@ import SwiftData
         XCTAssertNil(try decode(#","likelyUnloggedSleep":"x""#).likelyUnloggedSleep)
     }
 
+    func testAMillisecondTimestampDecodes() throws {
+        let p = try decode(#","likelyUnloggedSleep":{"lastWakeAt":"2026-12-08T08:40:00.000Z"}"#)
+        XCTAssertEqual(p.likelyUnloggedSleep?.lastWakeAt, wake(8, 40))
+    }
+    func testFlaggedPlusTheHintThroughJSONShowsOnlyTheFlaggedLine() throws {
+        let store = try makeStore()
+        let json = #"{"rows":[],"status":"flagged","note":"raw guard text","createdAt":"2026-12-08T13:10:00Z","likelyUnloggedSleep":{"lastWakeAt":"2026-12-08T08:40:00Z"}}"#
+        show(store, try LullJSON.decoder.decode(PlanDTO.self, from: Data(json.utf8)))
+        XCTAssertEqual(store.planNotice, .flagged)
+    }
+
     // MARK: Home model
+
+    /// The server's hint is as old as the plan: a sleep logged here since hides the line at once, without waiting for a newer plan.
+    private func hinted(_ store: AppStore) {
+        var plan = PlanDTO(rows: []); plan.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: wake(8, 40))
+        show(store, plan)
+        XCTAssertNotNil(store.planNotice, "the line shows before the log")
+    }
+    func testStartingASleepHidesTheLineAtOnce() throws {
+        let store = try makeStore(); hinted(store)
+        store.log(EventKind.sleep, start: wake(14, 10))
+        XCTAssertNil(store.planNotice)
+    }
+    func testAPastSleepEndingAfterTheWakeHidesTheLine() throws {
+        let store = try makeStore(); hinted(store)
+        store.log(EventKind.sleep, start: wake(9, 0), end: wake(10, 0))
+        XCTAssertNil(store.planNotice)
+    }
+    func testASleepThatEndedBeforeTheWakeKeepsTheLine() throws {
+        let store = try makeStore(); hinted(store)
+        store.log(EventKind.sleep, start: wake(6, 0), end: wake(8, 0))
+        XCTAssertEqual(store.planNotice, .unloggedSleep(since: wake(8, 40)))
+    }
+    func testADeletedSleepDoesNotHideTheLine() throws {
+        let store = try makeStore(); hinted(store)
+        let e = store.log(EventKind.sleep, start: wake(9, 0), end: wake(10, 0))
+        _ = store.delete(id: e.id)
+        XCTAssertEqual(store.planNotice, .unloggedSleep(since: wake(8, 40)))
+    }
+
+    // MARK: an old wake
+
+    private func day(_ d: Int, _ h: Int, _ m: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: d, hour: h, minute: m))! }
+    func testAWakeFromYesterdayReadsYesterdayAt() {
+        let n = PlanNotice.unloggedSleep(since: day(7, 20, 40))
+        Fmt.use24hOverride = false
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since yesterday at 8:40 PM. Log a nap to keep the plan on track.")
+        XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: noon), "No sleep logged since yesterday at 8:40 PM")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40. Log a nap to keep the plan on track.")
+        XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40")
+        XCTAssertEqual(n.leadText(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40. ")
+    }
+    func testTheMidnightEdge() {
+        Fmt.use24hOverride = false
+        let midnight = day(8, 0, 0)
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: midnight.addingTimeInterval(-1)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since yesterday at 11:59 PM."))
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: midnight).text(calendar: cal, now: noon).hasPrefix("No sleep logged since 12:00 AM."), "00:00 today is today")
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: day(7, 0, 0)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since yesterday at 12:00 AM."))
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: day(6, 23, 59)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since 11:59 PM."), "two days back is not yesterday")
+    }
+    func testYesterdayFollowsTheStoreCalendarsTimeZone() {
+        Fmt.use24hOverride = true
+        var tokyo = cal; tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!   // UTC+9
+        // 2026-12-08 12:00 UTC is 21:00 on the 8th in Tokyo; 2026-12-07 14:30 UTC is 23:30 on the 7th there: yesterday in Tokyo too
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: day(7, 14, 30)).text(calendar: tokyo, now: day(8, 12, 0)).hasPrefix("No sleep logged since yesterday at 23:30."))
+        // 2026-12-07 15:30 UTC is 00:30 on the 8th in Tokyo: today there, though it is the 7th in UTC
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: day(7, 15, 30)).text(calendar: tokyo, now: day(8, 12, 0)).hasPrefix("No sleep logged since 00:30."))
+    }
+
 
     func testTheLineIsDimWithNoFlagIn12And24Hour() throws {
         let store = try makeStore()
@@ -47,20 +118,39 @@ import SwiftData
         show(store, plan)
         let n = try XCTUnwrap(store.planNotice)
         Fmt.use24hOverride = false
-        XCTAssertEqual(n.text(calendar: cal), "No sleep logged since 8:40 AM. Log a nap to keep the plan on track.")
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since 8:40 AM. Log a nap to keep the plan on track.")
         Fmt.use24hOverride = true
-        XCTAssertEqual(n.text(calendar: cal), "No sleep logged since 08:40. Log a nap to keep the plan on track.")
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since 08:40. Log a nap to keep the plan on track.")
         XCTAssertFalse(n.showsFlag)
-        XCTAssertEqual(n.accessibilityHint, "Opens the sleep log")
+        XCTAssertEqual(n.accessibilityHint, "Opens the log on Sleep")
+        XCTAssertNil(PlanNotice.flagged.accessibilityHint)
+    }
+    /// P&D r2: VoiceOver reads the time (Fmt.time) without the call to action, and the hint says where the tap goes.
+    func testVoiceOverLabelAndHintIn12And24Hour() {
+        let n = PlanNotice.unloggedSleep(since: wake(8, 40))
+        Fmt.use24hOverride = false
+        XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: noon), "No sleep logged since 8:40 AM")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: noon), "No sleep logged since 08:40")
+        XCTAssertEqual(n.accessibilityHint, "Opens the log on Sleep")
+        XCTAssertNil(PlanNotice.flagged.accessibilityLabel(calendar: cal, now: noon))
+    }
+    /// The visible line is the sentence plus the tappable tail; the tail is "Log a nap" and ends the sentence text.
+    func testTheTailOfTheLineIsTheActionPhrase() {
+        Fmt.use24hOverride = false
+        let n = PlanNotice.unloggedSleep(since: wake(8, 40))
+        XCTAssertEqual(PlanNotice.actionPhrase, "Log a nap")
+        XCTAssertEqual(n.leadText(calendar: cal, now: noon), "No sleep logged since 8:40 AM. ")
+        XCTAssertEqual(n.leadText(calendar: cal, now: noon) + PlanNotice.actionPhrase + " to keep the plan on track.", n.text(calendar: cal, now: noon))
+        XCTAssertEqual(n.trailText, " to keep the plan on track.")
     }
     func testAFlaggedPlanShowsThePlainLineWithTheFlagAndNeverTheGuardText() throws {
         let store = try makeStore()
         show(store, PlanDTO(rows: [], status: "flagged", note: raw))
         let n = try XCTUnwrap(store.planNotice)
-        XCTAssertEqual(n.text(calendar: cal), "Some of today's times may be off. Check that recent sleeps and feeds are logged.")
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "Some of today's times may be off. Check that recent sleeps and feeds are logged.")
         XCTAssertTrue(n.showsFlag)
-        XCTAssertFalse(n.text(calendar: cal).contains("twice the top of the usual range"))
-        XCTAssertEqual(store.planNote, raw, "the server's note stays available to the debug page")
+        XCTAssertFalse(n.text(calendar: cal, now: noon).contains("twice the top of the usual range"))
     }
     func testTheLineGoesWithThePlanRefresh() throws {
         let store = try makeStore()
@@ -77,7 +167,7 @@ import SwiftData
         show(store, plan)
         XCTAssertEqual(store.planNotice, .flagged)
         XCTAssertTrue(store.planNotice?.showsFlag == true)
-        XCTAssertFalse(store.planNotice?.text(calendar: cal).contains("No sleep logged") ?? true)
+        XCTAssertFalse(store.planNotice?.text(calendar: cal, now: noon).contains("No sleep logged") ?? true)
     }
     func testAFreshPlanHasNoNotice() throws {
         let store = try makeStore(); show(store, PlanDTO(rows: []))

@@ -185,8 +185,8 @@ final class HomeUITests: LullUITestCase {
         let app = launch(extra: ["LULL_UNLOGGED_SLEEP": "1"])
         let line = app.buttons["unloggedSleepLine"]
         XCTAssertTrue(line.waitForExistence(timeout: 8))
-        XCTAssertTrue(line.label.hasPrefix("No sleep logged since "), line.label)
-        XCTAssertTrue(line.label.hasSuffix("Log a nap to keep the plan on track."), line.label)
+        XCTAssertEqual(line.label, "No sleep logged since 8:40 AM", "VoiceOver reads the time without the call to action")
+        XCTAssertGreaterThanOrEqual(line.frame.height, 43.5, "the whole line is at least 44 pt tall")
         XCTAssertFalse(exists(app, "planNote", timeout: 1), "no flag line next to it")
         line.tap()
         XCTAssertTrue(app.buttons["sleep.save"].waitForExistence(timeout: 8), "the Sleep log is open")
