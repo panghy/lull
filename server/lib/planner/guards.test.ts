@@ -1644,3 +1644,47 @@ describe("the bounds while a night is in progress (LUL-121)", () => {
     expect(BOUNDS_PROBLEM_WORDS.sleep_before_morning).toBe("sleep planned before the morning wake");
   });
 });
+
+describe("no day sleep is not raised when no nap could fit before bedtime (LUL-121)", () => {
+  const ny = (hhmm: string) => new Date(`2026-12-08T${hhmm}:00-05:00`);
+  const bedtime = (likely: string): PlanRow => ({
+    id: "bedtime",
+    kind: "bedtime",
+    earliest: ny(likely).toISOString(),
+    likely: ny(likely).toISOString(),
+    latest: ny(likely).toISOString(),
+    why: "Bedtime.",
+  });
+  /** A 14-week-old (wake windows up to 1 h 45 min), awake, with no nap logged today. */
+  const base = (now: string, rows: PlanRow[]) => ({
+    rows,
+    now: ny(now),
+    ageDays: 98,
+    reference: referenceRow(98),
+    lastWakeAt: null,
+    openSleepId: null,
+    napsLoggedToday: 0,
+  });
+  const kinds = (now: string, rows: PlanRow[]) => inspectBounds(base(now, rows)).details.map((d) => d.kind);
+
+  it("21:00 with bedtime at 21:20: nothing is raised", () => {
+    expect(kinds("21:00", [bedtime("21:20")])).toEqual([]);
+    expect(inspectBounds(base("21:00", [bedtime("21:20")])).sleepProblems).toEqual([]);
+  });
+
+  it("an evening re-plan at 18:30 with bedtime at 19:15: nothing is raised", () => {
+    expect(kinds("18:30", [bedtime("19:15")])).toEqual([]);
+  });
+
+  it("14:00 with bedtime at 19:15 is still a day without naps", () => {
+    expect(kinds("14:00", [bedtime("19:15")])).toEqual(["no_day_sleep"]);
+  });
+
+  it("the limit is the top of the age's wake window, counted from now to the bedtime's likely time", () => {
+    // 1 h 44 min before bedtime: no nap fits. 1 h 45 min: one could.
+    expect(kinds("17:31", [bedtime("19:15")])).toEqual([]);
+    expect(kinds("17:30", [bedtime("19:15")])).toEqual(["no_day_sleep"]);
+    // A bedtime that is already past says nothing about a nap to come.
+    expect(kinds("19:30", [bedtime("19:15")])).toEqual([]);
+  });
+});
