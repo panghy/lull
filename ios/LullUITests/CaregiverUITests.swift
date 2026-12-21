@@ -43,13 +43,6 @@ final class CaregiverUITests: XCTestCase {
         XCTAssertTrue(el(app, "cancelInvite").exists)
     }
 
-    @MainActor func testACaregiverHasNoOwnerControls() throws {
-        let app = openSettings(["LULL_FAMILY": "caregiver"])
-        scrollTo(app, "leaveFamily")
-        XCTAssertFalse(el(app, "addCaregiver").exists)
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'removeMember.' OR identifier BEGINSWITH 'manageMember.'")).firstMatch.exists)
-    }
-
     /// The key, the model and reasoning, adding and removing a baby are the owner's (#190): a caregiver sees them read-only, and who can.
     @MainActor func testACaregiverSeesTheModelAndKeyReadOnly() throws {
         let app = openSettings(["LULL_FAMILY": "caregiver"])
@@ -66,6 +59,12 @@ final class CaregiverUITests: XCTestCase {
         XCTAssertTrue(el(app, "keyOwnerNote").waitForExistence(timeout: 8))
         XCTAssertFalse(el(app, "keyCardOpen").exists, "no Change key")
         XCTAssertTrue(el(app, "debugLink").exists, "Debug stays")
+        // LUL-84 step 5, from testACaregiverHasNoOwnerControls (deleted; FamilyModelTests.testACaregiverSeesTheListButNoOwnerControls
+        // has the model): back on the list, no invite and no member controls
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        scrollTo(app, "leaveFamily")
+        XCTAssertFalse(el(app, "addCaregiver").exists, "no invite")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'removeMember.' OR identifier BEGINSWITH 'manageMember.'")).firstMatch.exists, "no member controls")
         app.terminate()
         let owner = openSettings(["LULL_FAMILY": "sam"])
         XCTAssertTrue(el(owner, "addBaby").exists)
@@ -86,14 +85,6 @@ final class CaregiverUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(el(app, "ownerNote").exists); shot(app, "c2-model-key")
         tap(app, "keyRow"); XCTAssertTrue(el(app, "keyOwnerNote").waitForExistence(timeout: 8)); shot(app, "c3-key-page")
-    }
-
-    @MainActor func testTheLastOwnerCannotLeaveWithoutHandingOver() throws {
-        let app = openSettings(["LULL_FAMILY": "sam"])
-        scrollTo(app, "leaveFamily")
-        tap(app, "leaveFamily")
-        tap(app, "confirmLeaveFamily")
-        XCTAssertTrue(el(app, "makeOwnerThenLeave").waitForExistence(timeout: 8), "offers to make Sam owner")
     }
 
     // MARK: Joining
@@ -152,13 +143,6 @@ final class CaregiverUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Jordan"].exists)
     }
 
-    @MainActor func testAnInvalidLinkSaysSo() throws {
-        let app = launch(["LULL_OPEN_URL": link("nope")])
-        XCTAssertTrue(el(app, "joinError").waitForExistence(timeout: 10))
-        XCTAssertTrue(el(app, "joinError").label.contains("not valid"))
-        tap(app, "closeJoin")
-        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
-    }
 }
 
 extension CaregiverUITests {

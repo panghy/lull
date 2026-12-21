@@ -122,6 +122,16 @@ import XCTest
 
     // MARK: A sleep still going
 
+    /// LUL-84 step 5 (from HistoryUITests.testHistoryOpensOnTodayAndADayChipShowsThatDay, deleted): the day's heading. Its order and
+    /// counts are testADaysEntriesAreThatDaysNewestFirst's and testTheHeadingCountsNapsNightsFeedsAndDiapers'. Swiping past today is
+    /// testADayDoesNotMoveBeyondTodayAndSaysSo's; the chips of days to come being disabled is decided in the view (HistoryWeekViews)
+    /// and has no test now (listed in the LUL-84 notes).
+    func testTheDaysHeadingIsTheWeekdayTheDayAndTheMonth() {
+        let c = cal(firstWeekday: 1)
+        XCTAssertEqual(HistoryDay.title(day(2026, 12, 8, 14, 10, c), calendar: c), "Tuesday 8 December")
+        XCTAssertEqual(HistoryDay.title(day(2026, 12, 7, 0, 0, c), calendar: c), "Monday 7 December")
+    }
+
     func testASleepStillGoingFromLastEveningShowsOnToday() {
         let c = cal(firstWeekday: 1)
         let now = day(2026, 12, 8, 2, 0, c)

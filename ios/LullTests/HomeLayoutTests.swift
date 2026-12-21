@@ -397,7 +397,7 @@ import XCTest
 
     /// A view laid out again under the same probe name is a new instance; SwiftUI may deliver the old one's "gone" after the new one's
     /// first frame (NoMac, Dec 21: the SE's pinned zone bar and banner were forgotten that way). The new frame stays; a "gone" from the
-    /// instance that reported last forgets it.
+    /// instance that reported last forgets it; a frame from an instance that has gone is ignored (the 6b review's hardening).
     func testAnOldInstancesGoneDoesNotForgetANewOnesFrame() throws {
         let h = try LayoutHarness(EmptyView())
         harness = h
@@ -406,6 +406,9 @@ import XCTest
         h.record("zoneBar", frame, new)
         h.record("zoneBar", .null, old)
         XCTAssertEqual(h.frames["zoneBar"], frame, "the old instance's gone, after the new one's frame, forgets nothing")
+        // a late frame from an instance that has already gone (its last layout pass delivered after its onDisappear) is ignored
+        h.record("zoneBar", CGRect(x: 20, y: 280, width: 335, height: 66), old)
+        XCTAssertEqual(h.frames["zoneBar"], frame, "a frame from an instance that has gone does not replace the new one's")
         h.record("zoneBar", .null, new)
         XCTAssertNil(h.frames["zoneBar"], "the last reporter's gone forgets the frame")
     }
