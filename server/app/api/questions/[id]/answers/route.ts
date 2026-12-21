@@ -9,6 +9,15 @@ export const maxDuration = 120;
 
 type Params = { id: string };
 
+/**
+ * Where the app shows the question it answers (LUL-86): `X-Lull-Surface: home | chat`. A doctor line the answer
+ * triggers carries it as `safetyOrigin`. Absent (an older app) or unknown: Home.
+ */
+function surface(request: Request): "home" | "chat" | undefined {
+  const value = request.headers.get("x-lull-surface")?.trim().toLowerCase();
+  return value === "home" || value === "chat" ? value : undefined;
+}
+
 /** Answers or skips items of a question set. Items left out stay open. */
 export const POST = authedRoute<Params>(async (request, { db, session }, params) => {
   const id = parseEventId(params.id);
@@ -32,6 +41,7 @@ export const POST = authedRoute<Params>(async (request, { db, session }, params)
         skipped: answer.skipped === true,
       })),
       session.deviceHeader,
+      surface(request),
     ),
   );
 });
