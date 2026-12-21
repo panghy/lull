@@ -374,6 +374,50 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // LUL-87 round 4 at 69e1605.
+  it.each([
+    // 1. Family nouns as the subject of "is blue".
+    ["my lo is blue", 200, "airway"],
+    ["my son is blue", 200, "airway"],
+    ["my little one is blue", 200, "airway"],
+    ["LO is blue", 200, "airway"],
+    ["our daughter looks blue", 200, "airway"],
+    ["the newborn is blue", 200, "airway"],
+    ["our twins are blue", 200, "airway"],
+    // 2. A thing word earlier in the sentence is not the subject.
+    ["after his bath he has a temperature", 200, "generic"],
+    ["after his bath he has a temperature", 40, "young-fever"],
+    ["in the car he got a temperature", 200, "generic"],
+    ["in the car he got a temperature", 40, "young-fever"],
+    ["he's off his milk has a temperature", 200, "generic"],
+    ["he's off his milk has a temperature", 40, "young-fever"],
+    ["he's been off his milk all day has a temperature", 200, "generic"],
+    ["he's been off his milk all day has a temperature", 40, "young-fever"],
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["the room has a temperature reading of 22", 40, "none"],
+    ["the bedroom's got a temp of 18", 40, "none"],
+    ["the bottle has a temperature of 37", 40, "none"],
+    ["the room in here has a temperature", 40, "none"],
+    // 3. Checking questions.
+    ["how do I know if he has a temperature?", 40, "none"],
+    ["should I check if she has a temperature?", 40, "none"],
+    ["does he have a temperature?", 40, "none"],
+    ["he has a temperature, should I call?", 40, "young-fever"],
+    // 4. The parent's own temperature, and a past one that is gone.
+    ["he had a temperature last week but he's fine now", 200, "none"],
+    ["I have a temperature too", 200, "none"],
+    ["I've got a temp and so does he", 200, "none"],
+    ["he had a temperature this morning", 200, "generic"],
+    // 5. Capitalised words that are not the baby.
+    ["Mum is blue", 200, "none"],
+    ["Daddy's blue", 200, "none"],
+    ["Grandma is blue about leaving", 200, "none"],
+    ["Sleepsuit is blue", 200, "none"],
+    ["Onesie's blue", 200, "none"],
+  ] as [string, number, string][])("round 4: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   // LUL-87 round 3 at 404e845.
   it.each([
     // 1. Only fast/quick/hard breathing or nose/mouth breathing is reassurance.
