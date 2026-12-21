@@ -250,7 +250,6 @@ const MODEL_NOT_FOUND_RE =
 /** The model is there but not for this key, account or region. */
 const NO_ACCESS_RE =
   /not allowed|no access|(?:do|does) not have access|don't have access|access denied|not permitted|restricted|not available in your (?:region|country)/i;
-const CONTEXT_LENGTH_RE = /maximum context length|context (?:length|window) (?:is |of )?exceeded/i;
 const MODERATION_RE = /moderation|\bflagged\b/i;
 
 /** The codes that say the model itself is the problem: only these read "pick another model". */
@@ -258,7 +257,6 @@ const MODEL_PROBLEM_CODES: ReadonlySet<string> = new Set([
   "invalid_model",
   "model_not_found",
   "model_no_access",
-  "context_length",
 ]);
 
 export interface FailureClass {
@@ -277,8 +275,8 @@ export interface FailureClass {
  *   status, and a 4xx that names nothing (unsure: one more try, then the calm line).
  *   408 stays "timeout" and is tried once more as well.
  * - Lasting: 401 and a 403 about the key ("invalid_key"), 402 ("no_credit"), and "rejected":
- *   an invalid, unknown or closed model, a request over the model's context, or a 403
- *   moderation refusal (about this message: neither the key nor the model).
+ *   an invalid, unknown or closed model, or a 403 moderation refusal (about this message:
+ *   neither the key nor the model). A 400 that does not clearly name the model is passing.
  */
 export function classifyFailure(status: number, error: unknown): FailureClass {
   const record = (error && typeof error === "object" ? error : {}) as {
@@ -321,7 +319,6 @@ export function classifyFailure(status: number, error: unknown): FailureClass {
   if (INVALID_MODEL_RE.test(message)) return lasting("rejected", "invalid_model");
   if (noEndpoints) return passing("no_endpoints");
   if (MODEL_NOT_FOUND_RE.test(message)) return lasting("rejected", "model_not_found");
-  if (CONTEXT_LENGTH_RE.test(message)) return lasting("rejected", "context_length");
   if (status === 403) {
     // A 403 that names the model is about the model; any other 403 is about the key.
     return /\bmodel\b/i.test(message) && NO_ACCESS_RE.test(message)

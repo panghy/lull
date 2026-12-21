@@ -712,7 +712,7 @@ reads the status and OpenRouter's error object (`error.code`, `error.message`, w
 | A 4xx that names nothing (unsure) | `unavailable` | one retry in the turn, then the calm line |
 | 408 | `timeout` | one retry in the turn |
 | No bytes for 20 s, or the turn's cap | `timeout` | no retry in the turn |
-| Invalid model id, unknown model, a model closed to this key or region, over the model's context | `rejected` (`invalid_model`, `model_not_found`, `model_no_access`, `context_length`) | no retry; BYOK reads "Pick another model in Settings" |
+| Invalid model id, unknown model, a model closed to this key or region | `rejected` (`invalid_model`, `model_not_found`, `model_no_access`) | no retry; BYOK reads "Pick another model in Settings" |
 | 403 moderation (`metadata.reasons` / `flagged_input`) | `rejected` (`moderation`) | no retry; the calm line (it is about this message, not the key or the model) |
 | 401, any other 403 | `invalid_key` | no retry; the key line |
 | 402 | `no_credit` | no retry; the credit line |

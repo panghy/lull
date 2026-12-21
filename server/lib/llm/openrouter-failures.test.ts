@@ -163,6 +163,19 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
     ],
     // Unsure: a 4xx that names nothing. Tried once more, then the calm line.
     ["400 that names nothing", 400, error(400, "Bad request"), "unavailable", true, "unavailable:400", false],
+    // A 400 that is not clearly about the model id is unsure too, whatever else it says.
+    [
+      "400 over the model's context length",
+      400,
+      error(
+        400,
+        "This endpoint's maximum context length is 200000 tokens. However, you requested about 250000 tokens.",
+      ),
+      "unavailable",
+      true,
+      "unavailable:400",
+      false,
+    ],
     // Lasting, and the model is the problem: no retry, "pick another model".
     [
       "400 invalid model id",
@@ -207,18 +220,6 @@ describe("LUL-119: what a failed OpenRouter answer is taken for", () => {
       "rejected",
       false,
       "rejected:403:model_no_access",
-      true,
-    ],
-    [
-      "400 over the model's context length",
-      400,
-      error(
-        400,
-        "This endpoint's maximum context length is 200000 tokens. However, you requested about 250000 tokens.",
-      ),
-      "rejected",
-      false,
-      "rejected:400:context_length",
       true,
     ],
     // Lasting, but about this message, not the key and not the model: no retry, the calm line.
