@@ -472,7 +472,7 @@ struct HomeView: View {
                 .background(alignment: .top) {
                     if let w = window {
                         ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
-                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true)
+                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
                             .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
                     }
                 }

@@ -38,7 +38,9 @@ private struct LayoutProbeModifier: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if let sink {
+            // gone from the hierarchy: .null, so the harness forgets its last frame (an absent view never reads as present)
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sink(id, $0) }
+                .onDisappear { sink(id, .null) }
         } else {
             content
         }
@@ -47,6 +49,17 @@ private struct LayoutProbeModifier: ViewModifier {
 #endif
 
 extension View {
+    /// For a hidden copy laid out only to be measured (HomeView's zone bar): its probes report nothing, as a UI test cannot see it
+    /// either. Nothing in a release build. (NoMac, Dec 21: the zone bar's measuring copy reported "zoneBar" and "zoneLeft" with no bar
+    /// on screen.)
+    func layoutProbesOff() -> some View {
+        #if DEBUG
+        environment(\.layoutProbe, nil)
+        #else
+        self
+        #endif
+    }
+
     /// Names this view's frame for LullTests' layout harness (LUL-84). Nothing in a release build, nor in the app.
     func layoutProbe(_ id: String) -> some View {
         #if DEBUG

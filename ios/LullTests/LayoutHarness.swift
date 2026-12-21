@@ -47,7 +47,7 @@ import XCTest
         // the probes report in the window's space; the tests read the rendered view's (the same, unless it is offset: below)
         let sink: (String, CGRect) -> Void = { [weak self] id, frame in
             guard let self else { return }
-            record(id, frame.offsetBy(dx: -viewOrigin.x, dy: -viewOrigin.y))
+            record(id, frame.isNull ? .null : frame.offsetBy(dx: -viewOrigin.x, dy: -viewOrigin.y))
         }
         let root: AnyView
         if let typeSize {
@@ -101,9 +101,15 @@ import XCTest
     /// the screen, the Pro Max's on the 17 Pro, may get another bottom inset: the tests that need it print or check it).
     var safeArea: UIEdgeInsets { host?.view.safeAreaInsets ?? .zero }
 
+    /// `.null`: the view left the hierarchy, so its frame is forgotten.
     private func record(_ id: String, _ frame: CGRect) {
-        guard frames[id] != frame else { return }
-        frames[id] = frame
+        if frame.isNull {
+            guard frames[id] != nil else { return }
+            frames[id] = nil
+        } else {
+            guard frames[id] != frame else { return }
+            frames[id] = frame
+        }
         changes += 1
     }
 
