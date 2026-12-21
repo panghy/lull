@@ -1033,7 +1033,13 @@ struct BackfillDraft: Equatable {
         asleep ? OnboardingText.asleepSince(began, calendar: calendar) : "Night began \(Fmt.time(began, calendar: calendar))"
     }
     /// "Morning 6:00–7:15 AM": the ring's own range text, from the window start to the ring's end (the chip's two ends).
-    static func morningWindow(_ from: Date, _ to: Date, calendar: Calendar) -> String { "Morning \(RingText.range(from, to, calendar: calendar))" }
+    /// The range is glued so it never wraps inside itself (at AX5 it wraps as "Morning" / "6:00–7:15 AM"): a word joiner (U+2060, silent) round
+    /// the dash and a no-break space before AM/PM. RingText.range itself is the ring's and stays as it is.
+    static func morningWindow(_ from: Date, _ to: Date, calendar: Calendar) -> String {
+        let range = RingText.range(from, to, calendar: calendar)
+            .replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}").replacingOccurrences(of: " ", with: "\u{00A0}")
+        return "Morning \(range)"
+    }
 
     /// "Next nap about 3:45 PM · Bedtime about 7:10 PM"
     private func summary(_ plan: PlanDTO?) -> String? { planSummaryText(plan) }
