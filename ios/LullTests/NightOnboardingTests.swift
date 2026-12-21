@@ -501,7 +501,7 @@ import SwiftData
         let (m, store, _) = try await make(now: at(9, 3, 15))
         m.chooseNight(.asleep); m.setDownAt(at(8, 20, 30))
         m.addNap()
-        m.backfill.freeText = "nap at two"
+        m.backfill.freeText = "a bit fussy tonight"
         XCTAssertTrue(m.lineConflict)
         await m.chooseLine()
         XCTAssertEqual(m.step, .plan, "no loop back to the question")
@@ -511,7 +511,7 @@ import SwiftData
 
         let (u, store2, _) = try await make(now: at(9, 4, 30))
         u.chooseNight(.upForDay); u.setBedtime(at(8, 20, 15)); u.setWakeTime(at(9, 4, 10))
-        u.backfill.freeText = "he fed at 2"
+        u.backfill.freeText = "a bit fussy tonight"
         await u.chooseLine()
         XCTAssertEqual(sleeps(store2).first?.start, at(8, 20, 15))
         XCTAssertEqual(sleeps(store2).first?.end, at(9, 4, 10))
