@@ -28,8 +28,9 @@
 # Every suite's attachments (screenshots a test keeps with lifetime .keepAlways, e.g. the layout tests') are exported next to its
 # result bundle: <suite>-<os>-attachments/ (xcresulttool export attachments; its manifest.json maps the files to the tests).
 # The suites start one after the other (LUL-80): each later one waits LULL_GATE_STAGGER s (30), then for the load to settle again
-# (as after the boots, at most LULL_GATE_STAGGER_SETTLE_MAX s, 120), unless every earlier suite has finished; starts.log and the
-# summary give each suite's start and the load then.
+# (as after the boots) for at most LULL_GATE_STAGGER_SETTLE_MAX s, unless every earlier suite has finished. Its default is 0, the
+# stagger only: in TF43 the running phone suite kept the load at 60-176 and every later settle hit a 120 s cap for nothing.
+# starts.log and the summary give each suite's start and the load then.
 #
 # Simulators: the script creates fresh ones named lull-gate-<pid>-* and deletes them when it ends, and deletes any lull-gate-<pid>-*
 # whose gate process is gone (a stopped run's). It never touches other simulators (test_gate_test.py checks the name rules).
@@ -72,8 +73,8 @@ python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a nu
 # default); a typo is never read as no wait or as the default
 SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-480}"
 case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a positive whole number of seconds: \"$SETTLE_MAX\"" >&2; exit 2 ;; esac
-STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-120}"
-case "$STAGGER_SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a positive whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
+STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-0}"   # 0: no settle before a later suite, the stagger only
+case "$STAGGER_SETTLE_MAX" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
 STAGGER="${LULL_GATE_STAGGER:-30}"
 # 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
 case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
@@ -317,14 +318,17 @@ sampler_check() {
   fi
 }
 
-# Before every suite but the first (LUL-80): wait STAGGER s, then settle again, at most STAGGER_SETTLE_MAX s; the earlier suites'
-# runners and clones are what drive the load now (TF42: 4 suites started at once took the 1-min load to 113-340 for ~6 min, and
+# Before every suite but the first (LUL-80): wait STAGGER s, then settle again, at most STAGGER_SETTLE_MAX s (0, the default: no
+# settle); the earlier suites' runners and clones are what drive the load now (TF42: 4 suites started at once took the 1-min load to 113-340 for ~6 min, and
 # load-sensitive tests timed out in it). Once every earlier suite has finished nothing of ours drives the load: no wait then. Stops
 # at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
 stagger() {
   local end=$(( $(date +%s) + STAGGER ))
   while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep 1; done
-  if jobs_running; then
+  if [ "$STAGGER_SETTLE_MAX" = 0 ]; then
+    SETTLE_LOAD="$(load_now)"
+    SETTLE_LOAD="${SETTLE_LOAD:-unknown} (limit $(load_limit)), no settle (stagger only)"
+  elif jobs_running; then
     settle "$STAGGER_SETTLE_MAX"
   else
     SETTLE_LOAD="$(load_now)"
