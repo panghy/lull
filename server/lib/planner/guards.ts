@@ -208,6 +208,26 @@ function expectedWake(
   return new Date(Date.parse(row.likely) + longestNapMin * 60_000);
 }
 
+/** A last wake older than this says nothing about today: neither the check nor the hint uses it. */
+const UNLOGGED_SLEEP_MAX_AGE_MS = 24 * HOUR_MS;
+
+/**
+ * LUL-110: the last logged wake is already longer ago than the wake-window limit of this age
+ * (twice the top of the usual range), so a sleep since then was most likely not logged. The
+ * bounds check does not measure the next wake window from that wake, and the plan carries this
+ * as `likelyUnloggedSleep` for the app. Null while asleep, inside the limit, or a day later.
+ */
+export function likelyUnloggedSleep(
+  input: Pick<BoundsInput, "now" | "lastWakeAt" | "reference">,
+): { lastWakeAt: Date } | null {
+  if (!input.lastWakeAt) return null;
+  const awakeMs = input.now.getTime() - input.lastWakeAt.getTime();
+  const limitMs = input.reference.wakeWindowMin[1] * 2 * MINUTE_MS;
+  return awakeMs > limitMs && awakeMs < UNLOGGED_SLEEP_MAX_AGE_MS
+    ? { lastWakeAt: input.lastWakeAt }
+    : null;
+}
+
 /**
  * Checks the wide bounds of a plan and separates plan/sleep problems (which flag the plan)
  * from per-row feed problems (which trigger a retry, then drop only the offending feed row
@@ -273,7 +293,15 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
 
   const first = upcoming[0];
-  if (first && input.lastWakeAt && input.now.getTime() - input.lastWakeAt.getTime() < 86_400_000) {
+  // LUL-110: a wake that is already past the limit is not measured from. No plan can fix it
+  // (the nap would have to be in the past), so the check would flag every plan until a sleep
+  // is logged. The plan says `likelyUnloggedSleep` then (see `likelyUnloggedSleep`).
+  if (
+    first &&
+    input.lastWakeAt &&
+    input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS &&
+    !likelyUnloggedSleep(input)
+  ) {
     tooLong(input.lastWakeAt, first, null);
   }
   for (let i = 0; i + 1 < sleeps.length; i += 1) {

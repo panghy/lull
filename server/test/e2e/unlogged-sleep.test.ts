@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import { llmCall } from "@/lib/db/schema";
 
-import { setupApi } from "../harness";
+import { request, setupApi } from "../harness";
 import { calls } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 
@@ -88,6 +88,30 @@ describe("LUL-110: a sleep that was likely not logged", () => {
     expect(logged.body.update.plan).toMatchObject({ status: "fresh" });
     expect(logged.body.update.plan.likelyUnloggedSleep).toBeUndefined();
     expect(logged.body.update.plan.note).toBeUndefined();
+  });
+
+  it("appears on a pull once the wake passes the limit, with no new plan and no model call", async () => {
+    const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });
+    ctx.setNow(utc("08:45"));
+    ctx.openrouter.script(
+      calls(plan([napRow("nap-2", "09:30"), feedRow("feed-2", "10:45")]), reply("Next nap 9:30.")),
+    );
+    const made = await push(session.token, morning());
+
+    // 10:40 is exactly 2 h after the wake: the limit itself is not past it.
+    ctx.setNow(utc("10:40"));
+    const before = await request("GET", "/api/plan", { token: session.token });
+    expect(before.body.plan.id).toBe(made.body.update.plan.id);
+    expect(before.body.plan.likelyUnloggedSleep).toBeUndefined();
+
+    ctx.setNow(utc("10:41"));
+    const after = await request("GET", "/api/plan", { token: session.token });
+    expect(after.body.plan).toMatchObject({
+      id: made.body.update.plan.id,
+      status: "fresh",
+      likelyUnloggedSleep: { lastWakeAt: utc("08:40") },
+    });
+    expect(ctx.openrouter.chats).toHaveLength(1);
   });
 
   it("still flags a newborn's plan whose next nap the model put too late, after one correction round", async () => {
