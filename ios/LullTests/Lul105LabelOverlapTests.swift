@@ -214,4 +214,17 @@ import SwiftUI
             XCTAssertEqual(s, ["10:30"], "the earlier but longer sleep keeps its label (\(w) pt)")
         }
     }
+
+    /// At the default text size a label is drawn at exactly its design size (12 u, 12.5 u for a planned time), as before this change:
+    /// `UIFontMetrics` rounds a scaled size to a third of a point (11.17 pt became 11.33 pt on the 335 pt ring), so the size is the design
+    /// size times the text size's factor.
+    func testTheLabelFontIsTheDesignSizeAtTheDefaultTextSize() {
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w), f = l.labelFonts(typeSize: .large)
+            XCTAssertEqual(f.regular.pointSize, 12 * l.u, accuracy: 1e-6, "\(w) pt")
+            XCTAssertEqual(f.planned.pointSize, 12.5 * l.u, accuracy: 1e-6, "\(w) pt")
+        }
+        let l = DayRingLayout(boxWidth: 362)
+        XCTAssertGreaterThan(l.labelFonts(typeSize: .xxxLarge).regular.pointSize, l.labelFonts(typeSize: .large).regular.pointSize, "it still grows with the text")
+    }
 }
