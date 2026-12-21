@@ -25,7 +25,7 @@ import { liveDecision } from "./decision-card";
 import { decisionPhrase, stirDetails } from "./guards";
 import { decideNight, publicNight, storedNightState, type Night } from "./night";
 import { newbornFeedPlan, newbornFeedsForModel, type NewbornFeedPlan } from "./newborn-feeds";
-import { firstPlanMadeAt, latestPlanRow } from "./plans";
+import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
 import type { DecisionRecord, PlanRow } from "./types";
@@ -59,11 +59,6 @@ export interface PlanningContext {
   yesterday: DailySummary;
   today: DailySummary;
   plan: Awaited<ReturnType<typeof latestPlanRow>>;
-  /**
-   * LUL-121: when the baby's first plan was made, null before it. A night that was already in
-   * progress then is the night of the onboarding (turn.ts, `guardsNight`).
-   */
-  firstPlanAt?: Date | null;
   state: PlannerStateRow | undefined;
   question: QuestionRow | undefined;
 }
@@ -120,7 +115,6 @@ export async function loadContext(
   const age = babyRow.birthDate ? babyAge(babyRow.birthDate, babyRow.dueDate, today) : null;
   const plan = await latestPlanRow(db, babyRow.id);
   const planRows = plan ? (plan.rows as PlanRow[]) : null;
-  const firstPlanAt = plan ? await firstPlanMadeAt(db, babyRow.id) : null;
   const effectiveNight = decideNight({
     before: storedNightState(plan?.night, plan?.nightRuledOut),
     sleeps: events.filter((row) => row.type === "sleep"),
@@ -143,7 +137,6 @@ export async function loadContext(
     events,
     logRev: latestRev?.rev ?? 0,
     night: effectiveNight,
-    firstPlanAt,
     day: dayState(events, now, timeZone, effectiveNight),
     facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
     activeStatuses,

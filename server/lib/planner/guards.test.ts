@@ -1691,6 +1691,23 @@ describe("no day sleep is not raised when no nap could fit before bedtime (LUL-1
     expect(kinds("19:30", [bedtime("19:15")])).toEqual([]);
   });
 
+  // P&D's three cases. Both conditions are needed: an evening bedtime (16:00 or later, or
+  // before 5:00) and less than the age's longest wake window from now to it.
+  it("P&D: 21:00, bedtime only: not flagged", () => {
+    expect(kinds("21:00", [bedtime("21:30")])).toEqual([]);
+  });
+
+  it("P&D: 14:00, no naps, bedtime 19:00: flagged (an evening bedtime alone is not enough)", () => {
+    expect(kinds("14:00", [bedtime("19:00")])).toEqual(["no_day_sleep"]);
+    expect(inspectBounds(base("14:00", [bedtime("19:00")])).sleepProblems).toHaveLength(1);
+  });
+
+  it("P&D: 09:10, bedtime only: flagged, for an evening bedtime and for a bedtime soon after 9:10", () => {
+    expect(kinds("09:10", [bedtime("19:00")])).toEqual(["no_day_sleep"]);
+    // Close to now, but not an evening bedtime: a short time to it alone is not enough.
+    expect(kinds("09:10", [bedtime("09:40")])).toEqual(["no_day_sleep"]);
+  });
+
   it("is only for a bedtime in the evening or the night: a bedtime at 9:10 in the morning is still flagged", () => {
     expect(kinds("08:45", [bedtime("09:10")])).toEqual(["no_day_sleep"]);
     expect(kinds("15:40", [bedtime("15:59")])).toEqual(["no_day_sleep"]);

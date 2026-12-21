@@ -88,6 +88,7 @@ import {
   type TurnResult,
   type UndoCheckpointCandidate,
 } from "./turn";
+import { nightPlanProblems } from "./night-plan";
 import { settleBottleFollowUp } from "./bottle-follow-up";
 import { attemptUndoTipSnapOrInFlightCancel } from "./undo";
 import type {
@@ -448,7 +449,13 @@ export async function replanNow(
       (!state.leaseUntil || state.leaseUntil.getTime() <= at) &&
       at - state.lastCallAt.getTime() < DEBOUNCE_MS &&
       latest.createdAt.getTime() >= state.lastCallAt.getTime();
-    if (justMade) return currentUpdate(familyId, babyId, deviceId, sourceDevice);
+    // LUL-121: in a night that is in progress the plan just made is the answer only when it is
+    // a plan of the night. The step may have pushed its events twice (the parent went back and
+    // changed the answer): the second push plans for reason "events", which the night's guard
+    // does not hold, so that plan may say "Bedtime tonight" at 3 AM. Then this request plans.
+    if (justMade && (await isPlanOfTheNight(db, familyId, babyId, at))) {
+      return currentUpdate(familyId, babyId, deviceId, sourceDevice);
+    }
   }
   const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   await forcedReplan(familyId, babyId, { kind }, deviceId, {
@@ -458,6 +465,20 @@ export async function replanNow(
     routeDeadlineMs,
   });
   return currentUpdate(familyId, babyId, deviceId, sourceDevice, { routeDeadlineMs });
+}
+
+/** False when a night is in progress and the plan in force breaks a rule of night-plan.ts. */
+async function isPlanOfTheNight(db: ReturnType<typeof getDeps>["db"], familyId: string, babyId: string, atMs: number): Promise<boolean> {
+  const context = await loadContext(db, familyId, new Date(atMs), babyId);
+  if (!context.plan || context.night === null || context.night.endedAt !== undefined) return true;
+  const problems = nightPlanProblems({
+    rows: context.plan.rows as PlanRow[],
+    night: context.night,
+    sleeps: context.events.filter((row) => row.type === "sleep"),
+    timeZone: context.timeZone,
+    reference: context.reference?.row ?? null,
+  });
+  return problems.length === 0;
 }
 
 /* ---- Events ------------------------------------------------------------------------------- */

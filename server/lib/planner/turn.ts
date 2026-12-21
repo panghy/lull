@@ -664,26 +664,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       now,
       timeZone,
     });
-  // LUL-121: a plan made in the night of the onboarding is held to the rules of a plan of the
-  // night (night-plan.ts): with no plan in force (the first plan), when the plan is asked for
-  // again for onboarding, and for every plan made while the night in which the baby's first
-  // plan was made is still open (the step may push its events twice before it asks for the
-  // plan, and the second push plans for reason "events"). Every other night is the model's,
-  // as it was.
-  const guardsNight = (night: Night | null): boolean =>
-    !context.plan ||
-    input.reason.kind === "onboarding" ||
-    (night !== null &&
-      night.endedAt === undefined &&
-      context.firstPlanAt != null &&
-      context.firstPlanAt.getTime() >= Date.parse(night.startedAt));
+  // LUL-121: a plan made in the night with no plan in force (the first plan of an onboarding
+  // in the night), or made again for onboarding, is held to the rules of a plan of the night
+  // (night-plan.ts). Every other plan of a night is the model's, as it was: a false start in
+  // the evening still gets its new bedtime. (A second event push of the onboarding step plans
+  // for reason "events" and is not held; the plan request then does not answer with that plan
+  // unless it is a plan of the night: index.ts, `requestPlan`.)
+  const guardsNightPlan = !context.plan || input.reason.kind === "onboarding";
   /**
    * When the night in progress ends, for the bounds of a plan the guard holds: from this time
    * a wake-up is the morning. Null by day, and in a night the guard does not hold.
    */
   const nightMorningWith = (rows: PlanRow[]): Date | null => {
     const { night } = nightWith(rows);
-    return night && night.endedAt === undefined && guardsNight(night)
+    return night && night.endedAt === undefined && guardsNightPlan
       ? nightCloseTime(night, rows, inForce, timeZone, draft.modelCanWake)
       : null;
   };
@@ -743,7 +737,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     }
     if (draft.planChanged && draft.rows !== null) {
       const nightInput = nightPlanInput(draft.rows);
-      if (guardsNight(nightInput.night)) problems.push(...nightPlanProblems(nightInput));
+      if (guardsNightPlan) problems.push(...nightPlanProblems(nightInput));
     }
     return problems;
   };
@@ -1345,7 +1339,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (filtered.length > 0) keptRows = filtered;
       else allDropped = true;
     }
-    if (!allDropped && guardsNight(nightWith(keptRows).night)) {
+    if (!allDropped && guardsNightPlan) {
       // LUL-121: what a plan of the night still gets wrong after its one correction round is
       // put right here: the night has its row with a morning wake, and no bedtime or nap is
       // planned before that morning. Logged, never flagged: the parent reads no warning.
@@ -1497,7 +1491,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     planRows !== null &&
     night.night !== null &&
     night.night.endedAt === undefined &&
-    guardsNight(night.night) &&
+    guardsNightPlan &&
     (nightLineStale || NIGHT_LINE_BEDTIME_RE.test(line))
       ? undefined
       : line;

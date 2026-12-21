@@ -721,12 +721,16 @@ it as `night` in its context. While that night is open, the plan made is a plan 
    the first plan for this baby, and it is made in the night: …" (`ONBOARDING_NIGHT_TRIGGER`).
    At 21:00 with nobody in bed, and by day, the trigger is the day's.
 
-This holds for the night of the onboarding: for a plan made with no plan in force, for a plan
-made again with `reason: "onboarding"` (the step was restarted), and for every plan made while
-the night in which the baby's first plan was made is still open (the step may push its events
-twice, and the second push plans for reason "events"). Every other night is as before. Under
-the same condition two bounds are relaxed: a waking in the night does not start the wake window
-of a sleep planned for after the morning, and a plan with no nap is not "no day sleep".
+This holds for a plan made with no plan in force, and for a plan made again with
+`reason: "onboarding"` (the step was restarted). Every other plan of a night is as before: a
+false start in the evening still gets its new bedtime. Under the same condition, and only then,
+two bounds are relaxed: a waking in the night does not start the wake window of a sleep planned
+for after the morning, and a plan with no nap is not "no day sleep".
+
+The onboarding step may push its events twice before it asks for the plan (the parent went
+back and changed the answer). The second push plans for reason "events" and is not held to
+these rules, so `POST /api/plan` with `reason: "onboarding"` answers with the plan just made
+only when that plan keeps rules 1 and 2. Otherwise it plans again, under the rules.
 
 For every plan, outside onboarding too: "no day sleep" is not raised when the first bedtime row
 that has not started lies in the evening or the night (from 16:00, before 5:00) and is less
