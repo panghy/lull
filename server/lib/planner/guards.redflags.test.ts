@@ -1253,6 +1253,22 @@ describe("doctor line for a bump to the face (LUL-96)", () => {
     ["bumped his ear and is vomiting", "emergency"],
     ["he hit his ear yesterday and keeps vomiting", "emergency"],
     ["banged her ear on the cot last week and now she's drowsy", "generic"],
+    // Review of 7c1d0f5: a face-plant into something soft is falling asleep.
+    ["he face-plants into the mattress and gets really drowsy", "none"],
+    ["he face plants into the cot mattress when he's very sleepy", "none"],
+    ["she face-planted onto my chest and was so drowsy", "none"],
+    ["he face-planted off the sofa and is drowsy", "emergency"],
+    ["she face-planted on the floor and is vomiting", "emergency"],
+    // Blowing on a face is a wake-up trick; "a blow to the head" is an injury.
+    ["I blow on his face to wake him but he's so sleepy", "none"],
+    ["I blow on her face and she's really drowsy", "none"],
+    ["took a blow to the head, now drowsy", "emergency"],
+    ["he took a blow to the face and is vomiting", "emergency"],
+    // "It" after an eye, a nose or a toy is not the head; after the head or face it is.
+    ["he rubs his eyes and bangs it on the cot, he's very sleepy", "none"],
+    ["blocked nose; he knocked it on the toy and is drowsy", "none"],
+    ["he bumped his face last week and banged it again yesterday, now drowsy", "emergency"],
+    ["he banged it again yesterday and is drowsy", "generic"],
   ] as [string, string][])("LUL-96: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
   });
