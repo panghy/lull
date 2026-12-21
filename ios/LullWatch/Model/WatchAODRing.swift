@@ -83,9 +83,10 @@ nonisolated enum WatchAODRing {
         return ComplicationFormatter.spokenDuration(hours: total / 60, minutes: total % 60)
     }
 
-    /// Every label the ring can show: Watch Now's phases (`WatchNowState`), with "Awake for" for the plain awake count-up.
+    /// Every label the ring can show: Watch Now's phases (`WatchNowState`), with "Awake for" for the plain awake count-up and plain "Awake"
+    /// when there is no clock (no wake logged).
     static let allowedLabels: Set<String> = [
-        "Wake in", "Time to wake", "Wake now", "Asleep for", "Awake for", "Nap in", "Bedtime in", "Nap now", "Bedtime now", "Overdue",
+        "Wake in", "Time to wake", "Wake now", "Asleep for", "Awake for", "Awake", "Nap in", "Bedtime in", "Nap now", "Bedtime now", "Overdue",
         "Feed in", "Dream feed in", "Feed now", "Feed overdue", "Dream feed now", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right",
     ]
 
