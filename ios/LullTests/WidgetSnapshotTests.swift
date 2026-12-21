@@ -450,14 +450,14 @@ import SwiftData
                                                          (t(15, 40), .putDownIdeal, true), (t(16, 5), .putDownOverdue, true)]
         for (now, phase, cue) in cases {
             let state = LullActivityAttributes.ContentState(babyName: "Theo", babyColorIndex: 0, showBabyName: false, phase: phase, inCueZone: cue)
-            let live = LullActivityPresentation(babyId: theo, state: state, now: now, calendar: cal)
+            let live = LullActivityPresentation(babyId: theo, style: .full, state: state, now: now, calendar: cal)
             let shown = display(b, at: now)
             // LUL-79: parity is on the phase; the "… in" / "… soon" wording follows whether that surface shows a number
             XCTAssertEqual(LullActivityPresentation.withoutNumber(shown.phaseLabel), LullActivityPresentation.withoutNumber(live.phaseLabel), "phase \(phase)")
             if live.clock == .none { XCTAssertFalse(live.phaseLabel.hasSuffix(" in"), "no number on the Live Activity: \(live.phaseLabel)") }
             if shown.clock != .none, phase == .putDownSoon { XCTAssertTrue(shown.phaseLabel.hasSuffix(" in"), "a countdown on the widget: \(shown.phaseLabel)") }
         }
-        let noCue = LullActivityPresentation(babyId: theo, state: LullActivityAttributes.ContentState(babyName: "Theo", babyColorIndex: 0, showBabyName: false, phase: .putDownSoon, inCueZone: false), now: t(14, 0), calendar: cal)
+        let noCue = LullActivityPresentation(babyId: theo, style: .full, state: LullActivityAttributes.ContentState(babyName: "Theo", babyColorIndex: 0, showBabyName: false, phase: .putDownSoon, inCueZone: false), now: t(14, 0), calendar: cal)
         XCTAssertEqual(noCue.clock, .none); XCTAssertEqual(noCue.phaseLabel, "Nap soon", "the Live Activity shows no number before the cue zone")
         XCTAssertEqual(display(b, at: t(14, 0)).phaseLabel, "Nap in")
         XCTAssertEqual(display(b, at: t(15, 25)).phaseLabel, "Nap in")

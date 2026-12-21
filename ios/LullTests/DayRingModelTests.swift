@@ -71,9 +71,13 @@ import SwiftUI
         XCTAssertEqual(m.labels.map(\.text), ["8:56"])
     }
 
-    func testLabelsKeepTheFortyMinuteRule() {
+    /// LUL-105: the model keeps every label; which of two close ones is drawn is settled by their drawn size, the longer sleep first
+    /// (these two are 30 minutes each: the later one).
+    func testCloseLabelsAreSettledWhenDrawn() {
         let ev = [sleep("a", t(9, 0), t(9, 30)), sleep("b", t(9, 20), t(9, 50))]
-        XCTAssertEqual(ring(now: t(10, 30), events: ev, plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7))).labels.count, 1)
+        let m = ring(now: t(10, 30), events: ev, plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7)))
+        XCTAssertEqual(m.labels.count, 2)
+        XCTAssertEqual(m.placedLabels(layout: DayRingLayout(boxWidth: 362)).map(\.label.text), ["9:20"])
     }
 
     func testNightRunsFromBedtimeToTheMorningWithNoExpectedRestPill() {
@@ -207,7 +211,7 @@ import SwiftUI
         XCTAssertEqual(h.chip(now: t(14, 10), calendar: cal), "next nap about 3:35")
         let target = try XCTUnwrap(m.targets(layout: DayRingLayout(boxWidth: 360), calendar: cal).first { $0.action == .planned(rowID: "n3") })
         XCTAssertEqual(target.label, "Planned nap about 3:35 PM")
-        XCTAssertTrue(try XCTUnwrap(PlannedSleepCard(row: n, calendar: cal)).summary.hasPrefix("~3:35 pm"))
+        XCTAssertTrue(try XCTUnwrap(PlannedSleepCard(row: n, calendar: cal)).summary.hasPrefix("~3:35 PM"))
         // bedtime too: the ring ends, its badge says and VoiceOver reads the ideal put-down time
         let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 40), likely: t(19, 10), latest: t(19, 30),
                           gradient: Gradient(cueFrom: t(18, 40), idealDown: t(18, 50), mustDownBy: t(19, 30)))

@@ -319,7 +319,10 @@ export const plan = pgTable(
     model: text("model"),
     reasoning: text("reasoning").$type<ReasoningLevel>(),
     status: text("status").$type<"fresh" | "shifted" | "flagged">().notNull(),
-    /** Why a flagged plan is out of bounds, in words for the parent. */
+    /**
+     * Why a flagged plan is out of bounds: the bounds check's own words. Server only since
+     * LUL-110: the app gets `FLAGGED_PLAN_NOTE` in its place (lib/planner/update.ts).
+     */
     note: text("note"),
     /** This morning's wake-up, when the log has one. */
     dayStart: timestamptz("day_start"),

@@ -123,7 +123,7 @@ import XCTest
         let w = StatsEngine.window(containing: t("2026-12-15T12:00"), boundary: .midnight, events: ev, calendar: cal)
         let d = StatsEngine.day(w, events: ev, now: t("2026-12-15T18:00"), calendar: cal)
         XCTAssertEqual(d.night, 7 * h, "the 2 am nap is inside the night")
-        XCTAssertEqual(d.naps, 90 * 60, "1 pm to 2:30 pm once")
+        XCTAssertEqual(d.naps, 90 * 60, "1 pm to 2:30 PM once")
         XCTAssertEqual(d.napCount, 1)
         XCTAssertEqual(d.longest, 7 * h)
     }

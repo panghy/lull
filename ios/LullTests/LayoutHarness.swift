@@ -112,15 +112,21 @@ import XCTest
 
     /// Which view instance last reported each frame.
     private var reporters: [String: UUID] = [:]
+    /// The view instances that have left the hierarchy: a frame one of them delivers late is ignored. The instance is the probe's
+    /// @State, so a view that leaves and comes back with the same identity (a tab switched away and back) stays ignored: a test that
+    /// measures across that must give the view a new identity (an .id) or read its frames before it leaves.
+    private var gone: Set<UUID> = []
 
     /// `.null`: that view instance left the hierarchy; its frame is forgotten, unless a newer instance of the same name has reported
-    /// since (a section laid out again: the new instance's frame stays).
+    /// since (a section laid out again: the new instance's frame stays). A frame from an instance that has already left is ignored.
     func record(_ id: String, _ frame: CGRect, _ instance: UUID) {
         if frame.isNull {
+            gone.insert(instance)
             guard frames[id] != nil, reporters[id] == instance else { return }
             frames[id] = nil
             reporters[id] = nil
         } else {
+            guard !gone.contains(instance) else { return }
             reporters[id] = instance
             guard frames[id] != frame else { return }
             frames[id] = frame

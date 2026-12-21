@@ -1,13 +1,13 @@
 import SwiftUI
 
 /// The day as a feed: the iPhone's second Home page and the iPad's right column. Two headed sections:
-/// - "Coming up": predicted feeds, the next nap and bedtime, soonest first ("~2:40 pm for ~120 ml").
+/// - "Coming up": predicted feeds, the next nap and bedtime, soonest first ("~2:40 PM for ~120 ml").
 /// - "Earlier today" ("Earlier tonight" at night), newest first (an ended sleep where it ended): each feed and diaper with who logged it and its note, the sleeps with
 ///   their times and length, the decisions as question → answer, and the wake-up last. A quiet summary on its heading
 ///   ("600 ml taken · breast 35 min · 2 diapers").
 /// At night, after "Earlier tonight" (from when the night began), the day the night belongs to, from its midnight until the night began:
 /// "Earlier today" before midnight, "Yesterday" after, with its own summary.
-/// When the view asks (`nowRow`), a Now row pinned first in Coming up: "Awake now · since 1:25 pm · 2h 05m" (LUL-70). An empty section is
+/// When the view asks (`nowRow`), a Now row pinned first in Coming up: "Awake now · since 1:25 PM · 2h 05m" (LUL-70). An empty section is
 /// left out. Plain words only.
 enum TodayTimeline {
     struct Entry: Identifiable, Equatable {
@@ -29,9 +29,9 @@ enum TodayTimeline {
         var isFuture: Bool
         /// The logged events behind the entry (to open them).
         var eventIDs: [String] = []
-        /// What VoiceOver reads, when it is not the title and the detail ("Bottle, around 2:40 pm, about 120 ml").
+        /// What VoiceOver reads, when it is not the title and the detail ("Bottle, around 2:40 PM, about 120 ml").
         var spoken: String? = nil
-        /// Where it sits in "Earlier": an ended sleep where it ended (the 7:10 to 11:40 pm night above a 10:30 pm feed), the rest at
+        /// Where it sits in "Earlier": an ended sleep where it ended (the 7:10 to 11:40 PM night above a 10:30 PM feed), the rest at
         /// their time.
         var sortTime: Date? = nil
         /// In "Coming up": what kind of planned event it is (the collapsed list shows the next of each).
@@ -56,7 +56,7 @@ enum TodayTimeline {
 
         // MARK: Coming up
         var up: [Entry] = []
-        // a planned sleep whose time passed with no sleep stays, first, until it is over: "Nap now", "was due 2:55 pm · down by 3:10 pm"
+        // a planned sleep whose time passed with no sleep stays, first, until it is over: "Nap now", "was due 2:55 PM · down by 3:10 PM"
         // Home's model when the caller has it (the view: the store's), else made here
         let h = home ?? HomeModel.make(events: events, plan: plan, now: now, calendar: calendar)
         let over = OverdueSleep.find(home: h, plan: plan, now: now)
@@ -79,13 +79,13 @@ enum TodayTimeline {
                                 role: .bedtime))
             }
         }
-        // predicted feeds and the dream feed: "~2:40 pm for ~120 ml" (the window and the reason are on the ring's card)
+        // predicted feeds and the dream feed: "~2:40 PM for ~120 ml" (the window and the reason are on the ring's card)
         for f in feeds {
             let name = f.name
             let amount = f.method != .breast ? f.amountMl : nil
             let when = f.isDueNow ? "now" : "~" + clock(f.likely)
             let spokenWhen = f.isOverdue ? "overdue, was due " + clock(f.likely) : f.isDueNow ? "now" : "around " + clock(f.likely)
-            // a due dream feed, or any overdue feed: "Dream feed now", "~120 ml · was due 10:30 pm"
+            // a due dream feed, or any overdue feed: "Dream feed now", "~120 ml · was due 10:30 PM"
             let detail = f.isDueNow && (f.isDreamFeed || f.isOverdue) ? (amount.map { "~\(f.unit.format($0)) · " } ?? "") + "was due " + clock(f.likely)
                                                                       : when + (amount.map { " for ~\(f.unit.format($0))" } ?? "")
             let dueTitle = f.isDreamFeed ? f.dueLabel : "\(name) · \(f.dueLabel.lowercased())"
@@ -188,7 +188,7 @@ enum TodayTimeline {
         return out
     }
 
-    /// The pinned Now row (LUL-70): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 pm", "2h 05m". Not tappable, and
+    /// The pinned Now row (LUL-70): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM", "2h 05m". Not tappable, and
     /// not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long (`HomeModel.elapsed`).
     static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar) -> Entry? {
         guard let e = h.elapsed(now: now) else { return nil }
@@ -200,7 +200,7 @@ enum TodayTimeline {
     }
 
     /// The midnight that starts the day a night belongs to. Usually the night's own date; a night that began after midnight (down at
-    /// 12:30 am) belongs to the day before: the plan's day start says which, else the night's start less 6 hours.
+    /// 12:30 AM) belongs to the day before: the plan's day start says which, else the night's start less 6 hours.
     static func nightsDay(nightStart: Date, plan: PlanDTO?, calendar: Calendar) -> Date {
         if let d = plan?.dayStart, d < nightStart, nightStart.timeIntervalSince(d) < 24 * 3600 { return calendar.startOfDay(for: d) }
         return calendar.startOfDay(for: nightStart.addingTimeInterval(-6 * 3600))

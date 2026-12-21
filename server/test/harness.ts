@@ -614,6 +614,10 @@ export interface ApiTestContext {
   storeKit: FakeStoreKit;
   /** Tasks the server deferred until after its answer, with the time each is due. */
   deferred: { task: () => Promise<unknown>; dueAt: Date }[];
+  /** How long the server waited before each retry of a model call (LUL-119), in ms. Never real time. */
+  retryWaits: number[];
+  /** Runs while the server waits before a retry: lets a test do something in that gap. */
+  onRetryWait: (() => Promise<void> | void) | undefined;
   /** Runs the deferred tasks that are due at the current clock. Returns how many ran. */
   runDeferred(): Promise<number>;
   /** Moves the clock forward and runs what became due. */
@@ -658,6 +662,8 @@ export function setupApi(): ApiTestContext {
     openrouter: createOpenRouterMock(),
     storeKit: createFakeStoreKit(),
     deferred: [],
+    retryWaits: [],
+    onRetryWait: undefined,
     async runDeferred() {
       let ran = 0;
       // A task may defer another one; those run in the same pass when they are due.
@@ -749,6 +755,10 @@ export function setupApi(): ApiTestContext {
     defer: (task, delayMs) => {
       ctx.deferred.push({ task, dueAt: new Date(current.getTime() + delayMs) });
     },
+    retryWait: async (ms) => {
+      ctx.retryWaits.push(ms);
+      await ctx.onRetryWait?.();
+    },
     now: ctx.now,
   });
 
@@ -765,6 +775,8 @@ export function setupApi(): ApiTestContext {
     ctx.openrouter.keys.set(TEST_MANAGED_KEY, { limitRemaining: 500 });
     ctx.storeKit = createFakeStoreKit();
     ctx.deferred = [];
+    ctx.retryWaits = [];
+    ctx.onRetryWait = undefined;
     resetRateLimitsForTests();
     resetLiveActivityStateForTests();
     // Also undoes what a test changed with `useDeps`.

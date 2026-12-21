@@ -13,6 +13,7 @@ import { asc } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { messageText } from "@/lib/llm/cache";
+import { FLAGGED_PLAN_NOTE } from "@/lib/planner/guards";
 
 import { baby as babyTable, family as familyTable, plannerState, plan as planTable } from "@/lib/db/schema";
 import { onPlanSaved } from "@/lib/planner";
@@ -306,6 +307,9 @@ describe("plan.night", () => {
           ]),
           reply("Sleep well. Tomorrow starts around 7:00."),
         ),
+        // LUL-121: a first plan made in the night is asked once for the night's own row. The
+        // model only repeats its words, so the server adds that row.
+        calls(reply("Sleep well. Tomorrow starts around 7:00.")),
       );
 
       const res = await push(token, [
@@ -318,6 +322,20 @@ describe("plan.night", () => {
       expect(res.body.update.plan.night).toEqual({
         sleepEventId: sleep.id,
         startedAt: utc("20:45"),
+      });
+      expect(res.body.update.plan.rows.map((r: { id: string }) => r.id)).toEqual([
+        "bedtime-night",
+        "nap-1",
+        "nap-2",
+        "nap-3",
+        "nap-4",
+        "bedtime",
+      ]);
+      expect(res.body.update.plan.rows[0]).toMatchObject({
+        kind: "bedtime",
+        sleepEventId: sleep.id,
+        likely: utc("20:45"),
+        gradient: { canWakeFrom: utc("06:00", 1) },
       });
     });
 
@@ -545,7 +563,8 @@ describe("plan.night", () => {
       ctx.setNow(utc("22:20"));
       const res = await pulled(token);
 
-      expect(res.plan).toMatchObject({ status: "flagged", note: "The bedtime is late." });
+      // LUL-110: the app gets the plain line; the stored note stays as it was.
+      expect(res.plan).toMatchObject({ status: "flagged", note: FLAGGED_PLAN_NOTE });
       expect((await plans()).at(-1)).toMatchObject({
         id: res.plan.id,
         status: "flagged",

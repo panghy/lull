@@ -69,9 +69,13 @@ import { cachedModel, defaultModel } from "../llm/models";
 import { scheduleLiveActivitySync } from "../live-activities/sync";
 import {
   CHAT_TIMEOUT_MS,
+  failureOutcome,
   formatFailureDetail,
+  isModelProblem,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
+  transientRetryDelayMs,
+  waitFor,
   type ChatMessage,
   type ChatRequest,
   type OpenRouterErrorKind,
@@ -97,7 +101,7 @@ import {
   type ToolName,
 } from "../tools/schemas";
 
-import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { contextForModel, loadContext, newbornFeedPlanOf, type PlanningContext } from "./context";
 import { RECEIPT_CLOCK } from "../hour-cycle";
 import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
@@ -109,11 +113,14 @@ import {
   flaggedRowIds,
   doctorAgeDays,
   doctorLine,
+  cleanParentMarkup,
+  cleanParentMarkupIn,
   findInternalLeak,
   holdsNamePlaceholder,
   inspectBounds,
   internalLeakInTool,
   MISSING_FEEDS_DETAIL,
+  newbornFeedGapProblems,
   NAME_PLACEHOLDER,
   needsDoctor,
   needsParentSupport,
@@ -123,19 +130,32 @@ import {
   statusLineFromReply,
   stripInternalLeaks,
   stripInternalLeaksInTool,
+  writeBabyName,
   unsafeAdvice,
   unsafeAdviceIn,
   type BoundsProblem,
   type BoundsReport,
 } from "./guards";
+import { coalescedBottleRepeats, pendingAfterAbsorb } from "./bottle-follow-up";
 import { emitPlanSaved } from "./hooks";
 import {
+  carryNewbornFeeds,
+  fillNewbornFeeds,
+  movedFeeds,
+  statusLineWithMovedFeeds,
+  withHungerCueLine,
+  type MovedFeed,
+  withoutNewTailFeeds,
+} from "./newborn-feeds";
+import {
   decideNight,
+  nightCloseTime,
   sameNight,
   storedNightState,
   toStoredNight,
   type NightState,
 } from "./night";
+import { nightPlanProblems, repairNightPlan, type NightPlanInput } from "./night-plan";
 import {
   advancePlanLogRev,
   endPutDownOfStarted,
@@ -177,6 +197,13 @@ const PARENT_FACING: ToolName[] = [
   "reply",
 ];
 
+/**
+ * Tools that log an event: its note is shown in the timeline. Markup is taken out of it and a
+ * tag or "<name>" left in it is refused (LUL-115). The safety filter and the id check do not
+ * read it: a note may hold the parent's own words.
+ */
+const EVENT_NOTED: ToolName[] = ["log_event", "edit_event"];
+
 export const SHIFTED_STATUS =
   "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
 export const CHAT_FAILED_TEXT =
@@ -210,6 +237,8 @@ function problemToFix(
       console.error("managed_llm_ops_alert", {
         familyId,
         kind: failure.kind,
+        status: failure.status ?? null,
+        code: failure.code,
         model,
         reason: failure.reason ?? null,
       });
@@ -229,7 +258,11 @@ function problemToFix(
         ? "OpenRouter no longer accepts your key. Enter a new key in Settings, or switch back to Lull's included AI."
         : "OpenRouter no longer accepts your key. Enter a new key in Settings.";
     case "rejected":
-      return `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`;
+      // Only when the error names the model (LUL-119). A moderation refusal is about this one
+      // message: the calm line, not a model to change.
+      return isModelProblem(failure)
+        ? `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`
+        : undefined;
     default:
       return undefined;
   }
@@ -389,6 +422,8 @@ export interface TurnInput {
   budgetMs?: number;
   /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
   isMorningBatch?: boolean;
+  /** The request carried `X-Lull-Caps: open-sleep-ask` (LUL-112): see `TurnDraft.openSleepAsk`. */
+  openSleepAsk?: boolean;
 }
 
 export interface TurnResult {
@@ -440,6 +475,9 @@ function openingMessage(context: PlanningContext, input: TurnInput): string {
 }
 
 const isToolName = (name: string): name is ToolName => (TOOL_NAMES as string[]).includes(name);
+
+/** LUL-121: "bedtime" or "bed time" in the line of a plan made while the night is in progress. */
+const NIGHT_LINE_BEDTIME_RE = /\bbed ?time\b/i;
 
 export async function runTurn(prepared: Prepared, input: TurnInput): Promise<TurnResult> {
   const deps = getDeps();
@@ -543,6 +581,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     context,
     purpose: input.purpose,
     writer,
+    ...(input.openSleepAsk ? { openSleepAsk: true } : {}),
     // The row of a false start is free again before the model works on the plan.
     rows: inForce ? await freeFailedStarts(db, babyId, inForce) : null,
     planChanged: false,
@@ -582,10 +621,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     ? createStreamTextGate({ babyName: context.baby.name, ageDays: babyAgeDays, secretKey: key })
     : undefined;
   let emittedWork = false;
+  // LUL-119: true once answer text of the model call in flight went to the client. A call that
+  // fails after that is never sent again: the parent has read the start of its answer.
+  let textSentInCall = false;
   const emitGate = (events: TextGateOutput[]) => {
     if (!stream) return;
-    for (const ev of events) stream(ev);
+    for (const ev of events) {
+      if (ev.type === "delta") textSentInCall = true;
+      stream(ev);
+    }
   };
+  // LUL-119: one retry per turn for a failure that passes on its own, so one failure is at
+  // most two calls. A plan turn that still fails goes on to the backoff of `afterTurn`.
+  let transientRetried = false;
 
   const cancelledResult = (reached = false): TurnResult => ({
     reached,
@@ -602,14 +650,53 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     question: null,
   });
 
+  // The night as the turn has left it, for the rows it would save: the model may have tied a
+  // sleep to a row or moved the morning in this turn.
+  const nightWith = (rows: PlanRow[] | null): NightState =>
+    decideNight({
+      before: storedNightState(context.plan?.night, context.plan?.nightRuledOut),
+      sleeps: eventsOf(draft).filter((row) => row.type === "sleep"),
+      dayStarts: eventsOf(draft).filter((row) => row.type === "day_start"),
+      rowsBefore: inForce,
+      rows: rows ?? inForce,
+      modelTies: draft.modelTies,
+      modelCanWake: draft.modelCanWake,
+      now,
+      timeZone,
+    });
+  // LUL-121: a plan made in the night with no plan in force (the first plan of an onboarding
+  // in the night), or made again for onboarding, is held to the rules of a plan of the night
+  // (night-plan.ts). Every other plan of a night is the model's, as it was: a false start in
+  // the evening still gets its new bedtime. (A second event push of the onboarding step plans
+  // for reason "events" and is not held; the plan request then does not answer with that plan
+  // unless it is a plan of the night: index.ts, `replanNow`.)
+  const guardsNightPlan = !context.plan || input.reason.kind === "onboarding";
+  /**
+   * When the night in progress ends, for the bounds of a plan the guard holds: from this time
+   * a wake-up is the morning. Null by day, and in a night the guard does not hold.
+   */
+  const nightMorningWith = (rows: PlanRow[]): Date | null => {
+    const { night } = nightWith(rows);
+    return night && night.endedAt === undefined && guardsNightPlan
+      ? nightCloseTime(night, rows, inForce, timeZone, draft.modelCanWake)
+      : null;
+  };
+  const nightPlanInput = (rows: PlanRow[]): NightPlanInput => ({
+    rows,
+    night: nightWith(rows).night,
+    sleeps: eventsOf(draft).filter((row) => row.type === "sleep"),
+    timeZone,
+    reference: context.reference?.row ?? null,
+  });
+
   // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
-  const outOfBounds = (): BoundsReport => {
-    if (!(draft.planChanged && draft.rows && context.age && context.reference)) {
+  const outOfBounds = (rows: PlanRow[] | null = draft.rows): BoundsReport => {
+    if (!(draft.planChanged && rows && context.age && context.reference)) {
       return { sleepProblems: [], feedProblems: [], details: [] };
     }
     const day = dayOf(draft);
     return inspectBounds({
-      rows: draft.rows,
+      rows,
       now,
       ageDays: context.age.referenceAgeDays,
       reference: context.reference.row,
@@ -619,6 +706,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       napsLoggedToday: day.napsToday.length,
       dreamFeed: context.baby.dreamFeed,
       timeZone,
+      nightMorningAt: nightMorningWith(rows),
     });
   };
 
@@ -647,13 +735,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     ) {
       problems.push({ kind: "missing_feeds", detail: MISSING_FEEDS_DETAIL });
     }
+    if (guardsNightPlan && draft.planChanged && draft.rows !== null) {
+      problems.push(...nightPlanProblems(nightPlanInput(draft.rows)));
+    }
     return problems;
   };
 
   /** At the end of a plain-text reply: true when it holds an internal id and needs one rewrite. */
   const retryForLeak = (step: number): boolean => {
     if (!finalText || leakRetried || step + 1 >= MAX_STEPS) return false;
-    const leak = findInternalLeak(extractChatSuggestion(finalText).text);
+    // LUL-115: markup the server takes out itself (below, in `said`) is no reason to ask again.
+    const leak = findInternalLeak(cleanParentMarkup(extractChatSuggestion(finalText).text));
     if (!leak) return false;
     leakRetried = true;
     retryReason = "leak";
@@ -682,10 +774,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       });
       break;
     }
-    const callStarted = performance.now();
     const stepRetryReason = retryReason;
     retryReason = null;
-    const record = {
+    let callStarted = performance.now();
+    let callBudgetMs = remaining;
+    const recordOf = () => ({
       familyId,
       memberId: input.memberId,
       purpose: CALL_PURPOSE[input.purpose],
@@ -699,78 +792,106 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       turnId,
       step: step + 1,
       retryReason: stepRetryReason,
-    };
+    });
+    let record = recordOf();
     let result;
-    try {
-      let activeReplyIndex: number | null = null;
-      let replyExtractor: JsonStringFieldExtractor | undefined;
-      result = await openrouter.chat(
-        key,
-        { ...request, messages },
-        {
-          timeoutMs: remaining,
-          idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
-          signal: input.signal,
-          ...(gate
-            ? {
-                stream: {
-                  onTextDelta(deltaText) {
-                    emitGate(gate.push(deltaText));
+    // The call, and at most once per turn the same call again after a passing failure.
+    for (;;) {
+      textSentInCall = false;
+      try {
+        let activeReplyIndex: number | null = null;
+        let replyExtractor: JsonStringFieldExtractor | undefined;
+        result = await openrouter.chat(
+          key,
+          { ...request, messages },
+          {
+            timeoutMs: callBudgetMs,
+            idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
+            signal: input.signal,
+            ...(gate
+              ? {
+                  stream: {
+                    onTextDelta(deltaText) {
+                      emitGate(gate.push(deltaText));
+                    },
+                    onToolCallStart() {
+                      // Always clear any buffered/streamed plain-text preamble when tool calls begin.
+                      emitGate(gate.reset());
+                    },
+                    onToolCallDelta({ index, name, argumentsDelta }) {
+                      if (name !== "reply" || !argumentsDelta) return;
+                      if (activeReplyIndex === null) {
+                        activeReplyIndex = index;
+                        replyExtractor = new JsonStringFieldExtractor("text");
+                      }
+                      if (activeReplyIndex !== index || !replyExtractor) return;
+                      const textDelta = replyExtractor.push(argumentsDelta);
+                      if (textDelta) emitGate(gate.push(textDelta));
+                    },
                   },
-                  onToolCallStart() {
-                    // Always clear any buffered/streamed plain-text preamble when tool calls begin.
-                    emitGate(gate.reset());
-                  },
-                  onToolCallDelta({ index, name, argumentsDelta }) {
-                    if (name !== "reply" || !argumentsDelta) return;
-                    if (activeReplyIndex === null) {
-                      activeReplyIndex = index;
-                      replyExtractor = new JsonStringFieldExtractor("text");
-                    }
-                    if (activeReplyIndex !== index || !replyExtractor) return;
-                    const textDelta = replyExtractor.push(argumentsDelta);
-                    if (textDelta) emitGate(gate.push(textDelta));
-                  },
-                },
-              }
-            : {}),
-        },
-      );
-    } catch (error) {
-      if (!(error instanceof OpenRouterError)) throw error;
-      if (gate) emitGate(gate.reset());
-      const failedLatencyMs = performance.now() - callStarted;
-      const detail = formatFailureDetail(error);
-      if (error.kind !== "cancelled") {
-        console.warn("openrouter call failed", {
-          purpose: record.purpose,
-          model: record.model,
-          turnId,
-          step: record.step,
-          retryReason: record.retryReason,
-          kind: error.kind,
-          status: error.status ?? null,
-          reason: error.reason ?? null,
-          detail,
-          latencyMs: Math.round(failedLatencyMs),
-        });
-      }
-      await logCall(db, {
-        ...record,
-        usage: null,
-        latencyMs: failedLatencyMs,
-        outcome: error.kind,
-        generationId: null,
-        toolCalls: [],
-        validation: detail,
-      });
-      if (error.kind === "cancelled") {
-        cancelled = true;
+                }
+              : {}),
+          },
+        );
         break;
+      } catch (error) {
+        if (!(error instanceof OpenRouterError)) throw error;
+        const textWasSent = textSentInCall;
+        if (gate) emitGate(gate.reset());
+        const failedLatencyMs = performance.now() - callStarted;
+        const detail = formatFailureDetail(error);
+        const leftMs = turnBudgetMs - (performance.now() - startedAt);
+        const retryInMs =
+          transientRetried || textWasSent || input.signal?.aborted
+            ? null
+            : transientRetryDelayMs(error, leftMs);
+        if (error.kind !== "cancelled") {
+          console.warn("openrouter call failed", {
+            purpose: record.purpose,
+            model: record.model,
+            turnId,
+            step: record.step,
+            retryReason: record.retryReason,
+            kind: error.kind,
+            status: error.status ?? null,
+            code: error.code,
+            reason: error.reason ?? null,
+            detail,
+            latencyMs: Math.round(failedLatencyMs),
+            retryInMs,
+          });
+        }
+        await logCall(db, {
+          ...record,
+          usage: null,
+          latencyMs: failedLatencyMs,
+          // The kind, with the HTTP status and code when there are any (LUL-119). No text.
+          outcome: failureOutcome(error),
+          generationId: null,
+          toolCalls: [],
+          validation: detail,
+        });
+        if (error.kind === "cancelled") {
+          cancelled = true;
+          break;
+        }
+        if (retryInMs === null) {
+          failure = error;
+          break;
+        }
+        transientRetried = true;
+        await (deps.retryWait ?? waitFor)(retryInMs, input.signal);
+        if (input.signal?.aborted) {
+          // The caller cancelled while the retry was waiting: nothing more is asked.
+          cancelled = true;
+          break;
+        }
+        callBudgetMs = turnBudgetMs - (performance.now() - startedAt);
+        callStarted = performance.now();
+        record = recordOf();
       }
-      failure = error;
-      break;
     }
+    if (cancelled || failure || !result) break;
     const latencyMs = performance.now() - callStarted;
     const calls = result.message.tool_calls ?? [];
     if (input.signal?.aborted) {
@@ -840,7 +961,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           actions: canonicalizeDecisionActions(decisionArgs.actions, context.baby.pronoun),
         };
       }
-      if (PARENT_FACING.includes(name)) {
+      if (PARENT_FACING.includes(name) || EVENT_NOTED.includes(name)) {
+        // LUL-115: markup the server can take out itself costs no repair turn:
+        // "<name>Milo</name>" reads "Milo", and a tag with no attributes goes.
+        const unmarked = cleanParentMarkupIn(parsed.args);
+        if (unmarked !== parsed.args) {
+          parsed.args = unmarked;
+          validation.push(`${name}: stripped_markup`);
+        }
         // The prompt writes its examples with <name>. A text for the parent must not.
         if (holdsNamePlaceholder(parsed.args)) {
           return {
@@ -853,7 +981,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
-        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
+        const unsafe = EVENT_NOTED.includes(name)
+          ? undefined
+          : unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
         if (unsafe) {
           return {
             refused: {
@@ -1141,9 +1271,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let said: string | undefined = extracted.text || undefined;
   let chatSuggestion: string | null = isParentTurn && !parentSupport ? extracted.suggestion : null;
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
-  // writes the name in.
-  if (said?.includes(NAME_PLACEHOLDER)) {
-    said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
+  // writes the name in. LUL-115: "<name>Milo</name>" reads "Milo" first, and simple tags go.
+  if (said?.includes("<")) {
+    said = writeBabyName(said, babyWords(context.baby).name ?? "your baby") || undefined;
   }
   // Whether `said` is still the model's own words (not a line the server put in its place).
   let saidIsModel = true;
@@ -1175,8 +1305,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   let planRows: PlanRow[] | null = null;
+  // LUL-114: the plan the model made in this turn is a newborn's, with the server's feeds.
+  let newbornPlan = false;
+  /** The model's feeds the server brought earlier, for the times in the status line. */
+  let movedFeedTimes: MovedFeed[] = [];
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
+  /** LUL-121: the server took out or re-tied a row the model's line may name. */
+  let nightLineStale = false;
   const { openSleep } = dayOf(draft);
   const liveEvents = eventsOf(draft);
   if (draft.planChanged && draft.rows) {
@@ -1202,11 +1338,58 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (filtered.length > 0) keptRows = filtered;
       else allDropped = true;
     }
+    if (!allDropped && guardsNightPlan) {
+      // LUL-121: what a plan of the night still gets wrong after its one correction round is
+      // put right here: the night has its row with a morning wake, and no bedtime or nap is
+      // planned before that morning. Logged, never flagged: the parent reads no warning.
+      const repaired = repairNightPlan(nightPlanInput(keptRows));
+      if (repaired.repairs.length > 0) {
+        console.warn("planner repaired a plan made in the night", {
+          event: "night_rows_fixed",
+          turnId,
+          repairs: repaired.repairs,
+        });
+        await appendCallValidation(db, lastCallId, `night_rows_fixed: ${repaired.repairs.join("; ")}`);
+        keptRows = repaired.rows;
+        nightLineStale = repaired.lineStale;
+        // The plan that is saved is judged as it is now: a wake window measured from a row
+        // that is gone, or to it, is no longer a problem of this plan.
+        boundsReport = { ...boundsReport, sleepProblems: outOfBounds(keptRows).sleepProblems };
+      }
+    }
     if (!allDropped) {
-      const synced = syncOverdueFeeds(keptRows, liveEvents, openSleep, now);
+      // LUL-114: up to 8 weeks the server plans the feeds the plan is still missing, day and
+      // night, whether or not the model planned any and whether or not a feed is logged yet.
+      const newborn = newbornFeedPlanOf(context, liveEvents, now);
+      // A gap of the model's plan that is longer than the age band allows is not sent back to
+      // the model and does not flag the plan: the fill below is the guarantee. It is logged.
+      const gaps = newborn ? newbornFeedGapProblems(keptRows, newborn, timeZone) : [];
+      if (gaps.length > 0) {
+        console.warn("planner filled newborn feed gaps", {
+          event: "feed_gap",
+          turnId,
+          gaps: gaps.map((gap) => gap.detail),
+        });
+        await appendCallValidation(db, lastCallId, `feed_gap: ${gaps.length} filled`);
+      }
+      const withFeeds = newborn
+        ? fillNewbornFeeds(carryNewbornFeeds(keptRows, inForce, newborn), newborn, inForce)
+        : keptRows;
+      const synced = syncOverdueFeeds(withFeeds, liveEvents, openSleep, now);
       if (synced.length > 0) {
+        newbornPlan = newborn !== null;
+        movedFeedTimes = newborn ? movedFeeds(keptRows, withFeeds) : [];
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
+        // LUL-110: the parent reads a plain line, so the reasons are kept here and in the
+        // stored note.
+        if (planStatus === "flagged") {
+          console.warn("planner saved a flagged plan", {
+            event: "plan_flagged",
+            turnId,
+            problems: boundsReport.sleepProblems,
+          });
+        }
         note =
           boundsReport.sleepProblems.length > 0
             ? stripInternalLeaks(boundsReport.sleepProblems.join(" ")) || null
@@ -1299,6 +1482,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   );
   let statusLine: string | undefined = draft.statusLine;
   if (isPlanTurn && !statusLine && said && !PLAN_ROW_ID_RE.test(said)) statusLine = said;
+  // LUL-121: the line of a plan of the night never names a bedtime: the night has begun. A line
+  // written for rows the server took out or re-tied is not shown either. Home says "Asleep
+  // since ..." from the night itself.
+  const withoutNightBedtime = (line: string | undefined): string | undefined =>
+    line &&
+    planRows !== null &&
+    night.night !== null &&
+    night.night.endedAt === undefined &&
+    guardsNightPlan &&
+    (nightLineStale || NIGHT_LINE_BEDTIME_RE.test(line))
+      ? undefined
+      : line;
+  statusLine = withoutNightBedtime(statusLine);
   if (planStatus === "shifted") {
     // A key or model problem does not pass on its own: say what to do, not "try again".
     statusLine = toFix
@@ -1320,11 +1516,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     draft.planChanged &&
     planRows !== null &&
     planStatus !== "shifted" &&
-    planRowsDiffer(inForce, planRows);
+    planRowsDiffer(inForce, planRows) &&
+    // LUL-114: the same plan sent again, to which the server only added a newborn's feeds for
+    // the hours the 24 h moved on, is the same plan: the line stays.
+    (!newbornPlan || planRowsDiffer(inForce, withoutNewTailFeeds(planRows, inForce)));
   if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
-    statusLine = statusLineFromReply(said);
+    // LUL-121: a line taken from the reply is held to the same rule.
+    statusLine = withoutNightBedtime(statusLineFromReply(said));
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
+  // LUL-114: a newborn's first plan says once that the feed times are a guide.
+  const firstNewbornPlan = newbornPlan && !context.plan && planRows !== null && planStatus !== "shifted";
   // The last gate on the line about to be saved, whoever wrote it: no internal id, no plan
   // row id (LUL-82). It is then cleared as usual.
   if (statusLine && (findInternalLeak(statusLine) || PLAN_ROW_ID_RE.test(statusLine))) {
@@ -1333,6 +1535,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
   // So is the line of a plan this turn changed, when no new one could be made.
+  // A feed the server brought earlier does not leave its old time in the line.
+  if (statusLine && movedFeedTimes.length > 0) {
+    statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone, planRows ?? []);
+  }
+  if (firstNewbornPlan) statusLine = withHungerCueLine(statusLine, context.baby.pronoun);
   const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];
@@ -1499,6 +1706,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         }
       }
     }
+    // LUL-81: repeat answers to a bottle this turn saw answered (another phone, same sync
+    // window) written while it ran are covered by it: the saved plan takes their rev and their
+    // ids leave the pending queue, so the bottle re-plans once.
+    const repeats =
+      input.purpose === "plan" && failure === undefined && !superseded && planLogRev === turnLogRev
+        ? await coalescedBottleRepeats(tx, babyId, context.events, turnLogRev)
+        : undefined;
+    const savedLogRev = repeats ? Math.max(planLogRev, repeats.rev) : planLogRev;
+    const accountedLogRev = repeats ? Math.max(turnLogRev, repeats.rev) : turnLogRev;
+    const absorbed = repeats && lockedState ? pendingAfterAbsorb(lockedState, repeats) : undefined;
+    if (absorbed) {
+      await tx.update(plannerState).set(absorbed).where(eq(plannerState.babyId, babyId));
+    }
     // Capture pre-mutation tip values while holding the `baby` + `planner_state` lock.
     const [lastChat] = await tx
       .select({ seq: chatMessage.seq })
@@ -1533,7 +1753,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: resolvedDayStart,
             night: toStoredNight(night),
             nightRuledOut: night.ruledOut,
-            logRev: planLogRev,
+            logRev: savedLogRev,
             createdAt: now,
           })
         : undefined;
@@ -1542,9 +1762,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       plannerAccountedForLog &&
       latest &&
       latest.id === context.plan?.id &&
-      turnLogRev > latest.logRev
+      accountedLogRev > latest.logRev
     ) {
-      await advancePlanLogRev(tx, latest.id, turnLogRev);
+      await advancePlanLogRev(tx, latest.id, accountedLogRev);
     }
     const set = draft.question
       ? await createQuestionSet(

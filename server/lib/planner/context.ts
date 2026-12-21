@@ -24,6 +24,7 @@ import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age
 import { liveDecision } from "./decision-card";
 import { decisionPhrase, stirDetails } from "./guards";
 import { decideNight, publicNight, storedNightState, type Night } from "./night";
+import { newbornFeedPlan, newbornFeedsForModel, type NewbornFeedPlan } from "./newborn-feeds";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
@@ -46,6 +47,12 @@ export interface PlanningContext {
   events: EventRow[];
   /** Highest event `rev` of this baby (including edits and deletions) when this context was read. */
   logRev: number;
+  /**
+   * The night as the log and the clock have it now, with no word of the model. With a plan in
+   * force it is that plan's night brought up to date; without one (LUL-121: a first plan made
+   * in the night) it is what the clock rule says of the logged sleeps.
+   */
+  night: Night | null;
   day: DayState;
   facts: Record<string, unknown>;
   activeStatuses: EventRow[];
@@ -107,18 +114,17 @@ export async function loadContext(
   const today = localDate(now, timeZone);
   const age = babyRow.birthDate ? babyAge(babyRow.birthDate, babyRow.dueDate, today) : null;
   const plan = await latestPlanRow(db, babyRow.id);
-  const effectiveNight = plan
-    ? decideNight({
-        before: storedNightState(plan.night, plan.nightRuledOut),
-        sleeps: events.filter((row) => row.type === "sleep"),
-        dayStarts: events.filter((row) => row.type === "day_start"),
-        rowsBefore: plan.rows as PlanRow[],
-        rows: plan.rows as PlanRow[],
-        modelTies: new Map(),
-        now,
-        timeZone,
-      }).night
-    : null;
+  const planRows = plan ? (plan.rows as PlanRow[]) : null;
+  const effectiveNight = decideNight({
+    before: storedNightState(plan?.night, plan?.nightRuledOut),
+    sleeps: events.filter((row) => row.type === "sleep"),
+    dayStarts: events.filter((row) => row.type === "day_start"),
+    rowsBefore: planRows,
+    rows: planRows,
+    modelTies: new Map(),
+    now,
+    timeZone,
+  }).night;
 
   return {
     family: familyRow,
@@ -130,6 +136,7 @@ export async function loadContext(
     reference: age ? ageReference(age.referenceAgeDays) : null,
     events,
     logRev: latestRev?.rev ?? 0,
+    night: effectiveNight,
     day: dayState(events, now, timeZone, effectiveNight),
     facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
     activeStatuses,
@@ -182,11 +189,25 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
         : {}),
     };
   }
+  // LUL-112: the server closed this sleep when a new one started. Its end is a guess, and the
+  // model reads that in words of its own, not as the stored key.
+  const endAtApproximate = row.type === "sleep" && row.endAt !== null && payload.endedBy === "auto";
+  if (endAtApproximate) {
+    const { endedBy: _mark, endedByAt: _at, ...rest } = payload;
+    payload = rest;
+  }
   return {
     id: row.id,
     type: row.type,
     startAt: toLocalIso(row.startAt, timeZone),
     ...(row.endAt ? { endAt: toLocalIso(row.endAt, timeZone) } : {}),
+    ...(endAtApproximate
+      ? {
+          endAtApproximate: true,
+          endNote:
+            "The wake-up was not logged. The server closed this sleep when the next one started; its end is a guess.",
+        }
+      : {}),
     ...(Object.keys(payload).length > 0 ? { payload } : {}),
     ...(row.source === "tap" ? {} : { source: row.source }),
   };
@@ -278,11 +299,30 @@ export function dreamFeedContextLine(preference: DreamFeedPreference | null): st
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
  */
+/** LUL-114: what a newborn's feeds are planned from, or null from 57 days. */
+export function newbornFeedPlanOf(
+  context: PlanningContext,
+  events: EventRow[],
+  now: Date,
+): NewbornFeedPlan | null {
+  return newbornFeedPlan({
+    referenceAgeDays: context.age?.referenceAgeDays,
+    reference: context.reference?.row,
+    feedingTypes: context.baby.feedingTypes,
+    events,
+    now,
+    planMadeAt: context.plan?.createdAt ?? null,
+    babyName: context.baby.name,
+    timeZone: context.timeZone,
+  });
+}
+
 export function contextForModel(context: PlanningContext): Record<string, unknown> {
   const { timeZone, now, day } = context;
   const volumeUnit = context.volumeUnit ?? context.family?.volumeUnit ?? "ml";
   const local = localParts(now, timeZone);
   const dayAgo = now.getTime() - 24 * 3_600_000;
+  const newborn = newbornFeedPlanOf(context, context.events, now);
   const recent = context.events.filter(
     (row) => row.startAt.getTime() >= dayAgo || row.endAt === null || row.endAt.getTime() >= dayAgo,
   );
@@ -320,6 +360,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     ageReference: context.reference
       ? { today: context.reference.row, startsInTheNext4Weeks: context.reference.next4Weeks }
       : null,
+    // LUL-114: only for a baby of up to 8 weeks. Older babies' context is as it was.
+    ...(newborn ? { newbornFeeds: newbornFeedsForModel(newborn) } : {}),
     volumeUnit,
     profile: {
       facts: context.facts,
@@ -354,8 +396,9 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
               }
             : {}),
         },
-    // What the app shows as the night: see "The night" in the prompt.
-    night: nightForModel(publicNight(context.plan?.night), timeZone),
+    // What the app shows as the night: see "The night" in the prompt. Before the first plan
+    // (LUL-121) there is no plan to say it, so it is the night by the clock rule.
+    night: nightForModel(context.plan ? publicNight(context.plan.night) : context.night, timeZone),
     today: {
       ...(day.dayStart ? { morningWake: toLocalIso(day.dayStart, timeZone) } : {}),
       napsSoFar: day.napsToday.length,

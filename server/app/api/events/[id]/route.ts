@@ -2,7 +2,13 @@ import { resolveBaby } from "@/lib/account";
 import { authedRoute, type Session, type WidgetAction } from "@/lib/auth/session";
 import type { Db } from "@/lib/db/client";
 import { emitEventsWritten } from "@/lib/events/hooks";
-import { deleteEventWithBefore, patchEventWithBefore, reloadEvents } from "@/lib/events/store";
+import { OpenSleepConflict } from "@/lib/events/open-sleep";
+import {
+  deleteEventWithBefore,
+  patchEventWithBefore,
+  reloadEvents,
+  type AutoClosedSleep,
+} from "@/lib/events/store";
 import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
 import { bodyInHourCycle } from "@/lib/hour-cycle";
 import { badRequest, json, readJson } from "@/lib/http";
@@ -38,6 +44,8 @@ async function answer(
   before: EventRow,
   row: EventRow,
   change: "updated" | "deleted",
+  /** LUL-112: the sleeps the server closed because this edit opened a sleep. */
+  autoClosed: AutoClosedSleep[] = [],
 ) {
   const beforeRev = before.rev;
   // An edit or delete that changed nothing did not bump `rev`, and needs no new plan or push.
@@ -47,7 +55,7 @@ async function answer(
   if (changed) {
     await emitEventsWritten({
       familyId: session.familyId,
-      events: [row],
+      events: [row, ...autoClosed.map((closed) => closed.event)],
       sourceDevice: session.deviceHeader,
       sourceDeviceId: session.deviceId,
       ...(session.widgetAction ? { widgetAction: session.widgetAction } : {}),
@@ -58,8 +66,20 @@ async function answer(
     babyId,
     session.deviceId,
     session.memberId,
-    changed ? [{ event: row, change, beforeEvent: before }] : [],
-    { sourceDevice: session.deviceHeader, beforeRev, afterRev: row.rev },
+    changed
+      ? [
+          ...autoClosed.map((closed) => ({
+            event: closed.event,
+            change: "updated" as const,
+            beforeEvent: closed.before,
+          })),
+          { event: row, change, beforeEvent: before },
+        ]
+      : [],
+    // An edit that also closed another sleep is not one the planner can rewind as a whole.
+    autoClosed.length > 0
+      ? { sourceDevice: session.deviceHeader }
+      : { sourceDevice: session.deviceHeader, beforeRev, afterRev: row.rev },
   );
   // Merge only plannedRow from the post-plan reload so the response keeps this write's own rev
   // (never a server-only snapshot bump, so the app's write barrier matches plan.logRev).
@@ -70,7 +90,14 @@ async function answer(
   const finalRow = reloaded ? { ...row, plannedRow: reloaded.plannedRow } : row;
   return json(
     bodyInHourCycle(
-      { event: eventJson(finalRow), ...(update ? { update } : {}), replanPending },
+      {
+        event: eventJson(finalRow),
+        ...(autoClosed.length > 0
+          ? { autoClosed: autoClosed.map((closed) => eventJson(closed.event)) }
+          : {}),
+        ...(update ? { update } : {}),
+        replanPending,
+      },
       session.hourCycle,
     ),
   );
@@ -86,14 +113,30 @@ export const PATCH = authedRoute<Params>(
       babyHeader: session.babyHeader,
       write: true,
     });
-    const { event: updated, before } = await patchEventWithBefore(
+    let stored: Awaited<ReturnType<typeof patchEventWithBefore>>;
+    try {
+      stored = await patchEventWithBefore(
+        db,
+        { ...session, babyId: babyRow.id },
+        id,
+        patch.value,
+        now,
+        { openSleepAsk: session.openSleepAsk === true },
+      );
+    } catch (error) {
+      // LUL-112: this edit would open a second sleep, and this build asks the parent itself.
+      if (error instanceof OpenSleepConflict) return json(error.body(), 409);
+      throw error;
+    }
+    return answer(
       db,
-      { ...session, babyId: babyRow.id },
-      id,
-      patch.value,
-      now,
+      session,
+      babyRow.id,
+      stored.before,
+      stored.event,
+      "updated",
+      stored.autoClosed,
     );
-    return answer(db, session, babyRow.id, before, updated, "updated");
   },
   { allowWatch: true },
 );

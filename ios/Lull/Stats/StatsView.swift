@@ -1115,7 +1115,7 @@ struct StatsBarTaps: View {
         DayRingGeometry.plannedNaps(plan: store.plan, now: store.now).filter { $0.at > store.now }
     }
     static func clock(_ d: Date, _ store: AppStore, short: Bool = false) -> String { clock(d, calendar: store.calendar, short: short) }
-    /// "4:55 pm" ("4:55" short), or "16:55" on a 24-hour device (LUL-75).
+    /// "4:55 PM" ("4:55" short), or "16:55" on a 24-hour device (LUL-75).
     static func clock(_ d: Date, calendar: Calendar, short: Bool = false) -> String {
         short ? Fmt.clock(d, calendar: calendar) : Fmt.clockAmPm(d, calendar: calendar)
     }

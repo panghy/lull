@@ -309,7 +309,9 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
 
     // Managed-tier non-founder GET /api/debug/calls redacts vendor/OpenRouter error detail on failed calls
     // while keeping timeout reasons (idle_timeout/total_timeout) and full DB rows for diagnostics.
+    // LUL-119: the 503 outlasts the one quick retry of its turn.
     ctx.openrouter.script(
+      { fail: 503, message: "Provider returned error (Google: gemini overloaded)" },
       { fail: 503, message: "Provider returned error (Google: gemini overloaded)" },
       { fail: "timeout" },
     );
@@ -329,7 +331,12 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
       outcome: "timeout",
       validation: "total_timeout",
     });
+    // A managed tier reads the kind only: the HTTP status stays in the database (LUL-119).
     expect(managedErrDebug.body[1]).toMatchObject({
+      outcome: "unavailable",
+      validation: null,
+    });
+    expect(managedErrDebug.body[2]).toMatchObject({
       outcome: "unavailable",
       validation: null,
     });
@@ -345,7 +352,7 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
     expect(
       dbErrRows.some(
         (r) =>
-          r.outcome === "unavailable" &&
+          r.outcome === "unavailable:503" &&
           r.validation === "http 503: Provider returned error (Google: gemini overloaded)",
       ),
     ).toBe(true);
@@ -360,7 +367,7 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
     expect(founderDebug.status).toBe(200);
     expect(founderDebug.body[0].model).toBe("managed/standard-model");
     expect(founderDebug.body[1]).toMatchObject({
-      outcome: "unavailable",
+      outcome: "unavailable:503",
       validation: "http 503: Provider returned error (Google: gemini overloaded)",
     });
 
