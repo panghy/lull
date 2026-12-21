@@ -10,7 +10,9 @@ extension XCTestCase {
         let upright = UIGraphicsImageRenderer(size: image.size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = image.scale; return f }())
             .image { _ in image.draw(at: .zero) }
         let a = XCTAttachment(image: upright)
-        let test = name.split(separator: " ").last.map { String($0.dropLast()) } ?? name   // "-[HomeUITests testX]" -> "testX]" -> "testX"
+        // XCTestCase.name is "-[HomeUITests testX]" on Apple platforms: the last word, without its "]", is the test's own name
+        // ("testX"). A name in another form keeps a stray last character at worst; the attachment's test id in the result is exact.
+        let test = name.split(separator: " ").last.map { String($0.dropLast()) } ?? name
         a.name = "\(test) \(label) \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") iOS \(UIDevice.current.systemVersion)"
         a.lifetime = .keepAlways
         add(a)
