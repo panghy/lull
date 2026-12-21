@@ -6,6 +6,7 @@ import { TOOL_ARGS } from "../tools/schemas";
 import {
   internalLeakInTool,
   PLAN_ROW_ID_RE,
+  plainStatusText,
   statusLineFromReply,
   stripInternalLeaksInTool,
 } from "./guards";
@@ -149,6 +150,69 @@ describe("statusLineFromReply keeps inner dots (review of b4ccb60)", () => {
     const sentence = "The next bottle moves to 12.30 so the nap can start on time.";
     const reply = `${sentence} ${"The rest of the day stays exactly as planned this morning. ".repeat(3)}`;
     expect(statusLineFromReply(reply)).toBe(sentence);
+  });
+});
+
+describe("statusLineFromReply: abbreviations and markdown (review of 6395915)", () => {
+  const tail =
+    "That keeps the rest of the afternoon calm, and the nap after it can stay where it " +
+    "was planned this morning, so bedtime does not move.";
+
+  it("Dr. does not end a sentence", () => {
+    const first =
+      "Dr. Smith said to keep feeds every three hours, so the next bottle is at 12:30.";
+    expect(statusLineFromReply(`${first} ${tail}`)).toBe(first);
+  });
+
+  it("e.g. does not end a sentence, and never gives a fragment", () => {
+    const first =
+      "I spaced the feeds out a bit, e.g. the next one is at 12:30 instead of noon, so she can finish her nap.";
+    const got = statusLineFromReply(`${first} ${tail}`);
+    expect(got).toBe(first);
+    expect(got ?? "").not.toMatch(/e\.g\.$/);
+  });
+
+  it.each(["Mr.", "Mrs.", "Ms.", "St.", "vs.", "approx.", "etc.", "i.e."])(
+    "%s does not end a sentence",
+    (abbr) => {
+      const first = `The next bottle moves to 12:30, ${abbr} the plan stays calm after the nap.`;
+      expect(statusLineFromReply(`${first} ${tail}`)).toBe(first);
+    },
+  );
+
+  it("filler is skipped only as the first sentence of a line", () => {
+    const long = `${"The next bottle is now later. ".repeat(6)}`.trim();
+    expect(long.length).toBeGreaterThan(160);
+    expect(statusLineFromReply(`Sure! ${long}`)).toBe("The next bottle is now later.");
+    expect(statusLineFromReply(`Sure! Done! ${long}`)).toBeUndefined();
+  });
+
+  it.each([
+    ["## Updated plan\nNext bottle 12:30.", "Next bottle 12:30."],
+    ["Sure!\n**Next bottle:** 12:30.", "Next bottle: 12:30."],
+    ["# Plan\n- __Nap two__ now starts at 1 p.m.", "Nap two now starts at 1 p.m."],
+    ["The next bottle is at `12:30` now.", "The next bottle is at 12:30 now."],
+    ["The next bottle is *a bit* later now.", "The next bottle is a bit later now."],
+    ["The next bottle is _a bit_ later now.", "The next bottle is a bit later now."],
+  ])("markdown is plain text: %j -> %j", (reply, line) => {
+    expect(statusLineFromReply(reply)).toBe(line);
+  });
+
+  it("a heading alone gives nothing", () => {
+    expect(statusLineFromReply("## Updated plan for the afternoon")).toBeUndefined();
+  });
+});
+
+describe("plainStatusText (review of 6395915)", () => {
+  it.each([
+    ["**Next bottle:** 12:30.", "Next bottle: 12:30."],
+    ["## Next bottle at 12:30.", "Next bottle at 12:30."],
+    ["Next bottle at `12:30`.", "Next bottle at 12:30."],
+    ["Next bottle *around* 12:30.", "Next bottle around 12:30."],
+    ["Next bottle 2 * 60 ml.", "Next bottle 2 * 60 ml."],
+    ["Plain text stays as it is.", "Plain text stays as it is."],
+  ])("%j -> %j", (text, plain) => {
+    expect(plainStatusText(text)).toBe(plain);
   });
 });
 

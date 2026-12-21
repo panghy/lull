@@ -226,6 +226,27 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     expect(res.body.update.statusLine).toBe("The next bottle is now 150 ml.");
   });
 
+  it("13. a model-sent statusLine in markdown is shown as plain text (review of 6395915)", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "**Next bottle:** 12:00." })),
+      say("Done."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update.statusLine).toBe("Next bottle: 12:00.");
+  });
+
+  it("13b. the same for update_plan", async () => {
+    const session = await planned();
+    ctx.openrouter.script(calls(plan(session.s.rows, "## Milo is napping. Feed at `9:45`."), session.s.zones));
+
+    const res = await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+
+    expect(res.body.statusLine).toBe("Milo is napping. Feed at 9:45.");
+  });
+
   it("8. an update with no planner state yet has no statusLine at all", async () => {
     const session = await ctx.signInReady({ toolManifest: [] });
     ctx.setNow(utc("09:00"));
