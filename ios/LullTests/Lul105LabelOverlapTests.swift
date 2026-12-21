@@ -138,7 +138,7 @@ import SwiftUI
     func testAPlannedLabelAgainstASleepLabelIsSettledByLength() {
         let l = DayRingLayout(boxWidth: 362)
         let a = DayRingModel.Label(time: t(11, 10), text: "11:10", style: .past, length: 38 * 60)
-        let b = DayRingModel.Label(time: t(11, 50), text: "~11:50", style: .planned, length: 30 * 60)
+        let b = DayRingModel.Label(time: t(11, 40), text: "~11:40", style: .planned, length: 30 * 60)
         var m = ring(lul103()); m.labels = [b, a]
         let s = m.placedLabels(layout: l, typeSize: .xxxLarge).map(\.label.text)
         XCTAssertEqual(s, ["11:10"], "\(s)")
