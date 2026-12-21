@@ -229,7 +229,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(push.headers["apns-collapse-id"]).toBe(`wake.${sleepId}`);
     expect(push.payload).toMatchObject({
       aps: {
-        alert: { title: "Wake him by 3:00", body: "This protects the next nap and bedtime." },
+        alert: { title: "Wake him by 3:00 PM", body: "This protects the next nap and bedtime." },
         category: "WAKE",
         "interruption-level": "active",
         "content-available": 1,
@@ -271,7 +271,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     // The alert goes at the new time, with the new time in it, and without another re-plan.
     await nudges.advanceTo(t("15:10"));
     expect(nudges.apns.pushes.map((push) => [push.at, push.payload.aps.alert.title])).toEqual([
-      [t("15:10"), "Wake him by 3:10"],
+      [t("15:10"), "Wake him by 3:10 PM"],
     ]);
     expect(nudges.apns.pushes[0]!.payload.sleepId).toBe(sleepId);
     expect(fakePlanner.replans).toHaveLength(1);
@@ -352,7 +352,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     fakePlanner.script.push(new Error("the planner broke"), "unchanged");
     await nudges.advanceTo(t("15:15"));
 
-    expect(titles()).toEqual(["Wake him by 3:00", "Wake him now"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM", "Wake him now"]);
     expect(fakePlanner.replans).toHaveLength(2);
     expect(pending()).toEqual([t("17:45")]);
     expect(failures).toHaveBeenCalledTimes(1);
@@ -381,7 +381,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     ]);
 
     await nudges.advanceTo(t("15:00"));
-    expect(titles()).toEqual(["Wake him by 3:00"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM"]);
 
     // The parent taps "10 more min", then changes their mind: "Let him sleep".
     ctx.setNow(t("15:01"));
@@ -405,7 +405,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(pending()).toEqual([t("15:30")]);
 
     await nudges.advanceTo(t("15:30"));
-    expect(titles()).toEqual(["Wake him by 3:00", "Wake him now"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM", "Wake him now"]);
 
     // That was the one reminder. A later must-wake point of a newer plan gets no nudge.
     ctx.setNow(t("15:31"));
@@ -414,7 +414,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     ]);
     expect(pending()).toEqual([]);
     await nudges.advanceTo(t("16:30"));
-    expect(titles()).toEqual(["Wake him by 3:00", "Wake him now"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM", "Wake him now"]);
 
     // The rule is per sleep: the next nap gets its prompts again.
     const res = await request("POST", "/api/events", {
@@ -436,7 +436,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     await log(token, "sleep", t("18:00"));
     await savePlan(familyId, [nap("nap-3", "18:00", { shouldWakeBy: "18:40" })]);
     await nudges.advanceTo(t("18:40"));
-    expect(titles()).toEqual(["Wake him by 3:00", "Wake him now", "Wake him by 6:40"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM", "Wake him now", "Wake him by 6:40 PM"]);
   });
 
   it("checks the answers again when a prompt's time comes, whatever the plan says", async () => {
@@ -979,7 +979,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     await nudges.advanceTo("2026-12-09T03:00:00.000Z");
 
     expect(nudges.apns.pushes[0]!.payload.aps).toMatchObject({
-      alert: { title: "Wake him by 3:00" },
+      alert: { title: "Wake him by 3:00 AM" },
       sound: "default",
       "interruption-level": "active",
     });
@@ -993,7 +993,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
 
     await nudges.advanceTo(t("15:05"));
 
-    expect(titles()).toEqual(["Wake him by 4:05"]);
+    expect(titles()).toEqual(["Wake him by 4:05 PM"]);
   });
 
   it("pushes to every device of the family", async () => {
@@ -1229,7 +1229,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     await answer(token, nudges.apns.pushes[0]!, "ten_more");
     expect(pending()).toEqual([t("15:12")]);
     await nudges.advanceTo(t("15:30"));
-    expect(titles()).toEqual(["Wake him by 3:00", "Wake him by 3:12"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM", "Wake him by 3:12 PM"]);
   });
 
   it("publishes a re-fire that QStash did not take at first", async () => {
@@ -1253,7 +1253,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     await savePlan(familyId, [nap("nap-2", "14:00", { shouldWakeBy: "15:00" })]);
     expect(pending()).toEqual([t("15:11")]);
     await nudges.advanceTo(t("15:11"));
-    expect(titles()).toEqual(["Wake him by 3:00", "Wake him by 3:11"]);
+    expect(titles()).toEqual(["Wake him by 3:00 PM", "Wake him by 3:11 PM"]);
   });
 
   it("closes a nudge that could not be scheduled before it was too late", async () => {
