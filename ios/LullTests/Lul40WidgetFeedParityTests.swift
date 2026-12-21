@@ -309,7 +309,7 @@ import SwiftUI
     func testRedactedVoiceOverOmitsNameAndTargetOnCircularAndInline() {
         let d = disp(asleepDream(), t(22, 5), updated: t(20))
         let redacted = d.spoken(includingName: false, includingTarget: false)
-        XCTAssertEqual(redacted, "Dream feed in")
+        XCTAssertEqual(redacted, "Dream feed soon", "LUL-79: the redacted line reads no number, so \"soon\", not \"in\"")
         XCTAssertFalse(redacted.contains("Theo")); XCTAssertFalse(redacted.contains("10:30"))
         XCTAssertTrue(d.spoken(includingName: false, includingTarget: true).contains("10:30p"))
     }

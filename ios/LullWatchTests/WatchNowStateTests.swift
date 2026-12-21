@@ -117,12 +117,14 @@ final class WatchNowStateTests: XCTestCase {
         XCTAssertEqual(WatchHero.barHeight, 3)
     }
 
-    @MainActor func testTheZoneBarRendersAtThreePointsForBothTracks() {
-        for track in [LullActivityPresentation.Track.solid, .progress(now.addingTimeInterval(-600)...now.addingTimeInterval(600))] {
-            let r = ImageRenderer(content: LullZoneBar(track: track, tint: .orange, height: 3).frame(width: 120))
-            r.scale = 1
-            XCTAssertEqual(r.cgImage?.height, 3, "\(track)")
-        }
+    @MainActor func testTheZoneBarRendersAtThreePointsForProgressAndNothingForSolid() {
+        let progress = ImageRenderer(content: LullZoneBar(track: .progress(now.addingTimeInterval(-600)...now.addingTimeInterval(600)), tint: .orange, height: 3).frame(width: 120))
+        progress.scale = 1
+        XCTAssertEqual(progress.cgImage?.height, 3)
+        // LUL-79: a Track.solid has no bounded end, so no bar is drawn
+        let solid = ImageRenderer(content: LullZoneBar(track: .solid, tint: .orange, height: 3))
+        solid.scale = 1
+        XCTAssertTrue(solid.cgImage == nil || solid.cgImage?.height == 0, "solid renders no bar, got \(String(describing: solid.cgImage?.height))")
     }
 
     func testOverdueCountsUpFromTheLatestTime() {
