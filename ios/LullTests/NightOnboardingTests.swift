@@ -6,7 +6,7 @@ import SwiftData
 /// writes ordinary sleep and feed events, each exactly once.
 @MainActor final class NightOnboardingTests: XCTestCase {
     var cal: Calendar = {
-        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; c.locale = Locale(identifier: "en_US"); return c
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; c.locale = Locale(identifier: "en_US_POSIX"); return c
     }()
     var clockNow = Date()
     var containers: [ModelContainer] = []
