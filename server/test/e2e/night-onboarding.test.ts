@@ -853,6 +853,37 @@ describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
       /post_bedtime_feed_dropped: feed-4 /,
     );
   });
+
+  it("LUL-117: the span is measured from when he fell asleep, not from the bedtime row's time", async () => {
+    // 17 weeks old. The model's bedtime row says 7:00 PM, but he fell asleep at 7:40 PM. At
+    // 8:00 PM the model plans a regular feed at 9:20 PM: 2 h 20 after the row's time (it would
+    // be kept), 1 h 40 after he fell asleep (it is dropped).
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(119) });
+    const sleep = event("sleep", at("19:40", -1), {}, null);
+    const rows = [
+      row("bedtime", "bedtime", at("19:00", -1), at("19:00", -1), at("19:00", -1), "Asleep for the night.", {
+        sleepEventId: sleep.id,
+      }),
+      row("feed-4", "feed", at("21:05", -1), at("21:20", -1), at("21:35", -1), "About 3 h after the last feed."),
+      row("feed-n1", "feed", at("03:15"), at("03:30"), at("03:45"), "Usual night feed."),
+      ...NEXT_DAY,
+    ];
+    const line = "Asleep since 7:40 PM. Morning around 6:45 AM.";
+    const { plan: made } = await backfill(ctx, session.token, utc("20:00", -1), [sleep], [
+      calls(plan(rows, line), gradient("bedtime", MORNING), reply(line)),
+    ]);
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    expectNightPlan(made.rows, sleep.id);
+    expect(made.rows.filter((r) => r.kind === "feed").map((r) => [r.id, r.likely])).toEqual([
+      ["feed-n1", utc("03:30")],
+    ]);
+    // The log names when he fell asleep, not the row's time.
+    expect((await validations(ctx, session.family.id)).join(";")).toMatch(
+      /post_bedtime_feed_dropped: feed-4 at 21:20 .* after bedtime at 19:40 /,
+    );
+  });
 });
 
 describe("LUL-121 case 9: 07:00 is today's flow, unchanged", () => {
