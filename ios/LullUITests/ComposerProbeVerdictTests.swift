@@ -71,6 +71,13 @@ final class ComposerProbeVerdictTests: XCTestCase {
         XCTAssertTrue(why.contains("3 of 20"), why)
     }
 
+    /// A skip diagnosis that is there but cannot be read fails closed, never a retry (it could hide "ran 1").
+    func testAnUnreadableSkipDiagnosisFails() {
+        guard case .fail(let why) = ProbeVerdict.judge("failed missed-commit 0/20 early - first 40ms gap 90ms skip 1 (sent 0 ran 1 via weird, commit ran 1) armed bw")
+        else { return XCTFail("an unreadable diagnosis fails") }
+        XCTAssertTrue(why.contains("unreadable probe diagnosis"), why)
+    }
+
     func testAnUnreadableMarkFails() {
         guard case .fail = ProbeVerdict.judge("garbage") else { return XCTFail("unreadable") }
         guard case .fail = ProbeVerdict.judge("0/0 early 0 first 0ms gap 0ms skip 0") else { return XCTFail("0/0 without failed") }
