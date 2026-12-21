@@ -143,6 +143,35 @@ import XCTest
         XCTAssertEqual(box.maxY, boxBottom, accuracy: 0.5, "the status box does not move")
     }
 
+    /// Was HomeUITests.testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt. At 14:40 (55 minutes before the nap's ideal 3:35)
+    /// the headline is the countdown, the longest case (a nap with its length); at 14:30 (65 minutes) it is the line beyond the hour. On
+    /// the 17 Pro (402) both are one line: the same height, under 30. Where only the headline differs (the zone bar the same at both
+    /// times) the ring keeps its width and top; where the bar comes too, it may shrink only for the bar, never below 230.
+    /// VoiceOver's sentence, which the UI test read from the label, is the model's: the same call HomeView makes, on the same mock day.
+    func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() async throws {
+        let farStore = try await mockStore(now: "2026-12-08T14:30")
+        let far = try await render(farStore, settled: ["dayRing", "headline"])
+        let farRing = far.frame("dayRing"), farHeadline = far.frame("headline"), farBar = far.frames["zoneBar"] != nil
+        await far.close()
+        harness = nil
+        let store = try await mockStore(now: "2026-12-08T14:40")
+        let spoken = store.home.headlineLine(now: store.now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)?.spoken
+        XCTAssertTrue(spoken?.hasPrefix("Next nap in 55 minutes, around 3:35") == true, "VoiceOver reads the sentence: \(spoken ?? "none")")
+        let near = try await render(store, settled: ["dayRing", "headline"])
+        let ring = near.frame("dayRing"), headline = near.frame("headline"), nearBar = near.frames["zoneBar"] != nil
+        print("LUL-84 layout: testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt 14:30 dayRing=\(farRing) headline=\(farHeadline) bar=\(farBar) 14:40 dayRing=\(ring) headline=\(headline) bar=\(nearBar)")
+        XCTAssertEqual(headline.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.height) vs \(farHeadline.height)")
+        XCTAssertLessThan(headline.height, 30)
+        if abs(headline.height - farHeadline.height) < 0.5 {
+            if nearBar == farBar {
+                XCTAssertEqual(ring.width, farRing.width, accuracy: 0.5, "the ring does not shrink for the countdown")
+                XCTAssertEqual(ring.minY, farRing.minY, accuracy: 0.5)
+            } else {
+                XCTAssertGreaterThanOrEqual(ring.width, min(farRing.width, 230) - 0.5, "only the bar may shrink it, never below 230 pt")
+            }
+        }
+    }
+
     /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
     /// UICTContentSizeCategoryAccessibilityL, .accessibility2) "Diaper saved · Undo" does not fit beside the chip: it floats just below the chip row,
     /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is reachable: in

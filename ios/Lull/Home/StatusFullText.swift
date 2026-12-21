@@ -64,7 +64,7 @@ struct StatusText: View {
         VStack(alignment: .leading, spacing: 4) {
             // LUL-79: "~1 h 45 min" never wraps inside itself; VoiceOver reads the plain text
             CappedText(text: Fmt.keepingAmountsTogether(headline), style: .headline, cut: $headlineCut).foregroundStyle(Theme.text)
-                .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline")
+                .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline").layoutProbe("headline")
             if let detail {
                 CappedText(text: Fmt.keepingAmountsTogether(detail), style: .detail, cut: $detailCut).foregroundStyle(Theme.textDim)
                     .accessibilityLabel(detail).accessibilityIdentifier("statusCard")

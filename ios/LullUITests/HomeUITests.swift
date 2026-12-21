@@ -120,36 +120,8 @@ final class HomeUITests: LullUITestCase {
     // Without the zone bar the ring keeps its size and the status box stays: HomeLayoutTests.
     // testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays (LUL-84 step 6b): rendered, no launch.
 
-    @MainActor func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() {
-        let far = launch(now: "2026-12-08T14:30")   // 65 minutes before the nap's ideal 3:35
-        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
-        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
-        sleep(1)
-        let farFrame = farRing.frame, farHeadline = far.staticTexts["headline"].frame
-        let farBar = far.descendants(matching: .any)["zoneBar"].firstMatch.exists
-        far.terminate()
-        let near = launch(now: "2026-12-08T14:40")   // 55 minutes: the countdown, the longest case (a nap with its length)
-        let headline = near.staticTexts["headline"]
-        XCTAssertTrue(headline.waitForExistence(timeout: 8))
-        sleep(1)
-        XCTAssertTrue(headline.label.hasPrefix("Next nap in 55 minutes, around 3:35"), "VoiceOver reads the sentence: \(headline.label)")
-        let ring = near.descendants(matching: .any)["dayRing"].firstMatch.frame
-        if near.windows.firstMatch.frame.width >= 400 {   // a 17 Pro and wider: one line, as the line beyond the hour
-            XCTAssertEqual(headline.frame.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.frame.height) vs \(farHeadline.height)")
-            XCTAssertLessThan(headline.frame.height, 30)
-        }
-        // the zone bar comes within the hour too, and the ring is centred in the space left (it moves up by half the bar): compare the ring
-        // where only the headline differs
-        let nearBar = near.descendants(matching: .any)["zoneBar"].firstMatch.exists
-        if abs(headline.frame.height - farHeadline.height) < 0.5 {
-            if nearBar == farBar {
-                XCTAssertEqual(ring.width, farFrame.width, accuracy: 0.5, "the ring does not shrink for the countdown")
-                XCTAssertEqual(ring.minY, farFrame.minY, accuracy: 0.5)
-            } else {
-                XCTAssertGreaterThanOrEqual(ring.width, min(farFrame.width, 230) - 0.5, "only the bar may shrink it, never below 230 pt")
-            }
-        }
-    }
+    // The countdown headline is one line and the ring does not shrink for it: HomeLayoutTests.
+    // testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt (LUL-84 step 6b): rendered, no launch.
 
     @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {
         // the mock's next nap: ideal put-down 3:35; at 2:40 that is 55 minutes away
