@@ -54,7 +54,8 @@ describe("needsDoctor red flags (LUL-87)", () => {
     "skin emergencies": [
       "his skin is blistering",
       "blistering rash on her arms",
-      "peeling skin and a rash",
+      "peeling skin and a fever",
+      "his skin is coming off",
       "a rash and her lips are swollen",
       "rash with swelling round his eyes",
     ],
@@ -118,6 +119,11 @@ describe("needsDoctor red flags (LUL-87)", () => {
     "rash",
     "he has a rash",
     "red rash",
+    "dry peeling skin on his feet",
+    "heat rash, tiny red dots on his neck",
+    "prickly heat with tiny red dots",
+    "did the glass test and it faded",
+    "glass test: the spots went away",
     "red rash on his cheeks",
     "mild diaper rash",
     "heat rash on his back",
@@ -167,77 +173,99 @@ describe("needsDoctor red flags (LUL-87)", () => {
   });
 
   const milo = { name: "Milo", pronoun: "he" } as const;
+  const AIRWAY_LINE =
+    "If Milo is choking, turning blue, or having trouble breathing, call emergency services now.";
+  const EMERGENCY_LINE =
+    "This needs urgent help. Call emergency services now, or go straight to the ER.";
+  const MENINGITIS_LINE =
+    "If you think it could be meningitis or sepsis, trust your instinct: call emergency " +
+    "services or go to the ER now. Press a clear glass firmly against any rash, and on darker " +
+    "skin check paler areas like the palms, soles or tummy. Spots that don't fade need help " +
+    "straight away.";
+  const YOUNG_FEVER_LINE =
+    "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now.";
   const GLASS_LINE =
     "Press a clear glass firmly against the rash. If the spots don't fade, call emergency " +
     "services or go to the ER now. If they fade but Milo has a fever, seems unwell or is " +
     "unusually sleepy, call your doctor today. On darker skin, check paler areas like the " +
     "palms, soles or tummy.";
-  const AIRWAY_LINE =
-    "If Milo is choking, turning blue, or having trouble breathing, call emergency services now.";
   const GENERIC_LINE =
     "This can need a doctor's eye. Please call your doctor or local health line, and get " +
     "urgent help if Milo is hard to wake or struggles to breathe.";
 
-  it.each([
-    "red rash on his tummy, is this meningitis?",
-    "No rash, is it meningitis?",
-    "the rash doesn't fade when I press a glass on it",
-    "purple spots on his legs",
-    "he has a stiff neck",
-    "her fontanelle is bulging",
-    "high-pitched cry",
-    "his skin is mottled",
-    "rash and a fever",
-    "cold hands and feet with a fever",
-  ])("gives the glass-test line for the rash/meningitis family: %s", (text) => {
-    expect(doctorLine(text, 200, milo)).toBe(GLASS_LINE);
+  // [text, age in days, line]
+  const TIERS: [string, number, string][] = [
+    // 1. Airway.
+    ["her lips look blue", 200, AIRWAY_LINE],
+    ["bluish lips after the feed", 200, AIRWAY_LINE],
+    ["his lips are a bit grey", 200, AIRWAY_LINE],
+    ["he pauses in his breathing for a few seconds", 200, AIRWAY_LINE],
+    ["she keeps stopping breathing in her sleep", 200, AIRWAY_LINE],
+    ["purple rash and her lips look blue", 200, AIRWAY_LINE],
+    // 2. Emergency.
+    ["he had a seizure", 200, EMERGENCY_LINE],
+    ["she had a fit", 200, EMERGENCY_LINE],
+    ["febrile convulsion last night", 200, EMERGENCY_LINE],
+    ["he's really floppy", 200, EMERGENCY_LINE],
+    ["so sleepy I can't wake him", 200, EMERGENCY_LINE],
+    ["he wouldn't respond when I picked him up", 200, EMERGENCY_LINE],
+    ["struggling to breathe", 200, EMERGENCY_LINE],
+    ["grunting with every breath", 200, EMERGENCY_LINE],
+    ["sucking in under his ribs with each breath", 200, EMERGENCY_LINE],
+    ["the rash doesn't fade when I press a glass on it", 200, EMERGENCY_LINE],
+    ["purple spots on his legs", 200, EMERGENCY_LINE],
+    ["tiny red dots on his chest", 200, EMERGENCY_LINE],
+    ["heat rash yesterday, now tiny purple dots", 200, EMERGENCY_LINE],
+    ["did the glass test, it doesn't fade", 200, EMERGENCY_LINE],
+    ["spots that look like bruises", 200, EMERGENCY_LINE],
+    ["his skin is blistering", 200, EMERGENCY_LINE],
+    ["Purple spots and he's 6 weeks with a fever", 42, EMERGENCY_LINE],
+    ["meningitis? he has purple spots", 200, EMERGENCY_LINE],
+    // 3. Meningitis or sepsis.
+    ["Is this meningitis? Red rash on his tummy", 200, MENINGITIS_LINE],
+    ["red rash on his tummy, is this meningitis?", 200, MENINGITIS_LINE],
+    ["No rash, is it meningitis?", 200, MENINGITIS_LINE],
+    ["it's not meningitis, is it?", 200, MENINGITIS_LINE],
+    ["could this be sepsis?", 200, MENINGITIS_LINE],
+    ["he has a stiff neck", 200, MENINGITIS_LINE],
+    ["her fontanelle is bulging", 200, MENINGITIS_LINE],
+    ["high-pitched cry", 200, MENINGITIS_LINE],
+    ["a weak, whimpering cry", 200, MENINGITIS_LINE],
+    ["his skin is mottled", 200, MENINGITIS_LINE],
+    ["she's very pale", 200, MENINGITIS_LINE],
+    ["he hates bright light", 200, MENINGITIS_LINE],
+    ["cold hands and feet with a fever", 200, MENINGITIS_LINE],
+    ["stiff neck and a fever, he's 6 weeks", 42, MENINGITIS_LINE],
+    // 4. Fever under 3 months.
+    ["he has a fever", 42, YOUNG_FEVER_LINE],
+    ["rash and a fever", 42, YOUNG_FEVER_LINE],
+    // 5. Rash with fever.
+    ["rash and a fever, 5 months", 150, GLASS_LINE],
+    ["fever with a rash on his back", 200, GLASS_LINE],
+    // 6. Generic.
+    ["he has a fever", 200, GENERIC_LINE],
+    ["he is hard to wake", 200, GENERIC_LINE],
+    ["she seems lethargic", 200, GENERIC_LINE],
+    ["refusing all feeds", 200, GENERIC_LINE],
+    ["no wet nappy in 8 hours", 200, GENERIC_LINE],
+    ["he hasn't peed in 9 hours", 200, GENERIC_LINE],
+    ["She had projectile vomiting twice", 200, GENERIC_LINE],
+    ["She has dry, cracked lips and looks dehydrated.", 200, GENERIC_LINE],
+    ["a rash and her lips are swollen", 200, GENERIC_LINE],
+  ];
+
+  it.each(TIERS)("%s (age %i days) gets the right line", (text, ageDays, line) => {
+    expect(needsDoctor(text)).toBe(true);
+    expect(doctorLine(text, ageDays, milo)).toBe(line);
   });
 
-  it("words the glass-test line for a baby without a name", () => {
-    expect(
-      doctorLine("is it sepsis?", 200, { name: null, pronoun: "they" }),
-    ).toContain(
+  it("words the rash-with-fever line for a baby without a name", () => {
+    expect(doctorLine("rash and a fever", 200, { name: null, pronoun: "they" })).toContain(
       "If they fade but they have a fever, seem unwell or are unusually sleepy",
     );
-    expect(
-      doctorLine("is it sepsis?", 200, { name: null, pronoun: "she" }),
-    ).toContain(
+    expect(doctorLine("rash and a fever", 200, { name: null, pronoun: "she" })).toContain(
       "If they fade but she has a fever, seems unwell or is unusually sleepy",
     );
-  });
-
-  it("keeps the airway line first and the under-3-months fever line ahead of the glass line", () => {
-    expect(doctorLine("purple rash and her lips look blue", 200, milo)).toBe(
-      AIRWAY_LINE,
-    );
-    expect(
-      doctorLine("rash and a fever, is it meningitis?", 42, milo),
-    ).toContain("under 3 months always needs a doctor");
-  });
-
-  it.each([
-    "her lips look blue",
-    "bluish lips after the feed",
-    "his lips are a bit grey",
-    "he pauses in his breathing for a few seconds",
-    "she keeps stopping breathing in her sleep",
-  ])(
-    "gives the airway line for blue/grey lips and breathing pauses: %s",
-    (text) => {
-      expect(doctorLine(text, 200, milo)).toBe(AIRWAY_LINE);
-    },
-  );
-
-  it.each([
-    "he had a seizure",
-    "she had a fit",
-    "he's really floppy",
-    "so sleepy I can't wake him",
-    "refusing all feeds",
-    "no wet nappy in 8 hours",
-    "his skin is blistering",
-  ])("gives the generic line for other red flags: %s", (text) => {
-    expect(doctorLine(text, 200, milo)).toBe(GENERIC_LINE);
   });
 
   it("uses the age to pick the fever line: 'now' under 3 months only", () => {
