@@ -88,12 +88,12 @@ import SwiftUI
         }
     }
 
-    /// No regression: at the default text size both labels fit and both show (with a space's width between them), on the 230, 362 and 760 pt
-    /// rings and at the smaller sizes. The 335 pt ring (iPhone SE) is the one exception, see the next test.
+    /// No regression: at the default text size both labels fit and both show (with a space's width between them), on every ring size
+    /// and at the smaller sizes.
     func testAtTheDefaultTextSizeBothLabelsStillShow() {
         for fixture in [lul103(), lul103(t(11, 8))] {
             let m = ring(fixture)
-            for w in widths where w != 335 {
+            for w in widths {
                 for size in [DynamicTypeSize.large, .medium, .small] {
                     let s = shown(m, w, size)
                     XCTAssertTrue(s.contains("10:30") && s.contains("11:10"), "both show at \(size) on the \(w) pt ring: \(s)")
@@ -103,16 +103,13 @@ import SwiftUI
         }
     }
 
-    /// OPEN FOR P&D: on the 335 pt ring (iPhone SE) at the default size "10:30" and "11:10" are 35.34 pt apart along the ring while a label
-    /// and one space take 35.71 pt (the text scales to 11.33 pt): the gap is 2.7 pt, a hair short of the space (3.0 pt), so the rule hides
-    /// one. Everything else keeps both. This pins today's result so a change of the rule is deliberate.
-    func testTheSEAtTheDefaultSizeIsAHairShortOfASpace() {
-        let m = ring(lul103()), l = DayRingLayout(boxWidth: 335), fonts = l.labelFonts(typeSize: .large)
-        let a = l.labelBox(text: "10:30", style: .past, degrees: 200, fonts: fonts)
-        let arc40 = 40.0 / 723.0 * 230 * .pi / 180 * Double(l.labelRadius)
-        XCTAssertGreaterThan(Double(a.length), arc40, "a label and a space are longer than the 40 minute arc")
-        XCTAssertLessThan(Double(a.length) - arc40, 1, "by under a point")
-        XCTAssertEqual(shown(m, 335, .large).filter { ["10:30", "11:10"].contains($0) }, ["11:10"])
+    /// P&D's call: the gap is 3/4 of a space. On the 335 pt ring (iPhone SE) at the default size "10:30" and "11:10" are 35.34 pt apart along
+    /// the ring and a label takes 35.71 pt with a whole space (11.33 pt text): a 2.7 pt gap, more than 3/4 of a space (2.3 pt), so both show.
+    func testTheSEAtTheDefaultSizeShowsBothLabels() {
+        let m = ring(lul103())
+        for fixture in [m, ring(lul103(t(11, 8)))] {
+            XCTAssertTrue(["10:30", "11:10"].allSatisfy(shown(fixture, 335, .large).contains), "\(shown(fixture, 335, .large))")
+        }
     }
 
     /// The hidden time is hidden on the ring only: the sleep is on the ring and in the model's sleeps (Coming up, History and VoiceOver read those).
@@ -174,7 +171,8 @@ import SwiftUI
         XCTAssertFalse(try image(.large) == cap, "the check can tell sizes apart")
     }
 
-    /// Touching is overlapping: two labels need a clear gap of at least one space (at their own font size) along the ring.
+    /// Touching is overlapping: two labels need a clear gap of at least 3/4 of a space (at their own font size) along the ring. (P&D: 3/4 is
+    /// the floor, below it long labels' boxes cross at their inner edge.)
     func testTouchingLabelsOverlapAndOneSpaceOfGapIsClear() throws {
         let l = DayRingLayout(boxWidth: 362)
         let fonts = l.labelFonts(typeSize: .large)
@@ -188,18 +186,24 @@ import SwiftUI
         }
         XCTAssertGreaterThan(space, 1)
         XCTAssertEqual(kept(centresApart: w), [1], "the boxes just touch: one hides")
-        XCTAssertEqual(kept(centresApart: w + space * 0.8), [1], "less than a space of gap: one hides")
-        XCTAssertEqual(kept(centresApart: w + space * 1.1), [0, 1], "a space of gap: both show")
+        XCTAssertEqual(kept(centresApart: w + space * 0.7), [1], "less than 3/4 of a space of gap: one hides")
+        XCTAssertEqual(kept(centresApart: w + space * 0.85), [0, 1], "more than 3/4 of a space of gap: both show")
     }
 
-    /// Ties are in whole displayed minutes: 38 min 20 s against 38 min 00 s is a tie, and the later sleep's label wins.
+    /// Ties are in whole displayed minutes, as the app shows them (it floors: 38 min 40 s reads "38 min"): 38 min 20 s or 38 min 40 s
+    /// against 38 min 00 s is a tie, and the later sleep's label wins.
     func testTiesAreInWholeMinutesTheLaterWins() {
-        let m = ring(lul103(t(11, 8)).map { e in
-            var e = e
-            if e.id == "s1050" { e.end = t(11, 8).addingTimeInterval(20) }   // 38 min 20 s against 11:10's 38 min 00 s
-            return e
-        })
-        for w in widths { XCTAssertEqual(shown(m, w, .xxxLarge).filter { ["10:30", "11:10"].contains($0) }, ["11:10"], "\(w) pt") }
+        for extra in [20.0, 40.0] {   // 38 min 20 s, 38 min 40 s, against 11:10's 38 min 00 s
+            let m = ring(lul103(t(11, 8)).map { e in
+                var e = e
+                if e.id == "s1050" { e.end = t(11, 8).addingTimeInterval(extra) }
+                return e
+            })
+            for w in widths { XCTAssertEqual(shown(m, w, .xxxLarge).filter { ["10:30", "11:10"].contains($0) }, ["11:10"], "+\(extra) s, \(w) pt") }
+        }
+        // a full minute more is a real difference: the earlier, longer one stays
+        let longer = ring(lul103(t(11, 9)))
+        for w in widths { XCTAssertEqual(shown(longer, w, .xxxLarge).filter { ["10:30", "11:10"].contains($0) }, ["10:30"], "39 min, \(w) pt") }
     }
 
     /// Length order and time order disagree, at the default text size: 10:30 (45 min) against 10:50 (10 min), 20 minutes apart.
