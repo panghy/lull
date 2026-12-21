@@ -299,10 +299,10 @@ for v in 08 010; do
     bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badsettle" 2>&1)" || rc=$?
   [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_STAGGER must be a whole number of seconds" || fail "14: LULL_GATE_STAGGER=$v is refused: $out"
 done
-for v in abc 0 08 4.5; do
+for v in abc 08 4.5; do
   rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_STAGGER_SETTLE_MAX="$v" \
     bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badsettle" 2>&1)" || rc=$?
-  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_STAGGER_SETTLE_MAX must be a positive whole number of seconds" \
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_STAGGER_SETTLE_MAX must be a whole number of seconds" \
     || fail "14: LULL_GATE_STAGGER_SETTLE_MAX=$v is refused: $out"
 done
 [ "$(jobs_now)" -eq "$j14" ] || fail "14: a refused setting runs no test job"
@@ -337,6 +337,20 @@ printf "%s\n" "$starts" | sed -n 2p | grep -q "^start unit 26.5 +[0-9]*s: load 5
 s2="$(printf "%s\n" "$starts" | sed -n '2s/^start unit 26.5 +\([0-9]*\)s.*/\1/p')"
 [ "${s2:-99}" -lt 10 ] || fail "15b: it did not wait for the 60 s cap (+${s2}s)"
 echo "$out" | grep -q "^start unit 26.5 +[0-9]*s: load 50.00" || fail "15: the summary shows the starts: $out"
+
+# 15c. by default (LULL_GATE_STAGGER_SETTLE_MAX=0) a later suite only waits the stagger, never for the load: in TF43 the running
+# phone suite kept the load at 60-176 and every later suite's settle hit its 120 s cap for nothing
+rm -rf "$tmp/stagger3" "$tmp/state/load"; mkdir -p "$tmp/stagger3/dd/Build/Products"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_LOAD=3.00 FAKE_TEST_SECONDS=20 \
+  FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=2 LULL_GATE_SETTLE_STEP=1 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$tmp/stagger3" 2>&1)" || rc=$?
+rm -f "$tmp/state/load"
+starts="$(cat "$tmp/stagger3/run-1/26.5/starts.log" 2>/dev/null || true)"
+[ "$rc" -eq 0 ] || fail "15c: the run passes: $out"
+printf "%s\n" "$starts" | sed -n 2p | grep -q "^start unit 26.5 +[0-9]*s: load 50.00 (limit 8), no settle (stagger only)$" \
+  || fail "15c: the default is the stagger only: $starts"
+s2="$(printf "%s\n" "$starts" | sed -n '2s/^start unit 26.5 +\([0-9]*\)s.*/\1/p')"
+[ "${s2:-0}" -ge 1 ] && [ "${s2:-99}" -lt 10 ] || fail "15c: it waited the 2 s stagger and no more (+${s2}s)"
 
 # 16. every suite's attachments (the layout tests' screenshots, kept always) are exported next to its result bundle
 rm -rf "$tmp/att"; mkdir -p "$tmp/att/dd/Build/Products"
