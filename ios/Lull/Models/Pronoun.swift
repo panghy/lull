@@ -59,9 +59,12 @@ enum LogText {
 }
 
 enum OnboardingText {
-    // LUL-121 stubs
-    static func rightNow(_ b: BabyRef) -> String { "" }
-    static func asleepSince(_ d: Date, calendar: Calendar) -> String { "" }
+    // LUL-121: the night card
+    static let nightTitle = "How's tonight going?"
+    static let nightSubtitle = "So the first plan starts from right now."
+    static func rightNow(_ b: BabyRef) -> String { "Right now, \(b.nameOr("your baby")) is…" }
+    static func asleepSince(_ d: Date, calendar: Calendar) -> String { "Asleep since \(Fmt.time(d, calendar: calendar))" }
+    static let napAfterBedtime = "A nap can't be after bedtime."
     static func nameField(_ b: BabyRef) -> String { BabyLook.name(b.name) == nil ? "\(b.Possessive) name" : "Name" }
     static func tellMeAbout(_ b: BabyRef) -> String { "Tell me about \(b.object)" }
     static func tellSubtitle(_ b: BabyRef) -> String { "A few facts, so the plan fits \(b.possessive) age." }

@@ -111,8 +111,8 @@ import SwiftData
         XCTAssertEqual(m.step, .plan)
         let s = sleeps(store)
         XCTAssertEqual(s.count, 1, "exactly one sleep")
-        XCTAssertEqual(s[0].start, at(8, 20, 0))
-        XCTAssertNil(s[0].end, "open: the same as tapping Asleep")
+        XCTAssertEqual(s.first?.start, at(8, 20, 0))
+        XCTAssertNil(s.first?.end, "open: the same as tapping Asleep")
         XCTAssertEqual(store.home.phase, .asleep)
         XCTAssertEqual(store.home.since, at(8, 20, 0))
         XCTAssertTrue(store.home.isNight, "the night ring")
@@ -139,8 +139,8 @@ import SwiftData
         XCTAssertTrue(ok)
         let s = sleeps(store)
         XCTAssertEqual(s.count, 1)
-        XCTAssertEqual(s[0].start, at(8, 20, 0))
-        XCTAssertEqual(s[0].end, at(9, 3, 5))
+        XCTAssertEqual(s.first?.start, at(8, 20, 0))
+        XCTAssertEqual(s.first?.end, at(9, 3, 5))
         XCTAssertNil(store.home.openSleep)
     }
 
@@ -182,8 +182,8 @@ import SwiftData
         XCTAssertTrue(ok)
         let s = sleeps(store)
         XCTAssertEqual(s.count, 1)
-        XCTAssertEqual(s[0].start, at(8, 19, 30))
-        XCTAssertEqual(s[0].end, at(9, 5, 20))
+        XCTAssertEqual(s.first?.start, at(8, 19, 30))
+        XCTAssertEqual(s.first?.end, at(9, 5, 20))
     }
 
     func testUpForTheDayAt0430AlsoWritesADayStartAtTheWakeTime() async throws {
@@ -192,11 +192,11 @@ import SwiftData
         m.setBedtime(at(8, 19, 30)); m.setWakeTime(at(9, 4, 20))
         _ = await m.writeBackfill()
         XCTAssertEqual(sleeps(store).count, 1)
-        XCTAssertEqual(sleeps(store)[0].end, at(9, 4, 20))
+        XCTAssertEqual(sleeps(store).first?.end, at(9, 4, 20))
         let d = store.events.filter { $0.type == EventKind.dayStart }
         XCTAssertEqual(d.count, 1, "the server needs it to close the night")
-        XCTAssertEqual(d[0].start, at(9, 4, 20))
-        XCTAssertTrue(d[0].payload.isEmpty)
+        XCTAssertEqual(d.first?.start, at(9, 4, 20))
+        XCTAssertTrue(d.first?.payload.isEmpty == true)
     }
 
     func testTheDayFlowWritesNoDayStart() async throws {
@@ -215,9 +215,9 @@ import SwiftData
         let tonight = PlanRow(id: "b1", kind: PlanKind.bedtime, earliest: at(9, 19), likely: at(9, 19, 30), latest: at(9, 20))
         let sum = try XCTUnwrap(m.planSummaryText(PlanDTO(rows: [night, nap, tonight], createdAt: at(9, 3))))
         XCTAssertFalse(sum.contains("Bedtime about 8:00"), sum)
-        XCTAssertTrue(sum.contains("Wake about 6:45 AM"), sum)
-        XCTAssertTrue(sum.contains("Next nap about 9:30 AM"), sum)
-        XCTAssertTrue(sum.contains("Bedtime about 7:30 PM"), "tonight's own bedtime still reads as before: \(sum)")
+        XCTAssertTrue(sum.contains("Wake about 6:45 am"), sum)
+        XCTAssertTrue(sum.contains("Next nap about 9:30 am"), sum)
+        XCTAssertTrue(sum.contains("Bedtime about 7:30 pm"), "tonight's own bedtime still reads as before: \(sum)")
     }
 
     // MARK: 6–7. The last feed
@@ -232,10 +232,10 @@ import SwiftData
         _ = await m.writeBackfill()
         let f = feeds(store)
         XCTAssertEqual(f.count, 1)
-        XCTAssertEqual(f[0].start, at(9, 1, 10))
-        XCTAssertTrue(f[0].payload.isEmpty, "a plain feed, no details")
-        XCTAssertEqual(f[0].type, "feed_breast", "the type the quick feed log writes")
-        XCTAssertNotNil(f[0].end, "finished: it must not start a running feed timer")
+        XCTAssertEqual(f.first?.start, at(9, 1, 10))
+        XCTAssertTrue(f.first?.payload.isEmpty == true, "a plain feed, no details")
+        XCTAssertEqual(f.first?.type, "feed_breast", "the type the quick feed log writes")
+        XCTAssertNotNil(f.first?.end, "finished: it must not start a running feed timer")
         XCTAssertNil(store.runningFeedEvent)
     }
 
@@ -346,8 +346,8 @@ import SwiftData
         XCTAssertEqual(store.events.count, before, "nothing on the baby on screen")
         let hers = store.events(ofBaby: ava).filter { $0.type == EventKind.sleep }
         XCTAssertEqual(hers.count, 1)
-        XCTAssertNil(hers[0].end)
-        XCTAssertEqual(hers[0].start, at(8, 22, 30))
+        XCTAssertNil(hers.first?.end)
+        XCTAssertEqual(hers.first?.start, at(8, 22, 30))
     }
 
     // MARK: 14. A restart mid-step
