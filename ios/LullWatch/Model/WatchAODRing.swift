@@ -83,6 +83,15 @@ nonisolated enum WatchAODRing {
         return ComplicationFormatter.spokenDuration(hours: total / 60, minutes: total % 60)
     }
 
+    /// TF45 (P&D): a label with a side ("Feeding · Left") that cannot fit one line wraps as its two parts, the dot dropped: "Feeding" /
+    /// "Left". Nil for every other label (they wrap at a space as before; "Feeding" alone never wraps). On screen only: VoiceOver reads the
+    /// model's words.
+    static func wrappedLabel(_ label: String) -> [String]? {
+        let parts = label.components(separatedBy: " · ")
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return parts
+    }
+
     /// Every label the ring can show: Watch Now's phases (`WatchNowState`), with "Awake for" for the plain awake count-up and plain "Awake"
     /// when there is no clock (no wake logged).
     static let allowedLabels: Set<String> = [

@@ -23,11 +23,22 @@ struct WatchAODRingView: View {
             ZStack {
                 ring(diameter: d, width: w)
                 VStack(spacing: 1) {
-                    Text(model.label)
-                        .font(LullActivityFont.ui(compact ? 14 : 15, .semibold)).foregroundStyle(model.tint.color)
-                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(Self.minimumTextScale)
-                        // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
-                        .layoutPriority(1)
+                    // TF45 (P&D): "Feeding · Left" on one line when it fits; otherwise "Feeding" / "Left", the dot dropped. Other labels wrap at
+                    // a space as before.
+                    ViewThatFits(in: .horizontal) {
+                        Text(model.label).lineLimit(1)
+                        if let lines = WatchAODRing.wrappedLabel(model.label) {
+                            VStack(spacing: 0) {
+                                ForEach(lines, id: \.self) { Text($0).lineLimit(1).minimumScaleFactor(Self.minimumTextScale) }
+                            }
+                        } else {
+                            Text(model.label).lineLimit(2).minimumScaleFactor(Self.minimumTextScale)
+                        }
+                    }
+                    .font(LullActivityFont.ui(compact ? 14 : 15, .semibold)).foregroundStyle(model.tint.color)
+                    .multilineTextAlignment(.center)
+                    // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
+                    .layoutPriority(1)
                     Text(model.timer)
                         .font(.system(size: compact ? 30 : 34, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(model.overdue ? LullPalette.overdue : LullPalette.text)
