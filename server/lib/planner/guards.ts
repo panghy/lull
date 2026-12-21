@@ -234,8 +234,8 @@ const UNLOGGED_SLEEP_MAX_AGE_MS = 24 * HOUR_MS;
 /**
  * LUL-110: the last logged wake is already longer ago than the wake-window limit of this age
  * (twice the top of the usual range), so a sleep since then was most likely not logged. The
- * bounds check does not measure the next wake window from that wake, and the plan carries this
- * as `likelyUnloggedSleep` for the app. Null while asleep, inside the limit, or a day later.
+ * bounds check measures the next wake window from now and not from that wake, and the plan
+ * carries this as `likelyUnloggedSleep` for the app. Null while asleep, inside the limit, or a day later.
  */
 export function likelyUnloggedSleep(
   input: Pick<BoundsInput, "now" | "lastWakeAt" | "reference">,
@@ -288,7 +288,8 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     (row) => !row.sleepEventId && Date.parse(row.latest) >= input.now.getTime(),
   );
 
-  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null) => {
+  // `unloggedSince`: `from` is now, because the last logged wake is already past the limit.
+  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null, unloggedSince?: Date) => {
     const awake = minutesBetween(from, new Date(row.likely));
     if (awake > limit) {
       const label = row.kind === "bedtime" ? "bedtime" : "a planned nap";
@@ -298,7 +299,9 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
       );
       const since = after
         ? `from the expected end of ${after.id} at ${local(from)}`
-        : `from the wake at ${local(from)}`;
+        : unloggedSince
+          ? `from now (${local(from)}), as no sleep is logged since the wake at ${local(unloggedSince)}`
+          : `from the wake at ${local(from)}`;
       details.push({
         kind: "wake_window",
         rowId: row.id,
@@ -312,16 +315,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
 
   const first = upcoming[0];
-  // LUL-110: a wake that is already past the limit is not measured from. No plan can fix it
+  // LUL-110: a wake that is already past the limit is not measured from. No plan can fix that
   // (the nap would have to be in the past), so the check would flag every plan until a sleep
-  // is logged. The plan says `likelyUnloggedSleep` then (see `likelyUnloggedSleep`).
+  // is logged. The first sleep is measured from now instead, which the model can fix, and the
+  // plan says `likelyUnloggedSleep` (see `likelyUnloggedSleep`).
   if (
     first &&
     input.lastWakeAt &&
-    input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS &&
-    !likelyUnloggedSleep(input)
+    input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS
   ) {
-    tooLong(input.lastWakeAt, first, null);
+    if (likelyUnloggedSleep(input)) tooLong(input.now, first, null, input.lastWakeAt);
+    else tooLong(input.lastWakeAt, first, null);
   }
   for (let i = 0; i + 1 < sleeps.length; i += 1) {
     const wake = expectedWake(

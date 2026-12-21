@@ -33,6 +33,20 @@ export function planJson(
   };
 }
 
+/**
+ * LUL-110: when the baby was last known to wake, for `likelyUnloggedSleep`: the end of the last
+ * logged sleep, or a morning ("Up for the day") logged after it. With a night nobody logged,
+ * the morning is the wake, not yesterday's last nap. Null while asleep or with no sleep logged.
+ */
+function lastKnownWake(context: PlanningContext): Date | null {
+  const lastWakeAt = context.day.lastWakeAt;
+  if (!lastWakeAt) return null;
+  const nowMs = context.now.getTime();
+  return context.events
+    .filter((ev) => ev.type === "day_start" && ev.startAt.getTime() <= nowMs)
+    .reduce((latest, ev) => (ev.startAt.getTime() > latest.getTime() ? ev.startAt : latest), lastWakeAt);
+}
+
 export function updateJson(context: PlanningContext) {
   const decision = openDecision(context);
   const question = context.question ? questionJson(context.question, context.now) : undefined;
@@ -40,7 +54,7 @@ export function updateJson(context: PlanningContext) {
   const unlogged = context.reference
     ? likelyUnloggedSleep({
         now: context.now,
-        lastWakeAt: context.day.lastWakeAt,
+        lastWakeAt: lastKnownWake(context),
         reference: context.reference.row,
       })
     : null;
