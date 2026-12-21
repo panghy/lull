@@ -78,7 +78,7 @@ import SwiftData
         store.log(EventKind.sleep, start: at(19, 15, day: 7), end: at(20, 25, day: 7))
         hint(store, at(21, 5, day: 7))
         Fmt.use24hOverride = false
-        XCTAssertEqual(store.planNotice?.text(calendar: cal, now: at(14, 10)), "No sleep logged since yesterday at 8:25 PM. Log a nap ›")
+        XCTAssertEqual(store.planNotice?.text(calendar: cal, now: at(14, 10)), "No sleep logged since yesterday at 8:25 PM. Log a sleep ›")
     }
     /// The server's age-out still decides whether the line shows, whatever the local log says.
     func testTheServersAgeOutStillHidesTheLine() throws {
@@ -87,6 +87,52 @@ import SwiftData
         hint(store, at(14, 10).addingTimeInterval(-25 * 3600))
         XCTAssertNil(store.planNotice)
     }
+    // MARK: round 5
+
+    /// The example: the last sleep ended the day before yesterday at 8:00 PM, nothing yesterday, "Up for the day" at 7:00 today.
+    func testADayBeforeYesterdayWakeNamesItsWeekday() throws {
+        let store = try makeStore()
+        store.log(EventKind.sleep, start: at(18, 30, day: 6), end: at(20, 0, day: 6))
+        store.log(EventKind.dayStart, start: at(7, 0))
+        hint(store, at(7, 0))
+        XCTAssertEqual(shownSince(store), at(20, 0, day: 6))
+        Fmt.use24hOverride = false
+        let n = try XCTUnwrap(store.planNotice)
+        XCTAssertEqual(n.text(calendar: cal, now: at(14, 10)), "No sleep logged since Sun at 8:00 PM. Log a sleep ›")
+        XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: at(14, 10)), "No sleep logged since Sun at 8:00 PM")
+    }
+    /// 60 s tolerance: within it the server's time stays, beyond it the local one shows.
+    func testALocalWake30SecondsFromTheServersShowsTheServersTime() throws {
+        let store = try makeStore()
+        store.log(EventKind.sleep, start: at(8, 0), end: at(9, 0).addingTimeInterval(-30))
+        hint(store, at(9, 0))
+        XCTAssertEqual(shownSince(store), at(9, 0))
+    }
+    func testALocalWake61SecondsFromTheServersShowsTheLocalTime() throws {
+        let store = try makeStore()
+        store.log(EventKind.sleep, start: at(8, 0), end: at(9, 0).addingTimeInterval(-61))
+        hint(store, at(9, 0))
+        XCTAssertEqual(shownSince(store), at(9, 0).addingTimeInterval(-61))
+    }
+    /// With no sleep ended here, the plan's dayStart is the ring's awake-since, so it is the line's time.
+    func testThePlansDayStartIsTheSourceWhenNoSleepEndedHere() throws {
+        let store = try makeStore()
+        var plan = PlanDTO(rows: [], dayStart: at(6, 30))
+        plan.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: at(9, 35))
+        store.applyPlanUpdate(PlanUpdate(plan: plan, statusLine: nil))
+        XCTAssertEqual(store.home.since, at(6, 30))
+        XCTAssertEqual(shownSince(store), at(6, 30))
+    }
+    /// A dayStart after now is not a wake yet (since <= now): the server's lastWakeAt shows.
+    func testAFuturePlanDayStartFallsBackToTheServersWake() throws {
+        let store = try makeStore()
+        var plan = PlanDTO(rows: [], dayStart: at(16, 0))
+        plan.likelyUnloggedSleep = LikelyUnloggedSleepDTO(lastWakeAt: at(9, 35))
+        store.applyPlanUpdate(PlanUpdate(plan: plan, statusLine: nil))
+        XCTAssertGreaterThan(store.home.since, at(14, 10))
+        XCTAssertEqual(shownSince(store), at(9, 35))
+    }
+
     /// The mock behind LULL_UNLOGGED_SLEEP=1: the last sleep left in its log ends at the plan's `lastWakeAt`, so the ring and the line agree.
     func testTheMocksLogEndsAtTheWakeItSaysInThePlan() {
         let now = at(14, 10), t = now.addingTimeInterval(-5.5 * 3600)

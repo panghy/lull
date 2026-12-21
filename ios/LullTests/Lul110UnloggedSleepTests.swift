@@ -142,7 +142,7 @@ import SwiftData
         show(store, plan)
         Fmt.use24hOverride = false
         let n = try XCTUnwrap(store.planNotice)
-        XCTAssertEqual(n.text(calendar: cal, now: now), "No sleep logged since yesterday at 3:10 PM. Log a nap ›")
+        XCTAssertEqual(n.text(calendar: cal, now: now), "No sleep logged since yesterday at 3:10 PM. Log a sleep ›")
     }
 
     /// The mock behind LULL_UNLOGGED_SLEEP=1: no seeded sleep runs or ends after the wake, or the line would hide itself.
@@ -164,20 +164,96 @@ import SwiftData
     func testAWakeFromYesterdayReadsYesterdayAt() {
         let n = PlanNotice.unloggedSleep(since: day(7, 20, 40))
         Fmt.use24hOverride = false
-        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since yesterday at 8:40 PM. Log a nap ›")
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since yesterday at 8:40 PM. Log a sleep ›")
         XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: noon), "No sleep logged since yesterday at 8:40 PM")
         Fmt.use24hOverride = true
-        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40. Log a nap ›")
+        XCTAssertEqual(n.text(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40. Log a sleep ›")
         XCTAssertEqual(n.accessibilityLabel(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40")
         XCTAssertEqual(n.leadText(calendar: cal, now: noon), "No sleep logged since yesterday at 20:40. ")
     }
+    // MARK: older than yesterday (round 5): the weekday for 2-6 days, the month and day from 7
+
+    private var us: Calendar { var c = cal; c.locale = Locale(identifier: "en_US"); return c }
+    private func lines(_ n: PlanNotice, _ c: Calendar) -> (text: String, label: String?) { (n.text(calendar: c, now: noon), n.accessibilityLabel(calendar: c, now: noon)) }
+    func testTwoDaysBackReadsTheWeekday() {
+        Fmt.use24hOverride = false
+        let l = lines(.unloggedSleep(since: day(6, 20, 0)), us)   // Sunday the 6th; noon is Tuesday the 8th
+        XCTAssertEqual(l.text, "No sleep logged since Sun at 8:00 PM. Log a sleep ›")
+        XCTAssertEqual(l.label, "No sleep logged since Sun at 8:00 PM")
+    }
+    func testSixDaysBackStillReadsTheWeekday() {
+        Fmt.use24hOverride = false
+        XCTAssertEqual(lines(.unloggedSleep(since: day(2, 20, 0)), us).label, "No sleep logged since Wed at 8:00 PM")
+    }
+    func testSevenDaysBackReadsTheMonthAndDay() {
+        Fmt.use24hOverride = false
+        let l = lines(.unloggedSleep(since: day(1, 20, 0)), us)
+        XCTAssertEqual(l.text, "No sleep logged since Dec 1 at 8:00 PM. Log a sleep ›")
+        XCTAssertEqual(l.label, "No sleep logged since Dec 1 at 8:00 PM")
+        XCTAssertEqual(lines(.unloggedSleep(since: day(1, 0, 0).addingTimeInterval(-60)), us).label, "No sleep logged since Nov 30 at 11:59 PM")
+    }
+    func testTheOlderFormsFollow24HourTime() {
+        Fmt.use24hOverride = true
+        XCTAssertEqual(lines(.unloggedSleep(since: day(6, 20, 0)), us).label, "No sleep logged since Sun at 20:00")
+        XCTAssertEqual(lines(.unloggedSleep(since: day(1, 20, 0)), us).label, "No sleep logged since Dec 1 at 20:00")
+    }
+    func testTheOlderFormsFollowTheStoreTimeZone() {
+        Fmt.use24hOverride = true
+        var tokyo = us; tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        // 2026-12-06 16:00 UTC is 01:00 on Monday the 7th in Tokyo (yesterday there, from 2026-12-08 12:00 UTC = 21:00 on the 8th)
+        XCTAssertEqual(PlanNotice.unloggedSleep(since: day(6, 16, 0)).accessibilityLabel(calendar: tokyo, now: day(8, 12, 0)), "No sleep logged since yesterday at 01:00")
+        // 2026-12-05 16:00 UTC is 01:00 on Sunday the 6th in Tokyo: two days back
+        XCTAssertEqual(PlanNotice.unloggedSleep(since: day(5, 16, 0)).accessibilityLabel(calendar: tokyo, now: day(8, 12, 0)), "No sleep logged since Sun at 01:00")
+    }
+    /// The weekday and month follow the calendar's locale, not English.
+    func testTheOlderFormsFollowTheCalendarsLocale() {
+        var de = cal; de.locale = Locale(identifier: "de_DE")
+        Fmt.use24hOverride = true
+        let l = lines(.unloggedSleep(since: day(6, 20, 0)), de).label ?? ""
+        XCTAssertTrue(l.contains("So"), l)
+        XCTAssertFalse(l.contains("Sun"), l)
+    }
+
+    // MARK: the action follows the rung (round 5): "Log a nap" for a wake today, "Log a sleep" before today
+
+    private func action(_ t: Date, _ c: Calendar? = nil) -> String { PlanNotice.unloggedSleep(since: t).actionPhrase(calendar: c ?? us, now: noon) }
+    func testTheActionReadsLogANapOnlyForAWakeToday() {
+        XCTAssertEqual(action(day(8, 8, 40)), "Log a nap")
+        XCTAssertEqual(action(day(8, 0, 0)), "Log a nap")
+        XCTAssertEqual(action(day(7, 16, 30)), "Log a sleep", "yesterday")
+        XCTAssertEqual(action(day(6, 20, 0)), "Log a sleep", "2 days back")
+        XCTAssertEqual(action(day(2, 20, 0)), "Log a sleep", "6 days back")
+        XCTAssertEqual(action(day(1, 20, 0)), "Log a sleep", "7 days back")
+    }
+    func testEachRungsWholeLine() {
+        Fmt.use24hOverride = false
+        func t(_ d: Date) -> String { PlanNotice.unloggedSleep(since: d).text(calendar: us, now: noon) }
+        XCTAssertEqual(t(day(8, 8, 40)), "No sleep logged since 8:40 AM. Log a nap ›")
+        XCTAssertEqual(t(day(7, 16, 30)), "No sleep logged since yesterday at 4:30 PM. Log a sleep ›")
+        XCTAssertEqual(t(day(6, 20, 0)), "No sleep logged since Sun at 8:00 PM. Log a sleep ›")
+        XCTAssertEqual(t(day(2, 20, 0)), "No sleep logged since Wed at 8:00 PM. Log a sleep ›")
+        XCTAssertEqual(t(day(1, 20, 0)), "No sleep logged since Dec 1 at 8:00 PM. Log a sleep ›")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(t(day(2, 20, 0)), "No sleep logged since Wed at 20:00. Log a sleep ›")
+    }
+    func testTheDateRungUsesTheLocalesOrder() {
+        var gb = cal; gb.locale = Locale(identifier: "en_GB")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(PlanNotice.unloggedSleep(since: day(1, 20, 0)).accessibilityLabel(calendar: gb, now: noon), "No sleep logged since 1 Dec at 20:00")
+        var us2 = cal; us2.locale = Locale(identifier: "en_US")
+        XCTAssertEqual(PlanNotice.unloggedSleep(since: day(1, 20, 0)).accessibilityLabel(calendar: us2, now: noon), "No sleep logged since Dec 1 at 20:00")
+    }
+    func testTheActionTapStillOpensTheSleepLogWhateverItSays() {
+        XCTAssertEqual(PlanNotice.unloggedSleep(since: day(6, 20, 0)).accessibilityHint, "Opens the log on Sleep")
+    }
+
     func testTheMidnightEdge() {
         Fmt.use24hOverride = false
         let midnight = day(8, 0, 0)
         XCTAssertTrue(PlanNotice.unloggedSleep(since: midnight.addingTimeInterval(-1)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since yesterday at 11:59 PM."))
         XCTAssertTrue(PlanNotice.unloggedSleep(since: midnight).text(calendar: cal, now: noon).hasPrefix("No sleep logged since 12:00 AM."), "00:00 today is today")
         XCTAssertTrue(PlanNotice.unloggedSleep(since: day(7, 0, 0)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since yesterday at 12:00 AM."))
-        XCTAssertTrue(PlanNotice.unloggedSleep(since: day(6, 23, 59)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since 11:59 PM."), "two days back is not yesterday")
+        XCTAssertTrue(PlanNotice.unloggedSleep(since: day(6, 23, 59)).text(calendar: cal, now: noon).hasPrefix("No sleep logged since Sun at 11:59 PM."), "two days back is not yesterday: the weekday")
     }
     func testYesterdayFollowsTheStoreCalendarsTimeZone() {
         Fmt.use24hOverride = true
@@ -216,9 +292,9 @@ import SwiftData
     func testTheTailOfTheLineIsTheActionPhrase() {
         Fmt.use24hOverride = false
         let n = PlanNotice.unloggedSleep(since: wake(8, 40))
-        XCTAssertEqual(PlanNotice.actionPhrase, "Log a nap")
+        XCTAssertEqual(n.actionPhrase(calendar: cal, now: noon), "Log a nap")
         XCTAssertEqual(n.leadText(calendar: cal, now: noon), "No sleep logged since 8:40 AM. ")
-        XCTAssertEqual(n.leadText(calendar: cal, now: noon) + PlanNotice.actionPhrase + " ›", n.text(calendar: cal, now: noon))
+        XCTAssertEqual(n.leadText(calendar: cal, now: noon) + n.actionPhrase(calendar: cal, now: noon) + " ›", n.text(calendar: cal, now: noon))
         XCTAssertTrue(n.text(calendar: cal, now: noon).hasSuffix("Log a nap ›"), "the line ends on the action")
         XCTAssertFalse(n.text(calendar: cal, now: noon).contains("keep the plan on track"))
     }
