@@ -3,8 +3,8 @@
  * LUL-75). One reply mixed both ("dream feed at 22:49 … around 3:45 AM"). The server writes
  * every time that says which half of the day it is in the request's cycle, in the streamed
  * deltas and in the message of the response, which are the same text. A bare "4:15" stays
- * (LUL-99). The reply is saved 12-hour and sent to each phone in that phone's own cycle, like a
- * receipt (LUL-93).
+ * (LUL-99). The reply is saved as the model wrote it and sent to each phone in that phone's own
+ * cycle, like a receipt (LUL-93).
  *
  * The clock is set in UTC (`utc`) and the family zone is pinned (America/New_York); the times under test
  * are the ones written in the reply text, which no zone or locale changes.
@@ -92,19 +92,19 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
     };
   }
 
-  it("h12: 22:49 in the reply is 10:49 PM, in the response and as saved", async () => {
+  it("h12: 22:49 in the reply is 10:49 PM, in the response and when read; saved as written", async () => {
     const { session, res } = await ask(H12);
     expect(modelTexts(res.body.messages)).toEqual([BUG_H12]);
-    expect(await storedReplies(session)).toEqual([BUG_H12]);
+    expect(await storedReplies(session)).toEqual([BUG]);
     const thread = await request("GET", "/api/chat", { token: session.token, headers: H12 });
     expect(modelTexts(thread.body)).toEqual([BUG_H12]);
   });
 
-  it("h23: 3:45 AM in the reply is 03:45, in the response and as saved", async () => {
+  it("h23: 3:45 AM in the reply is 03:45, in the response; saved as written", async () => {
     const { session, res } = await ask(H23);
     expect(modelTexts(res.body.messages)).toEqual([BUG_H23]);
-    // Saved 12-hour, whatever the asking phone's setting: see the review tests below.
-    expect(await storedReplies(session)).toEqual([BUG_H12]);
+    // Saved as the model wrote it, whatever the asking phone's setting: see the review tests below.
+    expect(await storedReplies(session)).toEqual([BUG]);
   });
 
   it("no header (older apps): 12-hour, the default of LUL-75", async () => {
@@ -122,14 +122,14 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
     ["h12", H12, BUG_H12],
     ["h23", H23, BUG_H23],
   ] as const)(
-    "%s streamed: times split across chunks come out whole, and the saved reply is the stream",
+    "%s streamed: times split across chunks come out whole, and the done text is the stream",
     async (_cycle, headers, expected) => {
       const chunks = ["I moved the dream feed at 22:4", "9 and the next feed is around 3:4", "5 A", "M. Watch from 4:15."];
       const { session, deltas, resets, doneTexts } = await askStreamed(headers, chunks);
       expect(resets).toBe(0);
       expect(deltas.join("")).toBe(expected);
       expect(doneTexts).toEqual([expected]);
-      expect(await storedReplies(session)).toEqual([BUG_H12]);
+      expect(await storedReplies(session)).toEqual([BUG]);
     },
   );
 
@@ -163,10 +163,11 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
 
   // Review of LUL-120. A reply saved in 24-hour form lost its AM/PM for a 12-hour reader:
   // 24-hour time writes 10:00 to 12:59 with no leading zero ("11:00", "12:15"), which reads back
-  // as a bare time (LUL-99) and stays. So the reply is always saved 12-hour, which loses nothing.
+  // as a bare time (LUL-99) and stays. The 12-hour form loses too ("7:00 to 19:30": round 3
+  // below). So the reply is saved as the model wrote it, and each reader's text is made from that.
   describe("saved from a 24-hour phone, read on a 12-hour one", () => {
     it.each([
-      // what the model wrote, 12-hour (as saved), 24-hour
+      // what the model wrote (and what is saved), 12-hour, 24-hour
       ["Nap ends at 11:00 AM.", "Nap ends at 11:00 AM.", "Nap ends at 11:00."],
       ["Lunch at 12:15 PM.", "Lunch at 12:15 PM.", "Lunch at 12:15."],
       ["Nap 11:30-12:15 PM.", "Nap 11:30-12:15 PM.", "Nap 11:30-12:15."],
@@ -180,7 +181,7 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
     ])("%s", async (written, h12, h23) => {
       const { session: phoneA, res } = await ask(H23, written);
       expect(modelTexts(res.body.messages)).toEqual([h23]);
-      expect(await storedReplies(phoneA)).toEqual([h12]);
+      expect(await storedReplies(phoneA)).toEqual([written]);
       const phoneB = await ctx.signIn("apple-sub-1", { timeZone: "America/New_York" });
       const onB = await request("GET", "/api/chat", { token: phoneB.token, headers: H12 });
       expect(modelTexts(onB.body)).toEqual([h12]);
@@ -190,7 +191,7 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
       expect(modelTexts(onA.body)).toEqual([h23]);
     });
 
-    it("streamed to the 24-hour phone: the deltas are the done text, with no reset; saved 12-hour", async () => {
+    it("streamed to the 24-hour phone: the deltas are the done text, with no reset; saved as written", async () => {
       const chunks = ["Plan: wake 7:00 A", "M, nap 9:3", "0 to 11:00 AM, lunch 12:1", "5 PM, bed 19:", "00."];
       const h23 = "Plan: wake 07:00, nap 09:30 to 11:00, lunch 12:15, bed 19:00.";
       const h12 = "Plan: wake 7:00 AM, nap 9:30 to 11:00 AM, lunch 12:15 PM, bed 7:00 PM.";
@@ -198,7 +199,7 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
       expect(resets).toBe(0);
       expect(deltas.join("")).toBe(h23);
       expect(doneTexts).toEqual([h23]);
-      expect(await storedReplies(session)).toEqual([h12]);
+      expect(await storedReplies(session)).toEqual([chunks.join("")]);
       const onB = await request("GET", "/api/chat", { token: session.token, headers: H12 });
       expect(modelTexts(onB.body)).toEqual([h12]);
     });
@@ -215,14 +216,14 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
       return start + filler.replace(/.$/, " ") + ending;
     };
 
-    it("h12: a 24-hour time at the end keeps its PM, in the response, as saved and when read", async () => {
+    it("h12: a 24-hour time at the end keeps its PM, in the response and when read; saved as cut", async () => {
       const written = endingWith("Dream feed at 22:49");
       expect(written).toHaveLength(CAP);
       const { session, res } = await ask(H12, written);
       const [shown] = modelTexts(res.body.messages);
       expect(shown!.startsWith("Fed at 1:10 PM. All calm")).toBe(true);
       expect(shown!.slice(-22)).toBe("Dream feed at 10:49 PM");
-      expect(await storedReplies(session)).toEqual([shown]);
+      expect(await storedReplies(session)).toEqual([written]);
       const onH23 = await request("GET", "/api/chat", { token: session.token, headers: H23 });
       expect(modelTexts(onH23.body)[0]!.slice(-19)).toBe("Dream feed at 22:49");
       expect(modelTexts(onH23.body)[0]).toHaveLength(CAP);
@@ -233,7 +234,7 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
       const { session, res } = await ask(H12, written);
       const [shown] = modelTexts(res.body.messages);
       expect(shown!.slice(-22)).toBe("Dream feed at 10:49 PM");
-      expect(await storedReplies(session)).toEqual([shown]);
+      expect(await storedReplies(session)).toEqual([written.slice(0, CAP)]);
     });
 
     it.each([
@@ -249,5 +250,73 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
       expect(deltas.join("")).toBe(doneTexts[0]);
       expect(doneTexts[0]!.endsWith(shownEnding)).toBe(true);
     });
+  });
+
+  // Review of LUL-120, round 3. Saved 12-hour, "Awake from 7:00 to 19:30." was "7:00 to 7:30 PM":
+  // a 24-hour reader got "19:00 to 19:30" (LUL-99 gives a bare start the AM/PM of its range).
+  // The reply is saved as written, and a bare start of a range with a 24-hour end is 24-hour.
+  describe("a range with a bare start and a 24-hour end", () => {
+    const CASES = [
+      // what the model wrote (and what is saved), 12-hour, 24-hour
+      ["Awake from 7:00 to 19:30.", "Awake from 7:00 AM to 7:30 PM.", "Awake from 07:00 to 19:30."],
+      ["Day 7:30–19:30", "Day 7:30 AM–7:30 PM", "Day 07:30–19:30"],
+      ["feeds at 7:00 and 19:00", "feeds at 7:00 AM and 7:00 PM", "feeds at 07:00 and 19:00"],
+      ["between 6:30 and 18:45", "between 6:30 AM and 6:45 PM", "between 06:30 and 18:45"],
+      ["10:30 to 23:00", "10:30 AM to 11:00 PM", "10:30 to 23:00"],
+      ["slept 1:30 until 23:15", "slept 1:30 AM until 11:15 PM", "slept 01:30 until 23:15"],
+      // A dash that starts the next line is a list mark: "4:15" stays a bare time.
+      ["at 4:15\n- 13:00 lunch", "at 4:15\n- 1:00 PM lunch", "at 4:15\n- 13:00 lunch"],
+    ] as const;
+
+    it.each(CASES)("%j asked from a 24-hour phone, read on both", async (written, h12, h23) => {
+      const { session: phoneA, res } = await ask(H23, written);
+      expect(modelTexts(res.body.messages)).toEqual([h23]);
+      expect(await storedReplies(phoneA)).toEqual([written]);
+      const phoneB = await ctx.signIn("apple-sub-1", { timeZone: "America/New_York" });
+      const onB = await request("GET", "/api/chat", { token: phoneB.token, headers: H12 });
+      expect(modelTexts(onB.body)).toEqual([h12]);
+      const onA = await request("GET", "/api/chat", { token: phoneA.token, headers: H23 });
+      expect(modelTexts(onA.body)).toEqual([h23]);
+    });
+
+    it.each(CASES)("%j asked from a 12-hour phone, read on both", async (written, h12, h23) => {
+      const { session: phoneA, res } = await ask(H12, written);
+      expect(modelTexts(res.body.messages)).toEqual([h12]);
+      expect(await storedReplies(phoneA)).toEqual([written]);
+      const phoneB = await ctx.signIn("apple-sub-1", { timeZone: "America/New_York" });
+      const onB = await request("GET", "/api/chat", { token: phoneB.token, headers: H23 });
+      expect(modelTexts(onB.body)).toEqual([h23]);
+    });
+
+    describe.each([
+      ["h12", H12, 1],
+      ["h23", H23, 2],
+    ] as const)("streamed to a %s phone", (_cycle, headers, column) => {
+      it.each(CASES)("%j: the deltas are the done text, with no reset", async (...texts) => {
+        const written = texts[0];
+        const expected = texts[column];
+        const chunks: string[] = [];
+        for (let i = 0; i < written.length; i += 4) chunks.push(written.slice(i, i + 4));
+        const { session, deltas, resets, doneTexts } = await askStreamed(headers, chunks);
+        expect(resets).toBe(0);
+        expect(deltas.join("")).toBe(expected);
+        expect(doneTexts).toEqual([expected]);
+        expect(await storedReplies(session)).toEqual([written]);
+      });
+    });
+  });
+
+  // Review of LUL-120 (N6): the model's text ends with a space after "a.m." / "p.m.". The saved
+  // reply has no space at its end, and there the dot ends the sentence and stays.
+  it.each([
+    [["Wake him by 7 a.", "m. "], "Wake him by 07:00."],
+    [["Bedtime is 7:30 p.m.", " "], "Bedtime is 19:30."],
+  ])("h23 streamed: a reply ending %j gets no reset", async (chunks, expected) => {
+    const { session, deltas, resets, doneTexts } = await askStreamed(H23, chunks);
+    expect(resets).toBe(0);
+    expect(deltas.join("").trim()).toBe(expected);
+    expect(doneTexts).toEqual([expected]);
+    const read = await request("GET", "/api/chat", { token: session.token, headers: H23 });
+    expect(modelTexts(read.body)).toEqual([expected]);
   });
 });

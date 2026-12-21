@@ -253,30 +253,74 @@ describe("LUL-120 replyInHourCycle (the model's chat reply in the app's cycle)",
     expect(replyInHourCycle(h23, "h23")).toBe(h23);
   });
 
-  // Review of LUL-120: a reply is saved 12-hour and each reader gets their own cycle from it
-  // (`rowJson`). The 12-hour form loses nothing; the 24-hour form does ("11:00" is bare).
+  // Review of LUL-120, round 2: these read right for both readers because the reply is saved as
+  // the model wrote it (`runTurn`) and each reader's text is made from that (`rowJson`).
   it.each([
-    "Nap ends at 11:00 AM.",
-    "Lunch at 12:15 PM.",
-    "Nap 11:30-12:15 PM.",
-    "Feed at 12:00 PM.",
-    "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 19:00",
-    "Midnight feed 12:05 AM, then 00:40.",
-    "Bed by 7 PM, up at 10 a.m., nap from 9 to 10:30 AM.",
-    "Naps: 9:10 AM, 12:40 PM, 3:30 PM or 15:45, bed 7 PM. She slept 2:30 h.",
-  ])("saved 12-hour, a reader gets the same as from the model's own text: %s", (written) => {
-    const saved = replyInHourCycle(written, "h12");
-    expect(replyInHourCycle(saved, "h23")).toBe(replyInHourCycle(written, "h23"));
-    expect(replyInHourCycle(saved, "h12")).toBe(saved);
+    ["Nap ends at 11:00 AM.", "Nap ends at 11:00 AM.", "Nap ends at 11:00."],
+    ["Lunch at 12:15 PM.", "Lunch at 12:15 PM.", "Lunch at 12:15."],
+    ["Nap 11:30-12:15 PM.", "Nap 11:30-12:15 PM.", "Nap 11:30-12:15."],
+    ["Feed at 12:00 PM.", "Feed at 12:00 PM.", "Feed at 12:00."],
+    ["nap 9:30 to 11:00 AM", "nap 9:30 to 11:00 AM", "nap 09:30 to 11:00"],
+    [
+      "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 19:00",
+      "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 7:00 PM",
+      "wake 07:00, nap 09:30 to 11:00, bed 19:00",
+    ],
+    [
+      "Midnight feed 12:05 AM, then 00:40.",
+      "Midnight feed 12:05 AM, then 12:40 AM.",
+      "Midnight feed 00:05, then 00:40.",
+    ],
+    [
+      "Bed by 7 PM, up at 10 a.m., nap from 9 to 10:30 AM.",
+      "Bed by 7 PM, up at 10 a.m., nap from 9 to 10:30 AM.",
+      "Bed by 19:00, up at 10:00, nap from 09:00 to 10:30.",
+    ],
+  ])("from the model's own text: %s", (written, h12, h23) => {
+    expect(replyInHourCycle(written, "h12")).toBe(h12);
+    expect(replyInHourCycle(written, "h23")).toBe(h23);
   });
 
-  it("the 24-hour form is not one to save: 10:00 to 12:59 lose their AM/PM for a 12-hour reader", () => {
-    const written = "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 19:00";
-    const savedH23 = replyInHourCycle(written, "h23");
-    expect(replyInHourCycle(savedH23, "h12")).not.toBe(replyInHourCycle(written, "h12"));
-    expect(replyInHourCycle(replyInHourCycle(written, "h12"), "h12")).toBe(
-      "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 7:00 PM",
-    );
+  // Review of LUL-120, round 3: a bare start of a range whose end is written 24-hour ("19:30",
+  // "07:00") is 24-hour too. Read as a bare time it kept no AM/PM beside an end that got one.
+  it.each([
+    ["Awake from 7:00 to 19:30.", "Awake from 7:00 AM to 7:30 PM.", "Awake from 07:00 to 19:30."],
+    ["Day 7:30–19:30", "Day 7:30 AM–7:30 PM", "Day 07:30–19:30"],
+    ["feeds at 7:00 and 19:00", "feeds at 7:00 AM and 7:00 PM", "feeds at 07:00 and 19:00"],
+    ["between 6:30 and 18:45", "between 6:30 AM and 6:45 PM", "between 06:30 and 18:45"],
+    ["10:30 to 23:00", "10:30 AM to 11:00 PM", "10:30 to 23:00"],
+    ["slept 1:30 until 23:15", "slept 1:30 AM until 11:15 PM", "slept 01:30 until 23:15"],
+    ["Nap 9:15 through 13:05.", "Nap 9:15 AM through 1:05 PM.", "Nap 09:15 through 13:05."],
+    ["Lunch 12:15 to 13:00.", "Lunch 12:15 PM to 1:00 PM.", "Lunch 12:15 to 13:00."],
+    ["Up 5:45 - 07:00.", "Up 5:45 AM - 7:00 AM.", "Up 05:45 - 07:00."],
+    ["Nap **9:15**–**13:05**", "Nap **9:15 AM**–**1:05 PM**", "Nap **09:15**–**13:05**"],
+    // A range word at the end of a line still joins the two times.
+    ["Awake from 7:00 to\n19:30.", "Awake from 7:00 AM to\n7:30 PM.", "Awake from 07:00 to\n19:30."],
+  ])("a bare start of a range with a 24-hour end is 24-hour: %s", (written, h12, h23) => {
+    expect(replyInHourCycle(written, "h12")).toBe(h12);
+    expect(replyInHourCycle(written, "h23")).toBe(h23);
+  });
+
+  it("a dash at the start of the next line is a list mark, not a range: the time before stays bare", () => {
+    const text = "at 4:15\n- 13:00 lunch";
+    expect(replyInHourCycle(text, "h12")).toBe("at 4:15\n- 1:00 PM lunch");
+    expect(replyInHourCycle(text, "h23")).toBe(text);
+  });
+
+  it("a bare start joined to an end with AM/PM keeps the rule of LUL-99: it shares the half", () => {
+    expect(replyInHourCycle("nap 9:30 to 11:00 AM", "h12")).toBe("nap 9:30 to 11:00 AM");
+    expect(replyInHourCycle("Nap 10:30-11:00 PM.", "h23")).toBe("Nap 22:30-23:00.");
+    expect(replyInHourCycle("Nap 11:30-12:15 PM.", "h23")).toBe("Nap 11:30-12:15.");
+  });
+
+  it.each([
+    "Nap 4:00-4:30, then 5:15 to 6:00.",
+    "At 4:15, and 13:00 for lunch.",
+    "Around 4:15. 13:00 is lunch.",
+    "Run `7:00 to 19:30` to try it.",
+  ])("no range with a 24-hour end: a bare time stays bare: %s", (text) => {
+    expect(replyInHourCycle(text, "h23")).toBe(text);
+    expect(replyInHourCycle(text, "h12").replace(/1:00 PM/, "13:00")).toBe(text);
   });
 
   it("inline code is left alone; a fenced block is rewritten like the text around it", () => {
