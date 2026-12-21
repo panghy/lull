@@ -9,6 +9,8 @@ struct OpenSleepSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picking: Bool
     @State private var wake: Date
+    /// This instance of the sheet (a late onDisappear of an older one must not clear a newer one).
+    @State private var token = UUID()
     @State private var failure: String?
     @State private var fitted: CGFloat = 340
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -62,10 +64,7 @@ struct OpenSleepSheet: View {
         .padding(20)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fitted = $0 }
         .presentationDetents(Theme.stacksRows(typeSize) ? [.large] : [.height(min(max(fitted + 24, 260), 600)), .large])
-        .onAppear { store.openSleepShownID = ask.id }
-        .onDisappear {
-            if store.openSleepShownID == ask.id { store.openSleepShownID = nil }
-            if store.openSleepAsk?.id == ask.id { store.openSleepAsk = nil }
-        }
+        .onAppear { store.openSleepSheetAppeared(askID: ask.id, token: token) }
+        .onDisappear { store.openSleepSheetDisappeared(askID: ask.id, token: token) }
     }
 }

@@ -102,7 +102,7 @@ extension EventDTO {
 /// Whether the root must present the ask again: it asked for it, and the sheet never appeared (a sheet that a tab was still closing
 /// can drop the presentation, and the root's own `sheet` then still says "ask").
 enum OpenSleepPresentation {
-    static let firstWait: Duration = .milliseconds(700)
+    static let firstWait: Duration = .milliseconds(1200)   // a slow device, or the Log panel's own dismissal, needs this long to show the sheet
     static let retryAfter: Duration = .milliseconds(700)
     static let maxRetries = 3
     static func needsRetry(askID: String?, requestedID: String, shownID: String?) -> Bool { askID == requestedID && shownID != requestedID }
@@ -180,9 +180,11 @@ extension AppStore {
         let t = Fmt.time(openStart, calendar: calendar)
         let text = who.map { "\($0) started this sleep at \(t)." } ?? "This sleep was started at \(t)."
         openSleepNotice = text
+        announce(text)   // VoiceOver hears it (the line has no other way to be noticed)
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            if self?.openSleepNotice == text { self?.openSleepNotice = nil }
+            try? await Task.sleep(for: self?.openSleepNoticeLifetime ?? .seconds(8))
+            // sighted users: it goes by itself; with VoiceOver running it stays until tapped
+            if let self, self.openSleepNotice == text, !self.voiceOverRunning() { self.openSleepNotice = nil }
         }
     }
 
@@ -190,20 +192,28 @@ extension AppStore {
     /// root's retry closed it.
     func openSleepSheetAppeared(askID: String, token: UUID) { openSleepShownID = askID; openSleepShownToken = token }
     func openSleepSheetDisappeared(askID: String, token: UUID) {
+        guard openSleepShownToken == token else { return }   // an older sheet going away after a newer one appeared: not ours to clear
         openSleepShownID = nil; openSleepShownToken = nil
+        if openSleepRepresenting { return }                  // the root's retry closed it: the ask stays
         if openSleepAsk?.id == askID { openSleepAsk = nil }
     }
-    /// The root's sheet was dismissed.
-    func rootSheetDismissed() { cancelPendingDecision() }
+    /// The root's sheet was dismissed. The retry's own dismissal is not the parent's: the pending decision stays.
+    func rootSheetDismissed() { if !openSleepRepresenting { cancelPendingDecision() } }
 
-    /// Presents the ask's sheet again when it never appeared. `present(false)` closes the root's sheet, `present(true)` opens the ask.
+    /// Presents the ask's sheet again, only if it never appeared. `present(false)` closes the root's sheet, `present(true)` opens the ask.
+    /// Everything is re-checked before each step, and the retry's own dismissal leaves the ask and the pending decision alone.
     func presentOpenSleepAsk(_ a: OpenSleepAsk, present: (Bool) -> Void, wait: (Duration) async -> Void) async {
+        func wanted() -> Bool { OpenSleepPresentation.needsRetry(askID: openSleepAsk?.id, requestedID: a.id, shownID: openSleepShownID) }
+        defer { openSleepRepresenting = false }
+        await wait(OpenSleepPresentation.firstWait)
         for _ in 0..<OpenSleepPresentation.maxRetries {
-            await wait(OpenSleepPresentation.retryAfter)
-            guard OpenSleepPresentation.needsRetry(askID: openSleepAsk?.id, requestedID: a.id, shownID: openSleepShownID) else { return }
+            guard wanted() else { return }
+            openSleepRepresenting = true
             present(false)
             await wait(.milliseconds(350))
+            guard wanted() else { return }
             present(true)
+            await wait(OpenSleepPresentation.retryAfter)
         }
     }
 

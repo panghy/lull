@@ -196,20 +196,13 @@ struct RootView: View {
         .onChange(of: store.openSleepAsk) { _, a in
             guard let a else { return }
             sheet = .openSleep(a)
-            // A sheet that a tab presented itself (History's +) is still closing: a sheet set meanwhile can be dropped, so set it again
-            // The sheet sets openSleepShownID when it appears. If it never did, the presentation was dropped (`sheet` still says it is
-            // on screen): clear it and present again.
+            // The sheet reports when it appears. If it never did, the presentation was dropped (a tab's own sheet was still closing):
+            // the store closes the root's sheet and presents the ask again, leaving the ask and a pending decision alone meanwhile.
             Task {
-                for _ in 0..<OpenSleepPresentation.maxRetries {
-                    try? await Task.sleep(for: OpenSleepPresentation.retryAfter)
-                    guard OpenSleepPresentation.needsRetry(askID: store.openSleepAsk?.id, requestedID: a.id, shownID: store.openSleepShownID) else { return }
-                    sheet = nil
-                    try? await Task.sleep(for: .milliseconds(350))
-                    sheet = .openSleep(a)
-                }
+                await store.presentOpenSleepAsk(a, present: { show in sheet = show ? .openSleep(a) : nil }, wait: { try? await Task.sleep(for: $0) })
             }
         }
-        .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
+        .sheet(item: $sheet, onDismiss: { store.rootSheetDismissed() }) { s in
             Group {
                 switch s {
                 case .log: LogSheet(store: store).formSheet()
