@@ -81,8 +81,8 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "still there after a scroll")
     }
 
-    // With a tall banner the ring's times show, and a scrolled zone bar has no time left (17 Pro and SE): HomeLayoutTests.
-    // testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft (LUL-84 step 6b): rendered, no launch.
+    // With a tall banner the zone bar is pinned between the ring and the banner, on every phone (P&D): HomeLayoutTests.
+    // testWithATallBannerTheZoneBarIsPinnedBetweenTheRingAndTheBanner (LUL-84 step 6b): rendered, no launch.
 
     /// Offline the pulls fail, so the plan is stale: one quiet line, "Plan not refreshed · Try again", its note saying offline. The offline
     /// line steps aside for it.

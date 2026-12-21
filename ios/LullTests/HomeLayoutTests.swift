@@ -229,24 +229,29 @@ import XCTest
         }
     }
 
-    /// Was HomeUITests.testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft. A two-line banner (LULL_DECISION=putdown at
-    /// 14:35) with the zone bar: the ring (its box; its anchor times are drawn inside it) ends above whatever is pinned under it. Where
-    /// the bar is pinned (the 17 Pro) it says the time left; where it scrolls under the ring (the SE, 375 wide) it does not, so no
-    /// half-faded "opens in" peeks out above the banner. The UI test ran only the branch its phone gave (the gate's 17 Pro: pinned);
-    /// the SE half is new to the gate. "No time left" is no zoneLeft probe: the line is left out (`if showsTimeLeft`), not hidden at
-    /// opacity 0; a hidden one would still report a frame.
-    func testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft() async throws {
+    /// Was HomeUITests.testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft. P&D decided (Dec 21) that the zone bar is
+    /// pinned on every phone; the UI test's SE branch (the bar scrolled under the ring, no time left) never ran in the gate, and the app
+    /// pins it there too. So, with a two-line banner (LULL_DECISION=putdown at 14:35) on the 17 Pro and the SE: the bar sits whole
+    /// between the ring and the banner, overlapping neither; "opens in" (zoneLeft) is whole, inside the bar and the window; nothing is
+    /// half-faded (the bar is below the ring's scroll area, whose foot fades); and the ring's side (its box's width, HomeFit's measure)
+    /// is at least 240 (P&D's floor here; HomeFit's own is 230).
+    func testWithATallBannerTheZoneBarIsPinnedBetweenTheRingAndTheBanner() async throws {
         for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
             let store = try await mockStore(now: "2026-12-08T14:35", decision: "putdown")
-            let h = try await render(store, settled: ["decisionBanner", "dayRing", "zoneBar"], device: device)
+            let h = try await render(store, settled: ["decisionBanner", "dayRing", "zoneBar", "homeScroll"], device: device)
             let ring = h.frame("dayRing"), banner = h.frame("decisionBanner"), bar = h.frame("zoneBar")
-            print("LUL-84 layout: testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft \(device.name) dayRing=\(ring) decisionBanner=\(banner) zoneBar=\(bar) zoneLeft=\(h.frames["zoneLeft"].map { "\($0)" } ?? "none")")
-            XCTAssertLessThanOrEqual(ring.maxY, min(banner.minY, bar.minY) + 0.5, "\(device.name): the anchors are above what is pinned")
-            if device.size.width < 380 {
-                XCTAssertNil(h.frames["zoneLeft"], "\(device.name): the bar scrolls under the ring: no half-faded 'opens in' above the banner")
+            let scroll = h.frame("homeScroll"), left = h.frames["zoneLeft"]
+            let window = CGRect(origin: .zero, size: device.size)
+            print("LUL-84 layout: testWithATallBannerTheZoneBarIsPinnedBetweenTheRingAndTheBanner \(device.name) dayRing=\(ring) homeScroll=\(scroll) zoneBar=\(bar) zoneLeft=\(left.map { "\($0)" } ?? "none") decisionBanner=\(banner)")
+            XCTAssertLessThanOrEqual(ring.maxY, bar.minY + 0.5, "\(device.name): the bar under the ring, not over it: \(ring) \(bar)")
+            XCTAssertLessThanOrEqual(bar.maxY, banner.minY + 0.5, "\(device.name): the bar above the banner, not over it: \(bar) \(banner)")
+            XCTAssertGreaterThanOrEqual(bar.minY, scroll.maxY - 0.5, "\(device.name): pinned, below the ring's scroll and its fade: \(bar) \(scroll)")
+            if let left {
+                XCTAssertTrue(bar.insetBy(dx: -0.5, dy: -0.5).contains(left) && window.contains(left), "\(device.name): \"opens in\" whole, in the bar: \(left) \(bar)")
             } else {
-                XCTAssertNotNil(h.frames["zoneLeft"], "\(device.name): a pinned bar says the time left")
+                XCTFail("\(device.name): the pinned bar says the time left (\"opens in\")")
             }
+            XCTAssertGreaterThanOrEqual(ring.width, 240 - 0.5, "\(device.name): the ring's side at least 240: \(ring)")
             await h.close()
             harness = nil
         }
