@@ -6,6 +6,7 @@ import {
   MAX_UNCOMPACTED_TURNS,
   splitTurns,
   storable,
+  toChatJson,
   turnAsText,
   VERBATIM_TURNS,
   type ChatRow,
@@ -433,5 +434,38 @@ describe("storable text", () => {
     });
     expect(storable("plain")).toBe("plain");
     expect(storable(undefined)).toBeUndefined();
+  });
+});
+
+// The row dates are fixed UTC instants; the times under test are the ones written in the text.
+describe("LUL-120 toChatJson: a saved reply in the reader's hour cycle", () => {
+  const now = new Date("2026-12-08T15:30:00Z");
+  const rows = () => [
+    chatRow("parent", { text: "we fed at 22:49 and 3:45 AM" }),
+    chatRow("work", { text: "update_plan at 22:49" }),
+    chatRow("model_text", { text: "Dream feed at 22:49, next around 3:45 AM. Watch from 4:15." }),
+  ];
+  // No question row: the database is not read.
+  const shown = async (cycle: "h12" | "h23" | undefined) =>
+    (await toChatJson(undefined as never, rows(), now, cycle)).map((m) => [m.kind, m.text]);
+
+  it("h12 and h23: the reply's times, and only the reply's", async () => {
+    expect(await shown("h12")).toEqual([
+      ["parent", "we fed at 22:49 and 3:45 AM"],
+      ["work", "Lull updated the plan"],
+      ["model", "Dream feed at 10:49 PM, next around 3:45 AM. Watch from 4:15."],
+    ]);
+    expect(await shown("h23")).toEqual([
+      ["parent", "we fed at 22:49 and 3:45 AM"],
+      ["work", "Lull updated the plan"],
+      ["model", "Dream feed at 22:49, next around 03:45. Watch from 4:15."],
+    ]);
+  });
+
+  it("no cycle: as saved", async () => {
+    expect((await shown(undefined))[2]).toEqual([
+      "model",
+      "Dream feed at 22:49, next around 3:45 AM. Watch from 4:15.",
+    ]);
   });
 });

@@ -3,6 +3,7 @@
  * LUL-75). One reply mixed both ("dream feed at 22:49 … around 3:45 AM"). The server writes
  * every time that says which half of the day it is in the request's cycle, in the streamed
  * deltas and in the saved message, which are the same text. A bare "4:15" stays (LUL-99).
+ * A saved reply is then sent to each phone in that phone's own cycle, like a receipt (LUL-93).
  *
  * The clock is set in UTC (`utc`) and the family zone is pinned (America/New_York); the times under test
  * are the ones written in the reply text, which no zone or locale changes.
@@ -129,4 +130,32 @@ describe("LUL-120: the chat reply follows X-Lull-Hour-Cycle", () => {
       expect(await storedReplies(session)).toEqual([expected]);
     },
   );
+
+  it("each phone reads a saved reply in its own setting: A (h23) asks, B (h12) reads 12-hour", async () => {
+    const { session: phoneA, res } = await ask(H23);
+    expect(modelTexts(res.body.messages)).toEqual([BUG_H23]);
+    // A second phone of the same parent, in the same family and zone.
+    const phoneB = await ctx.signIn("apple-sub-1", { timeZone: "America/New_York" });
+    expect(phoneB.device.id).not.toBe(phoneA.device.id);
+
+    const onB = await request("GET", "/api/chat", { token: phoneB.token, headers: H12 });
+    expect(modelTexts(onB.body)).toEqual([BUG_H12]);
+    const onA = await request("GET", "/api/chat", { token: phoneA.token, headers: H23 });
+    expect(modelTexts(onA.body)).toEqual([BUG_H23]);
+    // An older app (no header) reads 12-hour; the parent's own message is as typed.
+    const old = await request("GET", "/api/chat", { token: phoneB.token });
+    expect(modelTexts(old.body)).toEqual([BUG_H12]);
+    expect(old.body.filter((m: any) => m.kind === "parent").map((m: any) => m.text)).toEqual([
+      "How did the night go?",
+    ]);
+  });
+
+  it("the other way: A (h12) asks, B (h23) reads 24-hour", async () => {
+    const { session: phoneA } = await ask(H12);
+    const phoneB = await ctx.signIn("apple-sub-1", { timeZone: "America/New_York" });
+    const onB = await request("GET", "/api/chat", { token: phoneB.token, headers: H23 });
+    expect(modelTexts(onB.body)).toEqual([BUG_H23]);
+    const onA = await request("GET", "/api/chat", { token: phoneA.token, headers: H12 });
+    expect(modelTexts(onA.body)).toEqual([BUG_H12]);
+  });
 });
