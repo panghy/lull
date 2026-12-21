@@ -172,6 +172,26 @@ import XCTest
         }
     }
 
+    /// Was the iPhone run of MarginAuditUITests.testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin (LUL-2; its iPad run stays a UI
+    /// test). On the phone Home's chip and Chat's "Ask Lull" start at least 12 pt below the safe area's top (the UI test's debug probe;
+    /// here the rendered view's safe area) and 24 pt from the screen's edge, at one side margin: the chip, the big buttons and Chat's
+    /// title share one left edge (+-1). The 2-baby mock, as the UI test launched it.
+    func testOnThePhoneHomeAndChatStartClearOfTheStatusBarAtOneSideMargin() async throws {
+        let home = try await render(try await mockStore(babies: 2), settled: ["babyChip", "btn.asleep"])
+        let safeTop = home.safeArea.top, chip = home.frame("babyChip"), buttons = home.frame("btn.asleep")
+        await home.close()
+        harness = nil
+        let chat = try await render(try await mockStore(babies: 2), settled: ["chatTitle"], tab: .chat)
+        let title = chat.frame("chatTitle")
+        print("LUL-84 layout: testOnThePhoneHomeAndChatStartClearOfTheStatusBarAtOneSideMargin safeTop=\(safeTop) babyChip=\(chip) btn.asleep=\(buttons) chatTitle=\(title)")
+        XCTAssertGreaterThan(safeTop, 0, "the phone's safe area")
+        XCTAssertGreaterThanOrEqual(chip.minY - safeTop, 11.5, "the chip clears the status bar: \(chip) vs \(safeTop)")
+        XCTAssertGreaterThanOrEqual(chip.minY, 23.5, "and the screen's edge")
+        XCTAssertEqual(buttons.minX, chip.minX, accuracy: 1, "the status card and buttons start where the chip does")
+        XCTAssertGreaterThanOrEqual(title.minY - safeTop, 11.5, "Ask Lull clears the status bar: \(title)")
+        XCTAssertEqual(title.minX, chip.minX, accuracy: 1, "the same side margin as Home's chip")
+    }
+
     /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
     /// UICTContentSizeCategoryAccessibilityL, .accessibility2) "Diaper saved · Undo" does not fit beside the chip: it floats just below the chip row,
     /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is reachable: in
