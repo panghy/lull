@@ -95,6 +95,9 @@ describe("LUL-75 review: the status line with a shared AM/PM", () => {
     ["Nap 1:30–2:00 PM, then bedtime.", "Nap 13:30–14:00, then bedtime."],
     ["Wake between 4:30 and 5:00 PM.", "Wake between 16:30 and 17:00."],
     ["Nap 11:30-12:15 PM.", "Nap 11:30-12:15."],
+    ["Nap 4:30 to 5 PM.", "Nap 16:30 to 17:00."],
+    ["Bedtime around 7 PM.", "Bedtime around 19:00."],
+    ["Nap **10:30**-**11:00 PM**.", "Nap **22:30**-**23:00**."],
   ])("%s", (line, h23) => {
     // As updateJson stores it (12-hour, no reference), then as the response writes it.
     const stored = cardTimes(line, "America/New_York");
