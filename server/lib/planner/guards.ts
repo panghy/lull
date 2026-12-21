@@ -1513,30 +1513,70 @@ function fitsStatus(text: string): boolean {
   );
 }
 
+/** Markdown the model may write, stripped to plain text: emphasis and code around words. */
+const EMPHASIS_RE = /(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g;
+const SINGLE_EMPHASIS_RE = /(^|[\s(["'])([*_])(?=\S)([^*_\n]+?)(?<=\S)\2(?=$|[\s)\]"'.,!?:;])/g;
+const CODE_RE = /`([^`\n]+)`/g;
+const HEADING_RE = /^#{1,6}\s+/;
+
+/**
+ * A status line as plain text (LUL-82): no heading marker, and no **, __, *, _ or backticks
+ * around words. Home shows text, not markdown. A lone "*" (as in "2 * 60 ml") stays.
+ */
+export function plainStatusText(text: string): string {
+  return text
+    .trim()
+    .replace(HEADING_RE, "")
+    .replace(CODE_RE, "$1")
+    .replace(EMPHASIS_RE, "$2")
+    .replace(SINGLE_EMPHASIS_RE, "$1$3")
+    .trim();
+}
+
+/**
+ * Words after which a dot does not end a sentence ("Dr. Smith", "e.g. the next one"). The
+ * lookbehind sits right before the dot, so "e.g" and "i.e" are matched as written.
+ */
+const SENTENCE_RE =
+  /\S.*?(?:(?<!\b(?:[Dd]r|[Mm]rs?|[Mm]s|[Ss]t|vs|approx|etc|e\.g|i\.e))[.!?]+(?=\s|$)|$)/g;
+
 /**
  * The Home status line made from a reply, when the plan changed and the model sent no
- * statusLine (LUL-82). The reply comes without its "Suggest:" line. The first line of the
- * reply when it fits. Else, from the rest (a first line that is filler is skipped): a whole
- * line that fits, or else the first sentence that is not filler, when it fits. A sentence
- * ends at . ! or ? before a space or the end, so "2.5 oz", "12.30" and "p.m." stay whole. A
- * first sentence that is too long gives nothing (a later one has lost its context), and a
+ * statusLine (LUL-82). The reply comes without its "Suggest:" line, and markdown is read as
+ * plain text (a heading line is filler). The first line of the reply when it fits. Else, from
+ * the rest (a first line that is filler is skipped): a whole line that fits, or else the
+ * first real sentence of it (a filler first sentence of the line is skipped), when it fits.
+ * A sentence ends at . ! or ? before a space or the end, and not after Dr, Mr, Mrs, Ms, St,
+ * vs, approx, etc, e.g or i.e, so "2.5 oz", "12.30", "p.m." and "e.g." stay whole. A first
+ * real sentence that does not fit gives nothing (a later one has lost its context), and a
  * line never holds a plan row id: the caller clears the stored line then. The caller still
  * runs unsafeAdvice on the result.
  */
 export function statusLineFromReply(reply: string | undefined): string | undefined {
   const lines = (reply ?? "")
     .split("\n")
-    .map((line) => line.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, "").trim())
-    .filter(Boolean);
+    .map((raw) => {
+      const heading = HEADING_RE.test(raw.trim());
+      const text = plainStatusText(raw.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, ""));
+      return { text, heading };
+    })
+    .filter((line) => line.text.length > 0);
   if (lines.length === 0) return undefined;
-  if (fitsStatus(lines[0]!)) return lines[0];
-  const rest = isFiller(lines[0]!) ? lines.slice(1) : lines;
+  const filler = (line: { text: string; heading: boolean }) => line.heading || isFiller(line.text);
+  const first = lines[0]!;
+  if (!first.heading && fitsStatus(first.text)) return first.text;
+  if (lines.length === 1 && first.heading) return undefined;
+  const rest = filler(first) ? lines.slice(1) : lines;
   for (const [index, line] of rest.entries()) {
-    if ((index > 0 || rest !== lines) && fitsStatus(line)) return line;
-    for (const sentence of line.match(/\S.*?(?:[.!?]+(?=\s|$)|$)/g) ?? []) {
-      const text = sentence.trim();
-      if (!text || isFiller(text) || PLAN_ROW_ID_RE.test(text)) continue;
-      return text.length <= STATUS_LINE_MAX ? text : undefined;
+    if (line.heading) continue;
+    if ((index > 0 || rest !== lines) && fitsStatus(line.text)) return line.text;
+    const sentences = (line.text.match(SENTENCE_RE) ?? []).map((part) => part.trim()).filter(Boolean);
+    let at = 0;
+    if (sentences.length > 1 && isFiller(sentences[0]!)) at = 1;
+    for (; at < sentences.length; at += 1) {
+      const text = sentences[at]!;
+      if (PLAN_ROW_ID_RE.test(text)) continue;
+      return fitsStatus(text) ? text : undefined;
     }
   }
   return undefined;

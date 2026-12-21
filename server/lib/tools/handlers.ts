@@ -17,7 +17,12 @@ import { HttpError } from "../http";
 import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
-import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
+import {
+  decisionActionLabel,
+  decisionPhrase,
+  plainStatusText,
+  stirSummary,
+} from "../planner/guards";
 import { cardTimes, deadlineLimit, pointTimeOf, rowBasis } from "../planner/decision-card";
 import { decideNight, storedNightState } from "../planner/night";
 import {
@@ -360,7 +365,8 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
   draft.rows = carryGradients(sorted, draft.rows);
   draft.planChanged = true;
   draft.planSent = true;
-  if (args.statusLine) draft.statusLine = args.statusLine;
+  // Home shows plain text: markdown around the words is taken off (LUL-82).
+  if (args.statusLine) draft.statusLine = plainStatusText(args.statusLine) || undefined;
   // A sleep the model ties to the bedtime row is the night's; one it ties to a nap row is not.
   for (const row of args.rows) {
     if (row.sleepEventId) draft.modelTies.set(row.sleepEventId, row.kind);
@@ -509,7 +515,8 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
   // A stable sort: rows that did not move keep their order.
   draft.rows = [...kept].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
   draft.planChanged = true;
-  if (args.statusLine) draft.statusLine = args.statusLine;
+  // Home shows plain text: markdown around the words is taken off (LUL-82).
+  if (args.statusLine) draft.statusLine = plainStatusText(args.statusLine) || undefined;
 
   const movedSleeps = [...replaced.values()].filter(
     (row) => isSleepRow(row) && byId.get(row.id)!.gradient !== undefined,
