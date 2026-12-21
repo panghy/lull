@@ -46,7 +46,6 @@ struct BreastSheet: View {
         // P&D should-fix: wrist down the sheet's close ✕ (in its navigation bar) stayed bright over the baby header; it goes. It was already
         // no hit target wrist down.
         .toolbar(dimmed ? .hidden : .automatic, for: .navigationBar)
-        .scrollIndicators(dimmed ? .hidden : .automatic)
     }
 
     private var idle: some View {
