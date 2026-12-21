@@ -308,6 +308,13 @@ final class Lul53AODRingTests: XCTestCase {
         XCTAssertTrue(breast.contains("WatchAODScreen(store: store"))
     }
 
+    /// P&D should-fix: wrist down the breast card hides the sheet's close ✕ (its navigation bar) and its scroll indicator.
+    func testTheBreastCardHidesItsCloseButtonAndScrollIndicatorWristDown() throws {
+        let breast = try source("LullWatch/Views/BreastSheet.swift")
+        XCTAssertTrue(breast.contains(".toolbar(dimmed ? .hidden : .automatic, for: .navigationBar)"), "no close ✕ wrist down")
+        XCTAssertTrue(breast.contains(".scrollIndicators(dimmed ? .hidden : .automatic)"), "no scroll indicator wrist down")
+    }
+
     func testOnlyTheSublineAndElapsedLinesLoseTheirPrivacyModifier() throws {
         let src = try source("LullWatch/Views/NowView.swift")
         let header = try section(src, from: "struct BabyHeader: View {", to: nil)

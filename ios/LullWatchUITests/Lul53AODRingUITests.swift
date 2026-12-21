@@ -65,6 +65,10 @@ final class Lul53AODRingUITests: XCTestCase {
         XCTAssertTrue(ring.label.hasPrefix("Feeding, Left, "), ring.label)
         XCTAssertTrue(ring.label.contains("Started "), ring.label)
         XCTAssertFalse(app.buttons["Done"].exists, "no Done wrist down")
+        // P&D should-fix: the sheet's close ✕ stayed bright over the baby header; wrist down it leaves the tree
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR identifier ==[c] 'Close' OR label ==[c] 'Cancel'")).firstMatch.exists,
+                       "no close button wrist down")
+        XCTAssertEqual(app.buttons.count, 0, "nothing to tap on the breast card wrist down, not even the close ✕")
     }
 
     // MARK: Shots for P&D (attached)
