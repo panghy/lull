@@ -16,6 +16,8 @@ import {
   unsafeAdvice,
 } from "../planner/guards";
 
+import { replyInHourCycle, type HourCycle } from "../hour-cycle";
+
 import { storable } from "./store";
 
 export type ChatStreamEvent<TTurn = unknown> =
@@ -108,6 +110,12 @@ export interface StreamTextGateOptions {
   secretKey?: string;
   /** Maximum characters to emit (matches `turn.ts`'s 4,000-char stored reply cap). */
   maxChars?: number;
+  /**
+   * LUL-120: the app's 12/24-hour setting. The times of the text are streamed in it. The text is
+   * cut to `maxChars` as the model wrote it, before its times are rewritten, as the saved reply
+   * is (`runTurn`): what is sent can be a few characters longer than `maxChars`.
+   */
+  hourCycle?: HourCycle;
 }
 
 export type TextGateOutput = { type: "delta"; text: string } | { type: "reset" };
@@ -183,6 +191,105 @@ const MAX_HELD_BEFORE_LEAK_CHECK = 256;
  * and emits `reset`.
  */
 export function createStreamTextGate(options: StreamTextGateOptions = {}): StreamTextGate {
+  const gate = createCheckedTextGate(options);
+  return options.hourCycle ? timesInHourCycle(gate, options.hourCycle) : gate;
+}
+
+/**
+ * A time is not sent until this many characters follow its first digit (or the reply ends):
+ * what makes it a time, and which, is all in by then ("22:4" + "9", "3:45" + " A" + "M.",
+ * "10:30 until 11:15" + " PM").
+ */
+const TIME_SETTLE_CHARS = 48;
+/** How many earlier places are tried for the end of a release when the first one is not safe. */
+const MAX_CUT_TRIES = 4;
+
+/**
+ * LUL-120: `gate` with the times of its text in `cycle` (`replyInHourCycle`). Text with no
+ * number in it goes out as it comes. From a number on, the text waits until the number is
+ * settled, so no part of a time is sent before the whole of it is known. All the text sent is
+ * the start of the whole reply rewritten at once: nothing is lost or sent twice, and
+ * `emittedText` after `flush()` is `replyInHourCycle` of what `gate` let through (with the
+ * space at its end, if any, put back after).
+ */
+function timesInHourCycle(gate: StreamTextGate, cycle: HourCycle): StreamTextGate {
+  // What `gate` released, as the model wrote it, and what was sent of it, rewritten.
+  let raw = "";
+  let emitted = "";
+  let emittedAny = false;
+  const rewrite = (text: string) => replyInHourCycle(text, cycle);
+
+  const clear = (): TextGateOutput[] => {
+    raw = "";
+    emitted = "";
+    if (!emittedAny) return [];
+    emittedAny = false;
+    return [{ type: "reset" }];
+  };
+
+  /** The rewritten text that can be sent now: up to the first number that is not settled. */
+  const settled = (whole: string): string | undefined => {
+    const starts = [...raw.matchAll(/\d[\d:]*/g)].map((match) => match.index);
+    const open = starts.find((start) => raw.length - start < TIME_SETTLE_CHARS) ?? raw.length;
+    // A cut is safe when the two sides read the same apart as together (not inside a range
+    // like "10:30 until 11:15 PM"). If not, an earlier number is tried.
+    const cuts = [open, ...starts.filter((start) => start < open).reverse()];
+    for (const cut of cuts.slice(0, MAX_CUT_TRIES)) {
+      const head = rewrite(raw.slice(0, cut));
+      // Nothing new at this cut. An earlier cut gives a shorter text still in all but odd
+      // cases, and it is checked like any other, so the search goes on to its end.
+      if (head.length <= emitted.length) continue;
+      if (head.startsWith(emitted) && head + rewrite(raw.slice(cut)) === whole) return head;
+    }
+    return undefined;
+  };
+
+  const take = (events: TextGateOutput[], final: boolean): TextGateOutput[] => {
+    const out: TextGateOutput[] = [];
+    for (const event of events) {
+      if (event.type === "reset") out.push(...clear());
+      else raw += event.text;
+    }
+    // At the end the times are read with no space after the text, as in the saved reply, which
+    // has none (`runTurn`): there "7 a.m." keeps its dot as the end of the sentence. The space
+    // is still sent, as it may have been already.
+    const body = final ? raw.trimEnd() : raw;
+    const whole = rewrite(body) + raw.slice(body.length);
+    const ready = final ? whole : settled(whole);
+    if (ready === undefined || ready === emitted) return out;
+    // Only at the end, and not expected: text already sent that the whole reply does not start
+    // with. The client starts again and gets all of it.
+    if (!ready.startsWith(emitted)) {
+      const kept = raw;
+      out.push(...clear());
+      raw = kept;
+    }
+    out.push({ type: "delta", text: ready.slice(emitted.length) });
+    emitted = ready;
+    emittedAny = true;
+    return out;
+  };
+
+  return {
+    get emittedText() {
+      return emitted;
+    },
+    get hasEmitted() {
+      return emittedAny;
+    },
+    get isBlocked() {
+      return gate.isBlocked;
+    },
+    push: (chunk) => take(gate.push(chunk), false),
+    flush: () => take(gate.flush(), true),
+    reset() {
+      gate.reset();
+      return clear();
+    },
+  };
+}
+
+function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
   let emitted = "";
   let pending = "";

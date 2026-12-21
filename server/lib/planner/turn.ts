@@ -102,7 +102,7 @@ import {
 } from "../tools/schemas";
 
 import { contextForModel, loadContext, newbornFeedPlanOf, type PlanningContext } from "./context";
-import { RECEIPT_CLOCK } from "../hour-cycle";
+import { RECEIPT_CLOCK, replyInHourCycle, type HourCycle } from "../hour-cycle";
 import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
 import {
@@ -419,6 +419,8 @@ export interface TurnInput {
   undoCandidate?: UndoCheckpointCandidate;
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
   onStreamEvent?: (event: ChatStreamEvent) => void;
+  /** The app's 12/24-hour setting (`X-Lull-Hour-Cycle`): the reply's times are in it (LUL-120). */
+  hourCycle?: HourCycle;
   /** Optional wall-clock budget for this turn (defaults to `CHAT_TIMEOUT_MS`, 90 s). */
   budgetMs?: number;
   /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
@@ -619,7 +621,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
   const gate = stream
-    ? createStreamTextGate({ babyName: context.baby.name, ageDays: babyAgeDays, secretKey: key })
+    ? createStreamTextGate({
+        babyName: context.baby.name,
+        ageDays: babyAgeDays,
+        secretKey: key,
+        hourCycle: input.hourCycle,
+      })
     : undefined;
   let emittedWork = false;
   // LUL-119: true once answer text of the model call in flight went to the client. A call that
@@ -1286,7 +1293,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (said && findInternalLeak(said)) {
     said = stripInternalLeaks(said) || undefined;
   }
-  if (said) said = storable(said).slice(0, 4_000);
+  // LUL-120: the reply is saved as the model wrote it, cut to its 4,000 characters, whatever
+  // the setting of the app that asked. Each reader gets their own cycle from it (`rowJson`).
+  // Neither rewritten form is one to save: 24-hour, "11:00 AM" is "11:00", which reads back as
+  // a bare time; 12-hour, "7:00 to 19:30" was "7:00 to 7:30 PM", an evening range when read
+  // back. No space is left at the end by the cut: the stream reads its end the same way.
+  if (said) said = storable(said).slice(0, 4_000).trimEnd();
   if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
     saidIsModel = false;
     said = safeReplacement(context.baby);
@@ -1300,7 +1312,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (failure === undefined && !gate.isBlocked && said !== undefined) {
       emitGate(gate.flush());
     }
-    if (gate.hasEmitted && gate.emittedText.trim() !== (said ?? "").trim()) {
+    // The stream is in the asking app's cycle and the saved text is as the model wrote it
+    // (LUL-120): they are compared in the app's cycle, in which the app is sent the saved text
+    // (`rowJson`).
+    const shown = said === undefined ? "" : replyInHourCycle(said, input.hourCycle);
+    if (gate.hasEmitted && gate.emittedText.trim() !== shown.trim()) {
       emitGate(gate.reset());
     }
   }

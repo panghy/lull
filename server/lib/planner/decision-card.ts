@@ -111,6 +111,9 @@ const CLOCK = String.raw`(\d{1,2}):([0-5]\d)`;
 const HALF = String.raw`\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`;
 const AFTER = String.raw`(?=$|[\s,;!?)\]}"'”’…—–\-*_»›]|[.:](?!\d))`;
 
+/** What a clock time stands between, for another reader of model text (`replyInHourCycle`). */
+export { BEFORE as TIME_BEFORE, AFTER as TIME_AFTER };
+
 /** Any clock time in a text, with its AM/PM when it has one. */
 const ANY_TIME = new RegExp(`${BEFORE}${CLOCK}(?:${HALF})?${AFTER}`, "g");
 
