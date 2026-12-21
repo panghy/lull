@@ -293,7 +293,8 @@ enum PlanShift {
     }
 
     /// A sleep ends at `t`. The plan expected a wake between `canWakeFrom` and `shouldWakeBy`: a wake inside
-    /// that window moves nothing, and a wake outside it moves the later rows by the distance to the window.
+    /// that window moves nothing, and a wake outside it moves the later rows by the distance to the window
+    /// (except a night waking: a bedtime sleep ending before the window moves nothing).
     static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date, eventID: String? = nil) -> PlanDTO {
         let rows = plan.rows.sorted { $0.likely < $1.likely }
         guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID })
@@ -301,6 +302,9 @@ enum PlanShift {
               isNap(start: sleepStart, end: t, row: row),
               let from = row.gradient?.canWakeFrom ?? row.gradient?.shouldWakeBy,
               let to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }
+        // A bedtime sleep that ends before its morning window is a night waking, not the morning: the night goes on
+        // (as the planner keeps it), so nothing moves. Without this a 10:20 pm waking pulled the dream feed an hour back.
+        if row.kind == PlanKind.bedtime && t < from { return plan }
         let raw = t < from ? t.timeIntervalSince(from) : (t > to ? t.timeIntervalSince(to) : 0)
         // A stopgap until the model's plan arrives: never more than an hour.
         let delta = min(maxShift, max(-maxShift, raw))
