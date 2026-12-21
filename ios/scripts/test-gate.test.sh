@@ -5,6 +5,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
+# the gate looks at its jobs every 0.1 s here (1 s on the Mac): the fake runs are short, and the file runs in CI in about a minute
+export LULL_GATE_POLL=0.1
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -46,7 +48,9 @@ echo "${rb%.xcresult} $*" >> "$FAKE_STATE/args"   # what each test job was asked
 # a test runner that drives the load up once it starts (its clones' first boot), as in the TF42 gate
 [ -n "${FAKE_LOAD_AFTER_START:-}" ] && echo "$FAKE_LOAD_AFTER_START" > "$FAKE_STATE/load"
 [ "${FAKE_IGNORE_TERM:-0}" = 1 ] && trap '' TERM   # a test runner that does not stop on TERM
-sleep "${FAKE_TEST_SECONDS:-120}" &
+# how long it "tests": FAKE_TEST_SECONDS_<suite> for that suite, else FAKE_TEST_SECONDS (decimals allowed), else 120
+secs_for="FAKE_TEST_SECONDS_${rb%%-*}"
+sleep "${!secs_for:-${FAKE_TEST_SECONDS:-120}}" &
 wait $! || wait $!
 rc=$?
 # swap that rises as the last suite ends, after the sampler's last regular sample (LUL-84: the end-of-run race)
@@ -73,7 +77,7 @@ chmod +x "$tmp/bin/"*
 run_gate() { # out_dir, then env assignments; prints the gate's output, returns its exit code
   local out="$1"; shift
   mkdir -p "$out/dd/Build/Products"; touch "$out/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
-  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 "$@" \
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 "$@" \
     bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "unit" "$out"
 }
 
@@ -90,7 +94,7 @@ pid="$(sed -n 's/^xcodebuild //p' "$tmp/state/log" | tail -1)"
 ls "$tmp/state"/sim-* >/dev/null 2>&1 && fail "the run's simulators were deleted"
 
 # 2. swap past --swap-limit-gb stops it too (3 GB of swap against a 2 GB limit)
-rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_SWAP_MB=3000 FAKE_TEST_SECONDS=120 \
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_SWAP_MB=3000 FAKE_TEST_SECONDS=120 \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit --swap-limit-gb 2 "$tmp/swap2" 2>&1)" || rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q "memory guard: swap 3000 MB over the 2048 MB limit" || fail "--swap-limit-gb 2 stops at 3 GB: $out"
 
@@ -102,7 +106,7 @@ guard_case() { # name, expected reason, then env assignments and/or extra gate f
   [ $# -gt 0 ] && shift
   flags=("$@")
   local rc=0 out
-  out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 ${envs[@]+"${envs[@]}"} \
+  out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 ${envs[@]+"${envs[@]}"} \
     bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit ${flags[@]+"${flags[@]}"} "$tmp/case-$name" 2>&1)" || rc=$?
   [ "$rc" -ne 0 ] || fail "$name: the gate must fail: $out"
   echo "$out" | grep -q -- "$want" || fail "$name: expected \"$want\": $out"
@@ -125,6 +129,8 @@ bad_flag() { # expected message, then gate flags
 bad_flag "--min-free-pct must be a number" --min-free-pct abc
 bad_flag "--swap-limit-gb must be a number" --swap-limit-gb 7,5
 bad_flag "unknown suite unti" --suites unti
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_POLL=abc bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/bad" 2>&1)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_POLL must be a number of seconds" || fail "4: a bad LULL_GATE_POLL is refused: $out"
 mkdir -p "$tmp/empty/dd/Build/Products"
 rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" bash "$here/test-gate.sh" --skip-build --os "" --suites unit "$tmp/empty" 2>&1)" || rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q "^RESULT: FAIL" && echo "$out" | grep -q "no test job ran" || fail "a run with no jobs fails: $out"
@@ -132,7 +138,7 @@ rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" bash "$here/test-
 # 5. a test runner that ignores TERM is killed after the grace period
 start=$(date +%s)
 mkdir -p "$tmp/stubborn/dd/Build/Products"
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 LULL_GATE_KILL_GRACE=2 FAKE_FREE_PCT=5 FAKE_IGNORE_TERM=1 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 LULL_GATE_KILL_GRACE=2 FAKE_FREE_PCT=5 FAKE_IGNORE_TERM=1 \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/stubborn" 2>&1)" || rc=$?
 took=$(( $(date +%s) - start ))
 [ "$rc" -ne 0 ] && [ "$took" -lt 60 ] || fail "a runner that ignores TERM is killed after the grace (took ${took}s, rc $rc): $out"
@@ -141,7 +147,7 @@ pid="$(sed -n 's/^xcodebuild //p' "$tmp/state/log" | tail -1)"
 
 # 6. a healthy, short run passes (the guard does not fire)
 mkdir -p "$tmp/ok"
-rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=3 \
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.5 \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/ok" 2>&1)" || rc=$?
 [ "$rc" -eq 0 ] || fail "a healthy run passes: $out"
 echo "$out" | grep -q "^RESULT: PASS" || fail "RESULT: PASS: $out"
@@ -162,7 +168,7 @@ jobs_now() { grep -c '^xcodebuild' "$tmp/state/log" || true; }
 builds_now() { grep -c '^build' "$tmp/state/log" || true; }
 gate_in() { # repo out_dir [flags...]: phone + unit on 26.5 and 27.3, building (no --skip-build) unless a flag says otherwise
   local repo="$1" out="$2"; shift 2
-  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS="${FAKE_TEST_SECONDS:-2}" \
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS="${FAKE_TEST_SECONDS:-0.2}" \
     LULL_GATE_STAGGER="${LULL_GATE_STAGGER:-0}" bash "$repo/ios/scripts/test-gate.sh" --os "26.5 27.3" --suites "phone unit" "$@" "$out" 2>&1
 }
 
@@ -277,7 +283,7 @@ rc=0; out="$(gate_in "$tmp/r12" "$tmp/o12" --resume)" || rc=$?
 # is shown and left out of the test phase
 rm -rf "$tmp/settle"; mkdir -p "$tmp/settle/dd/Build/Products"
 start=$(date +%s)
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=50.00 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 FAKE_LOAD=50.00 \
   LULL_GATE_SETTLE_MAX=4 LULL_GATE_SETTLE_STEP=1 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
 took=$(( $(date +%s) - start ))
 [ "$rc" -eq 0 ] || fail "13: a high load only delays the tests: $out"
@@ -286,7 +292,7 @@ echo "$out" | grep -q "^settle: 0.1 min, load 50.00 (limit 8), still over it at 
 echo "$out" | grep -q "^test phase wall: 0.0 min" || fail "13: the wait is not in the test phase: $out"
 rm -rf "$tmp/settle"; mkdir -p "$tmp/settle/dd/Build/Products"
 start=$(date +%s)
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=3.00 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 FAKE_LOAD=3.00 \
   LULL_GATE_SETTLE_MAX=30 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
 [ "$rc" -eq 0 ] && [ $(( $(date +%s) - start )) -lt 25 ] && echo "$out" | grep -q "^settle: 0.0 min, load 3.00 (limit 8) (not" \
   || fail "13: under the limit the tests start at once: $out"
@@ -322,8 +328,8 @@ done
 # suite's start is logged (starts.log and the summary)
 rm -rf "$tmp/stagger" "$tmp/state/load"; mkdir -p "$tmp/stagger/dd/Build/Products"
 start=$(date +%s)
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_LOAD=3.00 \
-  FAKE_TEST_SECONDS=30 FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=1 LULL_GATE_SETTLE_MAX=300 LULL_GATE_STAGGER_SETTLE_MAX=3 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_LOAD=3.00 \
+  FAKE_TEST_SECONDS=0.3 FAKE_TEST_SECONDS_phone=6 FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=1 LULL_GATE_SETTLE_MAX=300 LULL_GATE_STAGGER_SETTLE_MAX=3 \
   LULL_GATE_SETTLE_STEP=1 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$tmp/stagger" 2>&1)" || rc=$?
 took=$(( $(date +%s) - start )); rm -f "$tmp/state/load"
 [ "$rc" -eq 0 ] || fail "15: a staggered run passes: $out"
@@ -336,7 +342,7 @@ s2="$(printf "%s\n" "$starts" | sed -n '2s/^start unit 26.5 +\([0-9]*\)s.*/\1/p'
 [ "${s2:-0}" -ge 3 ] && [ "${s2:-0}" -lt 30 ] && [ "$took" -ge 4 ] || fail "15: the second start came after the stagger and its own cap (1 + 3 s, whole-second clocks), not LULL_GATE_SETTLE_MAX (+${s2}s, took ${took}s)"
 # once every earlier suite has finished, the next one starts without waiting for the load (nothing of ours drives it any more)
 rm -rf "$tmp/stagger2" "$tmp/state/load"; mkdir -p "$tmp/stagger2/dd/Build/Products"
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=0 FAKE_LOAD=3.00 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0 FAKE_LOAD=3.00 \
   FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=3 LULL_GATE_STAGGER_SETTLE_MAX=60 LULL_GATE_SETTLE_STEP=1 \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$tmp/stagger2" 2>&1)" || rc=$?
 rm -f "$tmp/state/load"
@@ -351,7 +357,7 @@ echo "$out" | grep -q "^start unit 26.5 +[0-9]*s: load 50.00" || fail "15: the s
 # 15c. by default (LULL_GATE_STAGGER_SETTLE_MAX=0) a later suite only waits the stagger, never for the load: in TF43 the running
 # phone suite kept the load at 60-176 and every later suite's settle hit its 120 s cap for nothing
 rm -rf "$tmp/stagger3" "$tmp/state/load"; mkdir -p "$tmp/stagger3/dd/Build/Products"
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_LOAD=3.00 FAKE_TEST_SECONDS=20 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_LOAD=3.00 FAKE_TEST_SECONDS=0.3 FAKE_TEST_SECONDS_phone=4 \
   FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=2 LULL_GATE_SETTLE_STEP=1 \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$tmp/stagger3" 2>&1)" || rc=$?
 rm -f "$tmp/state/load"
@@ -364,7 +370,7 @@ s2="$(printf "%s\n" "$starts" | sed -n '2s/^start unit 26.5 +\([0-9]*\)s.*/\1/p'
 
 # 16. every suite's attachments (the layout tests' screenshots, kept always) are exported next to its result bundle
 rm -rf "$tmp/att"; mkdir -p "$tmp/att/dd/Build/Products"
-rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 \
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/att" 2>&1)" || rc=$?
 [ "$rc" -eq 0 ] || fail "16: the run passes: $out"
 grep -q "^export unit-26.5.xcresult unit-26.5-attachments time=yes$" "$tmp/state/log" || fail "16: the attachments were exported: $(cat "$tmp/state/log")"
@@ -388,7 +394,7 @@ args_of() { grep "^$1 " "$tmp/state/args" || true; }   # suite-os: that job's xc
 tier_gate() { # out_dir [flags...]: phone + pad on 26.5, short tests, no stagger
   local out="$1"; shift
   mkdir -p "$out/dd/Build/Products"; touch "$out/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
-  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 LULL_GATE_STAGGER=0 \
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
     bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone pad" "$@" "$out" 2>&1
 }
 : > "$tmp/state/args"
@@ -438,7 +444,7 @@ only_of() { args_of "$1" | tr ' ' '\n' | sed -n 's/^-only-testing:LullUITests//p
 tier_run() { # out_dir [flags...]: phone, pad and unit, short tests, no stagger
   local out="$1"; shift
   mkdir -p "$out/dd/Build/Products"; touch "$out/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
-  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 LULL_GATE_STAGGER=0 \
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
     bash "$here/test-gate.sh" --skip-build --suites "phone pad unit" "$@" "$out" 2>&1
 }
 : > "$tmp/state/args"
@@ -578,7 +584,7 @@ grep -q "watch-with=\[26.5\]" "$tmp/t21f/opts" || fail "21f: recorded: $(cat "$t
 # 22. the memory guard's last word (LUL-84 Mac, Dec 21: a PASS with an 11.1 GB peak, the limit nowhere in the run): once the suites
 # end, the gate takes one more sample and checks it, so swap that passed the limit after the last regular sample still fails the run
 rm -f "$tmp/state/swap"; mkdir -p "$tmp/late/dd/Build/Products"
-rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=300 FAKE_TEST_SECONDS=1 FAKE_SWAP_AFTER_TEST=11366.00M \
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=300 FAKE_TEST_SECONDS=0.2 FAKE_SWAP_AFTER_TEST=11366.00M \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/late" 2>&1)" || rc=$?
 rm -f "$tmp/state/swap"
 [ "$rc" -ne 0 ] || fail "22: swap over the limit at the end fails the run: $out"
@@ -589,7 +595,7 @@ echo "$out" | grep -q "^RESULT: FAIL" || fail "22: RESULT FAIL: $out"
 [ "$(grep -c 'swap=' "$tmp/late/run-1/26.5/mem.log")" -ge 2 ] || fail "22: one sample at the start, one at the end: $(cat "$tmp/late/run-1/26.5/mem.log")"
 # the same end under a limit it fits: a PASS, and the summary says which limit
 mkdir -p "$tmp/late2/dd/Build/Products"
-rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=300 FAKE_TEST_SECONDS=1 FAKE_SWAP_AFTER_TEST=11366.00M \
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=300 FAKE_TEST_SECONDS=0.2 FAKE_SWAP_AFTER_TEST=11366.00M \
   bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit --swap-limit-gb 12.5 "$tmp/late2" 2>&1)" || rc=$?
 rm -f "$tmp/state/swap"
 [ "$rc" -eq 0 ] && echo "$out" | grep -q "^memory guard: limit 12.5 GB of swap, free memory 10% at least$" \

@@ -148,6 +148,9 @@ case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a posit
 STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-0}"   # 0: no settle before a later suite, the stagger only
 case "$STAGGER_SETTLE_MAX" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
 STAGGER="${LULL_GATE_STAGGER:-30}"
+# how often the gate looks at its jobs and the clock while it waits (seconds, decimals allowed): 1, shorter only in test-gate.test.sh
+POLL="${LULL_GATE_POLL:-1}"
+python3 "$GATE_PY" number "$POLL" || { echo "LULL_GATE_POLL must be a number of seconds: \"$POLL\"" >&2; exit 2; }
 # 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
 case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do
@@ -448,7 +451,7 @@ sampler_check() {
 # at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
 stagger() {
   local end=$(( $(date +%s) + STAGGER ))
-  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep 1; done
+  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep "$POLL"; done
   if [ "$STAGGER_SETTLE_MAX" = 0 ]; then
     SETTLE_LOAD="$(load_now)"
     SETTLE_LOAD="${SETTLE_LOAD:-unknown} (limit $(load_limit)), no settle (stagger only)"
@@ -531,7 +534,7 @@ for k in $(seq 1 "$REPEAT"); do
       # a sampler that died cannot guard anything: that stops the run too
       sampler_check
       if [ -f "$RD/memory-guard" ]; then stop_jobs; fi
-      sleep 1
+      sleep "$POLL"
     done
     RAN_ANY=1
     for p in "${JOB_PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
