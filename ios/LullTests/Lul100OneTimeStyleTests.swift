@@ -111,3 +111,26 @@ import XCTest
         }
     }
 }
+
+/// LUL-100 (with LUL-93): the local backup "Wake Milo by 4:00 PM" matches the server's push: `Fmt.time`, "16:00" on a 24-hour phone.
+@MainActor final class Lul100WakeNudgeTests: XCTestCase {
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: h, minute: m))! }
+    override func tearDown() { Fmt.use24hOverride = nil }
+
+    func wakeTitle() -> String {
+        let g = Gradient(cueFrom: t(15, 30), idealDown: t(16, 30), mustDownBy: t(17), shouldWakeBy: t(16, 0), mustWakeBy: t(16, 30))
+        let plan = PlanDTO(rows: [PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(15, 30), likely: t(16, 30), latest: t(17), gradient: g)], dayStart: t(7), createdAt: t(7))
+        let sleep = EventDTO(id: "s", type: EventKind.sleep, start: t(14, 30), end: nil, updatedAt: t(14, 30))
+        let pts = LocalNudges(center: PlannerFieldsTests.FakeCenter()).points(plan: plan, events: [sleep], now: t(6))
+        return pts.first { $0.id == "n1.should" }?.title ?? "none"
+    }
+
+    func testTheWakeByNudgeUsesTheOneTimeStyle() {
+        Fmt.use24hOverride = false
+        XCTAssertEqual(wakeTitle(), "Wake him by " + Fmt.time(t(16, 0)))
+        XCTAssertNotNil(wakeTitle().range(of: #"by \d{1,2}:\d\d [AP]M$"#, options: .regularExpression), wakeTitle())
+        Fmt.use24hOverride = true
+        XCTAssertNotNil(wakeTitle().range(of: #"by \d\d:\d\d$"#, options: .regularExpression), wakeTitle())
+    }
+}
