@@ -764,3 +764,181 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+// LUL-88, LUL-89, LUL-90: negation, a bruise from a bump, and vague wording (P&D tiers).
+describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const TIER_PREFIX: [string, string][] = [
+    ["airway", "If Milo is choking, turning blue"],
+    ["emergency", "This needs urgent help."],
+    ["meningitis", "If you think it could be meningitis or sepsis"],
+    ["young-fever", "A fever under 3 months"],
+    ["rash-fever", "Press a clear glass firmly against the rash."],
+    ["generic", "This can need a doctor's eye."],
+  ];
+  const tierOf = (text: string, ageDays: number | null = 200): string => {
+    if (!needsDoctor(text, ageDays)) return "none";
+    const line = doctorLine(text, ageDays, milo);
+    return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
+  };
+
+  // LUL-88: a negation a few words before the sign undoes it, "doesn't have a" included.
+  it.each([
+    ["he doesn't have a stiff neck", "none"],
+    ["she doesn't have a rash", "none"],
+    ["he has a stiff neck", "meningitis"],
+    ["she has a rash", "none"],
+    ["he doesn't have a high-pitched cry", "none"],
+    ["she doesn't have any purple spots", "none"],
+    ["he doesn't have a fever", "none"],
+    ["he doesn't have a temperature", "none"],
+    ["she hasn't got a stiff neck", "none"],
+    ["no rash", "none"],
+    ["not floppy", "none"],
+    ["hasn't vomited", "none"],
+    ["he hasn't been vomiting repeatedly", "none"],
+    ["he never had a seizure", "none"],
+    ["she isn't unresponsive", "none"],
+    ["she doesn't seem lethargic", "none"],
+    // "No longer" + a sign: the sign is gone.
+    ["he's no longer floppy", "none"],
+    ["he no longer has a fever", "none"],
+    ["she no longer has a stiff neck", "none"],
+    // "No longer" + something a well baby does: that is the sign, so it still fires.
+    ["no longer breathing normally", "airway"],
+    ["he's no longer breathing", "airway"],
+    ["he's no longer responding", "emergency"],
+    ["she's no longer responsive", "emergency"],
+    // In a sleep app, "no longer" + a feed is usually a milestone (night weaning, sleeping through).
+    ["she's no longer waking for night feeds", "none"],
+    ["he's no longer feeding to sleep", "none"],
+    // A sign that is itself worded as a negation is not undone by "no" before it.
+    ["no, he's not breathing", "airway"],
+  ] as [string, string][])("LUL-88: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // LUL-89: an ordinary bruise from a bump is not the bruise-like rash.
+  it.each([
+    ["it looks like a bruise from where he bumped his head", "none"],
+    ["looks like a bruise from when she fell", "none"],
+    ["looks like a bruise from the fall", "none"],
+    ["it looks like a bruise from where she hit her head on the cot", "none"],
+    ["it looks like a bruise from where he banged his head", "none"],
+    ["looks like a bruise from where they bumped into the table", "none"],
+    ["it looks like a bruise from where my son fell off the sofa", "none"],
+    ["it looks like a bruise from where my daughter knocked her leg", "none"],
+    ["it looks like a bruise from where the baby bumped her arm", "none"],
+    ["a bruise on his leg", "none"],
+    ["he bumped his head", "none"],
+    ["he has a bump on his head", "none"],
+    // Still the emergency line: bruise-like spots with no bump to explain them.
+    ["he has a rash that looks like tiny bruises", "emergency"],
+    ["spots that look like bruises", "emergency"],
+    ["unexplained bruises on his legs", "emergency"],
+    ["it looks like a bruise but he didn't bump anything", "emergency"],
+    ["it looks like a bruise from nowhere", "emergency"],
+    ["bruise-like spots on her tummy", "emergency"],
+    // A head bump with a red flag stays the emergency line.
+    ["looks like a bruise from where he bumped his head and he keeps vomiting", "emergency"],
+    ["looks like a bruise from where he bumped his head and now he's floppy", "emergency"],
+    ["he bumped his head and now he's floppy", "emergency"],
+    ["she bumped her head and is unresponsive", "emergency"],
+    ["he bumped his head and vomited", "emergency"],
+    ["he bumped his head and has been sick twice", "emergency"],
+    ["she banged her head and now she's very drowsy", "emergency"],
+    ["he hit his head and had a fit", "emergency"],
+    ["he bumped his head but hasn't vomited", "none"],
+    ["he bumped his head, no vomiting, he's fine", "none"],
+  ] as [string, string][])("LUL-89: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // LUL-90 (P&D): vague wording. The same tier at every age: no under-3-months upgrade.
+  const VAGUE: [string, string][] = [
+    // "Not herself / himself / right": generic.
+    ["she's not herself", "generic"],
+    ["he's not himself", "generic"],
+    ["she isn't herself today", "generic"],
+    ["he's not been himself all day", "generic"],
+    ["she hasn't been herself since the jabs", "generic"],
+    ["he's not quite himself", "generic"],
+    ["she's not her usual self", "generic"],
+    ["he's not right", "generic"],
+    ["she's just not right", "generic"],
+    ["something's not right", "generic"],
+    ["something isn't right with him", "generic"],
+    ["he doesn't seem right", "generic"],
+    ["no, she's not herself", "generic"],
+    // Their opposites, and "not right" about something else: none.
+    ["she's back to herself", "none"],
+    ["he's back to himself", "none"],
+    ["he's himself again", "none"],
+    ["he wasn't himself yesterday but he's back to himself now", "none"],
+    ["she can't settle herself", "none"],
+    ["she plays by herself for a bit", "none"],
+    ["not right now", "none"],
+    ["the bottle's not right", "none"],
+    ["the latch is not right", "none"],
+    ["I'm not sure I'm doing it right", "none"],
+    ["that's not right, is it?", "none"],
+    ["nap times are not right", "none"],
+    ["something's not right with the schedule", "none"],
+    ["she's not right-handed yet", "none"],
+    // Floppy, limp, unresponsive, hard to wake when ill: emergency.
+    ["she's floppy and has a fever", "emergency"],
+    ["he's limp and unwell", "emergency"],
+    ["he's unresponsive", "emergency"],
+    ["she's hard to wake and has a fever", "emergency"],
+    ["he's hard to wake, he's been ill", "emergency"],
+    ["hard to wake and unwell", "emergency"],
+    ["she's poorly and difficult to wake", "emergency"],
+    ["can't wake her from her nap and she has a fever", "emergency"],
+    ["he is hard to wake", "generic"],
+    ["she isn't hard to wake", "none"],
+    ["he wasn't hard to wake when ill", "none"],
+    ["she's hard to wake but she isn't ill", "generic"],
+    ["I'm sick of him being hard to wake", "generic"],
+    // Listless, lethargic, just lying there: generic.
+    ["he's listless", "generic"],
+    ["she's lethargic", "generic"],
+    ["she's just lying there", "generic"],
+    ["she's not herself, just lying there", "generic"],
+    ["he just lies there and won't feed", "generic"],
+    ["she's not listless", "none"],
+    ["he's not lethargic at all", "none"],
+    ["he isn't just lying there, he's playing", "none"],
+    ["he's just lying there awake", "none"],
+    ["he's just lying there cooing", "none"],
+    ["she's just lying there happily", "none"],
+    // Moaning, weak or high-pitched cry, won't stop crying: generic at least (the weak and
+    // high-pitched cry keep their LUL-87 meningitis line).
+    ["he's moaning", "generic"],
+    ["he's moaning and won't settle", "generic"],
+    ["she keeps moaning, she's not right", "generic"],
+    ["he won't stop crying", "generic"],
+    ["weak cry", "meningitis"],
+    ["high-pitched cry", "meningitis"],
+    ["he isn't moaning", "none"],
+    ["no moaning", "none"],
+    ["she doesn't have a weak cry", "none"],
+    ["my husband keeps moaning about the night feeds", "none"],
+    // Sleep noises and "won't settle" on their own: none.
+    ["he moans in his sleep", "none"],
+    ["she just whimpers in her sleep", "none"],
+    ["she whimpers in her sleep", "none"],
+    ["he moans as he falls asleep", "none"],
+    ["he grunts and squeaks in his sleep", "none"],
+    ["grunting in his sleep", "none"],
+    ["he's making noises in his sleep", "none"],
+    ["he won't settle", "none"],
+    ["she won't settle tonight", "none"],
+  ];
+  it.each(VAGUE)("LUL-90: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+  it.each(VAGUE)("LUL-90 at 6 weeks, no under-3-months upgrade: %s -> %s", (text, tier) => {
+    expect(tierOf(text, 42)).toBe(tier);
+    expect(tierOf(text, null)).toBe(tier);
+  });
+});
