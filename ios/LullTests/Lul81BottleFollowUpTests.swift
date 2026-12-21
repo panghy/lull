@@ -490,4 +490,97 @@ import SwiftData
 
     func testEditorEditsOfAChatBottleWithTakenOnly() async throws { try await runEditorCases(offeredOnly: false) }
     func testEditorEditsOfAChatBottleWithOfferedOnly() async throws { try await runEditorCases(offeredOnly: true) }
+
+    // MARK: Slot order and hand-back (P&D): decision, bottle card, question card, headline; the slot never goes blank
+
+    func makeSlotStore(decision: Bool = false, question: Bool = false) throws -> (AppStore, MockAPIClient) {
+        let mock = MockAPIClient(clock: { self.now }, seed: false, decision: decision, question: question)
+        mock.calendar = cal
+        // a plan, so the planner's status line (the headline's fallback) comes with it
+        let later = now.addingTimeInterval(m(300))
+        mock.usePlan(PlanDTO(rows: [PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: later, likely: later, latest: later)], dayStart: now.addingTimeInterval(-m(540)), createdAt: now))
+        let c = try LullSchema.container(inMemory: true); containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        return (AppStore(api: mock, context: c.mainContext, session: session, clock: { self.now }, calendar: cal), mock)
+    }
+
+    /// The slot at `t` (the store's clock stays; the card's own times run off `t`). A headline exists throughout, so it is never `.none`.
+    func slot(_ store: AppStore, at t: TimeInterval = 0, file: StaticString = #filePath, line: UInt = #line) -> HomeSlot {
+        let s = store.homeSlot(home: store.home, now: now.addingTimeInterval(t))
+        XCTAssertNotEqual(s, .none, "the slot is never empty while a headline exists (+\(t) s)", file: file, line: line)
+        return s
+    }
+
+    func testSlotOrderDecisionThenBottleThenQuestionThenHeadline() async throws {
+        let (store, mock) = try makeSlotStore(decision: true, question: true)
+        mock.serverUpsert(bottle())
+        await store.refresh()
+        XCTAssertNotNil(store.homeDecision(now: now), "the mock's decision shows")
+        XCTAssertEqual(slot(store), .decision, "the decision beats the bottle card")
+        let (s2, m2) = try makeSlotStore(question: true)
+        m2.serverUpsert(bottle())
+        await s2.refresh()
+        XCTAssertEqual(slot(s2).isBottle, true, "the bottle card beats the question card")
+        let (s3, m3) = try makeSlotStore(question: true)
+        m3.serverUpsert(oldBottle())
+        await s3.refresh()
+        XCTAssertEqual(slot(s3), .question, "the question beats the headline")
+        let (s4, m4) = try makeSlotStore()
+        m4.serverUpsert(bottle())
+        await s4.refresh()
+        XCTAssertEqual(slot(s4).isBottle, true, "the bottle card beats the headline")
+        let (s5, _) = try makeSlotStore()
+        await s5.refresh()
+        XCTAssertEqual(slot(s5), .headline)
+    }
+
+    func testTookItAllHandsBackToTheQuestionOrHeadlineWhenUndoExpires() async throws {
+        for withQuestion in [true, false] {
+            let (store, mock) = try makeSlotStore(question: withQuestion)
+            mock.serverUpsert(bottle())
+            await store.refresh()
+            store.answerBottle(bottle(), .all)
+            XCTAssertEqual(slot(store, at: 7.9), .bottle(BottleFollowUpCard(event: try XCTUnwrap(store.event(id: bottle().id)), phase: .noted)))
+            XCTAssertEqual(slot(store, at: 8.1), withQuestion ? .question : .headline, "the same evaluation hands back")
+        }
+    }
+
+    func testDidntTakeItHandsBackAfterTheMovedLine() async throws {
+        for withQuestion in [true, false] {
+            let (store, mock) = try makeSlotStore(question: withQuestion)
+            mock.serverUpsert(bottle())
+            await store.refresh()
+            store.answerBottle(bottle(), .none)
+            XCTAssertEqual(store.bottleFollowUp(now: now)?.phase, .updating)
+            XCTAssertEqual(slot(store, at: 1).isBottle, true, "updating")
+            now = now.addingTimeInterval(6)          // (the times below count from there)
+            // the plan that saw the answer comes 6 s later: moved until max(at + 8, plan + 3) = +9
+            await store.flush()
+            XCTAssertEqual(slot(store, at: 2.5).isBottle, true, "moved, held to plan + 3 s")
+            XCTAssertEqual(slot(store, at: 3.1), withQuestion ? .question : .headline)
+        }
+    }
+
+    func testTheWindowExpiringTheNextFeedAndUndoHandBackOrBringTheCardBack() async throws {
+        let (store, mock) = try makeSlotStore()
+        mock.serverUpsert(bottle())
+        await store.refresh()
+        XCTAssertEqual(slot(store, at: m(15.9)).isBottle, true)
+        XCTAssertEqual(slot(store, at: m(16)), .headline, "the 20 minutes ran out")
+        // the next feed started
+        mock.serverUpsert(breast(start: now.addingTimeInterval(m(1)), end: nil))
+        await store.refresh()
+        XCTAssertEqual(slot(store, at: m(2)), .headline, "a feed started since")
+        // Undo of an answer asks again
+        let (s2, m2) = try makeSlotStore()
+        m2.serverUpsert(bottle())
+        await s2.refresh()
+        s2.answerBottle(bottle(), .all)
+        XCTAssertEqual(slot(s2, at: 9), .headline)
+        s2.undoLastSaved()
+        XCTAssertEqual(slot(s2, at: 9).isBottle, true, "Undo: asking again")
+        XCTAssertEqual(s2.bottleFollowUp(now: now)?.phase, .asking)
+    }
 }
+
+private extension HomeSlot { var isBottle: Bool { if case .bottle = self { true } else { false } } }
