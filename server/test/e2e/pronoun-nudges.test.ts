@@ -1,6 +1,6 @@
 /**
- * The words of a push lead with the baby's name: "Put Mila down now", "Wake Sam by 3:00".
- * A baby without a name gets the pronoun: "Put her down now", "Wake them by 3:00".
+ * The words of a push lead with the baby's name: "Put Mila down now", "Wake Sam by 3:00 PM".
+ * A baby without a name gets the pronoun: "Put her down now", "Wake them by 3:00 PM".
  * The planner is scripted, as in nudges.test.ts: these tests are about the alert.
  */
 import { randomUUID } from "node:crypto";
@@ -101,7 +101,7 @@ describe("the words of a push: the baby's name, or else the pronoun", () => {
 
     expect(alerts()).toEqual([
       [`Put ${object} down now`, `${subjectIs} past the ideal window.`],
-      [`Wake ${object} by 3:00`, "This protects the next nap and bedtime."],
+      [`Wake ${object} by 3:00 PM`, "This protects the next nap and bedtime."],
       [`Wake ${object} now`, "Lights up, sleep sack off, diaper, talk."],
     ]);
     // What the server keeps of each alert says the same.
