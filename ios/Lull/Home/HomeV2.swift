@@ -868,9 +868,10 @@ enum RingLabels {
     struct Candidate { var length: TimeInterval; var time: Date; var box: DayRingLayout.LabelBox }
     /// The indices (into `items`) of the labels that stay.
     static func kept(_ items: [Candidate]) -> Set<Int> {
+        // lengths compare in whole minutes, as they are shown: 38 min 20 s and 38 min 00 s tie, and the later sleep wins
+        func minutes(_ i: Int) -> Int { Int((items[i].length / 60).rounded()) }
         let order = items.indices.sorted {
-            let a = items[$0], b = items[$1]
-            return a.length != b.length ? a.length > b.length : a.time > b.time
+            minutes($0) != minutes($1) ? minutes($0) > minutes($1) : items[$0].time > items[$1].time
         }
         var kept: [Int] = []
         for i in order where !kept.contains(where: { items[$0].box.intersects(items[i].box) }) { kept.append(i) }

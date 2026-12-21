@@ -223,7 +223,10 @@ struct DayRing: View {
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
         let increased = contrast == .increased
-        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight, typeSize: typeSize) }
+        // the ring stops growing at xxxLarge whatever its host does (the iPad chat's did not cap it): what is drawn is what was measured
+        let size = min(typeSize, Theme.ringTypeLimit)
+        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight, typeSize: size) }
+            .dynamicTypeSize(...Theme.ringTypeLimit)
             .frame(width: l.boxSize.width, height: l.boxSize.height)
             .accessibilityHidden(true)
     }
@@ -442,6 +445,7 @@ struct DayRing: View {
         }
 
         // labels follow the ring: turned to the tangent, flipped on the lower half; a planned time near a badge moves aside or is left out
+        let fonts = l.labelFonts(typeSize: typeSize)
         for placed in m.placedLabels(layout: l, typeSize: typeSize) {
             let lab = placed.label
             let place = l.labelPlacement(at: .degrees(placed.degrees))
@@ -449,7 +453,7 @@ struct DayRing: View {
             if lab.style == .planned { c2.opacity = plannedOpacity }
             c2.translateBy(x: place.point.x, y: place.point.y)
             c2.rotate(by: place.rotation)
-            let font = lab.style == .planned ? Theme.ui(12.5 * u, weight: .semibold) : Theme.ui(12 * u, weight: .medium)
+            let font = Font(fonts.uiFont(lab.style) as CTFont)
             let color = lab.style == .past ? p.faint : (lab.style == .open ? p.dim : p.lavender)
             c2.draw(Text(lab.text).font(font).monospacedDigit().foregroundColor(color), at: .zero, anchor: .center)
         }

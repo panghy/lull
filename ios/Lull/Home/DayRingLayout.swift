@@ -192,14 +192,17 @@ struct DayRingLayout: Equatable {
         }
         return LabelFonts(planned: font(12.5, .semibold), regular: font(12, .medium))
     }
-    /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures).
+    /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures),
+    /// and one space's width more along the ring.
     func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, typeSize: DynamicTypeSize = .large) -> LabelBox {
         labelBox(text: text, style: style, degrees: degrees, fonts: labelFonts(typeSize: typeSize))
     }
     func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, fonts: LabelFonts) -> LabelBox {
         let font = fonts.uiFont(style)
         let measured = String(text.map { $0.isNumber ? "0" : $0 })
-        let size = (measured as NSString).size(withAttributes: [.font: font])
+        // a clear gap of one space (at the label's own size) is part of the room it takes: touching counts as overlapping
+        let space = (" " as NSString).size(withAttributes: [.font: font]).width
+        let size = CGSize(width: (measured as NSString).size(withAttributes: [.font: font]).width + space, height: 0)
         let place = labelPlacement(at: .degrees(degrees))
         let r = place.rotation.radians, c = CGFloat(cos(r)), s = CGFloat(sin(r))
         let ax = CGVector(dx: c, dy: s), ay = CGVector(dx: -s, dy: c)
