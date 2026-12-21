@@ -5,9 +5,12 @@ struct BabyAvatar: View {
     let baby: BabyDTO
     let babies: [BabyDTO]
     var size: CGFloat = 36
+    /// LUL-98: names the initial's own frame (it can draw outside the circle) for LullTests' layout harness (debug only).
+    var probe: String? = nil
     var body: some View {
         Text(BabyLook.initial(baby.name))
             .font(Theme.display(size * 0.5, weight: .semibold)).foregroundStyle(Theme.bg)
+            .layoutProbe(probe ?? "")
             .frame(width: size, height: size)
             .background(Circle().fill(BabyLook.colour(of: baby.id, in: babies)))
             .accessibilityHidden(true)

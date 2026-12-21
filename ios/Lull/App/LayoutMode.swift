@@ -239,10 +239,13 @@ struct NavRailView: View {
                         Button { selection = item.tab } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
+                                    .layoutProbe("rail.icon.\(item.tab.rawValue)")   // LUL-98: LullTests' layout harness (debug only)
                                 Text(item.title).font(Theme.ui(11.5, weight: .medium))
+                                    .layoutProbe("rail.label.\(item.tab.rawValue)")
                             }
                             .foregroundStyle(on ? Theme.accent : Color.secondary)
                             .frame(width: 64, height: 62)
+                            .layoutProbe("rail.item.\(item.tab.rawValue)")
                             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
                         }
                         .hoverEffect(.highlight)
