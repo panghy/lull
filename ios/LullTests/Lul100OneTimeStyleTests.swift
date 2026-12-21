@@ -48,16 +48,16 @@ import XCTest
     }
 
     func testTheFeedPredictionRow() {
-        each("2:35 PM", "14:35") { Fmt.clockAmPm(self.t(14, 35), calendar: self.cal) }
-        let bottle = EventDTO(id: "b", type: EventKind.feed, start: t(11, 40), end: nil, updatedAt: t(11, 40))
-        let h = HomeModel.make(events: [bottle], plan: plan, now: t(12), calendar: cal)
-        let p = FeedPrediction.list(plan: plan, events: [bottle], home: h, now: t(12))
-        if let first = p.first {
-            each("~" + Fmt.time(first.likely, calendar: cal), "~" + Fmt.time(first.likely, calendar: cal)) {
-                PredictedFeedCard(prediction: first, now: self.t(12), suggestedSide: nil, calendar: self.cal).summary
-            }
-            Fmt.use24hOverride = false
-            XCTAssertNil(PredictedFeedCard(prediction: first, now: t(12), suggestedSide: nil, calendar: cal).summary.range(of: #"\d [ap]m"#, options: .regularExpression), "no lower-case suffix")
+        var feed = PlanRow(id: "f", kind: PlanKind.feed, earliest: t(14, 25), likely: t(14, 35), latest: t(14, 55))
+        feed.method = "breast"
+        let p = PlanDTO(rows: [feed], dayStart: t(7), createdAt: t(7))
+        let h = HomeModel.make(events: [], plan: p, now: t(13), calendar: cal)
+        let list = FeedPrediction.list(plan: p, events: [], home: h, now: t(13))
+        XCTAssertFalse(list.isEmpty)
+        each("~2:35 PM", "~14:35") { PredictedFeedCard(prediction: list[0], now: self.t(13), suggestedSide: nil, calendar: self.cal).summary }
+        each("~2:35 PM", "~14:35") {
+            let s = TodayTimeline.sections(events: [], plan: p, now: self.t(13), calendar: self.cal, baby: .they, feeds: list)
+            return s.first?.entries.first(where: { $0.kind == .predicted })?.detail ?? ""
         }
     }
 
