@@ -40,6 +40,14 @@ import XCTest
         XCTAssertFalse(Fmt.uses24Hour(locale: Locale(identifier: "en_GB@hours=h12")))
     }
 
+    /// Review n2: a locale that marks the day period with "B" ("Bh:mm", zh_Hant_TW), not "a", is still 12-hour.
+    func testADayPeriodOtherThanAmPmIsStill12Hour() {
+        XCTAssertFalse(Fmt.uses24Hour(locale: Locale(identifier: "zh_Hant_TW")))
+        XCTAssertFalse(Fmt.uses24Hour(locale: Locale(identifier: "en_US")))
+        XCTAssertTrue(Fmt.uses24Hour(locale: Locale(identifier: "en_GB")))
+        XCTAssertTrue(Fmt.uses24Hour(locale: Locale(identifier: "de_DE")))
+    }
+
     // MARK: The header (iPhone)
 
     private func stubbedClient() -> HTTPAPIClient {
