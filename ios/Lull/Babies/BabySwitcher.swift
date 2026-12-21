@@ -170,3 +170,28 @@ struct BabyToastSlot: View {
         }
     }
 }
+
+/// LUL-98: the baby chip in a navigation bar (History's), beside the inline title. Its ideal width up to `max`, and that width offered
+/// to the chip, so a long name truncates at its tail as on Home. `.fixedSize()` gave the bar the chip's ideal width whatever the name:
+/// for a long name at AX1 on the SE (400 pt) the bar pushed the chip off the screen, folded it into an overflow button and dropped the
+/// title. The bar's own offer is ignored, as it was: it would squeeze the name away.
+struct BabyChipBarWidth: Layout {
+    let max: CGFloat
+
+    /// The widest a bar chip can be on a `paneWidth`-wide page and stay clear of an inline title of about 70 pt, centred, at AX1 (the
+    /// bar's own 16 pt margin and an 8 pt gap): 123 pt on the SE, enough for "Theo" (110). Never under 88 pt (the avatar, a few
+    /// letters and the ▾), as before the page is measured.
+    static func max(paneWidth: CGFloat) -> CGFloat { Swift.max(88, paneWidth / 2 - 64) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let chip = subviews.first else { return .zero }
+        let w = Swift.min(chip.sizeThatFits(.unspecified).width, max)
+        return chip.sizeThatFits(ProposedViewSize(width: w, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let chip = subviews.first else { return }
+        let w = Swift.min(chip.sizeThatFits(.unspecified).width, max)
+        chip.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: w, height: bounds.height))
+    }
+}
