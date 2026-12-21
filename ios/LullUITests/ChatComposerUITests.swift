@@ -157,7 +157,8 @@ final class ChatComposerUITests: XCTestCase {
             XCTAssertTrue(left.isEmpty || left == input(app).placeholderValue, "\(how) send #\(i): the field ended with \"\(left)\"")
             let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", tag)).firstMatch
             XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(how) send #\(i) sent")
-            // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>", or "composer<n>:failed 0/0 ..."
+            // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>", or "composer<n>:failed 0/0 ..." /
+            // "composer<n>:failed missed-commit <s>/<n> early - ..." when it could not judge (no frame, or a tick before the commit's frame)
             let key = "composer\(i + 1):"
             let end = Date().addingTimeInterval(5)
             var steps: [String] = []
@@ -172,11 +173,14 @@ final class ChatComposerUITests: XCTestCase {
                 // "<frames with the sent text>/<frames>": none with it, out of at least one frame ("failed 0/0" or "0/0": the probe
                 // counted nothing, which is not a pass; the same rule as ComposerProbe.Count.parse, LUL-80)
                 let counts = Self.probeCounts(String(step.dropFirst(key.count)))
-                XCTAssertNotNil(counts, "\(how) send #\(i): the probe counted no frame: \(step)")
-                XCTAssertEqual(counts?.stale, 0, "\(how) send #\(i): frames still showing the sent text: \(step)")
-                // the empty box is on screen before the send's work: that work (the new bubble, the thread's layout) does not hold the
-                // screen with the sent text still showing. Before the fix the keyboard's Send ran it first, holding the text ~200 ms.
-                XCTAssertTrue(step.contains(" early 0 "), "\(how) send #\(i): the bubble's work ran before the empty box was drawn (\(step))")
+                XCTAssertNotNil(counts, "\(how) send #\(i): the probe could not judge (no frame, or the commit's frame missed): \(step)")
+                if let counts {
+                    XCTAssertEqual(counts.stale, 0, "\(how) send #\(i): frames still showing the sent text: \(step)")
+                    // the empty box is on screen before the send's work: that work (the new bubble, the thread's layout) does not hold
+                    // the screen with the sent text still showing. Before the fix the keyboard's Send ran it first, holding the text
+                    // ~200 ms. Judged at the commit's frame only (an unjudged one failed above, never as "early 1").
+                    XCTAssertTrue(step.contains(" early 0 "), "\(how) send #\(i): the bubble's work ran before the empty box was drawn (\(step))")
+                }
             }
             print("LUL60 \(how) send #\(i): \(step ?? "-") samples \(leaked.count)/\(seen.count)")
         }
