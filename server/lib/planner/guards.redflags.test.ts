@@ -117,6 +117,11 @@ describe("needsDoctor red flags (LUL-87)", () => {
     "he isn't responding to the new bedtime routine",
     "blue sleepsuit tonight",
     "he can't breathe through his nose, it's blocked",
+    "the sleepsuit is fitting well",
+    "she has blue eyes",
+    "grey sleepsuit and a blue hat",
+    "red spots that fade when pressed",
+    "he's not responding to the new nap routine",
   ])("does not escalate: %s", (text) => {
     expect(needsDoctor(text)).toBe(false);
   });

@@ -1369,12 +1369,12 @@ export function mentionsFever(text: string): boolean {
 
 const ESCALATION: RegExp[] = [
   // Not feeding.
-  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |their |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|(?:the |his |her |their )?(?:feeds?|bottles?|breast|milk))|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
+  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |their |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|(?:(?:all|every|any) )?(?:the |his |her |their )?(?:feeds?|bottles?|breast|milk))|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
   // Fewer wet diapers.
-  /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|(?:hasn'?t|has not|haven'?t|have not) (?:had|seen|got) a (?:single )?wet (?:nappy|diaper)|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
-  // Hard to wake.
-  /\b(?:hard to wake|difficult to wake|can'?t wake|won'?t wake|very drowsy|lethargic|floppy|limp|unresponsive)\b/i,
-  /\b(?:trouble breathing|struggling to breathe|breathing (?:fast|hard|difficult)|won'?t stop crying|inconsolable|seizure)\b/i,
+  /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|(?:hasn'?t|has not|haven'?t|have not) (?:had|seen|got) a (?:single )?wet (?:nappy|diaper)|dry (?:nappy|nappies|diaper|diapers) (?:all|for)|(?:hasn['’]?t|has not|haven['’]?t|have not) (?:peed|wee['’]?d|weed|urinated|had a (?:pee|wee)))\b|^\s*fewer\s*$/i,
+  // The parent names meningitis or sepsis (not the vaccine). Not negation-guarded: "it's not
+  // meningitis, is it?" is still a worried parent.
+  /\b(?:meningitis|meningococcal|sepsis|septic(?:a|ae)?mia)\b(?!\s+(?:[a-z]\s+)?(?:vaccines?|vaccinations?|jabs?|shots?|injections?|immuni[sz]ations?|boosters?))/i,
 ];
 
 const SYMPTOM_NEGATION_BEFORE =
@@ -1392,6 +1392,13 @@ const GUARDED_ESCALATION: RegExp[] = [
   /\b(?:dehydrated|dehydration|sunken (?:soft spot|fontanelle|eyes)|(?:soft spot|fontanelle|eyes)\s+(?:is|are|looks?|seems?|feels?)\s+sunken|no tears when crying|crying (?:with )?no tears|dry[, ]+(?:or )?cracked lips|cracked[, ]+dry lips)\b/gi,
   // Choking / airway emergency.
   AIRWAY_EMERGENCY,
+  // Hard to wake, floppy, unresponsive (negation-guarded: "not floppy").
+  /\b(?:hard to (?:wake|rouse)|difficult to (?:wake|rouse)|can['’]?t (?:wake|rouse)|won['’]?t (?:wake|rouse)|very drowsy|lethargic|floppy|limp|unresponsive|unrousable|stopped responding|(?:not|isn['’]?t|wasn['’]?t) responding(?!\s+to\b)|(?:won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?!\s+to\b)|(?:not|isn['’]?t|wasn['’]?t|won['’]?t|wouldn['’]?t|didn['’]?t|doesn['’]?t) respond(?:ing)? to (?:me|us|touch|my (?:voice|touch)|anything|being touched))\b/gi,
+  // Breathing difficulty or pauses, and seizures.
+  /\b(?:trouble breathing|struggling to breathe|working hard to breathe|breathing (?:fast|hard|difficult)|labou?red breathing|gasping(?: for (?:air|breath))?|grunting (?:with|on|at) (?:every|each) breath|sucking in (?:under|between) (?:his |her |their |the )?ribs|(?:ribs?|chest) (?:is |are )?(?:sucking|pulling|caving) in|can['’]?t breathe(?!\s+through)|breathing pauses|paus(?:es|ing|ed) in (?:his |her |their )?breathing|(?:stops|stopping|keeps stopping|kept stopping) breathing|won['’]?t stop crying|inconsolable|seizures?|seizing|convuls(?:ion|ions|ing|ed)|(?:had|having|has|have|was having) (?:a |another )?fit(?!\s+of)|(?:was|is|been|started|keeps) fitting(?!\s+(?:in|into|well|nicely|better|properly|ok|okay|fine|the|his|her|their|a|an)\b))\b/gi,
+  // Meningitis / sepsis signs: a rash or spots that don't fade, purple or pinpoint spots, stiff
+  // neck, bulging soft spot, blue or grey lips or skin, mottled skin.
+  /\b(?:(?:rash|spots?|dots?|marks?|blotch(?:es)?)[^.;?!]{0,30}?\b(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not|isn['’]?t|aren['’]?t|not)\s+(?:fad(?:e|ing)|go(?:ing)? away|disappear(?:ing)?|blanch(?:ing)?|turn(?:ing)? (?:white|pale))|(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not|isn['’]?t|aren['’]?t|not)\s+(?:fad(?:e|ing)|go(?:ing)? away|disappear(?:ing)?|blanch(?:ing)?)[^.;?!]{0,30}?\b(?:glass|tumbler|press(?:ed|ing)?|push(?:ed|ing)?)|glass test[^.;?!]{0,30}?\b(?:doesn['’]?t|didn['’]?t|won['’]?t|not) (?:fade|go away|disappear|blanch)|non[- ]?blanching|purple (?:spots?|dots?|marks?|blotch(?:es)?|bruis(?:es|ing))|pin[- ]?point (?:\w+ )?(?:spots?|dots?|rash|marks?)|stiff neck|neck stiffness|neck\s+(?:(?:is|seems|looks|feels|was|went|got|very|really|so|quite|bit|a)\s+){0,3}stiff|(?:bulging|swollen|raised|tense|tight) (?:soft spot|fontanel(?:le)?)|(?:soft spot|fontanel(?:le)?)[^.;?!]{0,25}?\b(?:bulg(?:ing|es|ed)|swollen|raised|tense|tight|sticking out|pushing out)|(?:blue|bluish|grey|gray|greyish|grayish|ashen)\s+(?:lips?|skin|tongue)|(?:lips?|skin|tongue)\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|were|a|bit|slightly|really|very|quite|all|has|have)\s+){1,3}(?:blue|bluish|grey|gray|greyish|grayish|ashen)|(?:pale|white) and (?:blue|grey|gray)|(?:went|gone|turned|going) (?:grey|gray)|mottled)\b/gi,
 ];
 
 function parentAnswerLines(text: string): string[] {
@@ -1423,7 +1430,8 @@ function hasAirwayEmergency(text: string): boolean {
 
 /**
  * True when what the parent said matches an escalation rule (spec 5.4, 5.7.1): fever, not
- * feeding, fewer wet diapers, hard to wake, severe vomiting/rash/dehydration, or choking/airway.
+ * feeding, fewer wet diapers, hard to wake, severe vomiting/rash/dehydration, choking/airway,
+ * breathing pauses, seizures, or meningitis/sepsis signs (LUL-87).
  * The app then shows a "call your doctor" line before the model's reply.
  */
 export function needsDoctor(text: string): boolean {
