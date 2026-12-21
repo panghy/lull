@@ -389,6 +389,8 @@ export interface TurnInput {
   budgetMs?: number;
   /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
   isMorningBatch?: boolean;
+  /** The request carried `X-Lull-Caps: open-sleep-ask` (LUL-112): see `TurnDraft.openSleepAsk`. */
+  openSleepAsk?: boolean;
 }
 
 export interface TurnResult {
@@ -543,6 +545,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     context,
     purpose: input.purpose,
     writer,
+    ...(input.openSleepAsk ? { openSleepAsk: true } : {}),
     // The row of a false start is free again before the model works on the plan.
     rows: inForce ? await freeFailedStarts(db, babyId, inForce) : null,
     planChanged: false,
