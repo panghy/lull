@@ -252,4 +252,36 @@ describe("LUL-120 replyInHourCycle (the model's chat reply in the app's cycle)",
     expect(replyInHourCycle(h12, "h12")).toBe(h12);
     expect(replyInHourCycle(h23, "h23")).toBe(h23);
   });
+
+  // Review of LUL-120: a reply is saved 12-hour and each reader gets their own cycle from it
+  // (`rowJson`). The 12-hour form loses nothing; the 24-hour form does ("11:00" is bare).
+  it.each([
+    "Nap ends at 11:00 AM.",
+    "Lunch at 12:15 PM.",
+    "Nap 11:30-12:15 PM.",
+    "Feed at 12:00 PM.",
+    "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 19:00",
+    "Midnight feed 12:05 AM, then 00:40.",
+    "Bed by 7 PM, up at 10 a.m., nap from 9 to 10:30 AM.",
+    "Naps: 9:10 AM, 12:40 PM, 3:30 PM or 15:45, bed 7 PM. She slept 2:30 h.",
+  ])("saved 12-hour, a reader gets the same as from the model's own text: %s", (written) => {
+    const saved = replyInHourCycle(written, "h12");
+    expect(replyInHourCycle(saved, "h23")).toBe(replyInHourCycle(written, "h23"));
+    expect(replyInHourCycle(saved, "h12")).toBe(saved);
+  });
+
+  it("the 24-hour form is not one to save: 10:00 to 12:59 lose their AM/PM for a 12-hour reader", () => {
+    const written = "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 19:00";
+    const savedH23 = replyInHourCycle(written, "h23");
+    expect(replyInHourCycle(savedH23, "h12")).not.toBe(replyInHourCycle(written, "h12"));
+    expect(replyInHourCycle(replyInHourCycle(written, "h12"), "h12")).toBe(
+      "wake 7:00 AM, nap 9:30 to 11:00 AM, bed 7:00 PM",
+    );
+  });
+
+  it("inline code is left alone; a fenced block is rewritten like the text around it", () => {
+    const text = "Run `sleep 22:49`.\n```\nnap 22:49\n```";
+    expect(replyInHourCycle(text, "h12")).toBe("Run `sleep 22:49`.\n```\nnap 10:49 PM\n```");
+  });
 });
+
