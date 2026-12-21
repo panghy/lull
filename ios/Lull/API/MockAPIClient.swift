@@ -667,7 +667,7 @@ final class MockAPIClient: APIClient {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),
                     ChatMessageDTO(id: "s2", kind: "parent", text: "he fell asleep at 1:20", createdAt: t.addingTimeInterval(-3000)),
-                    ChatMessageDTO(id: "s3", kind: "receipt", text: "Logged sleep from 1:20", createdAt: t.addingTimeInterval(-2990), undo: UndoOp(op: "delete", eventId: "x", event: nil)),
+                    ChatMessageDTO(id: "s3", kind: "receipt", text: "Logged sleep from 1:20 PM", createdAt: t.addingTimeInterval(-2990), undo: UndoOp(op: "delete", eventId: "x", event: nil)),
                     ChatMessageDTO(id: "s4", kind: "model", text: "Got it. I will plan the wake around 2:55.", createdAt: t.addingTimeInterval(-2980)),
                     ChatMessageDTO(id: "s5", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-600)),
                     ChatMessageDTO(id: "s6", kind: "model", text: "Today he is on track. His next nap is planned near 3:45, a little after his usual window.", createdAt: t.addingTimeInterval(-590))]
@@ -755,7 +755,7 @@ final class MockAPIClient: APIClient {
             let start = parseTime(lower) ?? now
             let e = EventDTO(type: EventKind.sleep, start: start, end: nil, payload: ["location": "crib"], source: "chat", updatedAt: now)
             put(e); evs.append(e)
-            out.append(ChatMessageDTO(kind: "receipt", text: "Logged sleep from \(Fmt.clock(start))", createdAt: now,
+            out.append(ChatMessageDTO(kind: "receipt", text: "Logged sleep from \(Fmt.time(start))", createdAt: now,
                                       undo: UndoOp(op: "delete", eventId: e.id, event: nil)))
             out.append(ChatMessageDTO(kind: "model", text: "Got it. I will plan the wake around \(Fmt.clock(start.addingTimeInterval(95 * 60))).", createdAt: now))
         } else if lower.contains("teething") {
