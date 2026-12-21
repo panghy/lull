@@ -142,6 +142,12 @@ describe("LUL-93 receiptInHourCycle: a stored 24-hour receipt in the app's hour 
     ["Logged nap 11:59–12:00", "Logged nap 11:59 AM–12:00 PM", "Logged nap 11:59–12:00"],
     ["Logged breast feed 23:50–00:20", "Logged breast feed 11:50 PM–12:20 AM", "Logged breast feed 23:50–00:20"],
     ["Logged night sleep 19:30–07:00", "Logged night sleep 7:30 PM–7:00 AM", "Logged night sleep 19:30–07:00"],
+    // Both ends in one half of the day, but the end's clock is not after the start's: the range
+    // runs past a noon and a midnight, so each end says its own.
+    ["Logged night sleep 23:00–13:00", "Logged night sleep 11:00 PM–1:00 PM", "Logged night sleep 23:00–13:00"],
+    ["Logged nap 14:30–12:10", "Logged nap 2:30 PM–12:10 PM", "Logged nap 14:30–12:10"],
+    ["Logged night sleep 01:00–00:30", "Logged night sleep 1:00 AM–12:30 AM", "Logged night sleep 01:00–00:30"],
+    ["Logged night sleep 09:00–08:59", "Logged night sleep 9:00 AM–8:59 AM", "Logged night sleep 09:00–08:59"],
     // An edit: each of its two values on its own.
     [
       "Changed nap 14:10–15:05 (was nap 14:10–14:50)",
