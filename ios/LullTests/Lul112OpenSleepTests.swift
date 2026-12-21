@@ -729,4 +729,16 @@ import SwiftUI
             else { XCTAssertNil(store.openSleepNotice, "sighted users: it goes by itself") }
         }
     }
+
+    /// Found with animations on: a stray onDisappear (the Log sheet's own dismissal re-creating the sheet) cleared the store's ask while the
+    /// ask's sheet was on screen, and Woke earlier then said "That is before the sleep began." The sheet answers from its own ask.
+    func testWokeEarlierWorksFromTheSheetsOwnAskWhenTheStoresWasClearedByAStrayDisappear() async throws {
+        let (store, a) = try askedStore()
+        let nap = try XCTUnwrap(sleeps(store).first)
+        store.openSleepAsk = nil   // the stray clear
+        let r = await store.answerWokeEarlier(a, at: at(14, 30))
+        XCTAssertEqual(r, .saved)
+        XCTAssertEqual(store.event(id: nap.id)?.end, at(14, 30))
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1, "the new sleep is open")
+    }
 }

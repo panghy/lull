@@ -224,6 +224,8 @@ extension AppStore {
     /// Woke earlier: the open sleep ends at `end` (capped at now), then the new one starts; both go to the server in one batch.
     /// `.beforeStart` (nothing changes) when no time between the open sleep's start + 1 minute and the new start / now can be picked, or
     /// `end` is before that; `.unreachable` when the open sleep is not in the cache and the refresh fails.
+    func answerWokeEarlier(_ shown: OpenSleepAsk, at end: Date) async -> WokeEarlierResult { await answerWokeEarlier(at: end) }
+
     func answerWokeEarlier(at end: Date) async -> WokeEarlierResult {
         guard let a = openSleepAsk else { return .beforeStart }
         guard !a.rangeIsEmpty, end >= a.earliestWake else { return .beforeStart }
