@@ -465,7 +465,7 @@ struct SleepEntry: View {
                    onAction: {
                        if still, store.home.openSleep != nil {
                            // this sheet closes first (History's + presents it itself), then the root shows the ask
-                           if case .refused = store.startSleep(SleepConfirm(kind: .asleep, start: min(start, store.now), earliest: nil, location: location, sleepID: nil), willAsk: close) { return }
+                           if case .dropped = store.startSleep(SleepConfirm(kind: .asleep, start: min(start, store.now), earliest: nil, location: location, sleepID: nil), willAsk: close) { close() }
                            return
                        }
                        store.logSleep(start: min(start, store.now), end: still ? nil : min(end, store.now), location: location)
@@ -549,6 +549,7 @@ struct AsleepConfirmSheet: View {
                        switch store.startSleep(confirm, willAsk: { dismiss() }) {
                        case .started: dismiss()
                        case .ask: break   // the root swaps this sheet for the ask
+                       case .dropped: dismiss()   // a double tap: the open sleep stays, and this closes as if it saved
                        case .refused: refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged."
                        }
                    }) {
