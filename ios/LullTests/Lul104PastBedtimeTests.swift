@@ -176,16 +176,84 @@ import SwiftUI
         }
     }
 
-    /// A short nap after bedtime keeps the minimum visible pill, centred on its own time (LUL-103's rule), inside the ring.
+    /// A short nap after bedtime keeps the minimum visible pill (LUL-103's rule), inside the ring: one at 7:00 PM is centred on its own time; one
+    /// at 7:20 to 7:25 PM (now 7:40) would poke past the end, so it slides in until its cap ends at the ring's end.
     func testAShortNapPastBedtimeKeepsTheMinimumPill() throws {
         let m = ring(day(nap: (t(19), t(19, 5))), now: t(19, 40))
+        let late = ring(day(nap: (t(19, 20), t(19, 25))), now: t(19, 40))
         for w in widths {
             let l = DayRingLayout(boxWidth: w)
             let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
             XCTAssertEqual(tube.span.to - tube.span.from, l.minSleepTubeDegrees, accuracy: 1e-9, "the minimum (\(w) pt)")
             XCTAssertEqual((tube.span.from + tube.span.to) / 2, m.degrees(at: t(19, 2).addingTimeInterval(30)), accuracy: 1e-9, "centred on 7:02:30 (\(w) pt)")
             XCTAssertLessThan(tube.span.to, endDeg)
+            let t2 = try XCTUnwrap(DayRing.sleepTubes(model: late, layout: l).first { $0.id == "nap" })
+            XCTAssertEqual(t2.span.to - t2.span.from, l.minSleepTubeDegrees, accuracy: 1e-9, "the minimum, unchanged (\(w) pt)")
+            XCTAssertEqual(t2.span.to, endDeg, accuracy: 0.5, "the 7:20 nap's cap ends at the ring's end (\(w) pt)")
         }
+    }
+
+    /// The drawn output (not only the model): past bedtime the bedtime is read at the right edge on every ring, and no planned label is
+    /// placed in the ring.
+    func testTheDrawnOutputShowsTheBedtimeOnlyInTheCaption() throws {
+        let m = past
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let placed = m.placedLabels(layout: l).map(\.label)
+            XCTAssertFalse(placed.contains { $0.style == .planned }, "no planned label in the ring (\(w) pt): \(placed.map(\.text))")
+            XCTAssertFalse(placed.contains { $0.text.contains("7:00") }, "no 7:00 in the ring (\(w) pt)")
+            let drawn = [m.startAnchor, m.endAnchor].filter(DayRing.drawsAnchorText)
+            XCTAssertEqual(drawn.last?.text, "~7:00 PM", "the right caption (\(w) pt)")
+        }
+    }
+
+    // MARK: Review items
+
+    /// One bedtime: the geometry's. A plan whose bedtime is at or before the day start's first hour is not used (the day is 13 hours
+    /// from its start); the model must not read the plan's bedtime again: no bedtime, no tint, the caption as it was.
+    func testABedtimeTheGeometryRejectedIsNotABedtime() throws {
+        let old = PlanRow(id: "old", kind: PlanKind.bedtime, earliest: t(18, 45).addingTimeInterval(-86400), likely: t(19).addingTimeInterval(-86400), latest: t(19, 20).addingTimeInterval(-86400), gradient: nil)
+        let pl = PlanDTO(rows: [old], dayStart: nil, createdAt: t(7, 30))
+        let ev = [sleep("night", t(21).addingTimeInterval(-86400), t(7)), bottle("b1", t(8))]
+        let now = t(14)
+        let h = HomeModel.make(events: ev, plan: pl, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: pl, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertFalse(m.isNight)
+        XCTAssertNil(m.bedtime, "the geometry fell back to 13 hours: no bedtime to be past")
+        XCTAssertNil(m.pastBedtime, "no tint")
+        XCTAssertFalse(m.endAnchor.isOverdue)
+        XCTAssertNotEqual(m.endAnchor.text, "~7:00 PM")
+    }
+
+    /// Yesterday's plan the next morning (dayStart and bedtime yesterday, he is up, the new plan has not landed): not a day ring a day
+    /// long, half of it overdue. Either the night ring keeps it, or the day ring is as before and has no bedtime to be past.
+    func testYesterdaysPlanTheNextMorningDoesNotStretchTheRing() throws {
+        let yb = PlanRow(id: "ybed", kind: PlanKind.bedtime, earliest: t(18, 45).addingTimeInterval(-86400), likely: t(19).addingTimeInterval(-86400),
+                         latest: t(19, 20).addingTimeInterval(-86400), gradient: Lull.Gradient(cueFrom: t(18, 40).addingTimeInterval(-86400), idealDown: t(19).addingTimeInterval(-86400), mustDownBy: t(19, 20).addingTimeInterval(-86400), canWakeFrom: t(6, 30), shouldWakeBy: t(6, 50), mustWakeBy: t(7)))
+        let pl = PlanDTO(rows: [yb], dayStart: t(6, 57).addingTimeInterval(-86400), createdAt: t(17, 34).addingTimeInterval(-86400))
+        let ev = [sleep("old", t(9).addingTimeInterval(-86400), t(10).addingTimeInterval(-86400)), sleep("night", t(19, 40).addingTimeInterval(-86400), t(6, 45)), bottle("b1", t(7, 5))]
+        for now in [t(7, 30), t(8), t(10, 30)] {
+            let h = HomeModel.make(events: ev, plan: pl, now: now, calendar: cal)
+            let m = DayRingModel.make(events: ev, plan: pl, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+            XCTAssertLessThanOrEqual(m.end.timeIntervalSince(m.start), 18 * 3600, "the ring is not a day long (now \(now)): \(m.start) to \(m.end)")
+            XCTAssertNil(m.pastBedtime, "none of it is overdue (now \(now))")
+            XCTAssertNil(m.bedtime)
+        }
+    }
+
+    /// VoiceOver: once past bedtime the ring's end is now; the bedtime target says the planned bedtime, at the tick's angle.
+    func testTheBedtimeTargetSaysThePlannedBedtimePastIt() throws {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19, 5), latest: t(19, 20),
+                          gradient: Lull.Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31)))
+        var pl = PlanDTO(rows: [bed], dayStart: t(6, 57), createdAt: t(18, 0)); pl.nightKnown = false
+        let ev = [sleep("s0900", t(9), t(10)), bottle("b0700", t(7, 5))]
+        let now = t(19, 3)
+        let h = HomeModel.make(events: ev, plan: pl, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: pl, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(m.bedtime, t(19)); XCTAssertEqual(m.end, t(19, 3))
+        let target = try XCTUnwrap(m.sleepTargets(layout: DayRingLayout(boxWidth: 362), calendar: cal).first { $0.id == "bedtime" })
+        XCTAssertEqual(target.label, "Bedtime about 7:00 PM")
+        XCTAssertEqual(target.degrees, m.degrees(at: t(19)), accuracy: 1e-6)
     }
 
     /// P&D (r2): the sunrise dissolve stays at the start; past bedtime the end is "now" and never fades the newest data; before bedtime
@@ -211,7 +279,7 @@ import SwiftUI
             let l = DayRingLayout(boxWidth: w)
             let tube = try XCTUnwrap(DayRing.sleepTubes(model: m, layout: l).first { $0.id == "nap" })
             let image = try render(m, w)
-            let cap = l.capDegrees(tube.width)
+            let cap = l.capDegrees(tube.span.width)
             let px = pixel(image, l.point(.degrees(tube.span.to - cap), radius: l.radius))
             XCTAssertGreaterThanOrEqual(Int(px[3]), 250, "the nap's end is opaque (\(w) pt): \(px)")
         }
