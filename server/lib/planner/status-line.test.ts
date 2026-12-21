@@ -216,6 +216,34 @@ describe("plainStatusText (review of 6395915)", () => {
   });
 });
 
+describe("markdown cannot hide an internal id in a statusLine (review of c5b1179)", () => {
+  it.each([
+    ["Moved **feed**-3 to 12:30.", "feed-3"],
+    ["Moved `nap`-2 later.", "nap-2"],
+    ["Moved __nap__-2 later.", "nap-2"],
+    ["Kept the `let`_sleep choice.", "let_sleep"],
+  ])("%j is a leak (%s), and is stripped on a repeat", (statusLine, leak) => {
+    for (const tool of ["update_plan", "edit_plan_rows"] as const) {
+      const args = { ...(tool === "update_plan" ? { rows: [] } : { edits }), statusLine };
+      expect(internalLeakInTool(tool, args)).toBe(leak);
+      const cleaned = stripInternalLeaksInTool(tool, args);
+      expect(cleaned.ok).toBe(true);
+      const line = (cleaned as { args: { statusLine?: string } }).args.statusLine;
+      if (line !== undefined) {
+        expect(plainStatusText(line)).not.toContain(leak);
+        expect(internalLeakInTool(tool, { ...args, statusLine: line })).toBeUndefined();
+      }
+    }
+  });
+
+  it("an innocent line with markdown is no leak", () => {
+    for (const statusLine of ["**Next bottle:** 12:30.", "Nap two at `1 p.m.`, _then_ bedtime."]) {
+      expect(internalLeakInTool("edit_plan_rows", { edits, statusLine })).toBeUndefined();
+      expect(internalLeakInTool("update_plan", { rows: [], statusLine })).toBeUndefined();
+    }
+  });
+});
+
 describe("planRowsDiffer (review of b4ccb60)", () => {
   const feed = (extra: Partial<PlanRow> = {}): PlanRow => ({
     id: "feed-3",

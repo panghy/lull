@@ -247,6 +247,34 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
     expect(res.body.statusLine).toBe("Milo is napping. Feed at 9:45.");
   });
 
+  it("14. markdown around an id in a model-sent statusLine is refused (review of c5b1179)", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "Moved **feed**-3 to 12:30." })),
+      calls(tool("edit_plan_rows", { edits: [pushFeed3], statusLine: "**Next bottle:** around 12:00." })),
+      say("Done."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update.statusLine).toBe("Next bottle: around 12:00.");
+    const messages = ctx.openrouter.chats.at(-1)!.body.messages as { role: string; content: unknown }[];
+    const answer = messages.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content)).join(" ");
+    expect(answer).toContain("internal identifier");
+  });
+
+  it("15. a derived line that shows an id once the markdown is gone is cleared", async () => {
+    const session = await planned();
+    ctx.openrouter.script(
+      calls(tool("edit_plan_rows", { edits: [pushFeed3] })),
+      say("Sure!\nKept `let`_sleep for nap two today."),
+    );
+
+    const res = await chat(session.token, "Push out the next feed a bit.");
+
+    expect(res.body.update).toHaveProperty("statusLine", null);
+  });
+
   it("8. an update with no planner state yet has no statusLine at all", async () => {
     const session = await ctx.signInReady({ toolManifest: [] });
     ctx.setNow(utc("09:00"));
