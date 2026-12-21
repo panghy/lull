@@ -296,7 +296,7 @@ import SwiftData
         let q = try XCTUnwrap(store.question)
         var during: ChatStreamState?
         mock.onAnswer = { during = store.shownReply }
-        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)])
+        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)], on: .home)
         XCTAssertEqual(during?.text, "", "the dots while the answer is on its way")
         XCTAssertNil(store.shownReply, "and no bubble once it is back")
     }

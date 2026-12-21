@@ -175,12 +175,11 @@ import SwiftData
         XCTAssertNil(plain.safety); XCTAssertFalse(plain.isDoctorLine)
     }
 
-    func testDoctorLineFromAChatTurnShowsOnHomeToo() async throws {
+    func testDoctorLineFromAChatTurnStaysInTheChat() async throws {
         let (store, _, _) = try makeStore()
         await store.send("he has a fever")
-        let line = try XCTUnwrap(store.doctorNotice)
-        XCTAssertTrue(line.isDoctorLine)
-        XCTAssertTrue(store.chat.contains { $0.isDoctorLine }, "and in the chat")
+        XCTAssertNil(store.doctorNotice(on: .home), "LUL-86: a chat message's line is not on Home")
+        XCTAssertTrue(store.chat.contains { $0.isDoctorLine }, "it is in the chat")
     }
 
     func testDoctorLineFromAnAnswerToAQuestion() async throws {
@@ -190,8 +189,8 @@ import SwiftData
         let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
         await store.refresh()
         let q = try XCTUnwrap(store.question)
-        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)])
-        XCTAssertNotNil(store.doctorNotice)
+        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)], on: .home)
+        XCTAssertNotNil(store.doctorNotice(on: .home))
     }
 
     func testDoctorLineAlsoComesWithAPartialAnswer() async throws {
@@ -203,8 +202,8 @@ import SwiftData
         let q = try XCTUnwrap(store.question)
         XCTAssertEqual(q.items.count, 2)
         // one of two items answered: the set stays open with the other item, and the doctor line is already there
-        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)])
-        XCTAssertNotNil(store.doctorNotice)
+        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "fever", text: nil, skipped: false)], on: .home)
+        XCTAssertNotNil(store.doctorNotice(on: .home))
         XCTAssertEqual(store.question?.items.map(\.id), ["i2"], "only the item still waiting")
     }
 
@@ -217,18 +216,24 @@ import SwiftData
         await m.loadQuestions()
         for item in m.questionSet!.items { m.answerQuestion(text: "he has a fever") ; _ = item }
         _ = await m.submitAnswers()
-        XCTAssertNotNil(store.doctorNotice)
+        XCTAssertNotNil(store.doctorNotice(on: .onboarding))
         XCTAssertEqual(m.step, .backfill)
     }
 
     func testDoctorNoticeCanBeDismissedAndSignOutClearsIt() async throws {
-        let (store, _, _) = try makeStore()
-        await store.send("he has a fever")
-        store.dismissDoctorNotice()
-        XCTAssertNil(store.doctorNotice)
-        await store.send("fever again")
+        let (store, mock, _) = try makeStore()
+        mock.seedChat([ChatMessageDTO(id: "h1", kind: "model", text: "Please call your doctor.", createdAt: clockNow, safety: "doctor",
+                                      safetyOrigin: "home")])
+        await store.refresh()
+        XCTAssertNotNil(store.doctorNotice(on: .home))
+        store.dismissDoctorNotice(on: .home)
+        XCTAssertNil(store.doctorNotice(on: .home))
+        mock.seedChat([ChatMessageDTO(id: "h2", kind: "model", text: "Please call your doctor.", createdAt: clockNow, safety: "doctor",
+                                      safetyOrigin: "home")])
+        await store.refresh()
+        XCTAssertNotNil(store.doctorNotice(on: .home), "a new line is a new banner")
         store.wipeLocal()
-        XCTAssertNil(store.doctorNotice)
+        XCTAssertNil(store.doctorNotice(on: .home))
     }
 
     // MARK: 3. plan.note and rows[].sleepEventId

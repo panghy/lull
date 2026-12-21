@@ -306,7 +306,7 @@ final class ReviewFixTests: XCTestCase {
         await store.refresh()
         let q = try XCTUnwrap(store.question)
         mock.offline = true
-        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "Yes", text: nil, skipped: false)])
+        await store.answer(q, answers: [QuestionAnswer(itemId: "i1", option: "Yes", text: nil, skipped: false)], on: .home)
         XCTAssertEqual(store.question?.id, q.id)
         XCTAssertFalse(store.chat.contains { $0.kind == "parent" && $0.text == "Yes" })
     }
