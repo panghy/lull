@@ -513,6 +513,9 @@ rc=0; out="$(tier_run "$tmp/t20c" --tier full --os 27.3)" || rc=$?
 [ "$rc" -eq 0 ] && [ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | sort -u | tr '\n' ' ')" = "27.3 " ] || fail "20: an explicit --os wins: $(jobs_in_order) $out"
 bad_flag "--primary-os 27.3 is not one of --os (26.5)" --tier full --os 26.5
 bad_flag "--tier change needs --primary-os" --tier change --areas chat
+# the smoke pass's unit rows (the Watch bridge, the Live Activity's content) run in the unit suite: --tier full without it is refused
+bad_flag "--tier full runs the unit suite" --tier full --suites "phone pad"
+bad_flag "--tier full runs the unit suite" --tier full --suites "phone pad watch"
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t20d")" || rc=$?
 [ "$rc" -eq 0 ] && [ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | uniq | tr '\n' ' ')" = "26.5 27.3 " ] || fail "20: without --tier, 26.5 then 27.3 as before: $(jobs_in_order) $out"

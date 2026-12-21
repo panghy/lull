@@ -428,5 +428,9 @@ class SmokeTests(unittest.TestCase):
     def test_the_primary_os_review_note_is_there(self):
         self.assertIn("review the primary", SMOKE.read_text().lower())
 
+    def test_it_says_the_covers_labels_are_reviewed_by_hand(self):
+        """The test above checks the labels are there, not that a test really covers its area: a person does."""
+        self.assertIn("reviewed by hand", SMOKE.read_text())
+
 if __name__ == "__main__":
     unittest.main()

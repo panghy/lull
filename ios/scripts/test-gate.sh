@@ -105,6 +105,8 @@ refuse() { echo "$1" >&2; exit 2; }
 case "$TIER" in ''|change|full) ;; *) refuse "--tier must be change or full: \"$TIER\"" ;; esac
 AREA_CLASSES="" SMOKE_PHONE="" SMOKE_PAD=""
 if [ "$TIER" = full ]; then
+  # the smoke pass's unit rows (the Watch bridge, the Live Activity's content) are covered by the unit suite: it must run
+  case " $SUITES " in *" unit "*) ;; *) refuse "--tier full runs the unit suite (gate/smoke.tsv's unit rows cover the Watch and the Live Activity with it): add unit to --suites" ;; esac
   [ -n "$PRIMARY_OS" ] || PRIMARY_OS="$FULL_PRIMARY_OS_DEFAULT"
   [ "$OS_GIVEN" = 1 ] || OSES="$FULL_OSES_DEFAULT"
 fi
