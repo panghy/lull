@@ -143,20 +143,18 @@ struct DayRingLayout: Equatable {
         return (point(a, radius: labelRadius), .degrees(flipped ? mock + 180 : mock))
     }
 
-    /// A drawn time label's footprint: its text's box (width by line height at the text size), turned as the label is.
+    /// A drawn time label's footprint along the ring: where it is centred and how long its text is along the label circle, with one space's
+    /// width more (the clear gap two labels need between them). Labels all sit on one circle, turned to its tangent, so the room they take
+    /// is measured along the ring (not across it, where a neighbour's tilt would eat into the gap).
     struct LabelBox: Equatable {
-        var center: CGPoint
-        var corners: [CGPoint]
-        /// The box's own axes (unit vectors along its width and its height).
-        var axes: [CGVector]
+        var degrees: Double
+        var radius: CGFloat
+        /// The text's length along the ring plus a space.
+        var length: CGFloat
 
-        /// Whether two boxes share any area (separating axis test: they are apart if some box edge's direction separates their corners).
+        /// Whether two labels would overlap, or touch, or leave less than a space between their texts.
         func intersects(_ o: LabelBox) -> Bool {
-            for axis in axes + o.axes {
-                let a = corners.map { $0.x * axis.dx + $0.y * axis.dy }, b = o.corners.map { $0.x * axis.dx + $0.y * axis.dy }
-                if a.max()! <= b.min()! || b.max()! <= a.min()! { return false }
-            }
-            return true
+            abs(degrees - o.degrees) * .pi / 180 * radius <= (length + o.length) / 2
         }
     }
     static func uiCategory(_ t: DynamicTypeSize) -> UIContentSizeCategory {
@@ -200,17 +198,8 @@ struct DayRingLayout: Equatable {
     func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, fonts: LabelFonts) -> LabelBox {
         let font = fonts.uiFont(style)
         let measured = String(text.map { $0.isNumber ? "0" : $0 })
-        // a clear gap of one space (at the label's own size) is part of the room it takes: touching counts as overlapping
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
-        let size = CGSize(width: (measured as NSString).size(withAttributes: [.font: font]).width + space, height: 0)
-        let place = labelPlacement(at: .degrees(degrees))
-        let r = place.rotation.radians, c = CGFloat(cos(r)), s = CGFloat(sin(r))
-        let ax = CGVector(dx: c, dy: s), ay = CGVector(dx: -s, dy: c)
-        let hw = size.width / 2, hh = font.lineHeight / 2
-        let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].map {
-            CGPoint(x: place.point.x + $0.0 * ax.dx + $0.1 * ay.dx, y: place.point.y + $0.0 * ax.dy + $0.1 * ay.dy)
-        }
-        return LabelBox(center: place.point, corners: corners, axes: [ax, ay])
+        return LabelBox(degrees: degrees, radius: labelRadius, length: (measured as NSString).size(withAttributes: [.font: font]).width + space)
     }
 
     /// Degrees after the time at which its label is centred.
