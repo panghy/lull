@@ -1072,6 +1072,54 @@ describe("doctor line follow-ups to LUL-87 (LUL-88, LUL-89, LUL-90)", () => {
     expect(tierOf(text, ageDays)).toBe(tier);
   });
 
+  // CEO review of #346 ("fire when unsure"), tiers confirmed by P&D (Dec 21): a bruise that changes,
+  // or comes with a head-injury sign, loses the bump exemption; an injury to "it" with a head-injury
+  // sign is at least generic. General rule: a head bump plus a sign is never silent.
+  it.each([
+    // (a) A bruise from a bump that spreads, grows, darkens or multiplies, or comes with a sign.
+    ["looks like a bruise after he hit his head and it is spreading", 200, "emergency"],
+    ["a bruise from where he bumped his leg and it's getting bigger", 200, "generic"],
+    ["bruise from the fall, now there are more appearing", 200, "generic"],
+    ["bruise from where he bumped his head, he's fine", 200, "none"],
+    ["looks like a bruise from where she fell and it's getting darker", 200, "emergency"],
+    ["looks like a bruise from where he bumped his leg and more keep appearing", 200, "emergency"],
+    ["a bruise from where he bumped his leg and it's spreading", 200, "generic"],
+    ["a bruise from where he bumped his leg, it's not getting bigger", 200, "none"],
+    ["a bruise from the fall and it isn't spreading", 200, "none"],
+    ["looks like a bruise from where he bumped his leg and now he's drowsy", 200, "generic"],
+    ["a bruise from the fall and he's been sick", 200, "generic"],
+    ["looks like a bruise from where he bumped his head and he's drowsy", 200, "emergency"],
+    ["a bruise from the fall, he was very sleepy at bedtime", 200, "none"],
+    // A growing bruise or swelling after a head bump: recent or undated -> emergency, old -> generic.
+    ["he bumped his head yesterday and the swelling is getting bigger", 200, "emergency"],
+    ["he bumped his head and the bruise is getting bigger", 200, "emergency"],
+    ["she hit her head last night and the lump is spreading", 200, "emergency"],
+    ["he bumped his head last week and the swelling is getting bigger", 200, "generic"],
+    ["she banged her head a month ago and the bruise is spreading", 200, "generic"],
+    ["the bruise on his leg looks a bit bigger", 200, "none"],
+    ["he bumped his head yesterday and the swelling isn't getting bigger", 200, "none"],
+    // (b) An injury to "it" with a head-injury sign: at least generic; emergency for floppy,
+    // unresponsive or a fit, which are emergencies on their own.
+    ["he banged it again yesterday and is drowsy", 200, "generic"],
+    ["he hit it on the table and keeps vomiting", 200, "generic"],
+    ["he bumped it and is floppy", 200, "emergency"],
+    ["he banged it on the door, he's fine", 200, "none"],
+    ["she hit it off the shelf", 200, "none"],
+    ["she whacked it and is unresponsive", 200, "emergency"],
+    ["he knocked it and had a fit", 200, "emergency"],
+    ["he hit it last week and now he's drowsy", 200, "generic"],
+    ["she bumped it this morning and has been sick", 200, "generic"],
+    ["he bashed it, no vomiting, he's fine", 200, "none"],
+    ["he hit it and went down drowsy at 7", 200, "none"],
+    // "It" is the head when the message names the head first: the usual head-injury tiers.
+    ["he bumped his head last week and banged it again yesterday, now drowsy", 200, "emergency"],
+    ["he bumped his head last month and banged it again last week, now drowsy", 200, "generic"],
+    ["he banged it again last week and is drowsy", 200, "generic"],
+    ["his head hit the cot, then he hit it again on the floor and is vomiting", 200, "emergency"],
+  ] as [string, number, string][])("CEO review of #346: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   it.each(VAGUE)("LUL-90: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
   });
