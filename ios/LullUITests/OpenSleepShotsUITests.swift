@@ -30,6 +30,26 @@ final class OpenSleepShotsUITests: LullUITestCase {
         let app = ask(now: "2026-12-08T14:10", extra: [:], openFirst: true)
         tap(app, "open.woke"); XCTAssertTrue(app.buttons["open.save"].waitForExistence(timeout: 5)); shot(app, "sheet-woke-earlier")
     }
+    /// LUL-112 r6: a sleep left open about 44 h ago, from History's +.
+    @MainActor func testShotStaleFromHistoryPlus() {
+        let app = launch(extra: ["LULL_OPEN_SLEEP_OLD": "1"])
+        tap(app, "tab.history"); tap(app, "dayChip.2026-12-07"); tap(app, "addForDay"); tap(app, "tile.sleep")
+        let still = app.switches["stillAsleep"]
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
+        if (still.value as? String) != "1" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        tap(app, "sleep.save")
+        XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 10))
+        shot(app, "sheet-stale-history-plus")
+    }
+    /// An open sleep from yesterday evening, 13 h old (under 16 h): the normal sheet with the day in the title.
+    @MainActor func testShotYesterdayEvening() {
+        shot(ask(now: "2026-12-08T08:00", extra: ["LULL_OPEN_SLEEP_RACE": "1", "LULL_OPEN_SLEEP_AGE": "46800"], openFirst: false), "sheet-yesterday-evening")
+    }
+    /// 44 h old, from the other-phone (409) path, at the largest text size.
+    @MainActor func testShotStaleAX5() {
+        shot(ask(now: "2026-12-08T14:10", extra: ["LULL_OPEN_SLEEP_RACE": "1", "LULL_OPEN_SLEEP_AGE": "158400"],
+                 category: "UICTContentSizeCategoryAccessibilityXXXL", openFirst: false), "sheet-stale-ax5")
+    }
     @MainActor func testShotHistoryAutoNote() {
         let app = launch(extra: ["LULL_AUTO_ENDED": "1"])
         tap(app, "tab.history"); XCTAssertTrue(app.staticTexts["history.autoEnded"].waitForExistence(timeout: 8)); shot(app, "history-auto-note")

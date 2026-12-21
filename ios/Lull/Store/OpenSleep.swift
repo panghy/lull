@@ -51,11 +51,20 @@ struct OpenSleepAsk: Equatable, Identifiable {
     static let forgottenAfter: TimeInterval = 2 * 3600
     var isForgotten: Bool { latestWake.map { now > $0.addingTimeInterval(Self.forgottenAfter) } ?? false }
 
-    // STUBS (red step): replaced in the green commit
+    /// A sleep open longer than this (onboarding's longest night) cannot still be going: "Still asleep" is not offered, one question is.
     static let staleAfter: TimeInterval = BackfillDraft.maxNight
-    var isStale: Bool { false }
-    var showsStillAsleep: Bool { true }
-    var staleSubline: String { "" }
+    /// Not for a re-open (Woke earlier makes no sense there) or a sleep under a minute old.
+    var isStale: Bool { canWakeEarlier && now.timeIntervalSince(open.start) > Self.staleAfter }
+    var showsStillAsleep: Bool { !isStale }
+    var staleSubline: String { "When did \(baby.nameOr(baby.subject)) wake?" }
+    var kindPhrase: String { open.isNight ? "night sleep" : "nap" }
+    /// "yesterday at 6:10 PM", "Sat at 6:10 PM", "Dec 14 at 6:10 PM"; just the time when the sleep began today.
+    var startedAt: String { Fmt.dayAndTime(open.start, now: now, calendar: calendar) }
+    private var startedToday: Bool { calendar.isDate(open.start, inSameDayAs: now) }
+    /// The night's default wake: the next 6:30 AM after the start, in the store's calendar.
+    var staleNightWake: Date {
+        calendar.nextDate(after: open.start, matching: DateComponents(hour: 6, minute: 30), matchingPolicy: .nextTime) ?? open.start.addingTimeInterval(8 * 3600)
+    }
 
     var startedByOther: String? {
         let n = open.startedBy?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -75,16 +84,17 @@ struct OpenSleepAsk: Equatable, Identifiable {
     }
 
     var title: String {
+        if isStale { return "A \(kindPhrase) from \(startedAt) was never ended." }
         let t = Fmt.time(open.start, calendar: calendar)
-        let kind = open.isNight ? "night sleep" : "nap"
+        let still = baby.pronoun == .they && baby.alertName == nil ? "Are they" : "Is \(baby.nameOr(baby.subject))"
         if let who = startedByOther {
-            let still = baby.pronoun == .they && baby.alertName == nil ? "Are they" : "Is \(baby.nameOr(baby.subject))"
-            return "\(who) started \(open.isNight ? "a night sleep" : "a nap") at \(t). \(still) still asleep?"
+            return "\(who) started \(open.isNight ? "a night sleep" : "a nap") \(startedToday ? "at \(t)" : startedAt). \(still) still asleep?"
         }
         let owner = baby.possessiveName
         let cap = owner.prefix(1).uppercased() + owner.dropFirst()
-        let going = open.isNight ? "\(cap) \(kind) from \(t) is still going." : "\(cap) \(t) \(kind) is still going."
-        let still = baby.pronoun == .they && baby.alertName == nil ? "Are they" : "Is \(baby.nameOr(baby.subject))"
+        let going: String
+        if startedToday { going = open.isNight ? "\(cap) night sleep from \(t) is still going." : "\(cap) \(t) nap is still going." }
+        else { going = "\(cap) \(kindPhrase) from \(startedAt) is still going." }
         return "\(going) \(still) still asleep?"
     }
 
@@ -95,6 +105,7 @@ struct OpenSleepAsk: Equatable, Identifiable {
 
     /// The picker's start: the expected wake (when it passed, or the sleep was forgotten, that is what it says), else a sensible length.
     var defaultWake: Date {
+        if isStale { return clamped(open.isNight ? staleNightWake : open.start.addingTimeInterval(3600)) }
         if let e = open.expectedWakeAt { return clamped(e) }
         return clamped(latestAllowedWake)   // no plan: now, so the readout, the hint and the Now chip agree
     }
@@ -123,7 +134,9 @@ extension AppStore {
     /// The ask for `open`, as this phone knows the sleep (its plan row, who started it).
     func openSleepAsk(for open: EventDTO, newStart: Date, location: String) -> OpenSleepAsk {
         let row = home.sleepRow
-        let night = home.openSleep?.id == open.id ? home.isNight : HomeModel.isNightSleep(open, plan: plan, calendar: calendar)
+        // A stale sleep (open past 16 h) is a night by when it began, not by whether it is night now
+        let stale = now.timeIntervalSince(open.start) > OpenSleepAsk.staleAfter
+        let night = home.openSleep?.id == open.id && !stale ? home.isNight : HomeModel.isNightSleep(open, plan: plan, calendar: calendar)
         let expected = night ? (row?.gradient?.shouldWakeBy ?? row?.gradient?.mustWakeBy) : DayRingGeometry.openSleepExpectedEnd(open: open, row: row)
         let latest = row?.gradient?.mustWakeBy ?? row?.gradient?.shouldWakeBy ?? expected
         let name = loggedBy(open)
@@ -266,6 +279,24 @@ extension AppStore {
 }
 
 extension Fmt {
-    // STUB (red step)
-    static func dayAndTime(_ d: Date, now: Date, calendar: Calendar) -> String { time(d, calendar: calendar) }
+    /// How far back `d` is, in the calendar's days: today 0, yesterday 1.
+    private static func daysBack(_ d: Date, now: Date, calendar: Calendar) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: d), to: calendar.startOfDay(for: now)).day ?? 0
+    }
+    /// The day part of a past moment, or nil for today (LUL-110's ladder): "yesterday", the weekday ("Sun") for 2–6 days, the short month
+    /// and day ("Dec 14", "14 Dec") for 7 or more, in the calendar's locale and time zone.
+    static func dayWord(_ d: Date, now: Date, calendar: Calendar) -> String? {
+        let back = daysBack(d, now: now, calendar: calendar)
+        if back <= 0 { return nil }
+        if back == 1 { return "yesterday" }
+        let f = DateFormatter()
+        f.locale = calendar.locale ?? .autoupdatingCurrent; f.calendar = calendar; f.timeZone = calendar.timeZone
+        f.setLocalizedDateFormatFromTemplate(back <= 6 ? "EEE" : "MMMd")
+        return f.string(from: d)
+    }
+    /// "6:10 PM" today; "yesterday at 6:10 PM", "Sun at 6:10 PM", "Dec 14 at 6:10 PM" before.
+    static func dayAndTime(_ d: Date, now: Date, calendar: Calendar) -> String {
+        let t = time(d, calendar: calendar)
+        return dayWord(d, now: now, calendar: calendar).map { "\($0) at \(t)" } ?? t
+    }
 }

@@ -78,7 +78,33 @@ final class OpenSleepUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["sleep.save"].isEnabled, "no overlap: the new start is after the open sleep's start")
         tap(app, "sleep.save")
         XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 10), "the ask appears")
-        XCTAssertTrue(app.buttons["open.still"].exists)
+        // the open sleep is about 44 h old: the stale question, not Still asleep
+        XCTAssertFalse(app.buttons["open.still"].exists)
+        XCTAssertTrue(app.buttons["open.save"].exists)
+    }
+
+    /// A sleep left open about 44 h ago: the title has the day, there is no Still asleep, and Save ends it and starts the new one.
+    @MainActor func testAStaleOpenSleepAsksWhenTheyWokeAndSaves() {
+        let app = launch(extra: ["LULL_OPEN_SLEEP_OLD": "1"])
+        tap(app, "tab.history")
+        tap(app, "dayChip.2026-12-07")
+        tap(app, "addForDay")
+        tap(app, "tile.sleep")
+        let still = app.switches["stillAsleep"]
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
+        if (still.value as? String) != "1" { still.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        tap(app, "sleep.save")
+        let title = app.staticTexts["open.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertTrue(title.label.hasPrefix("A nap from ") || title.label.hasPrefix("A night sleep from "), title.label)
+        XCTAssertTrue(title.label.hasSuffix(" was never ended."), title.label)
+        XCTAssertTrue(title.label.contains(" at "), "the day is in the title: \(title.label)")
+        XCTAssertTrue(app.staticTexts["open.subline"].exists)
+        XCTAssertFalse(app.buttons["open.still"].exists, "no Still asleep")
+        XCTAssertFalse(app.buttons["open.woke"].exists, "it goes straight to the picker")
+        tap(app, "open.save")
+        XCTAssertTrue(title.waitForNonExistence(timeout: 10), "Save closes the sheet")
+        XCTAssertFalse(app.staticTexts["open.failure"].exists)
     }
 
     /// A second Asleep right after the first is a double tap: no question, the open sleep stays.

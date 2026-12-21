@@ -17,7 +17,8 @@ final class OpenSleepAnimatedUITests: LullUITestCase {
         XCTAssertEqual(still.value as? String, "1", "Still asleep is on")
         tap(app, "sleep.save")
         XCTAssertTrue(app.staticTexts["open.title"].waitForExistence(timeout: 12), "the ask appears")
-        XCTAssertTrue(app.buttons["open.still"].exists)
+        XCTAssertFalse(app.buttons["open.still"].exists, "about 44 h old: the stale question, no Still asleep")
+        XCTAssertTrue(app.buttons["open.save"].exists)
     }
 
     @MainActor func testTheAskAppearsFromTheLogPanelWithAnimationsOn() {

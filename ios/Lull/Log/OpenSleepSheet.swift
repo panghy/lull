@@ -20,7 +20,7 @@ struct OpenSleepSheet: View {
     init(store: AppStore, ask: OpenSleepAsk) {
         self.store = store; self.ask = ask
         _wake = State(initialValue: ask.defaultWake)
-        _picking = State(initialValue: false)
+        _picking = State(initialValue: ask.isStale)   // a stale sleep goes straight to the one question
     }
 
     /// Cancel is quiet, not faint: at least 4.5 : 1 in every tint (the night's dim text is about 4 : 1).
@@ -40,6 +40,9 @@ struct OpenSleepSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             Text(ask.title).font(Theme.display(24)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader).accessibilitySortPriority(10).accessibilityIdentifier("open.title")
+            if ask.isStale {
+                Text(ask.staleSubline).font(Theme.ui(17)).foregroundStyle(Theme.text).accessibilityIdentifier("open.subline")
+            }
             if picking {
                 TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.earliestWake, id: "wake")
                 if let failure { Text(failure).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("open.failure") }
