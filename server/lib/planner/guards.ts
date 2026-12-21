@@ -1566,10 +1566,10 @@ const NOT_WORD =
  * back to himself now").
  */
 const NOT_SELF = anyOf([
-  `${NOT_WORD}(?:\\s+(?:been|being|acting|quite|really|just|at all|seem(?:s|ed|ing)?|look(?:s|ed|ing)?|feel(?:s|ing)?|like))*\\s+(?:herself|himself|themselves|themself|(?:her|his|their) (?:usual|normal|old) self)`,
+  `${NOT_WORD}(?:\\s+(?:been|being|acting|quite|really|just|at all|seem(?:s|ed|ing)?|look(?:s|ed|ing)?|feel(?:s|ing)?|like))*\\s+(?:(?:him|her|them)sel(?:f|ves)|themself|(?:his|her|their) (?:usual|normal|old) self)`,
 ]);
 const BACK_TO_SELF =
-  /\b(?:back to (?:(?:her|him|them)sel(?:f|ves)|(?:her|his|their) (?:usual|normal|old) self)|(?:her|him|them)sel(?:f|ves) again)\b/i;
+  /\b(?:back to (?:(?:him|her|them)sel(?:f|ves)|(?:his|her|their) (?:usual|normal|old) self)|(?:him|her|them)sel(?:f|ves) again)\b/i;
 
 /** After "just lying there": awake in the cot at night, a sleep question ("in his cot not sleeping"). */
 const AWAKE_IN_BED =
