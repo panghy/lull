@@ -898,10 +898,10 @@ describe("LUL-114: a feed of the model that the server brings earlier", () => {
 describe("LUL-114 review: a baby last fed longer ago than the longest gap", () => {
   const ctx = setupApi();
 
-  it("plans the next feed 15 min from now, and a re-plan 10 min later keeps its time", async () => {
+  it("shows a feed as due now, keeps it over a re-plan, and clears it when a feed is logged", async () => {
     const { token } = await signIn(ctx, { days: 5, feedingTypes: ["formula"] });
     // 19:00: the one logged bottle was at 14:59, 4 h 01 ago. On 3 h it came due at 17:59 and
-    // its hour is over: nothing is shown as due.
+    // its hour is over: nothing would be shown as due.
     ctx.setNow(utc("19:00"));
     ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
     const pushed = await push(token, [event("feed_bottle", at("14:59"), { volumeMl: 60 })]);
@@ -909,23 +909,33 @@ describe("LUL-114 review: a baby last fed longer ago than the longest gap", () =
     expect(ctx.openrouter.pending()).toBe(0);
     const made = pushed.body.update.plan as PlanDto;
     expect(made.status).toBe("fresh");
-    expect(feedsOf(made.rows).slice(0, 2).map((row) => row.likely)).toEqual([utc("19:15"), utc("22:15")]);
+    const due = feedsOf(made.rows)[0] as Row & { dueAt?: string; why?: string };
+    expect(due).toMatchObject({
+      dueNow: true,
+      dueAt: utc("19:00"),
+      why: "No feed logged since 2:59 PM. If Milo hasn't fed, offer a feed now; newborns need a feed at least every 3 hours.",
+    });
+    expect(feedsOf(made.rows)[1]!.likely).toBe(utc("22:00"));
 
-    // 19:10: a diaper is logged and the model plans again. The feed stays at 19:15.
-    ctx.setNow(utc("19:10"));
+    // 19:30: a diaper is logged and the model plans again. The same row, due since 19:00.
+    ctx.setNow(utc("19:30"));
     ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
-    const again = await push(token, [event("diaper", at("19:08"), { kind: "wet" })]);
+    const again = await push(token, [event("diaper", at("19:28"), { kind: "wet" })]);
     expect(again.status).toBe(200);
     expect(ctx.openrouter.pending()).toBe(0);
     const kept = again.body.update.plan as PlanDto;
-    expect(feedsOf(kept.rows).slice(0, 2).map((row) => row.likely)).toEqual([utc("19:15"), utc("22:15")]);
-    expect(feedsOf(kept.rows)[0]!.id).toBe(feedsOf(made.rows)[0]!.id);
+    expect(feedsOf(kept.rows)[0]).toMatchObject({ id: due.id, dueNow: true, dueAt: utc("19:00"), why: due.why });
+    expect(feedsOf(kept.rows)[1]!.likely).toBe(utc("22:00"));
+    expect(kept.rows.filter((row) => (row as { why?: string }).why === due.why)).toHaveLength(1);
 
-    // 19:20: the bottle is given and logged. The plan counts from it again.
-    ctx.setNow(utc("19:25"));
+    // 19:40: the bottle is given and logged. The row is gone and the plan counts from the bottle.
+    ctx.setNow(utc("19:45"));
     ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
-    const fed = await push(token, [event("feed_bottle", at("19:20"), { volumeMl: 60 })]);
+    const fed = await push(token, [event("feed_bottle", at("19:40"), { volumeMl: 60 })]);
     expect(fed.status).toBe(200);
-    expect(feedsOf((fed.body.update.plan as PlanDto).rows)[0]!.likely).toBe(utc("22:20"));
+    const after = fed.body.update.plan as PlanDto;
+    expect(after.rows.filter((row) => (row as { why?: string }).why === due.why)).toEqual([]);
+    expect(after.rows.filter((row) => row.dueNow)).toEqual([]);
+    expect(feedsOf(after.rows)[0]!.likely).toBe(utc("22:40"));
   });
 });

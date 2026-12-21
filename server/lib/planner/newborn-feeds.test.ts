@@ -379,11 +379,11 @@ describe("fillNewbornFeeds", () => {
     expect(feeds(again).map((row) => [row.id, row.likely])).toEqual(feeds(synced).map((row) => [row.id, row.likely]));
   });
 
-  it("does not plan a feed that came due more than an hour ago: the next one is in 15 min", () => {
+  it("does not plan a feed that came due more than an hour ago: the next one is now", () => {
     // Fed 3 h 10 ago, 2 h spacing: due 70 min ago. The next is not counted from that time,
-    // which had no feed (it would be 4 h after the last one): it is in 15 min.
+    // which had no feed (it would be 4 h after the last one): it is now.
     const rows = fillNewbornFeeds([sleep("bedtime", "bedtime", 210)], planFor(5, { events: bottles(-190) }));
-    expect(minutesFromNow(rows).slice(0, 2)).toEqual([15, 135]);
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([0, 120]);
   });
 
   it("keeps the ids of the plan before for the same times", () => {
@@ -519,11 +519,18 @@ describe("review: a last logged feed that is older than the longest gap", () => 
       events,
       now: new Date(NOW.getTime() + nowMin * MIN),
       planMadeAt: madeMin === null ? null : new Date(NOW.getTime() + madeMin * MIN),
+      babyName: "Milo",
+      timeZone: "America/New_York",
     })!;
+  /** NOW is 7:00 PM in New York. */
+  const why = (time: string, hours: string) =>
+    `No feed logged since ${time}. If Milo hasn't fed, offer a feed now; newborns need a feed at least every ${hours}.`;
+  const at = (nowMin: number) => new Date(NOW.getTime() + nowMin * MIN);
+  const alerts = (rows: PlanRow[]) => rows.filter((row) => row.why?.startsWith("No feed logged since"));
 
   it.each([
-    ["5 days, formula, fed 241 min ago", 5, ["formula"], -241, SOME, 180],
-    ["40 days, formula, fed 271 min ago", 40, ["formula"], -271, SOME, 210],
+    ["5 days, formula, fed 241 min ago", 5, ["formula"], -241, SOME, 180, "2:59 PM", "3 hours"],
+    ["40 days, formula, fed 271 min ago", 40, ["formula"], -271, SOME, 210, "2:29 PM", "3½ hours"],
     [
       "5 days, breast, fed 181 min ago, and a nap from now",
       5,
@@ -531,44 +538,106 @@ describe("review: a last logged feed that is older than the longest gap", () => 
       -181,
       [sleep("nap-5", "nap", 5, { gradient: { canWakeFrom: t(95), ladder: [] } })],
       120,
+      "3:59 PM",
+      "3 hours",
     ],
-    ["5 days, breast, fed almost 10 h ago", 5, ["breast"], -590, SOME, 120],
-  ] as const)("%s: the next feed is 15 min from now, and the spacing goes on from it", (_name, days, types, fed, rows, spacing) => {
-    const filled = fillNewbornFeeds([...rows], planAt(days, [...types], bottles(fed)));
-    expect(minutesFromNow(filled).slice(0, 2)).toEqual([15, 15 + spacing]);
+    ["5 days, breast, fed almost 10 h ago", 5, ["breast"], -590, SOME, 120, "9:10 AM", "3 hours"],
+  ] as const)("%s: the next feed is now, shown as due, and the spacing goes on from it", (_name, days, types, fed, rows, spacing, time, hours) => {
+    const events = bottles(fed);
+    const filled = syncOverdueFeeds(fillNewbornFeeds([...rows], planAt(days, [...types], events)), events, null, NOW);
+    expect(minutesFromNow(filled).slice(0, 2)).toEqual([0, spacing]);
+    expect(feeds(filled)[0]).toMatchObject({ dueNow: true, dueAt: t(0), why: why(time, hours) });
+    expect(alerts(filled)).toHaveLength(1);
+  });
+
+  it("a 5-day-old fed 4 h ago: the next feed is now, then 2 h later by day and 3 h later at night", () => {
+    const events = bottles(-240);
+    const byDay = fillNewbornFeeds([...SOME], planAt(5, ["breast"], events));
+    expect(minutesFromNow(byDay).slice(0, 2)).toEqual([0, 120]);
+    expect(feeds(byDay)[0]!.why).toBe(why("3:00 PM", "3 hours"));
+    // Bedtime was an hour ago: the feed after it is in the night.
+    const atNight = fillNewbornFeeds([sleep("bedtime", "bedtime", -60)], planAt(5, ["breast"], events));
+    expect(minutesFromNow(atNight).slice(0, 2)).toEqual([0, 180]);
+  });
+
+  it("names the longest gap as it applies now: the night's in the night, once the baby is past it", () => {
+    // 29-56 days, in the night, fed 4 h 35 ago: past the night's 4 h.
+    const night = fillNewbornFeeds([sleep("bedtime", "bedtime", -100)], planAt(40, ["formula"], bottles(-275)));
+    expect(feeds(night)[0]!.why).toBe(why("2:25 PM", "4 hours"));
+    // 15-28 days, just into the night, fed 3 h 05 ago: past the day's 3 h, not the night's 3 h 30.
+    const early = fillNewbornFeeds([sleep("bedtime", "bedtime", -30)], planAt(21, ["breast"], bottles(-185)));
+    expect(minutesFromNow(early)[0]).toBe(0);
+    expect(feeds(early)[0]!.why).toBe(why("3:55 PM", "3 hours"));
+  });
+
+  it("writes \"your baby\" for a baby with no name", () => {
+    const plan = newbornFeedPlan({
+      referenceAgeDays: 5,
+      reference: referenceRow(5),
+      feedingTypes: ["breast"],
+      events: bottles(-240),
+      now: NOW,
+      timeZone: "America/New_York",
+    })!;
+    expect(feeds(fillNewbornFeeds([...SOME], plan))[0]!.why).toBe(
+      "No feed logged since 3:00 PM. If your baby hasn't fed, offer a feed now; newborns need a feed at least every 3 hours.",
+    );
   });
 
   it("fed 239 min ago on 3 h: the feed that came due 59 min ago is shown as due, as before", () => {
     const plan = planAt(5, ["formula"], bottles(-239));
     const rows = syncOverdueFeeds(fillNewbornFeeds([...SOME], plan), bottles(-239), null, NOW);
-    expect(feeds(rows)[0]).toMatchObject({ dueNow: true, dueAt: t(-59) });
+    expect(feeds(rows)[0]).toMatchObject({ dueNow: true, dueAt: t(-59), why: NEWBORN_FEED_WHY });
     expect(minutesFromNow(rows)[1]).toBe(121);
   });
 
-  it("a re-plan keeps that feed's time while no feed is logged, and shows it as due once it is past", () => {
+  describe("over re-plans", () => {
     const events = bottles(-241);
-    const first = fillNewbornFeeds([...SOME], planAt(5, ["formula"], events));
-    const again = fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 10, 0), first);
-    expect(minutesFromNow(again).slice(0, 2)).toEqual([15, 195]);
-    expect(feeds(again)[0]!.id).toBe(feeds(first)[0]!.id);
-    const past = fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 20, 10), again);
-    expect(minutesFromNow(past).slice(0, 2)).toEqual([15, 195]);
-    // With no plan in force to keep, a re-plan would plan it from its own now.
-    expect(minutesFromNow(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 10)))[0]).toBe(25);
+    const first = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events)), events, null, NOW);
+
+    it("a re-plan 30 min later keeps the same row at the same time: one reminder, not a new one", () => {
+      const again = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 30, 0), first), events, null, at(30));
+      expect(feeds(again)[0]).toEqual(feeds(first)[0]);
+      expect(feeds(again)[0]).toMatchObject({ dueNow: true, dueAt: t(0), likely: t(0) });
+      expect(minutesFromNow(again).slice(0, 2)).toEqual([0, 180]);
+      expect(alerts(again)).toHaveLength(1);
+    });
+
+    it("once its hour is over it is not said again: the next feed stays 3 h after it", () => {
+      const again = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 30, 0), first), events, null, at(30));
+      const later = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 90, 30), again), events, null, at(90));
+      expect(later.filter((row) => row.dueNow)).toEqual([]);
+      expect(alerts(later)).toHaveLength(1);
+      expect(minutesFromNow(later).slice(0, 2)).toEqual([0, 180]);
+    });
+
+    it("logging a feed clears it, and the plan counts from that feed", () => {
+      const fed = [...events, logged("feed_bottle", 20)];
+      const after = syncOverdueFeeds(fillNewbornFeeds([...SOME], planAt(5, ["formula"], fed, 30, 0), first), fed, null, at(30));
+      expect(alerts(after)).toEqual([]);
+      expect(after.filter((row) => row.dueNow)).toEqual([]);
+      expect(minutesFromNow(after)[0]).toBe(200);
+    });
+
+    it("with no plan in force to keep, a later plan says it from its own now", () => {
+      expect(minutesFromNow(fillNewbornFeeds([...SOME], planAt(5, ["formula"], events, 10)))[0]).toBe(10);
+    });
   });
 
-  it("a feed of the model within those 15 min stands; one a little later comes to them", () => {
+  it("a feed the model plans for the next 15 min is that feed; a later one stays, after the feed that is due now", () => {
     const plan = planAt(5, ["formula"], bottles(-241));
-    expect(minutesFromNow(fillNewbornFeeds([...SOME, feed("feed-1", 10)], plan)).slice(0, 2)).toEqual([10, 190]);
-    const moved = fillNewbornFeeds([...SOME, feed("feed-1", 40)], plan);
-    expect(minutesFromNow(moved).slice(0, 2)).toEqual([15, 195]);
-    expect(feeds(moved)[0]).toMatchObject({ id: "feed-1", why: movedFeedWhy(plan.band) });
+    const own = fillNewbornFeeds([...SOME, feed("feed-1", 10)], plan);
+    expect(minutesFromNow(own).slice(0, 2)).toEqual([10, 190]);
+    expect(alerts(own)).toEqual([]);
+    const both = fillNewbornFeeds([...SOME, feed("feed-1", 40)], plan);
+    expect(minutesFromNow(both).slice(0, 2)).toEqual([0, 40]);
+    expect(feeds(both)[1]).toMatchObject({ id: "feed-1", why: "The model's own.", likely: t(40) });
   });
 
   it("newbornFeedGaps measures from the last logged feed, however long ago", () => {
     const plan = planAt(5, ["formula"], bottles(-241));
     const filled = fillNewbornFeeds([...SOME], plan);
-    expect(newbornFeedGaps(filled, plan).map((gap) => [gap.gapMin, gap.maxMin])).toEqual([[256, 180]]);
+    expect(newbornFeedGaps(filled, plan).map((gap) => [gap.gapMin, gap.maxMin])).toEqual([[241, 180]]);
     // A feed within the longest gap of the last logged one: nothing to say.
     const fresh = planAt(5, ["formula"], bottles(-100));
     expect(newbornFeedGaps(fillNewbornFeeds([...SOME], fresh), fresh)).toEqual([]);
