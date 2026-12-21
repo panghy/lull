@@ -231,6 +231,49 @@ describe("LUL-86: where a doctor line came from", () => {
     expect(doctorLines(res.body.messages).map((m: any) => m.safetyOrigin)).toEqual(["onboarding"]);
   });
 
+  // LUL-87: the new tiers' lines are tagged like the others.
+  it("marks an emergency-tier line from a Home answer as home", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [{ text: "How is he now?", options: ["Fine", "Not great"], allowText: true }] })),
+      say("One question."),
+    );
+    const set = (await chat(session.token, "he seems off today")).body.update.question;
+    ctx.setNow(utc("10:01"));
+    ctx.openrouter.script(say("Please get help now."));
+
+    const res = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "he went floppy and had a fit", skipped: false }],
+      "home",
+    );
+
+    expect(res.status).toBe(200);
+    expect(doctorLines(res.body.messages)).toMatchObject([
+      {
+        safetyOrigin: "home",
+        text: "This needs urgent help. Call emergency services now, or go straight to the ER.",
+      },
+    ]);
+  });
+
+  it("marks a meningitis-tier line from a chat message as chat", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("I hear you."));
+
+    const res = await chat(session.token, "red rash on his tummy, is this meningitis?");
+
+    const lines = doctorLines(res.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].safetyOrigin).toBe("chat");
+    expect(lines[0].text).toMatch(/^If you think it could be meningitis or sepsis, trust your instinct/);
+    const thread = await request("GET", "/api/chat", { token: session.token });
+    expect(doctorLines(thread.body).map((m: any) => m.safetyOrigin)).toEqual(["chat"]);
+  });
+
   it("adds no doctor line for a decision answered on Home", async () => {
     const session = await ctx.signInReady({ birthDate: "2026-10-20" });
     ctx.setNow(utc("15:02"));
