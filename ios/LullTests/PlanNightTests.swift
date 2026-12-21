@@ -271,11 +271,11 @@ import XCTest
         let up = ev("s", d(11, 19, 30), d(12, 2, 0))
         for now in [d(12, 3, 0), d(12, 5, 20)] {
             let h = HomeModel.make(events: [up], plan: p, now: now, calendar: cal)
-            XCTAssertEqual(h.headline(now: now, calendar: cal), "Before 6:00am it's still night.", "\(now)")
+            XCTAssertEqual(h.headline(now: now, calendar: cal), "Before 6:00 AM it's still night.", "\(now)")
         }
         // no can-wake time: 5:00
         let q = plan(created: d(11, 19, 40), night: NightDTO(sleepEventId: "s", startedAt: d(11, 19, 30)))
-        XCTAssertEqual(HomeModel.make(events: [up], plan: q, now: d(12, 3, 0), calendar: cal).headline(now: d(12, 3, 0), calendar: cal), "Before 5:00am it's still night.")
+        XCTAssertEqual(HomeModel.make(events: [up], plan: q, now: d(12, 3, 0), calendar: cal).headline(now: d(12, 3, 0), calendar: cal), "Before 5:00 AM it's still night.")
     }
 
     func testStillAsleepWhenTheBedtimeCameStaysInTheFallback() {

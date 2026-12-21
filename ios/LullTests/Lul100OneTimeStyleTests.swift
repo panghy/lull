@@ -36,7 +36,7 @@ import XCTest
     func testTheComingUpRow() {
         each("~2:35 PM", "~14:35") {
             let s = TodayTimeline.sections(events: [self.sleep("s", self.t(8), self.t(9))], plan: self.plan, now: self.t(13), calendar: self.cal, baby: .they)
-            return s.first?.entries.first?.detail ?? ""
+            return (s.first?.entries.first?.detail ?? "").components(separatedBy: " for ")[0]
         }
     }
 

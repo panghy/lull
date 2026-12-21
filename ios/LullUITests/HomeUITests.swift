@@ -253,7 +253,7 @@ final class HomeUITests: LullUITestCase {
         XCTAssertEqual(earlier.label.uppercased(), "EARLIER TODAY")
         XCTAssertTrue(app.staticTexts["timeline.summary"].exists, "the day's summary")
         let nowRow = app.descendants(matching: .any)["timeline.now"].firstMatch
-        XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Awake now, since 1:25 pm, "), nowRow.label)
+        XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Awake now, since 1:25 PM, "), nowRow.label)
         XCTAssertLessThan(up.frame.minY, nowRow.frame.minY); XCTAssertLessThan(nowRow.frame.minY, earlier.frame.minY, "first in Coming up")
         XCTAssertLessThan(up.frame.minY, earlier.frame.minY, "Coming up first")
         if !wake.exists { feed.swipeUp() }

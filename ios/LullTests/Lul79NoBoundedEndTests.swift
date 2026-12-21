@@ -138,12 +138,12 @@ import SwiftUI
     func testDurationsAndAmountsKeepTheirSpacesTogether() {
         let nb = "\u{00A0}"
         XCTAssertEqual(Fmt.keepingAmountsTogether("~1 h 45 min"), "~1\(nb)h\(nb)45\(nb)min")
-        XCTAssertEqual(Fmt.keepingAmountsTogether("Nap in 55 min · 3:35pm · ~1 h 45 min"), "Nap in 55\(nb)min · 3:35pm · ~1\(nb)h\(nb)45\(nb)min",
+        XCTAssertEqual(Fmt.keepingAmountsTogether("Nap in 55 min · 3:35 PM · ~1 h 45 min"), "Nap in 55\(nb)min · 3:35 PM · ~1\(nb)h\(nb)45\(nb)min",
                        "only the spaces inside an amount: the line still breaks between words")
-        XCTAssertEqual(Fmt.keepingAmountsTogether("~2:40 pm for ~120 ml"), "~2:40 pm for ~120\(nb)ml")
+        XCTAssertEqual(Fmt.keepingAmountsTogether("~2:40 PM for ~120 ml"), "~2:40 PM for ~120\(nb)ml")
         XCTAssertEqual(Fmt.keepingAmountsTogether("~4 oz"), "~4\(nb)oz")
         XCTAssertEqual(Fmt.keepingAmountsTogether("13 h 58"), "13\(nb)h\(nb)58")
-        XCTAssertEqual(Fmt.keepingAmountsTogether("~7:00 pm for ~11 h"), "~7:00 pm for ~11\(nb)h")
+        XCTAssertEqual(Fmt.keepingAmountsTogether("~7:00 PM for ~11 h"), "~7:00 PM for ~11\(nb)h")
         XCTAssertEqual(Fmt.keepingAmountsTogether("2 hr, 5 min"), "2\(nb)hr, 5\(nb)min")
         XCTAssertEqual(Fmt.keepingAmountsTogether("Push 10 minutes"), "Push 10 minutes", "not a unit Lull abbreviates")
         XCTAssertEqual(Fmt.keepingAmountsTogether("3 hungry babies"), "3 hungry babies")

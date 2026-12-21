@@ -136,7 +136,7 @@ import SwiftUI
         XCTAssertEqual(p.pills.map(\.title), ["Stirring", "Awake"])
         XCTAssertEqual(p.pills[1].tint, .sun, "the Awake button is sun")
         XCTAssertEqual(p.pills[1].request, LullActivityRequest(babyId: "b", action: .awake, eventId: "s1", rowId: "nap-2"))
-        XCTAssertEqual(p.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 pm, asleep for 1 hour 10 minutes")
+        XCTAssertEqual(p.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 PM, asleep for 1 hour 10 minutes")
         XCTAssertEqual(p.bodyURL.absoluteString, "lull://baby/b")
 
         // a night wake: Awake is Up for the day
@@ -1214,11 +1214,11 @@ import SwiftUI
         let day = LullActivityPresentation(babyId: "b", state: nap, now: t(14, 10), calendar: cal)
         XCTAssertEqual(day.phaseLabel, "Wake in")
         XCTAssertEqual(day.clock, .countDown(to: ideal))
-        XCTAssertEqual(day.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 pm, asleep for 1 hour 10 minutes", "never \"Wake in in\"")
+        XCTAssertEqual(day.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 PM, asleep for 1 hour 10 minutes", "never \"Wake in in\"")
         var night = nap; night.phase = LullActivityPhase.nightWakeSoon.rawValue; night.isNight = true
         let morning = LullActivityPresentation(babyId: "b", state: night, now: t(14, 10), calendar: cal)
         XCTAssertEqual(morning.phaseLabel, "Wake in")
-        XCTAssertEqual(morning.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 pm, asleep for 1 hour 10 minutes")
+        XCTAssertEqual(morning.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 PM, asleep for 1 hour 10 minutes")
     }
 
     func testTimeToWakeCountsDownToMustWakeBy() throws {
@@ -1230,7 +1230,7 @@ import SwiftUI
         XCTAssertEqual(p.clock, .countDown(to: t(15)), "counts down to the must-wake, not up from the put-down")
         XCTAssertEqual(p.track, .progress(t(14, 30)...t(15)))
         XCTAssertEqual(p.targetLabel, "Wake by 3:00")
-        XCTAssertEqual(p.accessibilityLabel, "Theo, Time to wake, 25 minutes left, wake by 3:00 pm, asleep for 1 hour 35 minutes")
+        XCTAssertEqual(p.accessibilityLabel, "Theo, Time to wake, 25 minutes left, wake by 3:00 PM, asleep for 1 hour 35 minutes")
         // the projection gives the same state
         let row = napRow(ideal: t(13), must: t(13, 15), should: t(14, 30), mustWake: t(15))
         let projected = try XCTUnwrap(project([row], [sleep("s1", t(13, 2))], at: t(14, 35)))
@@ -1266,7 +1266,7 @@ import SwiftUI
         XCTAssertEqual(p.track, .progress(t(14)...t(15)))
         XCTAssertEqual(p.phaseLabel, "Can wake")
         // E&R review: VoiceOver by phase, never "Can wake in 55 minutes"
-        XCTAssertEqual(p.accessibilityLabel, "Theo, Can wake, 55 minutes left, wake by 3:00 pm, asleep for 1 hour 5 minutes")
+        XCTAssertEqual(p.accessibilityLabel, "Theo, Can wake, 55 minutes left, wake by 3:00 PM, asleep for 1 hour 5 minutes")
         // an open wake with no must-wake still counts up
         var open = base(.napWakeOpen); open.startedAt = sec(t(13)); open.targetKind = "wake_open"; open.targetTimeAt = sec(t(14))
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: open, now: t(14, 5), calendar: cal).clock, .countUp(from: t(13)))

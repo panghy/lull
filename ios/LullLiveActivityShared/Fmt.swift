@@ -16,12 +16,8 @@ nonisolated enum Fmt {
         let h12 = h % 12 == 0 ? 12 : h % 12
         return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
     }
-    /// A time in a sentence (the Home headline): "5:25pm" on a 12-hour phone, "17:25" on a 24-hour one.
-    static func headlineClock(_ d: Date, calendar: Calendar = .current) -> String {
-        if phoneUses24h { return clock(d, calendar: calendar) }
-        let h = calendar.component(.hour, from: d)
-        return clock(d, calendar: calendar) + (h < 12 ? "am" : "pm")
-    }
+    /// LUL-100: a time in a sentence (the Home headline): the one style, `time`: "5:25 PM", or "17:25" on a 24-hour phone.
+    static func headlineClock(_ d: Date, calendar: Calendar = .current) -> String { time(d, calendar: calendar) }
     /// A time as the zone bar shows it: "1:10" with a small "PM", or "13:10" in the phone's 24-hour style.
     struct ZoneClock: Equatable {
         var main: String
@@ -45,11 +41,8 @@ nonisolated enum Fmt {
         let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a"
         return pattern.contains("H") || pattern.contains("k")
     }
-    static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String {
-        let h = calendar.component(.hour, from: d)
-        if phoneUses24h { return clock(d, calendar: calendar) }
-        return clock(d, calendar: calendar) + (h < 12 ? " am" : " pm")
-    }
+    /// LUL-100: a time with its day part (Coming up, History, Stats): the one style, `time`.
+    static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String { time(d, calendar: calendar) }
     static func duration(_ s: TimeInterval) -> String {
         let m = max(0, Int(s / 60))
         if m < 60 { return "\(m) min" }

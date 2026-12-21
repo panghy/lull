@@ -60,7 +60,7 @@ final class FeedUITests: LullUITestCase {
         tap(app, "tab.history")
         let row = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '90 ml'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.contains("breast milk") && row.label.contains("2:05 pm"), row.label)
+        XCTAssertTrue(row.label.contains("breast milk") && row.label.contains("2:05 PM"), row.label)
         row.tap()   // what was offered is in the editor
         if !app.staticTexts["editOffered.value"].waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertEqual(app.staticTexts["editOffered.value"].label, "\(start + 10) ml")
@@ -178,7 +178,7 @@ final class FeedUITests: LullUITestCase {
         XCTAssertEqual(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label, "Bottle, in about 25 min")
         // the ring cards' one look: the time and the amount (no window), the reason, and one action
         XCTAssertTrue(app.descendants(matching: .any)["card.predicted"].firstMatch.exists)
-        XCTAssertEqual(app.staticTexts["predictedFeed.summary"].label, "~2:35 pm for ~120 ml")
+        XCTAssertEqual(app.staticTexts["predictedFeed.summary"].label, "~2:35 PM for ~120 ml")
         XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.why"].firstMatch.exists)
         XCTAssertFalse(app.buttons["predictedFeed.notNow"].exists, "no Not now: drag it down")
         XCTAssertFalse(app.buttons["Not now"].exists)

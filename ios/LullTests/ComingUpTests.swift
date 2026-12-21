@@ -18,7 +18,7 @@ import XCTest
                        volume: method == .breast ? nil : ml.map { VolumeRange(min: $0 - 10, max: $0 + 10) }, why: nil, isDueNow: false, at: t(h, m),
                        isDreamFeed: dream)
     }
-    /// The mock's morning: 10 planned events at 7:20 am.
+    /// The mock's morning: 10 planned events at 7:20 AM.
     func morning() -> [TodayTimeline.Entry] {
         let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 15))
         let plan = PlanDTO(rows: [nap("n1", 8, 30), nap("n2", 11, 40), nap("n3", 15, 35), bed], dayStart: t(6, 50), createdAt: t(6, 50))

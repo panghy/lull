@@ -36,7 +36,7 @@ final class HistoryUITests: LullUITestCase {
         // newest first
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).allElementsBoundByIndex.map(\.frame.minY)
         XCTAssertEqual(rows, rows.sorted())
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).firstMatch.identifier, "logRow.feed_bottle", "1:40 pm, the latest")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).firstMatch.identifier, "logRow.feed_bottle", "1:40 PM, the latest")
         // the day before: nothing logged
         tap(app, "dayChip.2026-12-07")
         XCTAssertEqual(app.staticTexts["dayTitle"].label, "Monday 7 December")
@@ -50,7 +50,7 @@ final class HistoryUITests: LullUITestCase {
         tap(app, "tab.history")
         let row = app.buttons["logRow.ongoing"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        XCTAssertTrue(row.label.contains("Asleep since 7:45 pm"), row.label)
+        XCTAssertTrue(row.label.contains("Asleep since 7:45 PM"), row.label)
         XCTAssertFalse(app.staticTexts["emptyDay"].exists, "today is not empty")
         // on the evening it began it is an ordinary row
         tap(app, "dayChip.2026-12-07")
@@ -111,11 +111,11 @@ final class HistoryUITests: LullUITestCase {
         tap(app, "diaper.dirty")
         let row = app.buttons["logRow.diaper"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the diaper is on Monday")
-        // LUL-92: LULL_NOW starts the app's clock at 2:10 pm, and it keeps running (base + uptime). Under load the launch's wait for
-        // idle alone took 60 s (TF44 full2: "2:11 pm"). So "now" is any minute from 2:10 to 2:10 plus the whole minutes this test has
+        // LUL-92: LULL_NOW starts the app's clock at 2:10 PM, and it keeps running (base + uptime). Under load the launch's wait for
+        // idle alone took 60 s (TF44 full2: "2:11 PM"). So "now" is any minute from 2:10 to 2:10 plus the whole minutes this test has
         // run (the app started after `started`). This still catches an entry at midnight, noon or any time not "now".
         // (LULL_SCREENSHOT=1 would stop the clock, but it also stills the ambient motion and the horizon wave: a different app.)
-        // \b before the hour: a plain "contains 2:10 pm" also matched "12:10 pm".
+        // \b before the hour: a plain "contains 2:10 PM" also matched "12:10 PM".
         let ran = Int(Date().timeIntervalSince(started) / 60)
         let now = (0...min(ran, 49)).map { "2:\(10 + $0) pm" }
         let atNow = "\\b(" + now.joined(separator: "|") + ")"
