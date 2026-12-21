@@ -65,14 +65,19 @@ final class UndoCapsuleUITests: XCTestCase {
     }
 
     /// The toast's place (beside the chip on the 17 Pro, below the chip row on the SE) is HomeLayoutTests.
-    /// testTheBabyToastIsTheSameCapsuleInTheSamePlace (LUL-84 step 6b): rendered, no launch. Here: its words and its Undo, tapped.
+    /// testTheBabyToastIsTheSameCapsuleInTheSamePlace (LUL-84 step 6b): rendered, no launch. Here, at a large text size (AX-L), where
+    /// the capsule floats below the chip row over the pages: its words, its Undo hittable (nothing drawn over it: the header's zIndex,
+    /// which the harness's frames cannot see; this was the deleted AX-L capsule test's isHittable), and Undo tapped switches back.
     @MainActor func testTheBabyToastsUndoSwitchesBack() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad: centredOverTheRing")
-        let app = launch()
+        let app = launch(size: "UICTContentSizeCategoryAccessibilityL")
         switchToMia(app)
         XCTAssertEqual(app.staticTexts["babyToast"].label, "Now showing Mia")
-        shot(app, "iphone-toast")
-        app.buttons["babyToastUndo"].tap()
+        let capsule = el(app, "undoCapsule"), chip = app.buttons["babyChip"].firstMatch, undo = app.buttons["babyToastUndo"]
+        XCTAssertGreaterThanOrEqual(capsule.frame.minY, chip.frame.maxY, "at AX-L it floats below the chip row: \(capsule.frame) \(chip.frame)")
+        XCTAssertTrue(undo.isHittable, "Undo takes taps where it floats: nothing is drawn over it")
+        shot(app, "iphone-toast-ax")
+        undo.tap()
         XCTAssertTrue(app.buttons["babyChip"].firstMatch.label.hasPrefix("Theo"), "Undo switches back")
     }
 

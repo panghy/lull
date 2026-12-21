@@ -123,7 +123,8 @@ import XCTest
     /// ideal 3:35, the zone bar shows; at 14:10, 85 minutes before, it does not, above or below the fold. Without the bar its room is
     /// not kept: the ring is centred in the space there is, so it sits lower or grows (the UI test's comment said so; this checks it), is
     /// never smaller and never higher, and stays centred across the page; the banner stays under it and does not move.
-    /// The ring is its box (as in testTheRingIsCentredWhenThereIsNoZoneBar); the UI test read the accessibility frame.
+    /// The ring is its box (as in testTheRingIsCentredWhenThereIsNoZoneBar); the UI test read the accessibility frame. "No bar" is no
+    /// zoneBar probe: a probe reports any view that is laid out, scrolled into view or not, as Home's page stack is not lazy.
     func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays() async throws {
         let near = try await render(try await mockStore(now: "2026-12-08T14:40", decision: "1"), settled: ["dayRing", "zoneBar", "decisionBanner"])
         XCTAssertNil(near.frames["btn.asleep"], "the big buttons are hidden while the decision asks")
@@ -148,6 +149,7 @@ import XCTest
     /// the 17 Pro (402) both are one line: the same height, under 30. Where only the headline differs (the zone bar the same at both
     /// times) the ring keeps its width and top; where the bar comes too, it may shrink only for the bar, never below 230.
     /// VoiceOver's sentence, which the UI test read from the label, is the model's: the same call HomeView makes, on the same mock day.
+    /// That the label reaches VoiceOver stays a UI test: HomeUITests.testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt.
     func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() async throws {
         let farStore = try await mockStore(now: "2026-12-08T14:30")
         let far = try await render(farStore, settled: ["dayRing", "headline"])
@@ -228,7 +230,8 @@ import XCTest
     /// 14:35) with the zone bar: the ring (its box; its anchor times are drawn inside it) ends above whatever is pinned under it. Where
     /// the bar is pinned (the 17 Pro) it says the time left; where it scrolls under the ring (the SE, 375 wide) it does not, so no
     /// half-faded "opens in" peeks out above the banner. The UI test ran only the branch its phone gave (the gate's 17 Pro: pinned);
-    /// the SE half is new to the gate.
+    /// the SE half is new to the gate. "No time left" is no zoneLeft probe: the line is left out (`if showsTimeLeft`), not hidden at
+    /// opacity 0; a hidden one would still report a frame.
     func testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft() async throws {
         for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
             let store = try await mockStore(now: "2026-12-08T14:35", decision: "putdown")
@@ -248,8 +251,10 @@ import XCTest
 
     /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
     /// UICTContentSizeCategoryAccessibilityL, .accessibility2) "Diaper saved · Undo" does not fit beside the chip: it floats just below the chip row,
-    /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is reachable: in
-    /// the window, inside its capsule. The same Home before and after the save, as the UI test measured one running app.
+    /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is in the window,
+    /// inside its capsule. The same Home before and after the save, as the UI test measured one running app. That Undo takes taps there
+    /// (nothing drawn over it: the header's zIndex) frames cannot show: UndoCapsuleUITests.testTheBabyToastsUndoSwitchesBack checks it
+    /// at AX-L, where its capsule floats below the chip row the same way.
     func testAtALargeTextSizeTheCapsuleDropsBelowTheChipRowCentred() async throws {
         let store = try await mockStore(babies: 2)
         let h = try await render(store, settled: ["dayRing", "babyChip"], typeSize: .accessibility2)
@@ -265,7 +270,7 @@ import XCTest
         XCTAssertGreaterThanOrEqual(capsule.minY, chip.maxY, "below the chip row: \(capsule) \(chip)")
         XCTAssertEqual(capsule.midX, window.midX, accuracy: 2, "centred")
         XCTAssertLessThanOrEqual(capsule.width, 360.5)
-        XCTAssertTrue(window.contains(undo) && capsule.insetBy(dx: -0.5, dy: -0.5).contains(undo), "Undo is reachable: \(undo) in \(capsule)")
+        XCTAssertTrue(window.contains(undo) && capsule.insetBy(dx: -0.5, dy: -0.5).contains(undo), "Undo in the window, in its capsule: \(undo) in \(capsule)")
     }
 
     // MARK: HomeUITests (LUL-71)
