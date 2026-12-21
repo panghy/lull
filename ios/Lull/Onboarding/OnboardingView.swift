@@ -15,6 +15,10 @@ struct OnboardingView: View {
         #if DEBUG
         // LULL_ONBOARDING_STEP=today (LUL-84): a UI test of the today step's own controls starts there
         if UITestSwitches.startsOnTodayStep(ProcessInfo.processInfo.environment, isMock: env.isMock) { m.step = .backfill }
+        // LULL_BABY_AGE_DAYS=14 (LUL-121, mock only): the baby is that many days old, so a test sees the open "Last feed" row of a newborn.
+        if env.isMock, let d = ProcessInfo.processInfo.environment["LULL_BABY_AGE_DAYS"].flatMap(Double.init) {
+            m.baby.birthDate = store.now.addingTimeInterval(-d * 86_400)
+        }
         #endif
         _model = State(initialValue: m)
     }
