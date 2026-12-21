@@ -9,8 +9,8 @@
  * Breast or mixed: the lower end. Formula only: the upper end. From three logged feeds on, the
  * baby's own median interval, kept inside the band. From 57 days: as before.
  *
- * The model is the scripted stub. Unless a test says otherwise it plans sleeps only and, asked
- * by the server check to add feeds, still sends none: every feed asserted is the server's.
+ * The model is the scripted stub. Unless a test says otherwise it plans sleeps only: every
+ * feed asserted is the server's. A plan that misses feeds is not sent back to the model.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -80,14 +80,18 @@ const EVENING_ZONE = gradient("nap-5", {
 /** True for a feed in the night of EVENING: after bedtime, up to 07:00. */
 const inNight = (iso: string) => ms(iso) > ms(utc(NIGHT_FROM)) && ms(iso) <= ms(utc("07:00", 1));
 
-/** The model plans the sleeps and no feed; asked once by the server check, it sends none. */
+/** The model plans the sleeps and no feed: one call. */
 const sleepsOnly = (rows: unknown[] = EVENING, line = "Next nap around 7:40 PM."): Step[] => [
   calls(plan(rows, line), EVENING_ZONE, reply("Planned.")),
-  calls(reply(line)),
 ];
-/** The same for a baby the check does not apply to: one call. */
-const sleepsOnlyOnce = (rows: unknown[] = EVENING, line = "Next nap around 7:40 PM."): Step[] => [
+const sleepsOnlyOnce = sleepsOnly;
+/**
+ * The same with a feed logged: the check that is on main too (`missing_feeds`, any age) asks
+ * the model once for feeds, and it still sends none.
+ */
+const sleepsOnlyAfterLoggedFeed = (rows: unknown[] = EVENING, line = "Next nap around 7:40 PM."): Step[] => [
   calls(plan(rows, line), EVENING_ZONE, reply("Planned.")),
+  calls(reply(line)),
 ];
 
 interface BabyOptions {
@@ -236,9 +240,9 @@ describe("LUL-114 acceptance 1: a 5-day-old, no logs, first plan at 7 PM", () =>
     const made = first.body.plan as PlanDto;
     dumpShape("1-five-days", "Fixture 1: 5 days old, mixed feeding, no logs, first plan at 19:00", made.rows);
 
-    // The model was asked once to add the feeds, and sent none: the server planned them.
+    // Three model calls, as on main (questions, answers, plan): the server planned the feeds.
     expect(ctx.openrouter.pending()).toBe(0);
-    expect(ctx.openrouter.chats).toHaveLength(4);
+    expect(ctx.openrouter.chats).toHaveLength(3);
     expect(made.status).toBe("fresh");
     expect(made.note ?? null).toBeNull();
     expect((await validations(ctx, session.family.id)).filter((v) => /feed_dropped/.test(v))).toEqual([]);
@@ -292,11 +296,7 @@ describe("LUL-114 acceptance 1: a 5-day-old, no logs, first plan at 7 PM", () =>
     const { token, plan: made } = await firstPlanAt7pm(ctx, { days: 5 });
     ctx.setNow(utc("19:45"));
     const moved = EVENING.map((r) => (r.id === "nap-5" ? { ...r, likely: at("19:45") } : r));
-    // The model again plans no feed, and is asked once for them, as on every plan without feeds.
-    ctx.openrouter.script(
-      calls(plan(moved, "Asleep since 7:45 PM."), reply("Noted.")),
-      calls(reply("Asleep since 7:45 PM.")),
-    );
+    ctx.openrouter.script(calls(plan(moved, "Asleep since 7:45 PM."), reply("Noted.")));
     const pushed = await push(token, [event("sleep", at("19:45"), { location: "crib" }, null)]);
     expect(pushed.status).toBe(200);
     expect(ctx.openrouter.pending()).toBe(0);
@@ -382,7 +382,7 @@ describe("LUL-114 acceptance 4: handover to the baby's own rhythm", () => {
   async function afterThreeFeeds(feedTimes: string[]) {
     const { token } = await signIn(ctx, { days: 21 });
     ctx.setNow(utc("17:00"));
-    ctx.openrouter.script(...sleepsOnly(EVENING, "Next nap around 7:40 PM."));
+    ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed(EVENING, "Next nap around 7:40 PM."));
     const pushed = await push(
       token,
       feedTimes.map((time) => event("feed_bottle", at(time), { volumeMl: 70 })),
@@ -482,36 +482,17 @@ describe("LUL-114 acceptance 7: the bounds check holds the longest gap", () => {
   /** Feeds to the morning, with nothing between 23:30 and 04:30. */
   const withNightGap = [feed("feed-1", "21:00"), feed("feed-n1", "23:30"), feed("feed-n2", "04:30", 1), feed("feed-2", "07:00", 1)];
 
-  it("asks the model to correct a plan with a 5 h night gap at 3 weeks, and saves the corrected plan", async () => {
-    const fixed = [...withNightGap, feed("feed-n3", "02:00", 1)];
-    const { session, plan: made } = await firstPlanAt7pm(ctx, { days: 21 }, [
+  it("a model plan with a 5 h night gap at 3 weeks is saved without the gap: one model call, fresh", async () => {
+    const { session, plan: made, statusLine } = await firstPlanAt7pm(ctx, { days: 21 }, [
       calls(plan([...EVENING, ...withNightGap], "Next feed around 9:00 PM."), EVENING_ZONE, reply("Planned.")),
-      calls(plan([...EVENING, ...fixed], "Next feed around 9:00 PM."), EVENING_ZONE, reply("Planned.")),
     ]);
+    // The same model-call count as on main: the plan is not sent back to the model.
     expect(ctx.openrouter.pending()).toBe(0);
-    expect(ctx.openrouter.chats).toHaveLength(2);
-    // What the model was told: the gap, in local times, and the longest gap of this age.
-    const told = JSON.stringify(ctx.openrouter.chats[1]!.body.messages.slice(-4));
-    expect(told).toContain("23:30");
-    expect(told).toContain("4:30");
-    expect(told).toContain("3 h 30 min");
-    expect((await validations(ctx, session.family.id)).some((v) => /bounds: .*feed_gap/.test(v))).toBe(true);
-    // The corrected plan is saved as the model sent it.
-    expect(made.status).toBe("fresh");
-    expect(feedsOf(made.rows).slice(0, 5).map((r) => [r.id, r.likely])).toEqual(
-      [...fixed].sort((a, b) => ms(a.likely) - ms(b.likely)).map((r) => [r.id, new Date(r.likely).toISOString()]),
-    );
-    expectFeeds(made.rows, BAND_15_28, utc("19:00"));
-  });
-
-  it("fills the gap itself when the model does not correct it", async () => {
-    const { plan: made } = await firstPlanAt7pm(ctx, { days: 21 }, [
-      calls(plan([...EVENING, ...withNightGap], "Next feed around 9:00 PM."), EVENING_ZONE, reply("Planned.")),
-      calls(reply("Next feed around 9:00 PM.")),
-    ]);
-    expect(ctx.openrouter.pending()).toBe(0);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    // Not flagged, and no note.
     expect(made.status).toBe("fresh");
     expect(made.note ?? null).toBeNull();
+    expect(statusLine).toContain("Next feed around 9:00 PM.");
     // The model's four feeds are all still there, and one is added between 23:30 and 04:30.
     for (const own of withNightGap) {
       expect(made.rows.find((r) => r.id === own.id)?.likely).toBe(new Date(own.likely).toISOString());
@@ -520,16 +501,24 @@ describe("LUL-114 acceptance 7: the bounds check holds the longest gap", () => {
       (r) => ms(r.likely) > ms(utc("23:30")) && ms(r.likely) < ms(utc("04:30", 1)),
     );
     expect(between).toHaveLength(1);
-    expectFeeds(made.rows, BAND_15_28, utc("19:00"));
+    const gaps = expectFeeds(made.rows, BAND_15_28, utc("19:00"));
+    expect(Math.max(...gaps.filter((gap) => inNight(gap.to)).map((gap) => gap.min))).toBeLessThanOrEqual(210);
+    // The gap is on record with the model call, as a kind of its own, and nothing was dropped.
+    const logged = await validations(ctx, session.family.id);
+    expect(logged.some((v) => /feed_gap: 1 filled/.test(v))).toBe(true);
+    expect(logged.some((v) => /bounds:|feed_dropped/.test(v))).toBe(false);
+    const calls114 = await ctx.db.select().from(llmCall).where(eq(llmCall.familyId, session.family.id));
+    expect(calls114.map((call) => call.retryReason)).toEqual([null]);
   });
 
-  it("does not ask for a correction when the night gap is within 3 h 30", async () => {
+  it("records nothing when the night gap is within 3 h 30", async () => {
     const fine = [feed("feed-1", "21:00"), feed("feed-n1", "00:00", 1), feed("feed-n2", "03:30", 1), feed("feed-n3", "06:15", 1)];
-    const { plan: made } = await firstPlanAt7pm(ctx, { days: 21 }, [
+    const { session, plan: made } = await firstPlanAt7pm(ctx, { days: 21 }, [
       calls(plan([...EVENING, ...fine], "Next feed around 9:00 PM."), EVENING_ZONE, reply("Planned.")),
     ]);
     expect(ctx.openrouter.chats).toHaveLength(1);
     expect(feedsOf(made.rows).slice(0, 4).map((r) => r.id)).toEqual(["feed-1", "feed-n1", "feed-n2", "feed-n3"]);
+    expect((await validations(ctx, session.family.id)).some((v) => /feed_gap/.test(v))).toBe(false);
   });
 });
 
@@ -583,5 +572,235 @@ describe("LUL-114: logged feeds anchor the next planned feed", () => {
     expect(due).toMatchObject({ dueNow: true, dueAt: utc("22:10") });
     // The feeds after it keep their places, 2 h apart from the feed that is due.
     expect(feedsOf(pushed.body.update.plan.rows)[1]!.likely).toBe(utc("00:10", 1));
+  });
+});
+
+describe("LUL-114 with LUL-110: a newborn's nap that was not logged", () => {
+  const ctx = setupApi();
+  const breast = (time: string) => event("feed_breast", at(time), { sides: ["left"] });
+  /** A feed and the one logged nap, 8:00 to 8:40. Nothing is logged after it until 11:00. */
+  const morning = () => [breast("07:45"), event("sleep", at("08:00"), { location: "crib" }, at("08:40"))];
+  const napAt = (id: string, time: string) => row(id, "nap", at(time), at(time), at(time), "Next nap.");
+  const feedAt = (id: string, time: string) =>
+    row(id, "feed", at(time), at(time), at(time), "Next feed.", { method: "breast" });
+
+  it("the plan has the likelyUnloggedSleep hint and the feeds, with one model call and no flag", async () => {
+    const { session, token } = await signIn(ctx, { days: 14 });
+    // 11:00: the last logged wake (8:40) is past the 2 h limit of this age. The wake window
+    // before the next nap is measured from now, so a nap at 11:30 passes.
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(plan([napAt("nap-2", "11:30"), feedAt("feed-2", "13:00")]), reply("Next nap 11:30.")),
+    );
+    const res = await push(token, [...morning(), breast("11:00")]);
+    expect(res.status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    const made = res.body.update.plan;
+    expect(made).toMatchObject({ status: "fresh", likelyUnloggedSleep: { lastWakeAt: utc("08:40") } });
+    expect(made.note).toBeUndefined();
+    // The model's nap and feed are as sent; the server's feeds follow, 2 h apart, for 24 h.
+    expect(made.rows.find((r: Row) => r.id === "nap-2").likely).toBe(utc("11:30"));
+    expect(feedsOf(made.rows)[0]).toMatchObject({ id: "feed-2", likely: utc("13:00") });
+    const gaps = gapsOf(made.rows, utc("11:00"));
+    expect(gaps.map((gap) => gap.min)).toEqual(gaps.map(() => 120));
+    expect((ms(utc("11:00")) + 24 * HOUR - ms(feedsOf(made.rows).at(-1)!.likely)) / MIN).toBeLessThanOrEqual(180);
+    const logged = await ctx.db.select().from(llmCall).where(eq(llmCall.familyId, session.family.id));
+    expect(logged.map((call) => call.retryReason)).toEqual([null]);
+
+    // A pull later shows the same plan, the hint and the same feeds, with no model call.
+    ctx.setNow(utc("11:20"));
+    const pulled = await request("GET", "/api/plan", { token });
+    expect(pulled.body.plan.likelyUnloggedSleep).toEqual({ lastWakeAt: utc("08:40") });
+    expect(feedsOf(pulled.body.plan.rows)).toEqual(feedsOf(made.rows));
+    expect(ctx.openrouter.chats).toHaveLength(1);
+  });
+
+  it("a nap the model plans too far from now still gets its one correction, and the feeds add none", async () => {
+    const { session, token } = await signIn(ctx, { days: 14 });
+    ctx.setNow(utc("11:00"));
+    // 14:00 is 3 h from now, the limit is 2 h: the wake-window check sends the plan back once.
+    ctx.openrouter.script(
+      calls(plan([napAt("nap-2", "14:00")]), reply("Next nap 2:00.")),
+      calls(plan([napAt("nap-2", "11:30")]), reply("Next nap 11:30.")),
+    );
+    const res = await push(token, [...morning(), breast("11:00")]);
+    expect(ctx.openrouter.pending()).toBe(0);
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const logged = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id))
+      .orderBy(llmCall.createdAt, llmCall.step);
+    expect(logged.map((call) => call.retryReason)).toEqual([null, "bounds"]);
+    // What the model was told is the wake window (and, as on main, that feeds are logged but
+    // none is planned), not a feed gap.
+    expect(logged[0]!.validation).toMatch(/bounds: /);
+    expect(logged[0]!.validation).not.toMatch(/feed_gap/);
+    const made = res.body.update.plan;
+    expect(made).toMatchObject({ status: "fresh", likelyUnloggedSleep: { lastWakeAt: utc("08:40") } });
+    expect(made.rows.find((r: Row) => r.id === "nap-2").likely).toBe(utc("11:30"));
+    // The feeds are the server's: 2 h apart from the feed logged at 11:00.
+    expect(feedsOf(made.rows)[0]!.likely).toBe(utc("13:00"));
+    const gaps = gapsOf(made.rows, utc("11:00"));
+    expect(Math.max(...gaps.map((gap) => gap.min))).toBeLessThanOrEqual(180);
+  });
+});
+
+/**
+ * Three example days in plain words, for review (LUL114_DUMP_DIR): what the server saved, one
+ * line per row, with who planned it. They are checked like every other plan here.
+ */
+describe("LUL-114: example timelines", () => {
+  const ctx = setupApi();
+  const SERVER_WHY = "Newborns feed often, day and night. The time is a guide.";
+  const time12 = (iso: string, nowIso: string) => {
+    const format = (value: string, options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, ...options }).format(new Date(value));
+    const clock = format(iso, { hour: "numeric", minute: "2-digit" });
+    return format(iso, { day: "numeric" }) === format(nowIso, { day: "numeric" }) ? clock : `${clock} (next day)`;
+  };
+
+  function writeTimeline(
+    name: string,
+    intro: string[],
+    nowIso: string,
+    rows: (Row & { why?: string })[],
+    statusLine: string | null,
+    movedByServer: string[] = [],
+  ) {
+    const dir = process.env.LUL114_DUMP_DIR;
+    if (!dir) return;
+    const kind = (r: Row) =>
+      r.kind === "nap"
+        ? "Nap"
+        : r.kind === "bedtime"
+          ? "Bedtime"
+          : r.id.startsWith("feed-n")
+            ? "Night feed"
+            : "Feed";
+    const lines = [
+      ...intro,
+      "",
+      `Line shown on the Home screen: "${statusLine ?? ""}"`,
+      "",
+      ...[...rows]
+        .sort((a, b) => ms(a.likely) - ms(b.likely))
+        .map((r) => {
+          const who =
+            r.kind === "feed" && r.why === SERVER_WHY
+              ? "added by the server"
+              : movedByServer.includes(r.id)
+                ? "planned by the model, brought earlier by the server"
+                : "planned by the model";
+          return `- **About ${time12(r.likely, nowIso)}** — ${kind(r)}. ${r.why ?? ""} _(${who})_`;
+        }),
+      "",
+    ];
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${name}.md`), `${lines.join("\n")}\n`);
+  }
+  const modelFeed = (id: string, time: string, why: string, method: string, dayOffset = 0) =>
+    row(
+      id,
+      "feed",
+      new Date(ms(at(time, dayOffset)) - 20 * MIN).toISOString(),
+      at(time, dayOffset),
+      new Date(ms(at(time, dayOffset)) + 20 * MIN).toISOString(),
+      why,
+      { method },
+    );
+
+  it("(a) a 2-week-old with nothing logged, first plan at 7:00 PM", async () => {
+    const { plan: made, statusLine } = await firstPlanAt7pm(ctx, { days: 14 });
+    expectFeeds(made.rows, BAND_0_14, utc("19:00"));
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    writeTimeline(
+      "timeline-a",
+      [
+        "## (a) A 2-week-old, nothing logged yet, first plan at 7:00 PM",
+        "",
+        "Mixed feeding (breast and formula). No feed and no sleep is logged. The model planned the two evening naps and bedtime and no feed. At this age (0–14 days) feeds are 2 to 3 hours apart and never more than 3 hours, day or night; breast or mixed feeding uses the short end, so the server planned a feed every 2 hours, counted from the moment the plan was made.",
+      ],
+      utc("19:00"),
+      made.rows,
+      statusLine,
+    );
+  });
+
+  it("(b) a breastfed 5-week-old with three feeds logged", async () => {
+    const { token } = await signIn(ctx, { days: 35, feedingTypes: ["breast"] });
+    ctx.setNow(utc("16:00"));
+    const sleeps = [
+      row("nap-4", "nap", at("16:35"), at("16:45"), at("17:00"), "About an hour awake since the last feed.", { durationMin: 60 }),
+      row("nap-5", "nap", at("18:50"), at("19:00"), at("19:15"), "A short evening nap before bedtime.", { durationMin: 40 }),
+      row("bedtime", "bedtime", at("21:15"), at("21:30"), at("22:00"), "A usual bedtime at five weeks.", { durationMin: 540 }),
+    ];
+    const own = [
+      modelFeed("feed-1", "17:55", "About two and a half hours after the 3:20 PM feed, once the nap is over.", "breast"),
+      modelFeed("feed-2", "20:30", "A feed before the bedtime routine.", "breast"),
+    ];
+    ctx.openrouter.script(calls(plan([...sleeps, ...own], "Next nap around 4:45 PM, next feed around 5:55 PM."), reply("Planned.")));
+    const pushed = await push(token, ["10:10", "12:45", "15:20"].map((time) => event("feed_breast", at(time), { sides: ["left"] })));
+    expect(pushed.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    const made = pushed.body.update.plan as PlanDto;
+    expect(made.status).toBe("fresh");
+    // The model's two feeds are kept as sent.
+    expect(feedsOf(made.rows).slice(0, 2).map((r) => [r.id, r.likely])).toEqual([
+      ["feed-1", utc("17:55")],
+      ["feed-2", utc("20:30")],
+    ]);
+    const gaps = gapsOf(made.rows, utc("15:20"));
+    for (const gap of gaps) expect(gap.min).toBeLessThanOrEqual(240);
+    expect(Math.max(...gaps.filter((gap) => ms(gap.to) <= ms(utc("21:30"))).map((gap) => gap.min))).toBeLessThanOrEqual(210);
+    // Logged 2 h 35 apart: the server's feeds are 2 h 35 apart.
+    expect(gaps.slice(2).map((gap) => gap.min)).toEqual(gaps.slice(2).map(() => 155));
+    writeTimeline(
+      "timeline-b",
+      [
+        "## (b) A breastfed 5-week-old with three feeds logged, plan made at 4:00 PM",
+        "",
+        "Feeds were logged at 10:10 AM, 12:45 PM and 3:20 PM, which is 2 hours 35 minutes apart. The model planned the sleeps and the next two feeds. At this age (29–56 days) feeds are 2 hours 30 to 3 hours 30 apart, with at most 3 hours 30 between feeds by day and 4 hours at night. Three feeds are logged, so the server follows the baby's own rhythm (2 hours 35) for the feeds it adds after the model's.",
+      ],
+      utc("16:00"),
+      made.rows,
+      pushed.body.update.statusLine,
+    );
+  });
+
+  it("(c) a 7-week-old on formula with three feeds logged", async () => {
+    const { token } = await signIn(ctx, { days: 49, feedingTypes: ["formula"] });
+    ctx.setNow(utc("16:30"));
+    const sleeps = [
+      row("nap-4", "nap", at("17:05"), at("17:15"), at("17:30"), "About an hour and a quarter awake.", { durationMin: 60 }),
+      row("bedtime", "bedtime", at("20:45"), at("21:00"), at("21:30"), "A usual bedtime at seven weeks.", { durationMin: 570 }),
+    ];
+    const own = [modelFeed("feed-1", "19:45", "The bottles have been about four hours apart.", "bottle")];
+    ctx.openrouter.script(calls(plan([...sleeps, ...own], "Next nap around 5:15 PM, next bottle around 7:45 PM."), reply("Planned.")));
+    const pushed = await push(token, ["08:00", "12:00", "16:00"].map((time) => event("feed_bottle", at(time), { volumeMl: 110 })));
+    expect(pushed.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    const made = pushed.body.update.plan as PlanDto;
+    expect(made.status).toBe("fresh");
+    // The model planned 3 h 45 after the last bottle: over the 3 h 30 of this age by day, and
+    // too close to it for a feed before. Its bottle is brought to 3 h 30, with its method.
+    expect(made.rows.find((r) => r.id === "feed-1")).toMatchObject({ likely: utc("19:30"), method: "bottle" });
+    expect(feedsOf(made.rows)[1]!.likely).toBe(utc("23:00"));
+    const gaps = gapsOf(made.rows, utc("16:00"));
+    for (const gap of gaps) expect(gap.min, `gap before ${local(gap.to)}`).toBeLessThanOrEqual(240);
+    expect(gaps[0]!.min).toBeLessThanOrEqual(210);
+    writeTimeline(
+      "timeline-c",
+      [
+        "## (c) A 7-week-old on formula with three feeds logged, plan made at 4:30 PM",
+        "",
+        "Bottles were logged at 8:00 AM, 12:00 PM and 4:00 PM, which is 4 hours apart. The model planned one nap, bedtime and one bottle at 7:45 PM, 3 hours 45 after the last one. At this age (29–56 days) the longest gap is 3 hours 30 by day and 4 hours at night, and the baby's own 4-hour rhythm is held to 3 hours 30. So the server brought the model's bottle 15 minutes earlier, to 7:30 PM, and added the feeds after it, 3 hours 30 apart.",
+      ],
+      utc("16:30"),
+      made.rows,
+      pushed.body.update.statusLine,
+      ["feed-1"],
+    );
   });
 });

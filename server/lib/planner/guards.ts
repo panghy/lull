@@ -509,9 +509,9 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
 
 /**
  * LUL-114: the longest gap between two feeds of a baby of up to 8 weeks. A check of its own,
- * beside `inspectBounds`: the turn asks the model once to correct the gaps (`feed_gap`), and
- * the server then plans the feeds that are still missing (newborn-feeds.ts), so no row is
- * dropped and the plan is not flagged for it.
+ * beside `inspectBounds`, and for the log only (`feed_gap`): a gap is never sent back to the
+ * model and never flags the plan. The server plans the feeds that are missing
+ * (newborn-feeds.ts), so the saved plan has no such gap whatever the model sent.
  */
 export function newbornFeedGapProblems(
   rows: PlanRow[],
@@ -525,9 +525,7 @@ export function newbornFeedGapProblems(
       `No milk feed is planned between ${local(gap.from)} and ${local(gap.to)}` +
       `${gap.toEnd ? " (where the plan ends)" : ""}: ${duration(gap.gapMin)}. At this age the ` +
       `longest gap between two feeds is ${duration(gap.maxMin)} ` +
-      `${gap.night ? "at night" : "by day"} (context: newbornFeeds). Send update_plan again with ` +
-      'a milk feed (kind "feed") in that gap; baby.dreamFeed does not apply to these feeds, and ' +
-      "a feed may be planned during a nap or the night.",
+      `${gap.night ? "at night" : "by day"}. The server plans the missing feeds.`,
   }));
 }
 

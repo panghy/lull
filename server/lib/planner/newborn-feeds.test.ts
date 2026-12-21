@@ -225,12 +225,31 @@ describe("fillNewbornFeeds", () => {
     expect(minutesFromNow(rows).slice(0, 3)).toEqual([70, 190, 310]);
   });
 
-  it("never moves or removes a feed the model planned, and fills the gap between two", () => {
+  it("keeps the feeds the model planned, and fills the gap between two", () => {
     const model = [feed("feed-1", 100, { method: "bottle" }), feed("feed-n1", 400)];
     const rows = fillNewbornFeeds([...EVENING, ...model], planFor(20, { events: bottles(-40) }));
     expect(rows.filter((row) => row.why === "The model's own.")).toEqual(model);
     // 100 to 400 is 5 h, the later feed in the night (longest gap 3 h 30): one feed between.
     expect(minutesFromNow(rows).slice(0, 3)).toEqual([100, 220, 400]);
+  });
+
+  it("brings a feed of the model earlier when it is a little past the longest gap", () => {
+    // 29-56 days, formula: 3 h 30 by day. Fed 30 min ago; the model's bottle is 3 h 45 after.
+    const own = feed("feed-1", 195, { method: "bottle", volumeMl: { min: 100, max: 120 } });
+    const rows = fillNewbornFeeds([sleep("nap-4", "nap", 45), own], planFor(49, { types: ["formula"], events: bottles(-30) }));
+    // One feed there, not two a few minutes apart: the model's, at 3 h 30, with its amount.
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([180, 390]);
+    expect(feeds(rows)[0]).toMatchObject({
+      id: "feed-1",
+      why: "The model's own.",
+      method: "bottle",
+      volumeMl: { min: 100, max: 120 },
+      earliest: t(165),
+      latest: t(195),
+    });
+    // A feed that is far past it stays where it is, and feeds are planned before it.
+    const far = fillNewbornFeeds([feed("feed-1", 500)], planFor(49, { types: ["formula"], events: bottles(-30) }));
+    expect(minutesFromNow(far).slice(0, 3)).toEqual([180, 350, 500]);
   });
 
   it("allows the night's longer gap only before a feed in the night", () => {
@@ -239,8 +258,9 @@ describe("fillNewbornFeeds", () => {
     const night = [feed("feed-1", 170), feed("feed-n1", 380), feed("feed-n2", 590)];
     expect(minutesFromNow(fillNewbornFeeds([...EVENING, ...night], plan)).slice(0, 3)).toEqual([170, 380, 590]);
     const day = [feed("feed-1", 170), feed("feed-2", 380)];
-    expect(minutesFromNow(fillNewbornFeeds([sleep("nap-5", "nap", 40), ...day], plan)).slice(0, 3)).toEqual([
-      170, 290, 380,
+    // By day 3 h 30 is too long, and too short for a feed between: the later feed comes to 3 h.
+    expect(minutesFromNow(fillNewbornFeeds([sleep("nap-5", "nap", 40), ...day], plan)).slice(0, 2)).toEqual([
+      170, 350,
     ]);
   });
 

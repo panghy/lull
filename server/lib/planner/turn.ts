@@ -654,9 +654,6 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     ) {
       problems.push({ kind: "missing_feeds", detail: MISSING_FEEDS_DETAIL });
     }
-    // LUL-114: up to 8 weeks no gap between feeds is longer than the age band allows.
-    const newborn = draft.planChanged && draft.rows ? newbornFeedPlanOf(context, eventsOf(draft), now) : null;
-    if (newborn && draft.rows) problems.push(...newbornFeedGapProblems(draft.rows, newborn, timeZone));
     return problems;
   };
 
@@ -1218,6 +1215,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // LUL-114: up to 8 weeks the server plans the feeds the plan is still missing, day and
       // night, whether or not the model planned any and whether or not a feed is logged yet.
       const newborn = newbornFeedPlanOf(context, liveEvents, now);
+      // A gap of the model's plan that is longer than the age band allows is not sent back to
+      // the model and does not flag the plan: the fill below is the guarantee. It is logged.
+      const gaps = newborn ? newbornFeedGapProblems(keptRows, newborn, timeZone) : [];
+      if (gaps.length > 0) {
+        console.warn("planner filled newborn feed gaps", {
+          event: "feed_gap",
+          turnId,
+          gaps: gaps.map((gap) => gap.detail),
+        });
+        await appendCallValidation(db, lastCallId, `feed_gap: ${gaps.length} filled`);
+      }
       const withFeeds = newborn
         ? fillNewbornFeeds(carryNewbornFeeds(keptRows, inForce, newborn), newborn, inForce)
         : keptRows;

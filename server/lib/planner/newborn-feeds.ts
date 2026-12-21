@@ -16,10 +16,12 @@
  * feeds out. A newborn's context tells it the spacing and the rule (`newbornFeedsForModel`),
  * and the rest is plain code, run on the rows of a plan the model has made:
  *
- * - `newbornFeedGaps`: the gaps of the model's plan that are too long, for the bounds check
- *   (guards.ts, `newbornFeedGapProblems`): the model is asked once to correct them.
- * - `carryNewbornFeeds` and `fillNewbornFeeds`: whatever is still missing is planned by the
- *   server. A feed the model planned is never moved or removed.
+ * - `carryNewbornFeeds` and `fillNewbornFeeds`: whatever is missing is planned by the server.
+ *   This is the guarantee. A feed the model planned is never removed, and it is moved only
+ *   when it is a little past the longest gap (see `fillNewbornFeeds`).
+ * - `newbornFeedGaps`: the gaps of the model's plan that were too long, for the log
+ *   (guards.ts, `newbornFeedGapProblems`). The model is not asked again and the plan is not
+ *   flagged: no model call is added.
  *
  * The age is the one the reference ranges are read for: the corrected age for a baby born more
  * than 3 weeks early (age.ts), the age from birth otherwise.
@@ -165,7 +167,7 @@ export const NEWBORN_FEEDS_RULE =
   'feeds are regular feeds: baby.dreamFeed "off" does not remove them. Feeding comes before ' +
   "sleep: where a nap or the night would push a feed past the longest gap, move the nap or " +
   "plan the feed during it. The times are a guide: the baby is fed on hunger cues. The server " +
-  "checks the gaps and adds a feed that is missing.";
+  "adds any feed that is missing.";
 
 /** For the model's context: the spacing and the longest gaps of this baby, in minutes. */
 export function newbornFeedsForModel(plan: NewbornFeedPlan): Record<string, unknown> {
@@ -334,7 +336,9 @@ const clamp = (value: number, low: number, high: number) => Math.min(Math.max(va
 /**
  * Plans the feeds a newborn's plan is missing for the 24 h from now: one every `spacingMs`
  * from the last logged feed (from now when none is logged), wherever the plan has a gap longer
- * than the band's longest gap. The rows already in the plan stay as they are.
+ * than the band's longest gap. The rows already in the plan stay as they are, with one
+ * exception: a feed of the model that is past the longest gap, but so little that no feed
+ * fits before it at the band's shortest spacing, is planned earlier, at the longest gap.
  *
  * - A feed is planned at the end of a planned nap, or at its start, in place of inside it, as
  *   long as that keeps the band's gaps. If it does not, the feed wins: it is planned inside
@@ -358,6 +362,13 @@ export function fillNewbornFeeds(
   const night = nightOf(rows, plan);
   const spans = napSpans(rows, plan);
   const planned = plannedFeedTimes(rows, nowMs);
+  /** The model's feeds that are not due yet, by time: one of them may have to come earlier. */
+  const movable = new Map(
+    rows
+      .filter((row) => isFeed(row) && !row.dueNow && Date.parse(row.likely) > nowMs)
+      .map((row) => [Date.parse(row.likely), row] as const),
+  );
+  const moved = new Map<string, PlanRow>();
 
   const ids = new Set(rows.map((row) => row.id));
   const nextId = (at: number): string => {
@@ -419,6 +430,25 @@ export function fillNewbornFeeds(
       continue;
     }
     if (base + dayMax >= end) break;
+    const late = next !== null ? movable.get(next) : undefined;
+    if (next !== null && late && next - base < 2 * minGap && base + dayMax > nowMs) {
+      // The model's feed is past the longest gap by so little that no feed fits before it
+      // (it would be less than the shortest spacing from one of the two): two feeds a few
+      // minutes apart help nobody. Its own feed comes earlier, to the longest
+      // gap, with its window, its method and its amount.
+      const to = base + dayMax;
+      const delta = to - next;
+      const { dueAt: _dueAt, ...kept } = late;
+      moved.set(late.id, {
+        ...kept,
+        earliest: new Date(Math.max(nowMs, Date.parse(late.earliest) + delta)).toISOString(),
+        likely: new Date(to).toISOString(),
+        latest: new Date(Date.parse(late.latest) + delta).toISOString(),
+      });
+      last = to;
+      index += 1;
+      continue;
+    }
     let at = base + spacingMs;
     if (next !== null) {
       // Where it can be, the feed is also a band's gap before the feed after it.
@@ -430,7 +460,8 @@ export function fillNewbornFeeds(
     added.push(rowAt(at));
     last = at;
   }
-  return added.length > 0 ? byLikely([...rows, ...added]) : rows;
+  if (added.length === 0 && moved.size === 0) return rows;
+  return byLikely([...rows.map((row) => moved.get(row.id) ?? row), ...added]);
 }
 
 /**
