@@ -1060,14 +1060,14 @@ final class AppStore {
                     await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
                     continue
                 }
-                if let e = error as? APIError, case .openSleep(let found) = e, let info = found {
+                if let e = error as? APIError, case .openSleep(let found) = e {
                     // LUL-112: a sleep is open on the server (another phone started it): nothing was saved. One by one, to find the new sleep.
                     if batch.count > 1 { batchLimit = 1; continue }
                     let rejected = batch[0].event
                     dropRejected(opID: batch[0].opID, eventID: rejected.id, kind: "put")
-                    lastError = nil
                     needsPlan = true
-                    if onScreen { askAfterConflict(info, rejected: rejected); sleepStateChanged() }
+                    if onScreen { await askAfterConflict(found, rejected: rejected); sleepStateChanged() }
+                    else { lastError = OpenSleepAsk.offScreenMessage(baby: BabyRef(baby: babies.first { $0.id.lowercased() == opBaby.lowercased() })) }
                     continue
                 }
                 if let e = error as? APIError, Self.isRefusal(e) {
@@ -1239,12 +1239,11 @@ final class AppStore {
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
             case .openSleep(let found):
-                guard let info = found else { return .skip }
-                // LUL-112: re-opening a sleep while another is open: nothing changed on the server; ask in the same sheet, and the
-                // next pull brings the server's copy back
+                // LUL-112: re-opening a sleep while another is open: nothing changed on the server. The op is removed whatever the parent
+                // answers (cursor reset: the next pull brings the server's copy back), and the same sheet asks.
                 dropRejected(opID: opID, eventID: eventID, kind: "patch")
-                lastError = nil
-                if op.babyId == currentKey { askAfterConflict(info, rejected: event, reopening: true) }
+                if op.babyId == currentKey { await askAfterConflict(found, rejected: event, reopening: true) }
+                else { lastError = OpenSleepAsk.offScreenMessage(baby: BabyRef(baby: babies.first { $0.id.lowercased() == op.babyId.lowercased() })) }
                 return .done(needsPlan: true)
             default:
                 if e.isBabyNotFound { return .babyGone }

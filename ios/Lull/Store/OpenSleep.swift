@@ -21,7 +21,8 @@ nonisolated struct OpenSleepInfo: Codable, Equatable {
 nonisolated struct OpenSleepConflictBody: Decodable {
     nonisolated struct Err: Decodable { var code: String }
     var error: Err
-    var openSleep: OpenSleepInfo
+    /// Optional: the code alone is enough to drop the write and ask; the app then reads the open sleep from a refresh.
+    var openSleep: OpenSleepInfo?
 }
 
 /// What the sheet asks, and what it allows.
@@ -48,8 +49,15 @@ struct OpenSleepAsk: Equatable, Identifiable {
         return n.isEmpty ? nil : n
     }
 
-    var earliestWake: Date { open.start }
-    static func offScreenMessage(baby: BabyRef) -> String { "" }
+    /// The open sleep lasted at least a minute: the wake is strictly after its start.
+    var earliestWake: Date { open.start.addingTimeInterval(60) }
+    /// Nothing can be picked: the new sleep starts (or now is) less than a minute after the open one began, or before it.
+    var rangeIsEmpty: Bool { latestAllowedWake < earliestWake }
+    /// For a 409 on a baby that is not on screen.
+    static func offScreenMessage(baby: BabyRef) -> String {
+        let owner = baby.possessiveName
+        return "\(owner.prefix(1).uppercased() + owner.dropFirst()) sleep wasn't saved: another sleep is open. Check History."
+    }
 
     var title: String {
         let t = Fmt.time(open.start, calendar: calendar)
@@ -60,18 +68,20 @@ struct OpenSleepAsk: Equatable, Identifiable {
         }
         let owner = baby.possessiveName
         let cap = owner.prefix(1).uppercased() + owner.dropFirst()
-        return open.isNight ? "\(cap) \(kind) from \(t) is still going." : "\(cap) \(t) \(kind) is still going."
+        let going = open.isNight ? "\(cap) \(kind) from \(t) is still going." : "\(cap) \(t) \(kind) is still going."
+        let still = baby.pronoun == .they && baby.alertName == nil ? "Are they" : "Is \(baby.nameOr(baby.subject))"
+        return "\(going) \(still) still asleep?"
     }
 
     /// The latest time the open sleep can end: now, and not after the new sleep starts (it would overlap). Equal to the new start is allowed.
     var latestAllowedWake: Date { min(now, newStart) }
-    func clamped(_ t: Date) -> Date { min(max(t, open.start), latestAllowedWake) }
-    func isAllowedWake(_ t: Date) -> Bool { t >= open.start && t <= latestAllowedWake }
+    func clamped(_ t: Date) -> Date { min(max(t, earliestWake), latestAllowedWake) }
+    func isAllowedWake(_ t: Date) -> Bool { t >= earliestWake && t <= latestAllowedWake }
 
     /// The picker's start: the expected wake (when it passed, or the sleep was forgotten, that is what it says), else a sensible length.
     var defaultWake: Date {
         if let e = open.expectedWakeAt { return clamped(e) }
-        return clamped(open.start.addingTimeInterval(open.isNight ? 10 * 3600 : 3600))
+        return clamped(latestAllowedWake)   // no plan: now, so the readout, the hint and the Now chip agree
     }
 }
 
@@ -99,9 +109,13 @@ extension AppStore {
     }
 
     /// The Asleep sheet's confirm, or the + sheet's still-asleep: starts the sleep, or asks when one is open.
-    func startSleep(_ c: SleepConfirm) -> SleepStart {
+    /// `willAsk` runs just before the sheet is set, so the sheet that asked can close first (History's + presents the Log sheet itself).
+    func startSleep(_ c: SleepConfirm, willAsk: () -> Void = {}) -> SleepStart {
         if let open = home.openSleep {
+            // A sleep that began before the open one is an overlap, not a question: the old overlap message stays.
+            guard c.start >= open.start else { return .refused }
             let a = openSleepAsk(for: open, newStart: c.start, location: c.location)
+            willAsk()
             openSleepAsk = a
             return .ask(a)
         }
@@ -109,7 +123,17 @@ extension AppStore {
     }
 
     /// The server said 409 `open_sleep` to a sleep this phone started: drop that sleep and ask with the server's open sleep.
-    func askAfterConflict(_ info: OpenSleepInfo, rejected e: EventDTO, reopening: Bool = false) {
+    func askAfterConflict(_ found: OpenSleepInfo?, rejected e: EventDTO, reopening: Bool = false) async {
+        var info: OpenSleepInfo
+        if let found { info = found }
+        else {
+            // The 409 named no sleep: the refresh finds the open one (else the parent gets a plain line)
+            await refresh()
+            guard let open = home.openSleep, open.id != e.id else { lastError = "Another sleep is open. Check History."; return }
+            info = openSleepAsk(for: open, newStart: e.start, location: "").open
+        }
+        // A sleep this phone's own member started is not "another caregiver's"
+        if let mine = familyAccount()?.member.id.lowercased(), info.startedBy?.memberId.lowercased() == mine { info.startedBy = nil }
         openSleepAsk = OpenSleepAsk(open: info, newStart: e.start, location: e.text("location") ?? prefs.lastLocation, now: now, baby: ref,
                                     latestWake: nil, calendar: calendar, reopening: reopening)
     }
@@ -121,10 +145,12 @@ extension AppStore {
     /// Woke earlier: the open sleep ends at `end` (capped at now), then the new one starts; both go to the server in one batch.
     /// False, and nothing changes, when `end` is before the open sleep's start.
     func answerWokeEarlier(at end: Date) async -> WokeEarlierResult {
-        guard let a = openSleepAsk, end >= a.open.start else { return .beforeStart }
+        guard let a = openSleepAsk else { return .beforeStart }
+        guard !a.rangeIsEmpty, end >= a.earliestWake else { return .beforeStart }
         let at = a.clamped(end)
         if event(id: a.open.id) == nil { await refresh() }   // another phone's sleep: bring it in first
-        var open = event(id: a.open.id) ?? EventDTO(id: a.open.id, type: EventKind.sleep, start: a.open.start, payload: ["location": .string(a.location)], source: "tap")
+        // never invent the open sleep: without it (offline) nothing is written
+        guard var open = event(id: a.open.id) else { return .unreachable }
         open.end = at
         update(open, forcePut: true)
         logSleep(start: a.newStart, end: nil, location: a.location)

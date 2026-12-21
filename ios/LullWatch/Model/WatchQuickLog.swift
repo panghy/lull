@@ -182,7 +182,7 @@ nonisolated enum WatchQuickLog {
             if let id = state.openSleepId {
                 let since = snapshot.events.values.joined().first { $0.id == id }?.startAt
                 return WatchPlannedLog(ops: [], undo: nil, title: "Already asleep", detail: nil,
-                                       notice: since.map { "Already asleep since \(Fmt.time($0))" } ?? "Already asleep")
+                                       notice: since.map { "Asleep since \(WatchFmt.short($0))" } ?? "Already asleep")
             }
             return created(event(EventKind.sleep, payload: ["location": .string(snapshot.lastLocation)]), "Asleep")
         case .wokeUp:

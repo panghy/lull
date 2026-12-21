@@ -53,7 +53,8 @@ struct NowView: View {
         }
         .sheet(isPresented: Binding(get: { store.alreadyAsleepNotice != nil }, set: { if !$0 { store.alreadyAsleepNotice = nil } })) {
             VStack(spacing: 10) {
-                Text(store.alreadyAsleepNotice ?? "").font(.headline).multilineTextAlignment(.center).accessibilityIdentifier("alreadyAsleep")
+                Text("Already asleep").font(.headline).multilineTextAlignment(.center).accessibilityIdentifier("alreadyAsleep")
+                if let since = store.alreadyAsleepNotice, since != "Already asleep" { Text(since).font(.footnote).multilineTextAlignment(.center) }
                 Button("Done") { store.alreadyAsleepNotice = nil }.accessibilityIdentifier("alreadyAsleep.done")
             }
         }

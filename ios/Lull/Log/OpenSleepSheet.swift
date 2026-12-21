@@ -9,7 +9,9 @@ struct OpenSleepSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picking: Bool
     @State private var wake: Date
-    @State private var failed = false
+    @State private var failure: String?
+    @State private var fitted: CGFloat = 340
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(store: AppStore, ask: OpenSleepAsk) {
         self.store = store; self.ask = ask
@@ -18,7 +20,7 @@ struct OpenSleepSheet: View {
     }
 
     /// Cancel is quiet, not faint: at least 4.5 : 1 in every tint (the night's dim text is about 4 : 1).
-    static func cancelColor(_ p: TintPalette) -> Color { p.dim }
+    static func cancelColor(_ p: TintPalette) -> Color { p.text }
 
     private func stillAsleep() -> some View {
         Button { store.answerStillAsleep(); dismiss() } label: { Text("Still asleep").frame(maxWidth: .infinity) }
@@ -35,10 +37,16 @@ struct OpenSleepSheet: View {
             Text(ask.title).font(Theme.display(24)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader).accessibilitySortPriority(10).accessibilityIdentifier("open.title")
             if picking {
-                TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.open.start, id: "wake")
-                if failed { Text("That is before the sleep began.").font(Theme.ui(14)).foregroundStyle(Theme.sand) }
+                TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.earliestWake, id: "wake")
+                if let failure { Text(failure).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("open.failure") }
                 Button {
-                    Task { if await store.answerWokeEarlier(at: wake) == .saved { dismiss() } else { failed = true } }
+                    Task {
+                        switch await store.answerWokeEarlier(at: wake) {
+                        case .saved: dismiss()
+                        case .beforeStart: failure = "That is before the sleep began."
+                        case .unreachable: failure = "Couldn't reach Lull. Try again."
+                        }
+                    }
                 } label: { Text("Save and start sleep").frame(maxWidth: .infinity) }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("open.save")
             } else if ask.reopening {
@@ -49,9 +57,11 @@ struct OpenSleepSheet: View {
                 stillAsleep(); wokeEarlier()
             }
             Button("Cancel") { store.cancelOpenSleepAsk(); dismiss() }
-                .font(Theme.ui(16)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("open.cancel")
+                .font(Theme.ui(16)).foregroundStyle(Self.cancelColor(TintState.shared.palette)).frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("open.cancel")
         }
         .padding(20)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fitted = $0 }
+        .presentationDetents(Theme.stacksRows(typeSize) ? [.large] : [.height(min(max(fitted + 24, 260), 600)), .large])
         .onDisappear { if store.openSleepAsk?.id == ask.id { store.openSleepAsk = nil } }
     }
 }

@@ -448,7 +448,8 @@ struct SleepEntry: View {
 
     /// A sleep still going is not an overlap for a new open sleep: that is asked about (LUL-112).
     private var overlap: SleepOverlap.Found? {
-        SleepOverlap.find(start: start, end: still ? nil : end, among: store.events, ignoring: still ? store.home.openSleep?.id : nil)
+        SleepOverlap.find(start: start, end: still ? nil : end, among: store.events,
+                          ignoring: still && start >= (store.home.openSleep?.start ?? .distantFuture) ? store.home.openSleep?.id : nil)
     }
 
     /// "Log sleep", or "Log sleep · 1 h 34 min" once it has an end a minute or more after the start.
@@ -463,8 +464,9 @@ struct SleepEntry: View {
                    actionEnabled: overlap == nil && (still || end >= start), back: back,
                    onAction: {
                        if still, store.home.openSleep != nil {
-                           _ = store.startSleep(SleepConfirm(kind: .asleep, start: min(start, store.now), earliest: nil, location: location, sleepID: nil))
-                           return   // the root swaps this sheet for the ask
+                           // this sheet closes first (History's + presents it itself), then the root shows the ask
+                           if case .refused = store.startSleep(SleepConfirm(kind: .asleep, start: min(start, store.now), earliest: nil, location: location, sleepID: nil), willAsk: close) { return }
+                           return
                        }
                        store.logSleep(start: min(start, store.now), end: still ? nil : min(end, store.now), location: location)
                        close()
@@ -544,7 +546,7 @@ struct AsleepConfirmSheet: View {
                    title: SleepCardText.asleepTitle(store.ref),
                    actionTitle: LogText.asleepButton(store.ref), actionID: "confirm.asleep",
                    onAction: {
-                       switch store.startSleep(confirm) {
+                       switch store.startSleep(confirm, willAsk: { dismiss() }) {
                        case .started: dismiss()
                        case .ask: break   // the root swaps this sheet for the ask
                        case .refused: refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged."
