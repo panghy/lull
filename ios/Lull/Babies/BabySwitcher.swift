@@ -47,13 +47,19 @@ struct BabyChip: View {
         if let b = store.babies.first(where: { $0.id == store.currentBabyID }) {
             Button { open = true } label: {
                 HStack(spacing: 6) {
+                    // the initial shrinks to stay inside its circle (it ran out of it, into the name, at the accessibility sizes)
                     BabyAvatar(baby: b, babies: store.babies, size: 24, probe: "babyChip.initial")
+                        .lineLimit(1).minimumScaleFactor(0.4).fixedSize()
                         .layoutProbe("babyChip.avatar")   // LUL-98: LullTests' layout harness (debug only)
-                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).oneLine()
+                    // one line, cut at its tail: the name takes what is left of the row, never the avatar's room
+                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).truncationMode(.tail)
                         .layoutProbe("babyChip.name")
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+                        .fixedSize()
                 }
-                .padding(.leading, 4).padding(.trailing, 10).frame(height: 32)
+                .padding(.leading, 4).padding(.trailing, 10).frame(minHeight: 32)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the chip stops growing at AX1
                 .background(Capsule().fill(Theme.card.opacity(0.85))).overlay(Capsule().stroke(Theme.line))
                 .frame(minHeight: 44).contentShape(Rectangle())
             }

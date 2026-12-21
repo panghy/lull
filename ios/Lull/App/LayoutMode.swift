@@ -240,9 +240,11 @@ struct NavRailView: View {
                             VStack(spacing: 4) {
                                 Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
                                     .layoutProbe("rail.icon.\(item.tab.rawValue)")   // LUL-98: LullTests' layout harness (debug only)
-                                Text(item.title).font(Theme.ui(11.5, weight: .medium))
+                                // LUL-98: one line that shrinks to fit the item, never "H…", and never down over the icon
+                                Text(item.title).font(Theme.ui(11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.6)
                                     .layoutProbe("rail.label.\(item.tab.rawValue)")
                             }
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the labels stop growing at AX1
                             .foregroundStyle(on ? Theme.accent : Color.secondary)
                             .frame(width: 64, height: 62)
                             .layoutProbe("rail.item.\(item.tab.rawValue)")
