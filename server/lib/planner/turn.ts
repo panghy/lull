@@ -141,6 +141,7 @@ import {
   lastModelRows,
   latestPlanRow,
   linkOpenSleep,
+  planRowsDiffer,
   shiftPlan,
   snapshotLinkedSleepRows,
   syncOverdueFeeds,
@@ -1758,21 +1759,4 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     events: written,
     question: saved.set ?? null,
   };
-}
-
-/**
- * Whether the rows in force differ in what the parent sees (LUL-82): ids, kinds, the start
- * times and "Feed now". A feed that is due now has its likely time pinned to now on every
- * turn, so that time alone is not a change.
- */
-function planRowsDiffer(before: PlanRow[] | null, after: PlanRow[]): boolean {
-  if (!before || before.length !== after.length) return true;
-  const at = (time: string | undefined) => (time === undefined ? NaN : Date.parse(time));
-  const old = new Map(before.map((row) => [row.id, row]));
-  return after.some((row) => {
-    const was = old.get(row.id);
-    if (!was || was.kind !== row.kind || Boolean(was.dueNow) !== Boolean(row.dueNow)) return true;
-    if (at(was.earliest) !== at(row.earliest) || at(was.latest) !== at(row.latest)) return true;
-    return !(row.dueNow && was.dueNow) && at(was.likely) !== at(row.likely);
-  });
 }

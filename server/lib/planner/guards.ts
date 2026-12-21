@@ -1516,9 +1516,12 @@ function fitsStatus(text: string): boolean {
 /**
  * The Home status line made from a reply, when the plan changed and the model sent no
  * statusLine (LUL-82). The reply comes without its "Suggest:" line. The first line of the
- * reply when it fits; else the first sentence that fits, from the rest of the reply (a first
- * line that is filler is skipped), else nothing: the caller clears the stored line then. A
- * line never holds a plan row id. The caller still runs unsafeAdvice on the result.
+ * reply when it fits. Else, from the rest (a first line that is filler is skipped): a whole
+ * line that fits, or else the first sentence that is not filler, when it fits. A sentence
+ * ends at . ! or ? before a space or the end, so "2.5 oz", "12.30" and "p.m." stay whole. A
+ * first sentence that is too long gives nothing (a later one has lost its context), and a
+ * line never holds a plan row id: the caller clears the stored line then. The caller still
+ * runs unsafeAdvice on the result.
  */
 export function statusLineFromReply(reply: string | undefined): string | undefined {
   const lines = (reply ?? "")
@@ -1528,10 +1531,12 @@ export function statusLineFromReply(reply: string | undefined): string | undefin
   if (lines.length === 0) return undefined;
   if (fitsStatus(lines[0]!)) return lines[0];
   const rest = isFiller(lines[0]!) ? lines.slice(1) : lines;
-  for (const line of rest) {
-    for (const sentence of line.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) ?? []) {
+  for (const [index, line] of rest.entries()) {
+    if ((index > 0 || rest !== lines) && fitsStatus(line)) return line;
+    for (const sentence of line.match(/\S.*?(?:[.!?]+(?=\s|$)|$)/g) ?? []) {
       const text = sentence.trim();
-      if (fitsStatus(text)) return text;
+      if (!text || isFiller(text) || PLAN_ROW_ID_RE.test(text)) continue;
+      return text.length <= STATUS_LINE_MAX ? text : undefined;
     }
   }
   return undefined;
