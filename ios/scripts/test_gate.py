@@ -5,6 +5,7 @@
     test_gate.py own-sims TAG        < `xcrun simctl list devices -j`   udids of this run's sims (TAG-*)
     test_gate.py summary RUN_DIR T0 T1 [BUILD_T0 BUILD_T1]            wall time per suite, failures, and the verdict
     test_gate.py mem-guard MEM_LOG SWAP_LIMIT_GB MIN_FREE_PCT       why the run must stop for memory, if it must
+    test_gate.py device-tier FILE                                     the device tier's rows (test, device, reason), checked
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
 ("suite os exit t0 t1") and <suite>-<os>.xcresult. The last line is "RESULT: PASS" only if every expected job reported, exited 0,
@@ -12,6 +13,7 @@ ran at least one test, and had no failed test, and the memory guard did not stop
 """
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -195,6 +197,48 @@ def summary_text(run_dir, t0, t1, build=0.0, load_summary=xcresult_summary):
     return "\n".join(lines)
 
 
+# --- the device tier (LUL-84): tests that need a device the gate does not run --------------------------------------------------
+TEST_ID = re.compile(r"^\w+/test\w+$")
+
+
+def read_device_tier(text):
+    """gate/device-tier.tsv: "Class/testName<TAB>device<TAB>reason" per line, # comments. Returns [(test, device, reason)].
+    A row the gate cannot read is an error, never a test silently left in or out."""
+    rows, seen = [], set()
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) != 3 or not all(parts) or not TEST_ID.match(parts[0]):
+            raise ValueError(f"line {n}: want LullUITests Class/testName<TAB>device<TAB>reason: {line!r}")
+        if parts[0] in seen:
+            raise ValueError(f"line {n}: {parts[0]} is listed twice")
+        seen.add(parts[0])
+        rows.append(tuple(parts))
+    return rows
+
+
+TYPE_DECL = re.compile(r"^(?:(?:final|open|public|private|fileprivate)\s+)*(?:class|extension)\s+(\w+)")
+TEST_FUNC = re.compile(r"\bfunc\s+(test\w+)\s*\(")
+
+
+def ui_test_methods(src_dir):
+    """{class: {test methods}} for the swift files in src_dir: a test method belongs to the type (class or extension) declared above it
+    at the top level of its file. Types without test methods are left out."""
+    found = {}
+    for path in sorted(pathlib.Path(src_dir).glob("*.swift")):
+        current = None
+        for line in path.read_text().splitlines():
+            m = TYPE_DECL.match(line)
+            if m:
+                current = m.group(1)
+                continue
+            f = TEST_FUNC.search(line)
+            if f and current:
+                found.setdefault(current, set()).add(f.group(1))
+    return found
+
+
 def main(argv):
     cmd = argv[1]
     if cmd == "stale-sims":
@@ -208,6 +252,14 @@ def main(argv):
         sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?", argv[2]) else 1)
     elif cmd == "green":       # green RUN_DIR: the suite/os pairs already green there, one "suite os" per line
         print("\n".join(" ".join(j) for j in green_jobs(argv[2], xcresult_summary)))
+    elif cmd == "device-tier":  # device-tier FILE: its rows, tab-separated; exit 2 with the line if one cannot be read
+        try:
+            rows = read_device_tier(open(argv[2]).read())
+        except (OSError, ValueError) as e:
+            print(f"{argv[2]}: {e}", file=sys.stderr)
+            sys.exit(2)
+        for r in rows:
+            print("\t".join(r))
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))

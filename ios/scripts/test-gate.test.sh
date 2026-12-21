@@ -40,8 +40,9 @@ if [ "$1" = build-for-testing ]; then   # logged as "build", not "xcodebuild": t
   for a in "$@"; do case "$prev" in -derivedDataPath) mkdir -p "$a/Build/Products"; touch "$a/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun" ;; esac; prev="$a"; done
   exit 0
 fi
-for a in "$@"; do case "$prev" in -resultBundlePath) mkdir -p "$a" ;; esac; prev="$a"; done
+for a in "$@"; do case "$prev" in -resultBundlePath) mkdir -p "$a"; rb="${a##*/}" ;; esac; prev="$a"; done
 echo "xcodebuild $$" >> "$FAKE_STATE/log"
+echo "${rb%.xcresult} $*" >> "$FAKE_STATE/args"   # what each test job was asked to run (LUL-84): "<suite>-<os> <args>"
 # a test runner that drives the load up once it starts (its clones' first boot), as in the TF42 gate
 [ -n "${FAKE_LOAD_AFTER_START:-}" ] && echo "$FAKE_LOAD_AFTER_START" > "$FAKE_STATE/load"
 [ "${FAKE_IGNORE_TERM:-0}" = 1 ] && trap '' TERM   # a test runner that does not stop on TERM
@@ -146,6 +147,7 @@ echo "$out" | grep -q "peak swap: 1.0 GB, lowest free memory: 70%" || fail "the 
 make_repo() { # dir: a repo with the gate and one source file, committed
   rm -rf "$1"; mkdir -p "$1/ios/scripts" "$1/ios/Lull"
   cp "$here/test-gate.sh" "$here/test_gate.py" "$1/ios/scripts/"
+  cp -R "$here/gate" "$1/ios/scripts/"
   echo "let a = 1" > "$1/ios/Lull/A.swift"
   git -C "$1" init -q && git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -qm init
 }
@@ -371,5 +373,55 @@ rc=0; out="$(gate_in "$tmp/r17" "$tmp/o17" --resume)" || rc=$?
 [ ! -e "$tmp/o17/run-1/27.3/phone-27.3-attachments/old.png" ] || fail "17: the rerun pair's old attachments are gone"
 [ -f "$tmp/o17/run-1/27.3/phone-27.3-attachments/manifest.json" ] || fail "17: the rerun exported its own"
 [ -e "$tmp/o17/run-1/27.3/unit-27.3-attachments/kept.png" ] || fail "17: the kept pair keeps its attachments"
+
+# 18. the device tier (LUL-84): its tests are left out of both UI suites (-skip-testing) and printed with their reason, unless
+# --include-device-tier; the iPad list has no dead entry; a changed tier or the flag needs a fresh run; a bad tier file is refused
+args_of() { grep "^$1 " "$tmp/state/args" || true; }   # suite-os: that job's xcodebuild arguments
+tier_gate() { # out_dir [flags...]: phone + pad on 26.5, short tests, no stagger
+  local out="$1"; shift
+  mkdir -p "$out/dd/Build/Products"; touch "$out/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+  env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 LULL_GATE_STAGGER=0 \
+    bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone pad" "$@" "$out" 2>&1
+}
+: > "$tmp/state/args"
+rc=0; out="$(tier_gate "$tmp/t18")" || rc=$?
+[ "$rc" -eq 0 ] || fail "18: the run passes: $out"
+tier_tests="$(grep -v '^#' "$here/gate/device-tier.tsv" | grep . | cut -f1)"
+[ "$(echo "$tier_tests" | wc -l)" -ge 4 ] || fail "18: the tier has its tests: $tier_tests"
+for t in $tier_tests; do
+  for job in phone-26.5 pad-26.5; do
+    args_of "$job" | grep -q -- "-skip-testing:LullUITests/$t\( \|$\)" || fail "18: $job skips $t: $(args_of "$job")"
+  done
+  echo "$out" | grep -q "device tier, not run: $t (" || fail "18: the run says $t is left out, and why: $out"
+done
+echo "$out" | grep -q "LUL-30 lives in the system's vertical bar" || fail "18: with the reason: $out"
+args_of pad-26.5 | grep -q "only-testing:LullUITests/VerticalBarUITests" && fail "18: the iPad runs no VerticalBarUITests test (they skip there): $(args_of pad-26.5)"
+args_of pad-26.5 | grep -q -- "-only-testing:LullUITests/IPadUITests " || fail "18: the iPad list is still run: $(args_of pad-26.5)"
+args_of phone-26.5 | grep -q -- "-only-testing:LullUITests " || fail "18: the phone runs every UI class: $(args_of phone-26.5)"
+: > "$tmp/state/args"
+rc=0; out="$(tier_gate "$tmp/t18b" --include-device-tier)" || rc=$?
+[ "$rc" -eq 0 ] || fail "18: --include-device-tier passes: $out"
+grep -q -- "-skip-testing" "$tmp/state/args" && fail "18: --include-device-tier skips nothing: $(cat "$tmp/state/args")"
+echo "$out" | grep -q "device tier, not run" && fail "18: and says so: $out"
+# --only naming a tier test runs it (an explicit ask); its class alone does not
+: > "$tmp/state/args"
+rc=0; out="$(tier_gate "$tmp/t18c" --only "BabiesUITests/testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear VerticalBarUITests")" || rc=$?
+[ "$rc" -eq 0 ] || fail "18: the --only run passes: $out"
+args_of phone-26.5 | grep -q "skip-testing:LullUITests/BabiesUITests/" && fail "18: a tier test named in --only runs: $(args_of phone-26.5)"
+args_of phone-26.5 | grep -q "skip-testing:LullUITests/VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus " || fail "18: a class in --only keeps its tier tests out: $(args_of phone-26.5)"
+# a resume across the flag, or with a changed tier, is refused; a bad tier file stops the gate before any work
+make_repo "$tmp/r18"
+rc=0; out="$(gate_in "$tmp/r18" "$tmp/o18")" || rc=$?
+[ "$rc" -eq 0 ] || fail "18: the first run passes: $out"
+rc=0; out="$(gate_in "$tmp/r18" "$tmp/o18" --resume --include-device-tier)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "18: a resume with --include-device-tier is refused: $out"
+printf 'HomeUITests/testX\tiPhone SE\twhy\n' >> "$tmp/r18/ios/scripts/gate/device-tier.tsv"
+rc=0; out="$(gate_in "$tmp/r18" "$tmp/o18" --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "18: a changed device tier is refused: $out"
+printf 'HomeUITests/testY\tno reason\n' >> "$tmp/r18/ios/scripts/gate/device-tier.tsv"
+n0="$(jobs_now)"; rc=0; out="$(gate_in "$tmp/r18" "$tmp/o18b")" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "device-tier.tsv: line" || fail "18: a bad tier file is refused: $out"
+[ "$(jobs_now)" = "$n0" ] || fail "18: before any test job"
+bad_flag "unknown option --include-device-tiers" --include-device-tiers
 
 echo "test-gate.test.sh: all passed"

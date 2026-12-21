@@ -2,7 +2,9 @@
 """Tests for test_gate.py (no simulator, no Xcode). Run: python3 ios/scripts/test_gate_test.py"""
 import os
 import pathlib
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -225,6 +227,91 @@ class RunDirTests(unittest.TestCase):
 
     def test_no_run_dir_has_nothing_green(self):
         self.assertEqual(test_gate.green_jobs(os.path.join(self.d, "missing"), lambda b: summary(5, 0)), [])
+
+
+IOS = HERE.parent
+DEVICE_TIER = HERE / "gate/device-tier.tsv"
+
+
+def pad_tests():
+    """PAD_TESTS from test-gate.sh: the iPad suite's classes and tests."""
+    m = re.search(r'^PAD_TESTS="([^"]*)"', (HERE / "test-gate.sh").read_text(), re.M)
+    return m.group(1).split()
+
+
+class UITestScanTests(unittest.TestCase):
+    def test_methods_belong_to_the_type_declared_above_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "A.swift").write_text(
+                "final class AUITests: XCTestCase {\n    @MainActor func testOne() throws {}\n    func helper() {}\n}\n"
+                "extension AUITests {\n    func testTwo() {}\n}\n"
+                "final class BUITests: LullUITestCase {\n    func testThree() {}\n}\nextension XCUIElement { func tap2() {} }\n")
+            self.assertEqual(test_gate.ui_test_methods(d), {"AUITests": {"testOne", "testTwo"}, "BUITests": {"testThree"}})
+
+    def test_the_real_suite_is_found(self):
+        found = test_gate.ui_test_methods(IOS / "LullUITests")
+        self.assertIn("testTheVerticalBarKeepsExactlyOnePlus", found["VerticalBarUITests"])
+        self.assertIn("testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear", found["BabiesUITests"])
+        self.assertNotIn("LullUITestCase", found, "the shared base class has no tests of its own")
+
+
+class DeviceTierTests(unittest.TestCase):
+    def test_reads_tab_separated_rows_and_skips_comments(self):
+        rows = test_gate.read_device_tier("# a comment\n\nAUITests/testOne\tiPhone SE\twhy\n")
+        self.assertEqual(rows, [("AUITests/testOne", "iPhone SE", "why")])
+
+    def test_a_malformed_row_is_refused_never_skipped(self):
+        for bad in ("AUITests/testOne\tiPhone SE\n",            # no reason
+                    "AUITests/testOne\tiPhone SE\t \n",          # an empty reason
+                    "AUITests\tiPhone SE\twhy\n",                # a whole class: the tier is test by test
+                    "AUITests/helper\tiPhone SE\twhy\n",         # not a test method
+                    "AUITests/testOne\tSE\twhy\nAUITests/testOne\tSE\twhy\n"):   # twice
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.read_device_tier(bad)
+
+    def test_every_entry_is_an_existing_ui_test(self):
+        found = test_gate.ui_test_methods(IOS / "LullUITests")
+        rows = test_gate.read_device_tier(DEVICE_TIER.read_text())
+        self.assertTrue(rows)
+        for test, device, reason in rows:
+            cls, method = test.split("/")
+            self.assertIn(method, found.get(cls, set()), f"{test} is not a test in LullUITests")
+
+    def test_the_tier_is_not_also_on_the_ipad_list(self):
+        rows = {t for t, _, _ in test_gate.read_device_tier(DEVICE_TIER.read_text())}
+        self.assertFalse(rows & set(pad_tests()))
+
+    def test_the_cli_prints_the_rows_and_refuses_a_bad_file(self):
+        out = subprocess.run([sys.executable, str(HERE / "test_gate.py"), "device-tier", str(DEVICE_TIER)],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus\t", out.stdout)
+        with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
+            f.write("AUITests/testOne\tno reason\n")
+        try:
+            out = subprocess.run([sys.executable, str(HERE / "test_gate.py"), "device-tier", f.name], capture_output=True, text=True)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("line 1", out.stderr)
+
+
+class PadListTests(unittest.TestCase):
+    """LUL-84: every PAD_TESTS entry exists and can run on the iPad (VerticalBarUITests skips unless on a phone: its entry was dead)."""
+    def test_every_entry_is_an_existing_class_or_test(self):
+        found = test_gate.ui_test_methods(IOS / "LullUITests")
+        for entry in pad_tests():
+            cls, _, method = entry.partition("/")
+            self.assertIn(cls, found, entry)
+            if method:
+                self.assertIn(method, found[cls], entry)
+
+    def test_no_entry_is_in_a_class_that_skips_unless_on_a_phone(self):
+        phone_only = re.compile(r"XCTSkipUnless\(UIDevice\.current\.userInterfaceIdiom == \.phone")
+        for entry in pad_tests():
+            cls = entry.split("/")[0]
+            src = (IOS / "LullUITests" / f"{cls}.swift").read_text()
+            self.assertIsNone(phone_only.search(src), f"{entry}: its class skips on the iPad, the entry runs nothing")
 
 
 if __name__ == "__main__":
