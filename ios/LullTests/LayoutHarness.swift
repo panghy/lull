@@ -14,6 +14,11 @@ import XCTest
         static var iPhone17Pro: Device {
             Device(name: "iPhone 17 Pro", size: CGSize(width: 402, height: 874), safeArea: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
         }
+        /// The 4.7" iPhone SE, the narrowest phone (375 pt) and the shortest (667), with no Dynamic Island: the gate's phone never runs
+        /// the layouts' narrow branches.
+        static var iPhoneSE: Device {
+            Device(name: "iPhone SE", size: CGSize(width: 375, height: 667), safeArea: UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        }
         /// The 6.9" iPhone, the widest (LUL-71's bug showed only here).
         static var iPhone17ProMax: Device {
             Device(name: "iPhone 17 Pro Max", size: CGSize(width: 440, height: 956), safeArea: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
@@ -47,6 +52,13 @@ import XCTest
         window.rootViewController = host
         window.isHidden = false
         window.layoutIfNeeded()
+        // a device with less room at the top than the host's screen (the SE's 20 pt status bar under the 17 Pro's 62 pt island): the
+        // window starts lower on the screen, so it overlaps only as much of the screen's top inset as the device has (a safe area can
+        // be added to, not taken away)
+        if window.safeAreaInsets.top > device.safeArea.top {
+            window.frame.origin.y = window.safeAreaInsets.top - device.safeArea.top
+            window.layoutIfNeeded()
+        }
         // the device's safe area: what the window does not already get from the screen it is on
         let has = window.safeAreaInsets
         host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, device.safeArea.top - has.top), left: max(0, device.safeArea.left - has.left),
@@ -54,8 +66,8 @@ import XCTest
         window.layoutIfNeeded()
     }
 
-    /// The safe area the rendered view got: the device's, if the host's screen allowed it (a window taller than the screen, the Pro Max's
-    /// on the 17 Pro, may get another bottom inset: the tests that need it print or check it).
+    /// The safe area the rendered view got: the device's, if the host's screen allowed it (the SE test checks it; a window taller than
+    /// the screen, the Pro Max's on the 17 Pro, may get another bottom inset: the tests that need it print or check it).
     var safeArea: UIEdgeInsets { host?.view.safeAreaInsets ?? .zero }
 
     private func record(_ id: String, _ frame: CGRect) {

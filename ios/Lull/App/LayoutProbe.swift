@@ -15,6 +15,23 @@ extension EnvironmentValues {
     }
 }
 
+// Where the harness starts a page (LUL-84 step 6b). Set only by LullTests' layout harness, never by the app: nil, the app's own start.
+private struct LayoutInitialTabKey: EnvironmentKey { static let defaultValue: RootView.Tab? = nil }
+private struct LayoutInitialBabyToastKey: EnvironmentKey { static let defaultValue: BabySwitcher.Toast? = nil }
+
+extension EnvironmentValues {
+    /// The tab the hosted RootView starts on (Chat, for its title's margin).
+    var layoutInitialTab: RootView.Tab? {
+        get { self[LayoutInitialTabKey.self] }
+        set { self[LayoutInitialTabKey.self] = newValue }
+    }
+    /// A baby toast Home shows from its start ("Now showing Mia · Undo"), as if the baby had just been switched.
+    var layoutInitialBabyToast: BabySwitcher.Toast? {
+        get { self[LayoutInitialBabyToastKey.self] }
+        set { self[LayoutInitialBabyToastKey.self] = newValue }
+    }
+}
+
 private struct LayoutProbeModifier: ViewModifier {
     let id: String
     @Environment(\.layoutProbe) private var sink

@@ -43,9 +43,12 @@ import XCTest
         return store
     }
 
-    /// The app's root on `store`, rendered and settled with `ids` measured.
-    func render(_ store: AppStore, settled ids: [String], file: StaticString = #filePath, line: UInt = #line) async throws -> LayoutHarness {
-        let h = try LayoutHarness(RootView(store: store) { _, _ in .done })
+    /// The app's root on `store`, rendered and settled with `ids` measured: on `device`, starting on `tab` (nil: Home) with `toast`
+    /// showing on Home (nil: none).
+    func render(_ store: AppStore, settled ids: [String], device: LayoutHarness.Device = .iPhone17Pro, tab: RootView.Tab? = nil,
+                toast: BabySwitcher.Toast? = nil, file: StaticString = #filePath, line: UInt = #line) async throws -> LayoutHarness {
+        let root = RootView(store: store) { _, _ in .done }.environment(\.layoutInitialTab, tab).environment(\.layoutInitialBabyToast, toast)
+        let h = try LayoutHarness(root, device: device)
         harness = h
         let settled = await h.settle(ids)
         XCTAssertTrue(settled, "the layout settled with \(ids) measured: \(h.frames)", file: file, line: line)
@@ -180,5 +183,42 @@ import XCTest
         let text = Text(TimelineSectionHeader<EmptyView>.summaryLine(summary, accessibilitySize: size.isAccessibilitySize)).font(Theme.ui(13))
             .environment(\.dynamicTypeSize, size)
         return UIHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
+
+    // MARK: Where the harness starts (6b)
+
+    /// The hosted RootView can start on another tab (`\.layoutInitialTab`, debug builds, set only here): Chat, with its title on screen.
+    func testTheHarnessCanStartOnTheChatTab() async throws {
+        let store = try await mockStore(babies: 2)
+        let h = try await render(store, settled: ["chatTitle"], tab: .chat)
+        let title = h.frame("chatTitle")
+        XCTAssertTrue(title.minX >= 0 && title.maxX <= h.device.size.width && title.minY >= 0, "Chat's title on screen: \(title)")
+    }
+
+    /// Home can start with the baby toast showing (`\.layoutInitialBabyToast`, debug builds, set only here), as if Mia had just been
+    /// chosen: the capsule is measured, and the chip shows Mia.
+    func testTheHarnessCanStartWithTheBabyToastShowing() async throws {
+        let store = try await mockStore(babies: 2)
+        let toast = try XCTUnwrap(BabySwitcher.switchTo(MockAPIClient.secondBabyID, store: store), "Theo to Mia")
+        XCTAssertEqual(toast.text, "Now showing Mia")
+        let h = try await render(store, settled: ["undoCapsule", "babyChip"], toast: toast)
+        XCTAssertGreaterThan(h.frame("undoCapsule").height, 0)
+        XCTAssertEqual(store.currentBabyID, MockAPIClient.secondBabyID)
+    }
+
+    /// The SE in the harness: Home renders in its 375 x 667 window with the SE's safe area (20 pt at the top, none at the bottom), not
+    /// the host 17 Pro's.
+    func testHomeRendersOnTheSE() async throws {
+        let h = try await render(try await mockStore(), settled: ["dayRing", "babyChip"], device: .iPhoneSE)
+        let safe = h.safeArea
+        XCTAssertEqual(safe.top, 20, accuracy: 0.5, "the SE's status bar: \(safe)")
+        XCTAssertEqual(safe.bottom, 0, accuracy: 0.5, "no home indicator: \(safe)")
+        XCTAssertEqual(h.window.bounds.size, CGSize(width: 375, height: 667))
+        let chip = h.frame("babyChip"), ring = h.frame("dayRing")
+        print("LUL-84 layout: testHomeRendersOnTheSE window=\(h.window.frame) safe=\(safe) babyChip=\(chip) dayRing=\(ring)")
+        // the chip starts a margin below the status bar; frames are in the window's space even though it sits lower on the screen
+        XCTAssertGreaterThanOrEqual(chip.minY, 20, "below the status bar: \(chip)")
+        XCTAssertLessThanOrEqual(chip.minY, 20 + 40, "in the window's space, not the screen's: \(chip)")
+        XCTAssertLessThanOrEqual(ring.maxX, 375, "in the 375 pt window: \(ring)")
     }
 }
