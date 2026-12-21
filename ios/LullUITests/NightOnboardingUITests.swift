@@ -22,6 +22,11 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertTrue(exists(app, "backfillTitle"))
         return app
     }
+    /// Scrolls until the element is on screen (the AX5 shots show the time rows, not the top of the page).
+    @MainActor func scrollTo(_ app: XCUIApplication, _ id: String) {
+        let el = app.descendants(matching: .any)[id].firstMatch
+        for _ in 0..<8 where !(el.exists && el.isHittable) { app.swipeUp(velocity: .slow) }
+    }
     @MainActor func has(_ app: XCUIApplication, _ id: String) -> Bool { app.descendants(matching: .any)[id].firstMatch.exists }
 
     @MainActor func test0315OffersTwoOptionsNothingPickedAndContinueWaits() {
@@ -73,6 +78,7 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertTrue(exists(app, "downAt.readout"))
         XCTAssertFalse(has(app, "wokeAt.readout"))
         XCTAssertTrue(exists(app, "feedingNow"), "open by default for a newborn")
+        if variant == "ax5" { scrollTo(app, "downAt.readout") }
         XCTAssertTrue(app.buttons["backfillContinue"].isEnabled)
         shot("asleep newborn")
     }
@@ -89,6 +95,7 @@ final class NightOnboardingUITests: LullUITestCase {
         let app = night("2026-12-09T03:15")
         tap(app, "night.awake")
         XCTAssertTrue(exists(app, "downAt.readout")); XCTAssertTrue(exists(app, "wokeAt.readout"))
+        if variant == "ax5" { scrollTo(app, "downAt.readout"); shot("awake pickers down"); scrollTo(app, "wokeAt.minus5") }
         shot("awake pickers")
     }
 
@@ -146,6 +153,6 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertTrue(hint.waitForExistence(timeout: 8)); XCTAssertTrue(time.exists)
         XCTAssertTrue(hint.label.hasPrefix("Went down at"), hint.label)
         XCTAssertLessThan(hint.frame.minY, time.frame.minY, "the time is below")
-        XCTAssertLessThan(hint.frame.height, 60, "one line at the default size")
+        if variant != "ax5" { XCTAssertLessThan(hint.frame.height, 60, "one line at the default size") }
     }
 }
