@@ -1350,9 +1350,20 @@ const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${O
  */
 const HAS_A_TEMPERATURE =
   /\b(?:has|have|had|got|running|runs|ran|developed|develops|develop)\s+(?:got\s+)?(?:a\s+)?(?:bit of a\s+|slight\s+|high\s+|little\s+)?(?:temperature|temp)\b/gi;
-/** The subject just before "has a temperature" is a place or thing: "the nursery has", "the bedroom's got". */
+/**
+ * The subject right before "has a temperature" is a place: "the nursery has", "the bedroom's got",
+ * "the room in here has". Only right before the verb: "after his bath he has a temperature" and
+ * "he's off his milk has a temperature" are the baby's.
+ */
 const NOT_A_BODY_SUBJECT =
-  /\b(?:room|nursery|bedroom|bath|bathwater|water|house|flat|thermostat|heating|outside|car|fridge|milk|bottle|formula)(?:['’]s)?(?:\s+\w+){0,2}?\s*$/i;
+  /\b(?:room|nursery|bedroom|bath|bathwater|water|house|flat|thermostat|heating|outside)(?:['’]s)?(?:\s+in\s+here)?\s*$/i;
+/** "How do I know if he has a temperature?", "does he have a temp?": a question, not a report. */
+const CHECKING_QUESTION = /\b(?:if|whether|know|check(?:ing)?|does|do|did)\b/i;
+/** The parent's own temperature: "I have a temperature too", "I've got a temp". */
+const PARENT_SUBJECT = /(?:^|\s)(?:i|i['’]ve|i['’]m|we|we['’]ve|me)\s*$/i;
+/** A temperature that has passed: "he had a temperature last week but he's fine now". */
+const PAST_AND_GONE =
+  /\b(?:last (?:week|month)|(?:weeks?|months?|days?) ago|(?:fine|better|ok|okay|normal|well)(?: again)? now|gone now)\b/i;
 /** A normal number just after: "has a temperature of 36.8". */
 const NORMAL_NUMBER_AFTER = /^[^.;?!]{0,20}?(?<![\d.,])(?:[0-2]?\d|3[0-7])(?:[.,]\d+)?(?![\d.,]*\d)(?!\s*°?\s*f\b)/i;
 
@@ -1366,6 +1377,8 @@ export function mentionsFever(text: string): boolean {
     // The subject: the words before the verb in the same clause.
     const subject = before.split(/[,;.!?]|\b(?:and|but|even though|although|while)\b/i).at(-1) ?? "";
     if (SYMPTOM_NEGATION_BEFORE.test(before) || NOT_A_BODY_SUBJECT.test(subject)) continue;
+    if (CHECKING_QUESTION.test(subject) || PARENT_SUBJECT.test(subject)) continue;
+    if (/^had\b/i.test(match[0]) && PAST_AND_GONE.test(text.slice(end))) continue;
     if (NORMAL_NUMBER_AFTER.test(text.slice(end, end + 40))) continue;
     if (/^\s*(?:is|was)?\s*(?:normal|fine|ok)\b/i.test(text.slice(end, end + 20))) continue;
     return true;
@@ -1533,7 +1546,7 @@ const RASH_WORD = /\b(?:rash(?:es)?|spots|spotty|blotch(?:es|y))\b/gi;
  * word can be a name without "it's blue" or "the sleepsuit is blue" counting.
  */
 const IS_BLUE =
-  /(?<![\w'’])(?:he|she|they|He|She|They|[Bb]aby|[Mm]y baby|[Tt]he baby|(?!(?:It|This|That|What|Which|The|His|Her|Their|My|Our|Your|Its|Everything|Nothing|Sky|Sea|Water|Room|Wall|Mine|Theirs|Ours|One)\b)[A-Z][a-z]+)(?:['’]s|\s+(?:is|was|looks?|seems?))\s+(?:(?:all|very|really|so)\s+)?[Bb]lue\b(?![- ](?:eyed|eyes))(?!-)(?!(?:\s+\w+){0,3}?\s+(?:today|about|because|mood|missing|lately)\b)/g;
+  /(?<![\w'’])(?:he|she|they|He|She|They|[Bb]aby|LO|(?:[Mm]y|[Oo]ur|[Tt]he)\s+(?:son|daughter|boy|girl|lo|LO|little one|baby|twins?|newborn)|(?!(?:It|This|That|What|Which|The|His|Her|Their|My|Our|Your|Its|Everything|Nothing|Sky|Sea|Water|Room|Wall|Mine|Theirs|Ours|One|Mum|Mummy|Mom|Mommy|Dad|Daddy|Nan|Nana|Grandma|Grandpa|Granny|Auntie|Sleepsuit|Onesie|Vest)\b)[A-Z][a-z]+)(?:['’]s|\s+(?:is|are|was|were|looks?|seems?))\s+(?:(?:all|very|really|so)\s+)?[Bb]lue\b(?![- ](?:eyed|eyes))(?!-)(?!(?:\s+\w+){0,3}?\s+(?:today|about|because|mood|missing|lately)\b)/g;
 
 const GUARDED_ESCALATION: RegExp[] = [
   // Vomiting (not mild spit-up).
