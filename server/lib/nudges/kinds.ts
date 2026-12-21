@@ -1,6 +1,7 @@
 /**
  * The four nudges of the MVP (spec 8.1), each with its level, its notification category and
- * its words. The words are the ones the app uses for its local backup notifications.
+ * its words. The words are the ones the app uses for its local backup notifications, apart
+ * from AM/PM on a 12-hour phone, until the app matches (LUL-100).
  */
 import type { NudgeKind } from "../db/schema";
 import type { HourCycle } from "../hour-cycle";

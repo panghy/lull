@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { device, member, type DevicePlatform, type MemberRole } from "../db/schema";
@@ -93,7 +93,14 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
   const hourCycleHeader = request.headers.get(LULL_HOUR_CYCLE_HEADER);
   const sentCycle = hourCycleSent(hourCycleHeader);
   if (sentCycle && sentCycle !== row.hourCycle) {
-    await db.update(device).set({ hourCycle: sentCycle }).where(eq(device.id, row.deviceId));
+    // IS DISTINCT FROM: of a burst of parallel requests that all read the old value (the
+    // first launch after the deploy), only the first one writes.
+    await db
+      .update(device)
+      .set({ hourCycle: sentCycle })
+      .where(
+        and(eq(device.id, row.deviceId), sql`${device.hourCycle} IS DISTINCT FROM ${sentCycle}`),
+      );
   }
 
   const rawDeviceHeader = request.headers.get(LULL_DEVICE_HEADER)?.trim();
