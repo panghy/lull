@@ -204,7 +204,9 @@ final class HomeUITests: LullUITestCase {
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UNLOGGED_SLEEP": "1"]
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        XCTAssertTrue(exists(app, "unloggedSleepLine")); shot(app, "unlogged-ax5"); app.terminate()
+        XCTAssertTrue(exists(app, "unloggedSleepLine"))
+        for _ in 0..<4 where !app.buttons["unloggedSleepLine"].isHittable { app.scrollViews["homeScroll"].swipeUp() }
+        shot(app, "unlogged-ax5"); app.terminate()
         app = launch(extra: ["LULL_PLAN_NOTE": raw])
         XCTAssertTrue(exists(app, "planNote")); shot(app, "flagged-after")
     }
