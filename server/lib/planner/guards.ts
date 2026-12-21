@@ -1414,6 +1414,10 @@ const EMERGENCY_SIGNS = anyOf([
   "pin[- ]?(?:prick|point) (?:\\w+ )?(?:spots?|dots?|rash|marks?)",
   "bruise[- ]like|look(?:s|ing)? like (?:a )?bruis(?:e|es|ing)|unexplained bruis(?:e|es|ing)",
   "blister(?:s|ing|ed)? (?:skin|rash)|blistering|skin (?:is |was )?(?:coming|came) (?:off|away)",
+  // Anaphylaxis: a swollen tongue or throat, or swelling with trouble breathing. Swollen lips or
+  // face on their own, and hives, stay generic (mild first-food reactions are common).
+  "swollen (?:tongue|throat)|(?:tongue|throat) swelling|(?:tongue|throat)(?:\\s+(?:is|are|looks?|looking|seems?|feels?|went|gone|got|getting|all|very|really|a bit))*\\s+(?:swollen|swelling|swelled|puffy)",
+  "swell\\w*[^.;?!]{0,40}\\b(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe)|(?:trouble|difficulty|struggling|hard) (?:breathing|to breathe)[^.;?!]{0,40}\\bswell\\w*",
   // Peeling on its own is normal in newborns; with blisters or a fever it is not.
   "peel\\w*[^.;,]{0,30}\\b(?:blister\\w*|fever)|(?:blister\\w*|fever)[^.;,]{0,30}\\bpeel\\w*",
 ]);

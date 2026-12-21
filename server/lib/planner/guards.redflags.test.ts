@@ -219,6 +219,9 @@ describe("needsDoctor red flags (LUL-87)", () => {
     ["did the glass test, it doesn't fade", 200, EMERGENCY_LINE],
     ["spots that look like bruises", 200, EMERGENCY_LINE],
     ["his skin is blistering", 200, EMERGENCY_LINE],
+    ["his tongue looks swollen", 200, EMERGENCY_LINE],
+    ["her throat is swelling up", 200, EMERGENCY_LINE],
+    ["face swelling and difficulty breathing after egg", 200, EMERGENCY_LINE],
     ["Purple spots and he's 6 weeks with a fever", 42, EMERGENCY_LINE],
     ["meningitis? he has purple spots", 200, EMERGENCY_LINE],
     // 3. Meningitis or sepsis.
@@ -252,6 +255,8 @@ describe("needsDoctor red flags (LUL-87)", () => {
     ["She had projectile vomiting twice", 200, GENERIC_LINE],
     ["She has dry, cracked lips and looks dehydrated.", 200, GENERIC_LINE],
     ["a rash and her lips are swollen", 200, GENERIC_LINE],
+    ["her lips are swollen after trying egg", 200, GENERIC_LINE],
+    ["hives all over after his first taste of peanut", 200, GENERIC_LINE],
   ];
 
   it.each(TIERS)("%s (age %i days) gets the right line", (text, ageDays, line) => {
