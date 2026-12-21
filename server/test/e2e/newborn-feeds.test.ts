@@ -894,3 +894,38 @@ describe("LUL-114: a feed of the model that the server brings earlier", () => {
     expect((await movedBottle("Wake by 17:45.")).statusLine).toBe(`Wake by 5:45 PM.${CUE}`);
   });
 });
+
+describe("LUL-114 review: a baby last fed longer ago than the longest gap", () => {
+  const ctx = setupApi();
+
+  it("plans the next feed 15 min from now, and a re-plan 10 min later keeps its time", async () => {
+    const { token } = await signIn(ctx, { days: 5, feedingTypes: ["formula"] });
+    // 19:00: the one logged bottle was at 14:59, 4 h 01 ago. On 3 h it came due at 17:59 and
+    // its hour is over: nothing is shown as due.
+    ctx.setNow(utc("19:00"));
+    ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
+    const pushed = await push(token, [event("feed_bottle", at("14:59"), { volumeMl: 60 })]);
+    expect(pushed.status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    const made = pushed.body.update.plan as PlanDto;
+    expect(made.status).toBe("fresh");
+    expect(feedsOf(made.rows).slice(0, 2).map((row) => row.likely)).toEqual([utc("19:15"), utc("22:15")]);
+
+    // 19:10: a diaper is logged and the model plans again. The feed stays at 19:15.
+    ctx.setNow(utc("19:10"));
+    ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
+    const again = await push(token, [event("diaper", at("19:08"), { kind: "wet" })]);
+    expect(again.status).toBe(200);
+    expect(ctx.openrouter.pending()).toBe(0);
+    const kept = again.body.update.plan as PlanDto;
+    expect(feedsOf(kept.rows).slice(0, 2).map((row) => row.likely)).toEqual([utc("19:15"), utc("22:15")]);
+    expect(feedsOf(kept.rows)[0]!.id).toBe(feedsOf(made.rows)[0]!.id);
+
+    // 19:20: the bottle is given and logged. The plan counts from it again.
+    ctx.setNow(utc("19:25"));
+    ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
+    const fed = await push(token, [event("feed_bottle", at("19:20"), { volumeMl: 60 })]);
+    expect(fed.status).toBe(200);
+    expect(feedsOf((fed.body.update.plan as PlanDto).rows)[0]!.likely).toBe(utc("22:20"));
+  });
+});

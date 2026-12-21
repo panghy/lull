@@ -379,10 +379,11 @@ describe("fillNewbornFeeds", () => {
     expect(feeds(again).map((row) => [row.id, row.likely])).toEqual(feeds(synced).map((row) => [row.id, row.likely]));
   });
 
-  it("does not plan a feed that came due more than an hour ago: the next one is planned", () => {
-    // Fed 3 h 10 ago, 2 h spacing: due 70 min ago, then in 50 min.
+  it("does not plan a feed that came due more than an hour ago: the next one is in 15 min", () => {
+    // Fed 3 h 10 ago, 2 h spacing: due 70 min ago. The next is not counted from that time,
+    // which had no feed (it would be 4 h after the last one): it is in 15 min.
     const rows = fillNewbornFeeds([sleep("bedtime", "bedtime", 210)], planFor(5, { events: bottles(-190) }));
-    expect(minutesFromNow(rows).slice(0, 2)).toEqual([50, 170]);
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([15, 135]);
   });
 
   it("keeps the ids of the plan before for the same times", () => {
@@ -735,5 +736,49 @@ describe("review: what the rule tells the model", () => {
       "For this baby a feed may be planned inside a planned nap (wake to feed): this overrides the general rule " +
         "that a feed is never inside a planned nap.",
     );
+  });
+});
+
+describe("review: found by fuzzing the fixes", () => {
+  const made = (days: number, events: EventRow[], nowMin: number, types: ("breast" | "formula")[] = ["breast"]) =>
+    newbornFeedPlan({
+      referenceAgeDays: days,
+      reference: referenceRow(days),
+      feedingTypes: types,
+      events,
+      now: new Date(NOW.getTime() + nowMin * MIN),
+      planMadeAt: NOW,
+    })!;
+
+  it("a feed that is due is shown even with the model's feed close after it, when that one is far past the longest gap", () => {
+    // Fed 4 h 30 ago on 2 h: due 30 min ago. The model's feed in 60 min would make it 5 h 30.
+    const rows = fillNewbornFeeds([sleep("nap-5", "nap", 300), feed("feed-1", 60)], planFor(5, { events: bottles(-270) }));
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([-30, 60]);
+  });
+
+  it("a feed the model planned for the last hour is the feed that is due: the next is counted from it", () => {
+    // Fed 3 h 30 ago on 3 h: due 30 min ago, and the model's own row is at 40 min ago.
+    const rows = fillNewbornFeeds(
+      [sleep("nap-5", "nap", 300), feed("feed-1", -40)],
+      planFor(5, { types: ["formula"], events: bottles(-210) }),
+    );
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([-40, 140]);
+  });
+
+  it("with nothing logged, a feed of the model that was brought earlier does not slide later with each re-plan", () => {
+    const own = [sleep("nap-5", "nap", 300), feed("feed-1", 229)];
+    const first = fillNewbornFeeds(own, planFor(5));
+    expect(minutesFromNow(first)[0]).toBe(180);
+    const again = fillNewbornFeeds(own, made(5, [], 23), first);
+    expect(minutesFromNow(again)[0]).toBe(180);
+  });
+
+  it("a feed before bedtime is brought to the day's longest gap, not the night's", () => {
+    // 15-28 days: 3 h by day, 3 h 30 at night. The model's feeds are at 100 and 292; bedtime is at 300.
+    const rows = fillNewbornFeeds(
+      [feed("feed-1", 100), feed("feed-2", 292), sleep("bedtime", "bedtime", 300)],
+      planFor(21, { events: bottles(-20) }),
+    );
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([100, 280]);
   });
 });

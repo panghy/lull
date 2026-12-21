@@ -291,6 +291,7 @@ export function newbornFeedPlanOf(
     feedingTypes: context.baby.feedingTypes,
     events,
     now,
+    planMadeAt: context.plan?.createdAt ?? null,
   });
 }
 

@@ -1382,7 +1382,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // So is the line of a plan this turn changed, when no new one could be made.
   // A feed the server brought earlier does not leave its old time in the line.
   if (statusLine && movedFeedTimes.length > 0) {
-    statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone);
+    statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone, planRows ?? []);
   }
   if (firstNewbornPlan) statusLine = withHungerCueLine(statusLine, context.baby.pronoun);
   const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
