@@ -114,6 +114,8 @@ final class MockAPIClient: APIClient {
     var failBatchOnce: APIError?
     /// LUL-112: another phone has this sleep open on the server (`LULL_OPEN_SLEEP_RACE=1`): a new open sleep is answered 409 `open_sleep`.
     var openSleepConflict: OpenSleepInfo?
+    /// LUL-112: answer the 409 without its `openSleep` body
+    var openSleepConflictBodyless = false
     /// Smaller pages than the app asks for, to test paging.
     var pageLimit: Int?
     /// Answers carry the plan `update` (the planner's proposal). Off, the server is as it is today.
@@ -479,7 +481,7 @@ final class MockAPIClient: APIClient {
             var stillOpen = true
             for e in events where e.type == EventKind.sleep && !e.deleted {
                 if e.id == open.id { if e.end != nil { stillOpen = false } }
-                else if e.end == nil && stillOpen { throw APIError.openSleep(open) }
+                else if e.end == nil && stillOpen { throw APIError.openSleep(openSleepConflictBodyless ? nil : open) }
             }
             if !stillOpen { openSleepConflict = nil }
         }
@@ -532,7 +534,7 @@ final class MockAPIClient: APIClient {
         patchRequests.append(e); putCount += 1
         if e.id == openSleepConflict?.id, e.end != nil { openSleepConflict = nil }
         // LUL-112: re-opening a sleep while another is open is 409 `open_sleep`, like a new one
-        if let c = openSleepConflict, e.type == EventKind.sleep, e.end == nil, e.id != c.id { throw APIError.openSleep(c) }
+        if let c = openSleepConflict, e.type == EventKind.sleep, e.end == nil, e.id != c.id { throw APIError.openSleep(openSleepConflictBodyless ? nil : c) }
         widgetActions.append(("patch", [e.id], WidgetActionScope.current))
         if let err = rejectPut(e) {
             if case .server(let code, _) = err, code >= 500 { throw err }
@@ -1117,6 +1119,9 @@ final class MockAPIClient: APIClient {
     func revokeWatchToken(watchKey: String?) async throws {
         try gate("revokeWatchToken"); watchRevokeKeys.append(watchKey); watchRevokes += 1; lastWatchToken = nil
     }
+
+    /// LUL-112: a sleep the server has (another phone started it).
+    func seedServerEvent(_ e: EventDTO) { put(e) }
 
     /// LUL-112's switches (see AppEnvironment).
     func applyOpenSleepSwitches(_ env: [String: String]) {

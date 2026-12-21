@@ -48,6 +48,9 @@ struct OpenSleepAsk: Equatable, Identifiable {
         return n.isEmpty ? nil : n
     }
 
+    var earliestWake: Date { open.start }
+    static func offScreenMessage(baby: BabyRef) -> String { "" }
+
     var title: String {
         let t = Fmt.time(open.start, calendar: calendar)
         let kind = open.isNight ? "night sleep" : "nap"
@@ -76,6 +79,9 @@ extension EventDTO {
     /// The server closed this sleep when a later one started (`endedBy: "auto"`).
     var endedAutomatically: Bool { endedBy?.lowercased() == "auto" }
 }
+
+/// What Woke earlier did: saved both; the time is outside the allowed range; or the open sleep could not be found (offline).
+enum WokeEarlierResult: Equatable { case saved, beforeStart, unreachable }
 
 extension AppStore {
     enum SleepStart: Equatable { case started(EventDTO), ask(OpenSleepAsk), refused }
@@ -114,8 +120,8 @@ extension AppStore {
 
     /// Woke earlier: the open sleep ends at `end` (capped at now), then the new one starts; both go to the server in one batch.
     /// False, and nothing changes, when `end` is before the open sleep's start.
-    func answerWokeEarlier(at end: Date) async -> Bool {
-        guard let a = openSleepAsk, end >= a.open.start else { return false }
+    func answerWokeEarlier(at end: Date) async -> WokeEarlierResult {
+        guard let a = openSleepAsk, end >= a.open.start else { return .beforeStart }
         let at = a.clamped(end)
         if event(id: a.open.id) == nil { await refresh() }   // another phone's sleep: bring it in first
         var open = event(id: a.open.id) ?? EventDTO(id: a.open.id, type: EventKind.sleep, start: a.open.start, payload: ["location": .string(a.location)], source: "tap")
@@ -124,6 +130,6 @@ extension AppStore {
         logSleep(start: a.newStart, end: nil, location: a.location)
         completeDecision("putting_down", at: a.newStart)
         openSleepAsk = nil
-        return true
+        return .saved
     }
 }

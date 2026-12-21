@@ -17,6 +17,9 @@ struct OpenSleepSheet: View {
         _picking = State(initialValue: false)
     }
 
+    /// Cancel is quiet, not faint: at least 4.5 : 1 in every tint (the night's dim text is about 4 : 1).
+    static func cancelColor(_ p: TintPalette) -> Color { p.dim }
+
     private func stillAsleep() -> some View {
         Button { store.answerStillAsleep(); dismiss() } label: { Text("Still asleep").frame(maxWidth: .infinity) }
             .buttonStyle(BigButtonStyle(filled: !ask.isForgotten)).accessibilityIdentifier("open.still")
@@ -35,7 +38,7 @@ struct OpenSleepSheet: View {
                 TimeSelector(label: "Woke up", date: $wake, now: { ask.latestAllowedWake }, earliest: ask.open.start, id: "wake")
                 if failed { Text("That is before the sleep began.").font(Theme.ui(14)).foregroundStyle(Theme.sand) }
                 Button {
-                    Task { if await store.answerWokeEarlier(at: wake) { dismiss() } else { failed = true } }
+                    Task { if await store.answerWokeEarlier(at: wake) == .saved { dismiss() } else { failed = true } }
                 } label: { Text("Save and start sleep").frame(maxWidth: .infinity) }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("open.save")
             } else if ask.reopening {

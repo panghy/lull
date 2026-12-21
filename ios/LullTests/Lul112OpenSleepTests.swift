@@ -39,9 +39,9 @@ import SwiftData
 
     // MARK: The copy
 
-    func testNapCopy() { XCTAssertEqual(ask().title, "Milo's 2:10 PM nap is still going.") }
+    func testNapCopy() { XCTAssertEqual(ask().title, "Milo's 2:10 PM nap is still going. Is Milo still asleep?") }
     func testNightCopy() {
-        XCTAssertEqual(ask(info(start: at(19, 5), night: true), newStart: at(23, 0), now: at(23, 0)).title, "Milo's night sleep from 7:05 PM is still going.")
+        XCTAssertEqual(ask(info(start: at(19, 5), night: true), newStart: at(23, 0), now: at(23, 0)).title, "Milo's night sleep from 7:05 PM is still going. Is Milo still asleep?")
     }
     func testAnotherCaregiverCopy() {
         let by = OpenSleepInfo.StartedBy(memberId: "m-sam", name: "Sam")
@@ -49,18 +49,18 @@ import SwiftData
     }
     func testANamelessBabyUsesThePronoun() {
         let they = BabyRef(name: nil, pronoun: .they), she = BabyRef(name: nil, pronoun: .she)
-        XCTAssertEqual(ask(baby: they).title, "Their 2:10 PM nap is still going.")
-        XCTAssertEqual(ask(baby: she).title, "Her 2:10 PM nap is still going.")
+        XCTAssertEqual(ask(baby: they).title, "Their 2:10 PM nap is still going. Are they still asleep?")
+        XCTAssertEqual(ask(baby: she).title, "Her 2:10 PM nap is still going. Is she still asleep?")
         let by = OpenSleepInfo.StartedBy(memberId: "m-sam", name: "Sam")
         XCTAssertEqual(ask(info(by: by), baby: they).title, "Sam started a nap at 2:10 PM. Are they still asleep?")
     }
     func testANamelessCaregiverFallsBackToTheOwnCopy() {
         let by = OpenSleepInfo.StartedBy(memberId: "m-x", name: nil)
-        XCTAssertEqual(ask(info(by: by)).title, "Milo's 2:10 PM nap is still going.")
+        XCTAssertEqual(ask(info(by: by)).title, "Milo's 2:10 PM nap is still going. Is Milo still asleep?")
     }
     func testTheTimeFollowsThe24HourSetting() {
         Fmt.use24hOverride = true
-        XCTAssertEqual(ask().title, "Milo's 14:10 nap is still going.")
+        XCTAssertEqual(ask().title, "Milo's 14:10 nap is still going. Is Milo still asleep?")
     }
 
     // MARK: Woke earlier: the default and the bounds
@@ -71,10 +71,11 @@ import SwiftData
     func testAnExpectedWakeInTheFutureIsCappedAtNow() {
         XCTAssertEqual(ask(info(expected: at(15, 30))).defaultWake, at(14, 50))
     }
-    func testWithoutAnExpectedWakeTheDefaultIsInsideTheBounds() {
+    func testWithoutAnExpectedWakeTheDefaultIsNow() {
         let a = ask()
+        XCTAssertEqual(a.defaultWake, at(14, 50), "now: the readout, the hint and the Now chip all say the same")
         XCTAssertTrue(a.isAllowedWake(a.defaultWake))
-        XCTAssertGreaterThanOrEqual(a.defaultWake, at(14, 10))
+        XCTAssertGreaterThanOrEqual(a.defaultWake, at(14, 11))
     }
     func testAForgottenSleepLeadsWithWokeEarlierAndDefaultsToTheExpectedWake() {
         // the plan's latest wake was 3:00 PM; it is 5:30 PM now: more than 2 h later
@@ -87,8 +88,9 @@ import SwiftData
     func testBeforeTheSleepsStartIsRejected() {
         let a = ask()
         XCTAssertFalse(a.isAllowedWake(at(14, 9)))
-        XCTAssertTrue(a.isAllowedWake(at(14, 10)))
-        XCTAssertEqual(a.clamped(at(13, 0)), at(14, 10))
+        XCTAssertFalse(a.isAllowedWake(at(14, 10)), "strictly after the start: 1 minute at least")
+        XCTAssertTrue(a.isAllowedWake(at(14, 11)))
+        XCTAssertEqual(a.clamped(at(13, 0)), at(14, 11))
     }
     func testAnEndEqualToTheNewStartIsAllowed() {
         let a = ask(newStart: at(14, 45), now: at(14, 50))
@@ -150,7 +152,7 @@ import SwiftData
         let nap = openNap(store)
         _ = store.startSleep(.asleep(now: clockNow, location: "contact"))
         let ok = await store.answerWokeEarlier(at: at(14, 40))
-        XCTAssertTrue(ok)
+        XCTAssertEqual(ok, .saved)
         XCTAssertNil(store.openSleepAsk)
         XCTAssertEqual(store.event(id: nap.id)?.end, at(14, 40))
         let open = sleeps(store).filter { $0.end == nil }
@@ -165,7 +167,7 @@ import SwiftData
         let nap = openNap(store)
         _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
         let ok = await store.answerWokeEarlier(at: clockNow)
-        XCTAssertTrue(ok)
+        XCTAssertEqual(ok, .saved)
         XCTAssertEqual(store.event(id: nap.id)?.end, clockNow)
     }
 
@@ -174,7 +176,7 @@ import SwiftData
         let nap = openNap(store)
         _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
         let ok = await store.answerWokeEarlier(at: at(14, 0))
-        XCTAssertFalse(ok)
+        XCTAssertEqual(ok, .beforeStart)
         XCTAssertNotNil(store.openSleepAsk, "the sheet stays")
         XCTAssertNil(store.event(id: nap.id)?.end)
         XCTAssertEqual(sleeps(store).count, 1)
@@ -185,7 +187,7 @@ import SwiftData
         let nap = openNap(store)
         _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
         let ok = await store.answerWokeEarlier(at: at(16, 0))
-        XCTAssertTrue(ok)
+        XCTAssertEqual(ok, .saved)
         XCTAssertEqual(store.event(id: nap.id)?.end, clockNow)
     }
 
@@ -253,7 +255,7 @@ import SwiftData
         }
         do { _ = try await api.pushEvents([EventDTO(type: EventKind.sleep, start: at(14, 50))]); XCTFail("expected a throw") }
         catch let e as APIError {
-            guard case .openSleep(let o) = e else { return XCTFail("got \(e)") }
+            guard case .openSleep(let found) = e, let o = found else { return XCTFail("got \(e)") }
             XCTAssertEqual(o.id, "abc"); XCTAssertEqual(o.start, at(14, 10)); XCTAssertFalse(o.isNight); XCTAssertNil(o.expectedWakeAt)
             XCTAssertEqual(o.startedBy, .init(memberId: "m-sam", name: "Sam"))
         }
@@ -325,5 +327,165 @@ import SwiftData
         XCTAssertEqual(store.event(id: nap.id)?.end, at(13, 25))
         XCTAssertEqual(store.event(id: nap.id)?.endedAutomatically, false, "the mark goes with the edit")
         XCTAssertNil(store.lastError, "no stale-conflict message")
+    }
+
+    // MARK: r2: the review's and P&D's findings
+
+    func testThePickerRangeIsStrictlyBetweenStartPlusAMinuteAndNow() {
+        let a = ask(newStart: at(14, 50), now: at(14, 50))
+        XCTAssertEqual(a.earliestWake, at(14, 11))
+        XCTAssertEqual(a.clamped(at(14, 50).addingTimeInterval(5 * 60)), at(14, 50), "+5 cannot pass now")
+        XCTAssertEqual(a.clamped(at(14, 10).addingTimeInterval(-5 * 60)), at(14, 11), "-5 cannot reach the start")
+    }
+
+    func testABackDatedNewSleepBeforeTheOpenOneDoesNotAsk() throws {
+        let (store, _) = try makeStore()
+        _ = openNap(store)
+        let r = store.startSleep(.asleep(now: at(13, 0), location: "crib"))
+        XCTAssertEqual(r, .refused, "it would overlap: the old overlap message stays")
+        XCTAssertNil(store.openSleepAsk)
+        XCTAssertEqual(sleeps(store).count, 1)
+    }
+
+    func testWokeEarlierIsRefusedWhenTheNewSleepStartsBeforeTheOpenOne() async throws {
+        let (store, _) = try makeStore()
+        let nap = openNap(store)
+        store.openSleepAsk = ask(info(start: nap.start), newStart: at(14, 0), now: at(14, 50))
+        let r = await store.answerWokeEarlier(at: at(14, 30))
+        XCTAssertEqual(r, .beforeStart)
+        XCTAssertNil(store.event(id: nap.id)?.end)
+        XCTAssertEqual(sleeps(store).count, 1)
+    }
+
+    func testAPatch409IsDroppedOnceAndTheServersCopyComesBack() async throws {
+        let (store, mock) = try makeStore()
+        let nap = store.logSleep(start: at(13, 0), end: at(13, 40), location: "crib")
+        await store.flush()
+        mock.openSleepConflict = info(start: at(14, 30), id: "7a7a7a7a-0000-4000-8000-000000000002")
+        var e = try XCTUnwrap(store.event(id: nap.id)); e.end = nil
+        store.update(e)
+        await store.flush(); await store.flush()
+        XCTAssertEqual(mock.patchRequests.filter { $0.id == nap.id }.count, 1, "not retried for ever")
+        XCTAssertEqual(store.pendingCount, 0)
+        await store.refresh()
+        XCTAssertEqual(store.event(id: nap.id)?.end, at(13, 40), "the server's copy is back")
+    }
+
+    func testAnOpenSleepNotInTheCacheAndNoNetworkIsUnreachableNotBeforeStart() async throws {
+        let (store, mock) = try makeStore()
+        store.openSleepAsk = ask(info(start: at(14, 10), id: "7a7a7a7a-0000-4000-8000-000000000009"))
+        mock.offline = true
+        let r = await store.answerWokeEarlier(at: at(14, 30))
+        XCTAssertEqual(r, .unreachable)
+        XCTAssertEqual(sleeps(store).count, 0, "the open sleep is never invented")
+        XCTAssertNotNil(store.openSleepAsk, "the sheet stays")
+    }
+
+    func testWokeEarlierAfterA409EndsTheServersSleepAndStartsTheNewOne() async throws {
+        let (store, mock) = try makeStore()
+        let theirs = EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 30), payload: ["location": "crib"], source: "tap")
+        mock.seedServerEvent(theirs)
+        mock.openSleepConflict = info(start: at(14, 30), by: .init(memberId: "m-sam", name: "Sam"), id: theirs.id)
+        _ = store.startSleep(.asleep(now: at(14, 45), location: "crib"))
+        await store.flush()
+        XCTAssertEqual(store.openSleepAsk?.open.id, theirs.id)
+        let r = await store.answerWokeEarlier(at: at(14, 40))
+        XCTAssertEqual(r, .saved)
+        await store.flush()
+        XCTAssertEqual(store.event(id: theirs.id)?.end, at(14, 40))
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1)
+        XCTAssertNil(store.lastError)
+    }
+
+    func testAnEndAlreadySavedByAnotherPhoneStillStartsTheNewSleep() async throws {
+        let (store, mock) = try makeStore()
+        var theirs = EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 30), end: at(14, 35), payload: ["location": "crib"], source: "tap")
+        theirs.updatedAt = at(14, 36)
+        mock.seedServerEvent(theirs)
+        store.openSleepAsk = ask(info(start: at(14, 30), id: theirs.id), newStart: at(14, 45), now: at(14, 45))
+        let r = await store.answerWokeEarlier(at: at(14, 40))
+        XCTAssertEqual(r, .saved)
+        await store.flush()
+        XCTAssertNil(store.lastError, "no stale-conflict message")
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1, "the new sleep is open")
+    }
+
+    func testAPlainMy409CopyWhenIStartedTheOpenSleepMyself() async throws {
+        let (store, mock) = try makeStore()
+        let me = MemberDTO(id: "m-me", displayName: "Clement", role: .owner)
+        store.familyAccount = { AccountDTO(member: me, members: [me]) }
+        mock.openSleepConflict = info(start: at(14, 30), by: .init(memberId: "m-me", name: "Clement"), id: "7a7a7a7a-0000-4000-8000-000000000002")
+        _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
+        await store.flush()
+        let t = try XCTUnwrap(store.openSleepAsk).title
+        XCTAssertFalse(t.contains("started"), t)
+        XCTAssertTrue(t.hasSuffix("is still going. Are they still asleep?") || t.contains("still going."), t)
+    }
+
+    func testA409WithoutItsBodyStillAsksUsingTheRefreshedCache() async throws {
+        let (store, mock) = try makeStore()
+        let theirs = EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 30), payload: ["location": "crib"], source: "tap")
+        mock.seedServerEvent(theirs)
+        mock.openSleepConflict = info(start: at(14, 30), id: theirs.id)
+        mock.openSleepConflictBodyless = true
+        _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
+        await store.flush()
+        XCTAssertEqual(store.openSleepAsk?.open.id, theirs.id, "asked, with the open sleep the refresh found")
+        XCTAssertNil(store.lastError)
+        XCTAssertEqual(store.pendingCount, 0, "dropped, not retried")
+    }
+
+    func testA409WithOnlyItsCodeDecodesToTheTypedErrorNotAServerError() async throws {
+        let api = stubbedClient()
+        HTTPStub.respond = { _, _ in (409, #"{"error":{"code":"open_sleep","message":"Already asleep."}}"#) }
+        do { _ = try await api.pushEvents([EventDTO(type: EventKind.sleep, start: at(14, 50))]); XCTFail("expected a throw") }
+        catch let e as APIError { XCTAssertEqual(e, .openSleep(nil)) }
+    }
+
+    func testA409InsideABatchKeepsTheFeedsAndDropsOnlyTheSleep() async throws {
+        let (store, mock) = try makeStore()
+        mock.openSleepConflict = info(start: at(14, 30), by: .init(memberId: "m-sam", name: "Sam"), id: "7a7a7a7a-0000-4000-8000-000000000002")
+        let feed = store.log(EventKind.feed, start: clockNow, payload: ["kind": "bottle", "takenMl": 120])
+        _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
+        let diaper = store.log(EventKind.diaper, start: clockNow, payload: ["kind": "wet"])
+        await store.flush()
+        XCTAssertNotNil(store.event(id: feed.id)); XCTAssertNotNil(store.event(id: diaper.id))
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 0, "only the sleep is dropped")
+        XCTAssertNotNil(store.openSleepAsk)
+        XCTAssertEqual(store.pendingCount, 0)
+    }
+
+    func testA409ForABabyNotOnScreenKeepsAMessageAndAnOnScreenOneKeepsAnUnrelatedError() async throws {
+        let (store, mock) = try makeStore()
+        store.lastError = "Something unrelated"
+        mock.openSleepConflict = info(start: at(14, 30), id: "7a7a7a7a-0000-4000-8000-000000000002")
+        _ = store.startSleep(.asleep(now: clockNow, location: "crib"))
+        await store.flush()
+        XCTAssertEqual(store.lastError, "Something unrelated", "an unrelated error is not wiped")
+        XCTAssertEqual(OpenSleepAsk.offScreenMessage(baby: milo), "Milo's sleep wasn't saved: another sleep is open. Check History.")
+        XCTAssertEqual(OpenSleepAsk.offScreenMessage(baby: BabyRef(name: nil, pronoun: .they)), "Their sleep wasn't saved: another sleep is open. Check History.")
+    }
+
+    func testTheAutoNoteNeedsAnEnd() throws {
+        var e = EventDTO(type: EventKind.sleep, start: at(13, 0)); e.endedBy = "auto"
+        XCTAssertNil(HistoryRowText.autoEndedNote(e), "a re-opened sleep is not ended")
+        e.end = at(14, 0)
+        XCTAssertEqual(HistoryRowText.autoEndedNote(e), "Ended automatically when a new sleep started. Tap to fix the time.")
+    }
+
+    private func luminance(_ c: Color) -> Double {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func lin(_ v: CGFloat) -> Double { let d = Double(v); return d <= 0.03928 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+    private func contrast(_ a: Color, _ b: Color) -> Double { let x = luminance(a), y = luminance(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
+
+    func testTheCancelButtonHasAtLeast45To1ContrastInEveryTheme() {
+        for (name, p) in [("awake", TintPalette.awake), ("asleep", .asleep), ("night", .night)] {
+            let fg = OpenSleepSheet.cancelColor(p)
+            XCTAssertGreaterThanOrEqual(contrast(fg, p.bg), 4.5, "\(name) on bg")
+            XCTAssertGreaterThanOrEqual(contrast(fg, p.card), 4.5, "\(name) on card")
+        }
     }
 }

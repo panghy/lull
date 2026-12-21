@@ -1060,7 +1060,7 @@ final class AppStore {
                     await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
                     continue
                 }
-                if let e = error as? APIError, case .openSleep(let info) = e {
+                if let e = error as? APIError, case .openSleep(let found) = e, let info = found {
                     // LUL-112: a sleep is open on the server (another phone started it): nothing was saved. One by one, to find the new sleep.
                     if batch.count > 1 { batchLimit = 1; continue }
                     let rejected = batch[0].event
@@ -1238,7 +1238,8 @@ final class AppStore {
                 try? context.save(); reloadEvents()
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
-            case .openSleep(let info):
+            case .openSleep(let found):
+                guard let info = found else { return .skip }
                 // LUL-112: re-opening a sleep while another is open: nothing changed on the server; ask in the same sheet, and the
                 // next pull brings the server's copy back
                 dropRejected(opID: opID, eventID: eventID, kind: "patch")

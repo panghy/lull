@@ -16,8 +16,7 @@ import XCTest
         let p = try XCTUnwrap(WatchQuickLog.plan(.asleep, now: now, state: openState(), snapshot: snapshotWithOpenSleep()))
         XCTAssertTrue(p.ops.isEmpty, "no second sleep")
         XCTAssertNil(p.undo)
-        let since = Fmt.time(now.addingTimeInterval(-40 * 60))
-        XCTAssertEqual(p.notice, "Already asleep since \(since)")
+        XCTAssertEqual(p.notice, "Asleep since \(WatchFmt.short(now.addingTimeInterval(-40 * 60)))")
     }
 
     func testAsleepWithNothingOpenIsUnchanged() throws {
@@ -29,7 +28,7 @@ import XCTest
     func testTheStoreQueuesNothingAndShowsTheNotice() {
         let store = Fixture.store(snapshot: snapshotWithOpenSleep())
         XCTAssertNil(store.perform(.asleep))
-        XCTAssertEqual(store.alreadyAsleepNotice, "Already asleep since \(Fmt.time(now.addingTimeInterval(-40 * 60)))")
+        XCTAssertEqual(store.alreadyAsleepNotice, "Asleep since \(WatchFmt.short(now.addingTimeInterval(-40 * 60)))")
         XCTAssertEqual(store.historyEvents().filter { $0.type == EventKind.sleep }.count, 1)
         XCTAssertNil(store.undoPill)
     }
@@ -38,5 +37,51 @@ import XCTest
         let c = WatchAPIClient(base: URL(string: "https://lull.test/api")!, session: StubTransport.session(), tokenProvider: { "tok" })
         XCTAssertEqual(try c.urlRequest("POST", "events").value(forHTTPHeaderField: "X-Lull-Caps"), "open-sleep-ask")
         XCTAssertEqual(try c.urlRequest("GET", "sync").value(forHTTPHeaderField: "X-Lull-Caps"), "open-sleep-ask")
+    }
+
+    // MARK: A 409 open_sleep from the server (two devices racing, or a re-open while another sleep is open)
+
+    private static let conflict = Data(#"{"error":{"code":"open_sleep","message":"A sleep is already open."},"openSleep":{"id":"5e5e5e5e-0000-4000-8000-0000000000c1","start":"2027-01-15T07:30:00Z","isNight":false,"expectedWakeAt":null,"startedBy":null}}"#.utf8)
+
+    @MainActor private func waitUntil(timeout: TimeInterval = 5, _ cond: @escaping @MainActor () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond(), Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private func syncBody(_ events: [EventDTO]) throws -> Data {
+        struct Page: Encodable { var events: [EventDTO]; var cursor: String; var hasMore: Bool }
+        return try LullJSON.encoder.encode(Page(events: events, cursor: "c9", hasMore: false))
+    }
+
+    @MainActor func testA409ForANewSleepTakesItOutOfTheSnapshotAndPullsTheServersCopy() async throws {
+        StubTransport.reset()
+        let server = Fixture.sleep(open: true, start: now.addingTimeInterval(-50 * 60), id: sid)
+        let body = try syncBody([server])
+        StubTransport.handler = { r in
+            if r.httpMethod == "POST" { return (409, Self.conflict) }
+            return (200, body)
+        }
+        let store = Fixture.store()
+        store.perform(.asleep)
+        let refused = store.historyEvents().first { $0.type == EventKind.sleep }?.id
+        XCTAssertNotNil(refused)
+        await waitUntil { store.queue.count == 0 && store.snapshot.liveEvents(for: Fixture.baby1).contains { $0.id == self.sid } }
+        let sleeps = store.snapshot.liveEvents(for: Fixture.baby1).filter { $0.type == EventKind.sleep }
+        XCTAssertEqual(sleeps.map(\.id), [sid], "the refused sleep is gone; the server's open sleep is the only one")
+        XCTAssertEqual(store.alreadyAsleepNotice, "Asleep since \(WatchFmt.short(server.startAt))")
+    }
+
+    @MainActor func testA409OnReopeningRestoresTheServersCopyEvenWhenTheLocalOneIsNewer() async throws {
+        StubTransport.reset()
+        let ended = Fixture.sleep(open: false, start: now.addingTimeInterval(-3600), id: "5e5e5e5e-0000-4000-8000-0000000000c2")   // the server's copy
+        let body = try syncBody([ended])
+        StubTransport.handler = { r in r.httpMethod == "PATCH" ? (409, Self.conflict) : (200, body) }
+        var local = ended; local.endAt = nil; local.updatedAt = now          // reopened here, newer than the server's
+        let store = Fixture.store(snapshot: Fixture.snapshot(events: [Fixture.baby1: [local]]))
+        store.queue.enqueue(.reopenEnd(eventId: ended.id, updatedAt: now), babyId: Fixture.baby1)
+        store.flush()
+        await waitUntil { store.queue.count == 0 && store.snapshot.liveEvents(for: Fixture.baby1).first?.endAt != nil }
+        XCTAssertNotNil(store.snapshot.liveEvents(for: Fixture.baby1).first { $0.id == ended.id }?.endAt, "the server's copy is back")
+        XCTAssertNotNil(store.alreadyAsleepNotice)
     }
 }
