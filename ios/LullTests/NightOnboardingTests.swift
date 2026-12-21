@@ -70,7 +70,7 @@ import SwiftData
         XCTAssertTrue(m.canContinueBackfill)
     }
 
-    func testBeforeSixInTheMorningNothingChangesInTheDayFlow() async throws {
+    func testAtSevenInTheMorningTheDayFlowIsUnchanged() async throws {
         let (m, store, _) = try await make(now: at(9, 7, 0))
         XCTAssertFalse(m.nightMode)
         XCTAssertTrue(m.canContinueBackfill, "today's flow has no required choice")
@@ -119,7 +119,7 @@ import SwiftData
         XCTAssertEqual(OnboardingText.asleepSince(at(8, 20, 0), calendar: cal), "Asleep since 8:00 PM")
     }
 
-    func testALaterAsleepTapHasNoSecondOpenSleepToMake() async throws {
+    func testAfterAnOpenNightIsWrittenThereIsStillExactlyOneOpenSleepAtFourTwentySeven() async throws {
         let (m, store, _) = try await make(now: at(9, 3, 15))
         m.chooseNight(.asleep); m.setDownAt(at(8, 20, 0))
         _ = await m.writeBackfill()
@@ -411,5 +411,130 @@ import SwiftData
         _ = try await run()
         XCTAssertEqual(store.events(ofBaby: id).filter { $0.type == EventKind.sleep }.count, 1)
         XCTAssertEqual(store.events(ofBaby: id).filter { $0.type == EventKind.breast }.count, 1)
+    }
+
+    // MARK: r2 review
+
+    // M1: Up for the day with naps
+    func testUpForTheDayWithANapWorksOnUntouchedDefaultsAndAcceptsYesterdaysNap() async throws {
+        let (m, store, _) = try await make(now: at(9, 4, 30))
+        m.chooseNight(.upForDay)
+        m.setBedtime(at(8, 19, 30)); m.setWakeTime(at(9, 4, 20))
+        m.addNap()
+        let nap = try XCTUnwrap(m.backfill.naps.first)
+        XCTAssertLessThanOrEqual(nap.end ?? .distantFuture, at(8, 19, 30), "a new nap starts from before bedtime, not in the future")
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok, "\(m.error ?? "")")
+        XCTAssertEqual(sleeps(store).count, 2, "the night and the nap")
+        // a real nap of yesterday afternoon
+        let (m2, store2, _) = try await make(now: at(9, 4, 30))
+        m2.chooseNight(.upForDay)
+        m2.setBedtime(at(8, 19, 30)); m2.setWakeTime(at(9, 4, 20))
+        m2.backfill.naps = [NapDraft(start: at(8, 13, 0), end: at(8, 14, 0), stillAsleep: false)]
+        let ok2 = await m2.writeBackfill()
+        XCTAssertTrue(ok2, "\(m2.error ?? "")")
+        XCTAssertEqual(sleeps(store2).count, 2)
+        // after bedtime is refused
+        let (m3, _, _) = try await make(now: at(9, 4, 30))
+        m3.chooseNight(.upForDay)
+        m3.setBedtime(at(8, 19, 30)); m3.setWakeTime(at(9, 4, 20))
+        m3.backfill.naps = [NapDraft(start: at(8, 20, 0), end: at(8, 20, 30), stillAsleep: false)]
+        let ok3 = await m3.writeBackfill()
+        XCTAssertFalse(ok3)
+        XCTAssertEqual(m3.error, "A nap can't be after bedtime.")
+    }
+
+    // S1: the same step run again on the same baby
+    func testTheSameBabysStepRunAgainWritesNothingTwiceEvenWhenTheFlagIsGone() async throws {
+        let (m, store, mock) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep); m.setDownAt(at(8, 20, 0)); m.setLastFeed(at(9, 2, 50))
+        _ = await m.writeBackfill()
+        store.clearBackfillDoneForTests()   // the flag is gone (a restart before it was saved)
+        let again = model(store, mock)
+        again.chooseNight(.asleep); again.setDownAt(at(8, 20, 0)); again.setLastFeed(at(9, 2, 50))
+        let ok = await again.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(sleeps(store).count, 1)
+        XCTAssertEqual(feeds(store).count, 1, "already() saw the feed")
+    }
+
+    func testAnAddBabyStepRunAgainOnTheSameBabyWritesNothingTwice() async throws {
+        let (_, store, mock) = try await make(now: at(8, 23, 0))
+        await store.refresh()
+        func run(pending: String?) async throws -> String {
+            if let pending { store.saveBlob(OnboardingModel.pendingAddKey, pending) }
+            let m = model(store, mock, adding: true)
+            m.baby.name = "Ava"; m.baby.pronoun = .she; m.baby.feeding = ["breast"]
+            m.baby.birthDate = at(1, 12).addingTimeInterval(-20 * 86_400)
+            _ = await m.saveBaby()
+            m.step = .backfill
+            m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(8, 22, 45)); m.setLastFeed(at(8, 22, 50))
+            _ = await m.writeBackfill()
+            return try XCTUnwrap(m.addedBaby?.id)
+        }
+        let id = try await run(pending: nil)
+        let again = try await run(pending: id)   // the answer was lost: the same baby comes back
+        XCTAssertEqual(again, id)
+        XCTAssertEqual(store.events(ofBaby: id).filter { $0.type == EventKind.sleep }.count, 1)
+        XCTAssertEqual(store.events(ofBaby: id).filter { $0.type == EventKind.breast }.count, 1)
+    }
+
+    // S2: untouched defaults follow the clock
+    func testUntouchedPickerDefaultsFollowTheClockAndTouchedOnesStay() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        clockNow = at(9, 3, 40)
+        m.chooseNight(.awake)
+        XCTAssertEqual(m.wokeAt, at(9, 3, 35), "5 minutes before the step is shown, not before the model was made")
+        m.setWokeAt(at(9, 3, 0))
+        clockNow = at(9, 3, 50)
+        m.chooseNight(.awake)
+        XCTAssertEqual(m.wokeAt, at(9, 3, 0), "the parent's own time stays")
+        let (n, _, _) = try await make(now: at(8, 18, 40))
+        XCTAssertEqual(n.downAt, at(8, 18, 25))
+        clockNow = at(8, 18, 55)
+        n.chooseNight(.asleep)
+        XCTAssertEqual(n.downAt, at(8, 18, 40), "15 minutes ago, again")
+    }
+
+    // S3: Use my line keeps the choice and the times
+    func testUseMyLineAtNightKeepsTheChoiceAndTheTimesTheParentEntered() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep); m.setDownAt(at(8, 20, 30))
+        m.addNap()
+        m.backfill.freeText = "nap at two"
+        XCTAssertTrue(m.lineConflict)
+        await m.chooseLine()
+        XCTAssertEqual(m.step, .plan, "no loop back to the question")
+        XCTAssertEqual(sleeps(store).count, 1, "the night only: the line covers the naps")
+        XCTAssertEqual(sleeps(store).first?.start, at(8, 20, 30), "the bedtime the parent set, not 7:30")
+        XCTAssertNil(sleeps(store).first?.end)
+
+        let (u, store2, _) = try await make(now: at(9, 4, 30))
+        u.chooseNight(.upForDay); u.setBedtime(at(8, 20, 15)); u.setWakeTime(at(9, 4, 10))
+        u.backfill.freeText = "he fed at 2"
+        await u.chooseLine()
+        XCTAssertEqual(sleeps(store2).first?.start, at(8, 20, 15))
+        XCTAssertEqual(sleeps(store2).first?.end, at(9, 4, 10))
+        XCTAssertEqual(store2.events.filter { $0.type == EventKind.dayStart }.count, 1, "the day start is written too")
+    }
+
+    // S6: night mode is latched once a choice is made
+    func testAChoiceMadeAt0558IsStillWrittenAtSixAndNoChoiceMeansNothingIsWritten() async throws {
+        let (m, store, _) = try await make(now: at(9, 5, 58))
+        let none = await m.writeBackfill()
+        XCTAssertFalse(none, "night with no choice: refused")
+        XCTAssertTrue(store.events.isEmpty)
+        m.chooseNight(.asleep); m.setDownAt(at(8, 20, 0))
+        clockNow = at(9, 6, 0)
+        XCTAssertTrue(m.nightMode, "latched")
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(sleeps(store).count, 1)
+        XCTAssertNil(sleeps(store).first?.end)
+        // and with no choice the step simply follows the clock into the day flow
+        let (d, _, _) = try await make(now: at(9, 5, 58))
+        clockNow = at(9, 6, 0)
+        XCTAssertFalse(d.nightMode)
+        XCTAssertTrue(d.canContinueBackfill)
     }
 }
