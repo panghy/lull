@@ -53,6 +53,7 @@ struct BabyChip: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(BabyLook.label(b.name)).accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
+            .layoutProbe("babyChip")   // LUL-84: LullTests' layout harness (debug only)
             .popover(isPresented: $open, arrowEdge: .top) {
                 BabyMenu(store: store, onPick: { id in
                     open = false

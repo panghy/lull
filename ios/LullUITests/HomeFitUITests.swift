@@ -1,6 +1,6 @@
 import XCTest
 
-/// Home on the phone: the ring is centred in the page when there is no zone bar, and a page that does not fit says there is more below.
+/// Home on the phone: a page that does not fit says there is more below.
 final class HomeFitUITests: XCTestCase {
     /// The screen each layout test ended on, kept in the result bundle for the design review (LUL-80).
     override func tearDown() {
@@ -21,16 +21,7 @@ final class HomeFitUITests: XCTestCase {
     }
     @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// With no zone bar the leftover space is split evenly above and below the ring (the scroll area's own 6 pt above and 18 pt fade below
-    /// account for the difference between the gaps).
-    @MainActor func testTheRingIsCentredWhenThereIsNoZoneBar() throws {
-        let app = try launch()
-        let scroll = el(app, "homeScroll"), ring = el(app, "dayRing")
-        XCTAssertTrue(ring.waitForExistence(timeout: 8))
-        let above = ring.frame.minY - scroll.frame.minY, below = scroll.frame.maxY - ring.frame.maxY
-        XCTAssertLessThanOrEqual(abs(above - below), 30, "gaps above \(above) and below \(below)")
-        XCTAssertGreaterThan(below, 0)
-    }
+    // The ring's centring with no zone bar is HomeLayoutTests.testTheRingIsCentredWhenThereIsNoZoneBar (LUL-84 step 6a): rendered, no launch.
 
     /// Large text with the zone bar showing: the page does not fit, so a chevron says there is more below, and the first scroll dismisses it.
     /// (The 210° dome is short enough that large text with no zone bar now fits.)

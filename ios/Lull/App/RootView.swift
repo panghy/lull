@@ -10,6 +10,17 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// StoreKit's review prompt (LUL-8: asked directly, never after an "Are you enjoying Lull?" question).
     @Environment(\.requestReview) private var requestReview
+    #if DEBUG
+    /// Set only by LullTests' layout harness (LUL-84): RootView then renders the pages, not the app's launch. Left out: the launch
+    /// `.task`'s work after the pull (Live Activities, the manifest, the family, billing, the push prompt) and the scenePhase resume work.
+    /// Still run, and harmless in the test host: the rating prompt's scenePhase hook (`initial: true`) and `connectRatingPrompt()` (under
+    /// test it keeps its state in a throwaway defaults suite: AppEnvironment), and the tint and keyboard observers.
+    @Environment(\.layoutProbe) private var layoutProbe
+    /// What RootView reports to the harness when it leaves the launch work out (LullTests checks it).
+    static let harnessLaunchProbe = "rootView.launchSkipped"
+    /// Set only by the harness: the tab to start on (Chat, for its title's margin).
+    @Environment(\.layoutInitialTab) private var layoutInitialTab
+    #endif
     @State private var sheet: Sheet?
 
     /// The tint is set before the first frame, so launch does not flash the wrong colour.
@@ -90,6 +101,14 @@ struct RootView: View {
         #endif
     }
 
+    /// The first tab: LULL_SHEET's in a debug launch, the harness's when it sets one, else Home.
+    private var startTab: Tab {
+        #if DEBUG
+        if let layoutInitialTab { return layoutInitialTab }
+        #endif
+        return RootView.testTab
+    }
+
     /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
     /// the first frame is shown, so a window never draws once in the wrong layout.
     @State private var windowSize: CGSize = .zero
@@ -152,7 +171,7 @@ struct RootView: View {
         .environment(\.verticalBarInUse, usesVerticalBar)
         .environment(\.contentWidth, LayoutMode.contentWidth(windowWidth: Double(windowSize.width), showsLeftRail: showsLeftRail, railWidth: railMetrics.railWidth))
         .background(Backdrop())
-        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode); connectRatingPrompt() }
+        .onAppear { tabs.select(startTab); tabs.fit(layoutMode); connectRatingPrompt() }
         // the rating prompt waits for a calm moment on Home: another tab or a sheet cancels it
         .onChange(of: tabs.current) { _, t in AppEnvironment.shared.ratingPrompt.setOnHome(t == .home) }
         .onChange(of: sheet != nil || logPopover) { _, open in AppEnvironment.shared.ratingPrompt.presentationChanged(open: open) }
@@ -188,6 +207,15 @@ struct RootView: View {
             .id(store.currentBabyID)
         }
         .task {
+            #if DEBUG
+            // LullTests' layout harness (LUL-84): the page's data, and none of the launch's services, prompts or writes (in the unit-test
+            // host the app is not the mock: they would reach the real ones and outlive the test)
+            if let layoutProbe {
+                layoutProbe(Self.harnessLaunchProbe, .zero, UUID())
+                await store.refresh(showPlanning: true)
+                return
+            }
+            #endif
             // The first .active phase change also refreshes; refresh() shares one pull between callers.
             await store.refresh(showPlanning: true)
             await AppEnvironment.shared.liveActivities.afterRefresh()
@@ -202,6 +230,9 @@ struct RootView: View {
         // initial: the first .active arms the rating prompt's crash marker (a launch never does, see `launched()`)
         .onChange(of: scenePhase, initial: true) { _, p in AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p) }
         .onChange(of: scenePhase) { _, p in
+            #if DEBUG
+            if layoutProbe != nil { return }   // LullTests' layout harness: no launch or resume work (above)
+            #endif
             if p == .background { store.pauseRetries() }
             if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }

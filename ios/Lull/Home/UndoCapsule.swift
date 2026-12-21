@@ -110,7 +110,7 @@ struct UndoCapsule<Mark: View>: View {
             if canUndo {
                 Rectangle().fill(Theme.line).frame(width: 1, height: 20).accessibilityHidden(true)
                 Button("Undo", action: onUndo).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).accessibilityIdentifier(undoID)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).accessibilityIdentifier(undoID).layoutProbe(undoID)
             }
         }
         .padding(.leading, 14).padding(.trailing, canUndo ? 8 : 16)
@@ -121,6 +121,7 @@ struct UndoCapsule<Mark: View>: View {
         .contentShape(.accessibility, Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("undoCapsule")
+        .layoutProbe("undoCapsule")   // LUL-84: LullTests' layout harness (debug only)
         .glassEffect(GlassRole.plain.glass, in: .capsule)   // the shared light glass of the buttons (#182)
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         // VoiceOver hears it as it comes (the capsule is new for each message: it has its own id)

@@ -72,8 +72,11 @@ final class MarginAuditUITests: XCTestCase {
     }
 
     /// Home's chip and Chat's title clear the status bar at the same side margin: on the phone 12 pt at least below the safe area's top and
-    /// 24 pt from the screen's edge; beside the rail one tight margin (`EdgeMargins.top(safeTop:mode:)`) shared with the rail's pill.
+    /// 24 pt from the screen's edge (checked in LullTests now); beside the rail one tight margin (`EdgeMargins.top(safeTop:mode:)`) shared with the rail's pill.
     @MainActor func testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin() throws {
+        // the phone's run is HomeLayoutTests.testOnThePhoneHomeAndChatStartClearOfTheStatusBarAtOneSideMargin (LUL-84 step 6b): rendered,
+        // no launch. Here: the iPad's, beside the rail, in both orientations
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone, "the phone: HomeLayoutTests")
         let orientations: [UIDeviceOrientation] = UIDevice.current.userInterfaceIdiom == .pad ? [.portrait, .landscapeLeft] : [.portrait]
         for o in orientations {
             XCUIDevice.shared.orientation = o

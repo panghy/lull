@@ -3,6 +3,7 @@ import { authedRoute } from "@/lib/auth/session";
 import { resolveEntitlement } from "@/lib/billing/entitlement";
 import { isManagedTier } from "@/lib/billing/products";
 import { listChanges } from "@/lib/events/store";
+import { bodyInHourCycle } from "@/lib/hour-cycle";
 import { badRequest, json } from "@/lib/http";
 import { currentUpdate } from "@/lib/planner";
 import { babyJson, eventJson, familyJson } from "@/lib/serialize";
@@ -46,7 +47,7 @@ export const GET = authedRoute(
     ]);
     const page = await listChanges(db, babyRow.id, since, limit);
 
-    return json({
+    const body = {
       // A Watch gets an explicit allowlist, never the full family projection.
       family:
         session.platform === "watch"
@@ -71,7 +72,8 @@ export const GET = authedRoute(
             ),
           }),
       serverTime: now.toISOString(),
-    });
+    };
+    return json(bodyInHourCycle(body, session.hourCycle));
   },
   { allowWatch: true },
 );

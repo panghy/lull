@@ -18,6 +18,10 @@ struct HomeView: View {
     var openSettings: () -> Void = {}
     /// "Now showing Mia" with Undo, after a switch.
     @State private var babyToast: BabySwitcher.Toast?
+    #if DEBUG
+    /// Set only by LullTests' layout harness (LUL-84): a toast to show from the start, as if the baby had just been switched.
+    @Environment(\.layoutInitialBabyToast) private var layoutInitialBabyToast
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
     @Environment(\.tabActive) private var tabActive
@@ -126,6 +130,9 @@ struct HomeView: View {
         }
         .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { Task { @MainActor in homePage = HomePages.stats } } }
         .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
+        #if DEBUG
+        .onAppear { if babyToast == nil, let t = layoutInitialBabyToast { babyToast = t } }
+        #endif
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
@@ -359,6 +366,7 @@ struct HomeView: View {
                 .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
+        .layoutProbe("dayRing")   // LUL-84: LullTests' layout harness (debug only)
     }
 
     /// The zone bar, the one thing to read or answer, the buttons and the running feed.
@@ -431,6 +439,7 @@ struct HomeView: View {
             .refreshable { await store.pullToRefresh() }
             .mask(fadeMask(chevron: pinned && homeScroll.showsChevron(dismissed: chevronDismissed)))
             .accessibilityIdentifier("homeScroll")   // before the overlay, or the hint inherits it
+            .layoutProbe("homeScroll")
             .overlay(alignment: .bottom) {
                 // more below than fits (large text, a short phone): a small glass chevron, until the first scroll
                 if pinned && homeScroll.showsChevron(dismissed: chevronDismissed) {
@@ -463,7 +472,7 @@ struct HomeView: View {
                 .background(alignment: .top) {
                     if let w = window {
                         ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
-                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true)
+                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
                             .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
                     }
                 }
@@ -525,12 +534,7 @@ struct HomeView: View {
     @State private var statsVisible = false
 
     /// Page 2: the day's feed, newest first, in the same column.
-    private var feedPage: some View {
-        ScrollView {
-            TodayTimelineView(store: store, open: openTimeline).padding(.horizontal, 20).padding(.vertical, Self.fade)
-        }
-        .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")
-    }
+    private var feedPage: some View { HomeFeedPage(store: store, open: openTimeline) }
 
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 760); on the right, in a
     /// column, the status, the buttons and the cards. `size` is the safe area's (the ring is sized to it); `safeBottom` the inset under it:
@@ -964,7 +968,7 @@ struct DecisionBanner: View {
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular.tint(tint.opacity(0.08)), in: .rect(cornerRadius: 26))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 0.75))
-        .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner")
+        .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner").layoutProbe("decisionBanner")
     }
 
     @ViewBuilder private var icon: some View {
@@ -1181,4 +1185,18 @@ enum HomeScrollBleed {
     static func railBottomPadding(safeBottom: Double) -> Double { max(minBottom, max(0, safeBottom) + railGap) }
     /// A bleeding scroll's visible height above the bottom safe area (what it measured before it bled), rounded to the point.
     static func safeVisible(height: Double, bottomBleed: Double) -> Double { max(0, height - max(0, bottomBleed)).rounded() }
+}
+
+/// Home's page 2 on the phone: the day's feed, newest first, in the same column. Its own view so that LullTests' layout harness renders
+/// this same page (LUL-84: LUL-71's check of the "Earlier today" header on the real page).
+struct HomeFeedPage: View {
+    @Bindable var store: AppStore
+    var open: (TodayTimeline.Entry) -> Void = { _ in }
+
+    var body: some View {
+        ScrollView {
+            TodayTimelineView(store: store, open: open).padding(.horizontal, 20).padding(.vertical, HomeView.fade)
+        }
+        .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")
+    }
 }

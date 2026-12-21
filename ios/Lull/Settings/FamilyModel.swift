@@ -156,8 +156,7 @@ final class FamilyModel {
 
     func expiryText(_ date: Date) -> String {
         let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "h:mm a"
-        let time = f.string(from: date)
+        let time = Fmt.time(date, calendar: calendar)  // LUL-75: the device's 12/24-hour setting
         if calendar.isDate(date, inSameDayAs: clock()) { return "Expires today at \(time)" }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: clock()), calendar.isDate(date, inSameDayAs: tomorrow) { return "Expires tomorrow at \(time)" }
         f.dateFormat = "EEE d MMM"

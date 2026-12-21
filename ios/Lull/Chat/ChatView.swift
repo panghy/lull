@@ -229,7 +229,7 @@ struct ChatView: View {
     private var header: some View {
         VStack(spacing: 6) {
         HStack(spacing: 10) {
-            Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text).layoutProbe("chatTitle")
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if !inTab { Button("Done") { hold.end(); dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
