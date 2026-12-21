@@ -210,8 +210,10 @@ struct BackfillDraft: Equatable {
             return o
         }
     }
-    var nightMode: Bool { BackfillDraft.isNight(now: now(), calendar: calendar) }
-    var nightChoices: [NightChoice] { NightChoice.visible(now: now(), calendar: calendar) }
+    /// Night by the phone's clock, and from the moment a choice is made until the step ends (05:58 Asleep, Continue at 06:00, still writes the night).
+    var nightMode: Bool { nightAnchor != nil || BackfillDraft.isNight(now: now(), calendar: calendar) }
+    private var nightAnchor: Date?
+    var nightChoices: [NightChoice] { NightChoice.visible(now: nightAnchor ?? now(), calendar: calendar) }
     var nightChoice: NightChoice?
     /// "Down for the night at" and "Woke at".
     var downAt: Date
@@ -221,6 +223,9 @@ struct BackfillDraft: Equatable {
     private var feedRowTouched: Bool?
     /// Any night picker or the feed was changed: the times count as entered (the one-line box then asks which to keep).
     private var nightTouched = false
+    private var downTouched = false
+    private var wokeTouched = false
+    private var nightLineKept = false
 
     /// Babies 56 days or younger (corrected by the due date): the feed row is open by default.
     var feedRowOpenByDefault: Bool {
@@ -253,21 +258,35 @@ struct BackfillDraft: Equatable {
         return seven30 <= now ? seven30 : now.addingTimeInterval(-15 * 60)
     }
 
+    /// Down and Woke follow the clock until the parent sets them: refreshed when the step shows and when a choice is made.
+    func refreshNightDefaults() {
+        guard nightMode else { return }
+        let t = nightAnchor ?? now()
+        if !downTouched { downAt = Self.defaultDownAt(now: t, calendar: calendar); defaultDownAt = downAt }
+        if !wokeTouched { wokeAt = t.addingTimeInterval(-5 * 60) }
+    }
     func chooseNight(_ c: NightChoice) {
         guard nightChoices.contains(c) else { return }
+        if nightAnchor == nil { refreshNightDefaults(); nightAnchor = now() }
         nightChoice = c
+        if c == .notInBed { napsOpen = true }
         backfill.includeNight = c == .upForDay
         error = nil
     }
-    func setDownAt(_ d: Date) { downAt = d; nightTouched = true; if wokeAt <= d { wokeAt = max(d, min(now(), d.addingTimeInterval(300))) } }
-    func setWokeAt(_ d: Date) { wokeAt = d; nightTouched = true }
+    func setDownAt(_ d: Date) { downAt = d; nightTouched = true; downTouched = true; if wokeAt <= d { wokeAt = max(d, min(now(), d.addingTimeInterval(300))) } }
+    func setWokeAt(_ d: Date) { wokeAt = d; nightTouched = true; wokeTouched = true }
     func setLastFeed(_ d: Date) { lastFeed = d; feedRowTouched = true; nightTouched = true }
     func feedNotSure() { lastFeed = nil }
     func feedingNow() { setLastFeed(now()) }
     /// The "Add last feed" chip of an older baby: opens the row with a starting time.
-    var napsOpen = false  // STUB
-    var oneLineExample: String { "" }  // STUB
-    static func morningWake(of row: PlanRow?) -> Date? { nil }  // STUB
+    /// "Add today's naps" is open: always for "Not in bed yet" (its only question), else when the parent opens it.
+    var napsOpen = false
+    /// The line under the one-line box: about the night at night (except "Not in bed yet"), else the nap example.
+    var oneLineExample: String {
+        nightMode && nightChoice != .notInBed ? OnboardingText.nightExample : OnboardingText.example(babyRef)
+    }
+    /// When the plan wants the baby up: the same field the ring's end reads (the close of the morning window).
+    static func morningWake(of row: PlanRow?) -> Date? { row?.gradient.flatMap { $0.mustWakeBy ?? $0.shouldWakeBy } }
     func addLastFeed() { feedRowTouched = true; if lastFeed == nil { lastFeed = now().addingTimeInterval(-30 * 60) } }
 
     /// The night card's checks (before the shared nap checks). "A nap can't be after bedtime."
@@ -283,6 +302,11 @@ struct BackfillDraft: Equatable {
                 if wokeAt > t.addingTimeInterval(slack) { return "The wake-up is in the future." }
             }
             bedtime = existingOpenSleep?.start ?? downAt
+        case .upForDay:
+            let d = backfill.settled(calendar: calendar)
+            if d.wakeTime.timeIntervalSince(d.bedtime) > BackfillDraft.maxNight { return "A night is not longer than 16 hours. Check the bedtime." }
+            if d.wakeTime > t.addingTimeInterval(slack) { return "The wake-up is in the future." }
+            bedtime = d.bedtime
         case nil: bedtime = existingOpenSleep?.start
         default: break
         }
@@ -464,15 +488,17 @@ struct BackfillDraft: Equatable {
     func chooseLine() async { keepLine(); askWhichToKeep = false; await writeBackfill() }
     /// The one-line box shows while no time was entered. With text in it and a time entered, `lineConflict` asks which to keep.
     var oneLineVisible: Bool { !timesEntered }
-    var lineConflict: Bool { timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var lineConflict: Bool { timesEntered && !nightLineKept && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private let defaultBackfill: BackfillDraft
-    private let defaultDownAt: Date
+    private var defaultDownAt: Date
 
     /// "Use my times": the line goes.
     func keepTimes() { backfill.freeText = "" }
     /// "Use my line": the times go back to what they were, and no night is written next to the line.
     func keepLine() {
         let line = backfill.freeText
+        // At night the choice wins: its times stay, and the line covers only the naps.
+        if nightMode { backfill.naps = []; nightLineKept = true; return }
         backfill = defaultBackfill
         backfill.includeNight = false
         backfill.freeText = line
@@ -502,13 +528,17 @@ struct BackfillDraft: Equatable {
     func addNap() {
         let t = now()
         var start = t.addingTimeInterval(-90 * 60), end = t.addingTimeInterval(-30 * 60)
-        if backfill.includeNight, start < backfill.wakeTime {
+        if nightMode {
+            // At night a nap is one of the day before bedtime: it starts from an hour and a half before it.
+            let bed: Date?
+            switch nightChoice {
+            case .asleep, .awake: bed = existingOpenSleep?.start ?? downAt
+            case .upForDay: bed = backfill.settled(calendar: calendar).bedtime
+            default: bed = existingOpenSleep?.start
+            }
+            if let bed, end > bed || start >= bed { end = bed.addingTimeInterval(-90 * 60); start = end.addingTimeInterval(-45 * 60) }
+        } else if backfill.includeNight, start < backfill.wakeTime {
             start = backfill.wakeTime.addingTimeInterval(30 * 60); end = start.addingTimeInterval(45 * 60)
-        }
-        // At night a nap is one of the day before bedtime: start from a plausible hour ahead of it.
-        if nightMode, let bed = (nightChoice == .asleep || nightChoice == .awake) ? (existingOpenSleep?.start ?? downAt) : existingOpenSleep?.start,
-           end > bed || start >= bed {
-            end = bed.addingTimeInterval(-90 * 60); start = end.addingTimeInterval(-45 * 60)
         }
         backfill.naps.append(NapDraft(start: start, end: end, stillAsleep: false))
     }
@@ -893,9 +923,12 @@ struct BackfillDraft: Equatable {
         if backfillWritten || (!adding && (store.onboardingBackfillDone || todayHasASleep())) {
             backfillWritten = true; if !adding { store.markBackfillDone() }; step = .plan; return true
         }
+        if nightMode && !canContinueBackfill { return false }
         if lineConflict { askWhichToKeep = true; return false }
         if nightMode {
-            if let problem = nightValidationError() ?? backfill.validationError(now: now(), calendar: calendar, baby: babyRef) { error = problem; return false }
+            // the night's own checks are above; the shared ones then see the naps only (a nap of yesterday is before the wake-up)
+            var napsOnly = backfill; napsOnly.includeNight = false
+            if let problem = nightValidationError() ?? napsOnly.validationError(now: now(), calendar: calendar, baby: babyRef) { error = problem; return false }
         } else if let problem = backfill.validationError(now: now(), calendar: calendar, baby: babyRef) { error = problem; return false }
         busy = true; error = nil
         defer { busy = false }
@@ -915,7 +948,7 @@ struct BackfillDraft: Equatable {
             case .asleep: if existingOpenSleep == nil { write(downAt, nil) }
             case .awake: write(downAt, wokeAt)
             case .upForDay:
-                if day.includeNight, !lineOnly {
+                if day.includeNight {
                     write(day.bedtime, day.wakeTime)
                     // The server closes the night with a day start (a wake before 5:00 would leave it open).
                     if !already(EventKind.dayStart, day.wakeTime, day.wakeTime) { logPlain(EventKind.dayStart, day.wakeTime, day.wakeTime) }
@@ -999,14 +1032,16 @@ struct BackfillDraft: Equatable {
     func planSummaryText(_ plan: PlanDTO?) -> String? {
         guard let rows = plan?.rows.sorted(by: { $0.likely < $1.likely }) else { return nil }
         let t = now()
+        // A night in progress (the parent just put the baby down): from the night, in time order, tonight's bedtime left out.
+        if let plan, let night = plan.nightBedtimeRow, night.sleepEventId != nil {
+            var items: [(Date, String)] = [(.distantPast, OnboardingText.asleepSince(plan.night?.startedAt ?? night.likely, calendar: calendar))]
+            if let wake = Self.morningWake(of: night), wake > t { items.append((wake, "Wake about \(Fmt.time(wake, calendar: calendar))")) }
+            if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { items.append((nap.likely, "Next nap about \(Fmt.time(nap.likely, calendar: calendar))")) }
+            return items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: " · ")
+        }
         var parts: [String] = []
         if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { parts.append("Next nap about \(Fmt.clockAmPm(nap.likely, calendar: calendar))") }
-        // A bedtime row with a sleep id is the night in progress (the parent just put the baby down): the morning wake, not "Bedtime about".
-        if let night = rows.first(where: { $0.kind == PlanKind.bedtime && $0.sleepEventId != nil }),
-           let g = night.gradient, let wake = g.shouldWakeBy ?? g.canWakeFrom ?? g.mustWakeBy, wake > t {
-            parts.append("Wake about \(Fmt.clockAmPm(wake, calendar: calendar))")
-        }
-        if let bed = rows.first(where: { $0.kind == PlanKind.bedtime && $0.sleepEventId == nil }) { parts.append("Bedtime about \(Fmt.clockAmPm(bed.likely, calendar: calendar))") }
+        if let bed = rows.first(where: { $0.kind == PlanKind.bedtime }) { parts.append("Bedtime about \(Fmt.clockAmPm(bed.likely, calendar: calendar))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

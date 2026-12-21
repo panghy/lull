@@ -135,12 +135,14 @@ struct PrimaryButton: View {
     var id: String
     var filled = true
     var enabled = true
+    var disabledHint: String?
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) { if busy { ProgressView() }; Text(title) }
         }
-        .buttonStyle(BigButtonStyle(filled: filled)).disabled(busy || !enabled).accessibilityIdentifier(id)
+        .buttonStyle(BigButtonStyle(filled: filled)).disabled(busy || !enabled)
+        .accessibilityHint(enabled ? "" : (disabledHint ?? "")).accessibilityIdentifier(id)
     }
 }
 
@@ -360,7 +362,6 @@ struct QuestionsStep: View {
 struct BackfillStep: View {
     @Bindable var model: OnboardingModel
     @FocusState private var lineFocused: Bool
-    @State private var napsOpen = false
     var body: some View {
         if model.nightMode {
             StepTitle(title: OnboardingText.nightTitle, subtitle: OnboardingText.nightSubtitle).accessibilityIdentifier("backfillTitle")
@@ -393,8 +394,8 @@ struct BackfillStep: View {
         }
         if model.nightMode {
             // Naps are optional at night: collapsed, "today's" before midnight and "yesterday's" after it.
-            let open = napsOpen || !model.backfill.naps.isEmpty
-            Button { napsOpen.toggle() } label: {
+            let open = model.napsOpen || !model.backfill.naps.isEmpty
+            Button { model.napsOpen.toggle() } label: {
                 HStack {
                     Text(model.napsHeading).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
                     Spacer()
@@ -415,12 +416,12 @@ struct BackfillStep: View {
                 Button("Done") { lineFocused = false }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
                     .accessibilityIdentifier("keyboardDone")
             }
-            Text(OnboardingText.example(model.babyRef)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            Text(model.oneLineExample).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         } else {
             Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         }
         ErrorLine(text: model.error)
-        PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue", enabled: model.canContinueBackfill) { Task { await model.writeBackfill() } }
+        PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue", enabled: model.canContinueBackfill, disabledHint: "Choose one first") { Task { await model.writeBackfill() } }
             // Asked at Continue, never while a picker is open. No Cancel: the parent picks one.
             .alert("Your times and your line say different things", isPresented: $model.askWhichToKeep) {
                 Button("Use my times") { Task { await model.chooseTimes() } }
@@ -517,6 +518,9 @@ struct NightCard: View {
         }
     }
     var body: some View {
+        card.onAppear { model.refreshNightDefaults() }
+    }
+    private var card: some View {
         Field {
             VStack(alignment: .leading, spacing: 12) {
                 Text(OnboardingText.rightNow(model.babyRef)).font(Theme.ui(17, weight: .semibold)).accessibilityIdentifier("nightQuestion")
@@ -524,23 +528,24 @@ struct NightCard: View {
                     Text(OnboardingText.asleepSince(open.start, calendar: model.calendar)).font(Theme.ui(17)).accessibilityIdentifier("nightExisting")
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(model.nightChoices, id: \.self) { c in option(c) }
+                        let choices = model.nightChoices
+                        ForEach(Array(choices.enumerated()), id: \.element) { i, c in option(c, index: i, count: choices.count) }
                     }
                     .accessibilityElement(children: .contain).accessibilityLabel(OnboardingText.rightNow(model.babyRef))
                     switch model.nightChoice {
                     case .asleep:
-                        TimeSelector(label: "Down for the night at", date: Binding(get: { model.downAt }, set: { model.setDownAt($0) }),
-                                     now: model.now, earliest: model.downAtEarliest, id: "downAt")
+                        TimeSelector(label: "Went down at", date: Binding(get: { model.downAt }, set: { model.setDownAt($0) }),
+                                     now: model.now, earliest: model.downAtEarliest, id: "downAt", timeBelow: true)
                     case .awake:
-                        TimeSelector(label: "Down for the night at", date: Binding(get: { model.downAt }, set: { model.setDownAt($0) }),
-                                     now: model.now, earliest: model.downAtEarliest, id: "downAt")
+                        TimeSelector(label: "Went down at", date: Binding(get: { model.downAt }, set: { model.setDownAt($0) }),
+                                     now: model.now, earliest: model.downAtEarliest, id: "downAt", timeBelow: true)
                         TimeSelector(label: "Woke at", date: Binding(get: { model.wokeAt }, set: { model.setWokeAt($0) }),
-                                     now: model.now, earliest: model.wokeAtEarliest, id: "wokeAt")
+                                     now: model.now, earliest: model.wokeAtEarliest, id: "wokeAt", timeBelow: true)
                     case .upForDay:
                         TimeSelector(label: "Bedtime last night", date: Binding(get: { model.backfill.bedtime }, set: { model.setBedtime($0) }),
-                                     now: model.now, id: "bedtime")
+                                     now: model.now, id: "bedtime", timeBelow: true)
                         TimeSelector(label: "Woke up at", date: Binding(get: { model.backfill.wakeTime }, set: { model.setWakeTime($0) }),
-                                     now: model.now, id: "wakeTime")
+                                     now: model.now, id: "wakeTime", timeBelow: true)
                     case .notInBed, nil: EmptyView()
                     }
                 }
@@ -548,7 +553,7 @@ struct NightCard: View {
         }
     }
 
-    private func option(_ c: OnboardingModel.NightChoice) -> some View {
+    private func option(_ c: OnboardingModel.NightChoice, index: Int, count: Int) -> some View {
         let on = model.nightChoice == c
         return Button { model.chooseNight(c) } label: {
             HStack(alignment: .top, spacing: 10) {
@@ -565,7 +570,7 @@ struct NightCard: View {
         .accessibilityIdentifier("night.\(c.rawValue)")
         .accessibilityLabel(c == .awake ? "\(label(c)), a feed or a settle, going back down after" : label(c))
         .accessibilityAddTraits(on ? [.isSelected] : [])
-        .accessibilityHint("Option")
+        .accessibilityValue("\(index + 1) of \(count)")
     }
 }
 
@@ -577,7 +582,7 @@ struct LastFeedRow: View {
             Field {
                 VStack(alignment: .leading, spacing: 10) {
                     if let f = model.lastFeed {
-                        TimeSelector(label: "Last feed", date: Binding(get: { f }, set: { model.setLastFeed($0) }), now: model.now, id: "lastFeed", accent: Theme.mint)
+                        TimeSelector(label: "Last feed", date: Binding(get: { f }, set: { model.setLastFeed($0) }), now: model.now, id: "lastFeed", accent: Theme.mint, timeBelow: true)
                     } else {
                         Text("Last feed: not sure").font(Theme.ui(17)).accessibilityIdentifier("lastFeedNotSure")
                     }

@@ -90,7 +90,7 @@ struct CurrentSleepCard: Equatable {
     init?(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar) {
         guard let s = h.openSleep else { return nil }
         let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
-        let g = own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
+        let g = RingCentre.wakeGradient(isNight: h.isNight, own: own, plan: plan)
         sleepID = s.id
         title = h.isNight ? "Asleep now" : "Nap now"
         let since = RingText.time(s.start, calendar: calendar)

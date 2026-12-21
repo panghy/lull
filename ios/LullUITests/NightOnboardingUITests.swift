@@ -115,4 +115,37 @@ final class NightOnboardingUITests: LullUITestCase {
         XCTAssertTrue(exists(app, "tab.home", timeout: 15))
         shot("home asleep")
     }
+
+    @MainActor func testUpForTheDayGoesOnToThePlan() {
+        let app = night("2026-12-09T04:30")
+        tap(app, "night.upForDay")
+        XCTAssertTrue(exists(app, "wakeTime.readout"))
+        tap(app, "backfillContinue")
+        XCTAssertTrue(exists(app, "planReady", timeout: 20) || exists(app, "planContinue", timeout: 20))
+    }
+
+    @MainActor func testAwakeGoesOnToThePlan() {
+        let app = night("2026-12-09T03:15")
+        tap(app, "night.awake")
+        tap(app, "backfillContinue")
+        XCTAssertTrue(exists(app, "planReady", timeout: 20) || exists(app, "planContinue", timeout: 20))
+    }
+
+    @MainActor func testNotInBedOpensTheNapsByItself() {
+        let app = night("2026-12-08T21:00")
+        tap(app, "night.notInBed")
+        XCTAssertTrue(exists(app, "addNap"), "Add today's naps is open")
+        shot("2100 not in bed naps open")
+    }
+
+    @MainActor func testTheTimeRowKeepsTheLabelAndHintOnOneLineWithTheTimeBelow() {
+        let app = night("2026-12-09T03:15")
+        tap(app, "night.asleep")
+        let hint = app.descendants(matching: .any)["downAt.hint"].firstMatch
+        let time = app.descendants(matching: .any)["downAt.readout"].firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 8)); XCTAssertTrue(time.exists)
+        XCTAssertTrue(hint.label.hasPrefix("Went down at"), hint.label)
+        XCTAssertLessThan(hint.frame.minY, time.frame.minY, "the time is below")
+        XCTAssertLessThan(hint.frame.height, 60, "one line at the default size")
+    }
 }

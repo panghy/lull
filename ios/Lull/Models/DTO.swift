@@ -917,6 +917,11 @@ struct BabyList: Decodable, Equatable {
 }
 
 extension PlanDTO {
-    /// STUB
-    var nightBedtimeRow: PlanRow? { rows.last(where: { $0.kind == PlanKind.bedtime }) }
+    /// The bedtime row that is the night in progress (the one the open night's sleep id names), else the last bedtime row. With a night
+    /// going the plan holds two: this one (the morning wake in its gradient) and tonight's, a day later. The ring, the morning window, the
+    /// centre's wake and the plan-ready line all read this one.
+    var nightBedtimeRow: PlanRow? {
+        if let id = night?.sleepEventId, let r = rows.first(where: { $0.kind == PlanKind.bedtime && $0.sleepEventId == id }) { return r }
+        return rows.last(where: { $0.kind == PlanKind.bedtime })
+    }
 }

@@ -104,6 +104,8 @@ struct TimeSelector: View {
     var id: String = "time"
     /// The card's colour, for Now's stroke: lavender for sleep, mint for feeds.
     var accent: Color = Theme.lavender
+    /// The label and "7 h 45 min ago" on one line, the big time below it (the night card, whose labels are long).
+    var timeBelow = false
 
     @State private var limitAt: Date?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -169,11 +171,17 @@ struct TimeSelector: View {
             Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim)
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("\(id).hint")
         }
-        if Self.stacksTime(typeSize) {
+        if timeBelow {
+            VStack(alignment: .leading, spacing: 2) {
+                (Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text) + Text(" · ").font(Theme.ui(15)).foregroundStyle(Theme.sheetDim)
+                    + Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim))
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("\(id).hint")
+                timeButton(s)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } else if Self.stacksTime(typeSize) {
             VStack(alignment: .leading, spacing: 4) { labels; timeButton(s) }.frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            // the time wins the width: a long label ("Down for the night at") wraps before "Yesterday 7:30 PM" is cut
-            HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s).layoutPriority(2) }
+            HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s) }
         }
     }
 
