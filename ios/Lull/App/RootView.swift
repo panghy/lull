@@ -197,9 +197,16 @@ struct RootView: View {
             guard let a else { return }
             sheet = .openSleep(a)
             // A sheet that a tab presented itself (History's +) is still closing: a sheet set meanwhile can be dropped, so set it again
+            // The sheet sets openSleepShownID when it appears. If it never did, the presentation was dropped (`sheet` still says it is
+            // on screen): clear it and present again.
             Task {
-                try? await Task.sleep(for: .milliseconds(700))
-                if store.openSleepAsk?.id == a.id, sheet?.id != "openSleep" { sheet = .openSleep(a) }
+                for _ in 0..<OpenSleepPresentation.maxRetries {
+                    try? await Task.sleep(for: OpenSleepPresentation.retryAfter)
+                    guard OpenSleepPresentation.needsRetry(askID: store.openSleepAsk?.id, requestedID: a.id, shownID: store.openSleepShownID) else { return }
+                    sheet = nil
+                    try? await Task.sleep(for: .milliseconds(350))
+                    sheet = .openSleep(a)
+                }
             }
         }
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in

@@ -322,7 +322,8 @@ final class WatchStore {
                     await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
                     failures += 1
                 case .server(let code, let body):
-                    // LUL-112: the phone or another watch has a sleep open: this one was not saved. The next sync drops it from the cache.
+                    // LUL-112: another device has a sleep open: this one was not saved. It leaves the snapshot, the pull brings the server's sleep in, and the
+                    // Watch says "Asleep since …". (A queued Woke up for it is then a 404 and is dropped too: that nap is lost.)
                     if code == 409, body.contains("open_sleep") {
                         queue.complete(head.id); pendingCount = queue.count
                         await refuseOpenSleep(head)

@@ -90,6 +90,8 @@ final class AppStore {
     var openSleepAsk: OpenSleepAsk?
     /// LUL-112: one line on Home when a double tap was dropped and another caregiver had started the open sleep.
     var openSleepNotice: String?
+    /// The id of the ask whose sheet is on screen (set by the sheet; the root checks it before presenting again).
+    var openSleepShownID: String?
     var lastError: String? { didSet { if lastError != nil { ratingPrompt?.errorOccurred() } } }
     var sessionExpired = false
     /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family

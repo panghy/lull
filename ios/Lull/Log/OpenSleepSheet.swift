@@ -49,8 +49,8 @@ struct OpenSleepSheet: View {
                     }
                 } label: { Text("Save and start sleep").frame(maxWidth: .infinity) }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("open.save")
-            } else if ask.reopening {
-                stillAsleep()
+            } else if !ask.canWakeEarlier {
+                stillAsleep()   // a re-open, or nothing can be picked (the open sleep is under a minute old)
             } else if ask.isForgotten {
                 wokeEarlier(); stillAsleep()
             } else {
@@ -62,6 +62,10 @@ struct OpenSleepSheet: View {
         .padding(20)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fitted = $0 }
         .presentationDetents(Theme.stacksRows(typeSize) ? [.large] : [.height(min(max(fitted + 24, 260), 600)), .large])
-        .onDisappear { if store.openSleepAsk?.id == ask.id { store.openSleepAsk = nil } }
+        .onAppear { store.openSleepShownID = ask.id }
+        .onDisappear {
+            if store.openSleepShownID == ask.id { store.openSleepShownID = nil }
+            if store.openSleepAsk?.id == ask.id { store.openSleepAsk = nil }
+        }
     }
 }

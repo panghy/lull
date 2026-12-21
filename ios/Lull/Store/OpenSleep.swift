@@ -42,7 +42,10 @@ struct OpenSleepAsk: Equatable, Identifiable {
 
     /// A new sleep that starts less than this long after the open one's start is a double tap (or two caregivers tapping together).
     static let doubleTapWindow: TimeInterval = 2 * 60
-    static func isDoubleTap(openStart: Date, newStart: Date) -> Bool { false }
+    /// Strictly under the window, measured from the open sleep's start to the new sleep's start (not to now).
+    static func isDoubleTap(openStart: Date, newStart: Date) -> Bool {
+        newStart >= openStart && newStart.timeIntervalSince(openStart) < doubleTapWindow
+    }
 
     /// A sleep still open more than 2 h after the plan's latest wake was most likely forgotten: the sheet leads with "Woke earlier".
     static let forgottenAfter: TimeInterval = 2 * 3600
@@ -56,7 +59,7 @@ struct OpenSleepAsk: Equatable, Identifiable {
     /// The open sleep lasted at least a minute: the wake is strictly after its start.
     var earliestWake: Date { open.start.addingTimeInterval(60) }
     /// Woke earlier is offered only when a wake time can be picked (not for a re-open; not when the open sleep is under a minute old).
-    var canWakeEarlier: Bool { !reopening }
+    var canWakeEarlier: Bool { !reopening && !rangeIsEmpty }
     /// Nothing can be picked: the new sleep starts (or now is) less than a minute after the open one began, or before it.
     var rangeIsEmpty: Bool { latestAllowedWake < earliestWake }
     /// For a 409 on a baby that is not on screen.
@@ -101,7 +104,7 @@ extension EventDTO {
 enum OpenSleepPresentation {
     static let retryAfter: Duration = .milliseconds(700)
     static let maxRetries = 3
-    static func needsRetry(askID: String?, requestedID: String, shownID: String?) -> Bool { false }
+    static func needsRetry(askID: String?, requestedID: String, shownID: String?) -> Bool { askID == requestedID && shownID != requestedID }
 }
 
 /// What Woke earlier did: saved both; the time is outside the allowed range; or the open sleep could not be found (offline).
@@ -128,6 +131,11 @@ extension AppStore {
         if let open = home.openSleep {
             // A sleep that began before the open one is an overlap, not a question: the old overlap message stays.
             guard c.start >= open.start else { return .refused }
+            // A double tap (under 2 minutes after the open sleep began): no question; the open sleep stays and the sheet closes as if saved
+            if OpenSleepAsk.isDoubleTap(openStart: open.start, newStart: c.start) {
+                noteDoubleTap(openStart: open.start, by: open.memberId, name: loggedBy(open))
+                return .dropped
+            }
             let a = openSleepAsk(for: open, newStart: c.start, location: c.location)
             willAsk()
             openSleepAsk = a
@@ -152,10 +160,29 @@ extension AppStore {
             return
         }
         var info = found
+        if !reopening, OpenSleepAsk.isDoubleTap(openStart: info.start, newStart: e.start) {
+            noteDoubleTap(openStart: info.start, by: info.startedBy?.memberId, name: info.startedBy?.name)
+            return
+        }
         // A sleep this phone's own member started is not "another caregiver's"
         if let mine = familyAccount()?.member.id.lowercased(), info.startedBy?.memberId.lowercased() == mine { info.startedBy = nil }
         openSleepAsk = OpenSleepAsk(open: info, newStart: e.start, location: e.text("location") ?? prefs.lastLocation, now: now, baby: ref,
                                     latestWake: nil, calendar: calendar, reopening: reopening)
+    }
+
+    /// One line on Home when a double tap was dropped and ANOTHER caregiver started the open sleep. Silent for this phone's own member (or
+    /// when nobody is known). The name is the one the server sent, else the family member's.
+    func noteDoubleTap(openStart: Date, by memberId: String?, name: String?) {
+        guard let account = familyAccount(), let m = memberId?.lowercased(), m != account.member.id.lowercased() else { return }
+        func clean(_ s: String?) -> String? { let t = s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; return t.isEmpty ? nil : t }
+        let who = clean(name) ?? clean(account.members.first { $0.id.lowercased() == m }?.displayName)
+        let t = Fmt.time(openStart, calendar: calendar)
+        let text = who.map { "\($0) started this sleep at \(t)." } ?? "This sleep was started at \(t)."
+        openSleepNotice = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if self?.openSleepNotice == text { self?.openSleepNotice = nil }
+        }
     }
 
     /// Still asleep: the new sleep is cancelled.
@@ -163,7 +190,8 @@ extension AppStore {
     func cancelOpenSleepAsk() { openSleepAsk = nil }
 
     /// Woke earlier: the open sleep ends at `end` (capped at now), then the new one starts; both go to the server in one batch.
-    /// False, and nothing changes, when `end` is before the open sleep's start.
+    /// `.beforeStart` (nothing changes) when no time between the open sleep's start + 1 minute and the new start / now can be picked, or
+    /// `end` is before that; `.unreachable` when the open sleep is not in the cache and the refresh fails.
     func answerWokeEarlier(at end: Date) async -> WokeEarlierResult {
         guard let a = openSleepAsk else { return .beforeStart }
         guard !a.rangeIsEmpty, end >= a.earliestWake else { return .beforeStart }
