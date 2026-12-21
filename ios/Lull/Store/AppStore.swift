@@ -92,6 +92,13 @@ final class AppStore {
     var openSleepNotice: String?
     /// The id of the ask whose sheet is on screen (set by the sheet; the root checks it before presenting again).
     var openSleepShownID: String?
+    /// The sheet instance that is on screen (a late onDisappear of an older one must not touch it).
+    var openSleepShownToken: UUID?
+    /// True while the root's retry closes and re-presents the ask's sheet: that dismissal is the app's own, so it keeps the ask and the
+    /// pending decision.
+    var openSleepRepresenting = false
+    @ObservationIgnored var voiceOverRunning: () -> Bool = { UIAccessibility.isVoiceOverRunning }
+    @ObservationIgnored var openSleepNoticeLifetime: Duration = .seconds(8)
     var lastError: String? { didSet { if lastError != nil { ratingPrompt?.errorOccurred() } } }
     var sessionExpired = false
     /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family

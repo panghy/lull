@@ -630,4 +630,103 @@ import SwiftUI
         XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(90), location: "crib")), .dropped)
         XCTAssertEqual(store.openSleepNotice, "Sam started this sleep at 2:10 PM.")
     }
+
+    // MARK: round 4: the retry never closes a sheet that did appear; VoiceOver
+
+    private func askedStore() throws -> (AppStore, OpenSleepAsk) {
+        let (store, _) = try makeStore()
+        _ = openNap(store)
+        guard case .ask(let a) = store.startSleep(.asleep(now: clockNow, location: "crib")) else { throw XCTSkip("expected an ask") }
+        return (store, a)
+    }
+
+    func testARetryThatClosesALateSheetKeepsTheAskAndThePendingDecisionAndWokeEarlierSaves() async throws {
+        let (store, a) = try askedStore()
+        store.pendingDecision = DecisionPick(decisionId: "d1", question: "q", answer: "a", choice: "putting_down", category: nil, sleepId: nil)
+        let t1 = UUID(), t2 = UUID()
+        await store.presentOpenSleepAsk(a, present: { show in
+            if !show {
+                // the sheet was only slow: it appears, and the retry's own dismissal takes it away again
+                store.openSleepSheetAppeared(askID: a.id, token: t1)
+                store.openSleepSheetDisappeared(askID: a.id, token: t1)
+                store.rootSheetDismissed()
+            } else { store.openSleepSheetAppeared(askID: a.id, token: t2) }
+        }, wait: { _ in })
+        XCTAssertEqual(store.openSleepAsk?.id, a.id, "the ask is kept")
+        XCTAssertNotNil(store.pendingDecision, "the decision is kept")
+        XCTAssertEqual(store.openSleepShownID, a.id)
+        XCTAssertFalse(store.openSleepRepresenting, "the retry is over")
+        let r = await store.answerWokeEarlier(at: at(14, 30))
+        XCTAssertEqual(r, .saved, "Woke earlier still saves")
+    }
+
+    func testAnOlderSheetsDisappearAfterTheNewOnesAppearDoesNotClearIt() throws {
+        let (store, a) = try askedStore()
+        let old = UUID(), new = UUID()
+        store.openSleepSheetAppeared(askID: a.id, token: old)
+        store.openSleepSheetAppeared(askID: a.id, token: new)
+        store.openSleepSheetDisappeared(askID: a.id, token: old)
+        XCTAssertEqual(store.openSleepAsk?.id, a.id)
+        XCTAssertEqual(store.openSleepShownID, a.id)
+        XCTAssertEqual(store.openSleepShownToken, new)
+        store.openSleepSheetDisappeared(askID: a.id, token: new)   // the current sheet goes away for real
+        XCTAssertNil(store.openSleepAsk); XCTAssertNil(store.openSleepShownID)
+    }
+
+    func testARootDismissalOutsideTheRetryStillDropsThePendingDecision() throws {
+        let (store, _) = try askedStore()
+        store.pendingDecision = DecisionPick(decisionId: "d1", question: "q", answer: "a", choice: "putting_down", category: nil, sleepId: nil)
+        store.rootSheetDismissed()
+        XCTAssertNil(store.pendingDecision)
+    }
+
+    func testNoRetryWhenTheSheetAppearedDuringTheWait() async throws {
+        let (store, a) = try askedStore()
+        var closed = 0
+        await store.presentOpenSleepAsk(a, present: { if !$0 { closed += 1 } }, wait: { _ in
+            store.openSleepSheetAppeared(askID: a.id, token: UUID())
+        })
+        XCTAssertEqual(closed, 0, "it appeared: nothing to retry")
+    }
+
+    func testTheRetryDoesNotPresentAnAskThatWasAnsweredMeanwhile() async throws {
+        let (store, a) = try askedStore()
+        var opened = 0, waits = 0
+        await store.presentOpenSleepAsk(a, present: { if $0 { opened += 1 } }, wait: { _ in
+            waits += 1
+            if waits == 2 { store.answerStillAsleep() }   // during the pause between closing and presenting again
+        })
+        XCTAssertEqual(opened, 0)
+        XCTAssertFalse(store.openSleepRepresenting)
+    }
+
+    func testTheFirstWaitIsLongerThanASlowDeviceNeeds() { XCTAssertGreaterThanOrEqual(OpenSleepPresentation.firstWait, .milliseconds(1200)) }
+
+    func testTheDoubleTapNoticeIsAnnounced() async throws {
+        let (store, mock) = try makeStore()
+        let me = MemberDTO(id: "m-me", displayName: "Clement", role: .owner)
+        let sam = MemberDTO(id: "m-sam", displayName: "Sam", role: .caregiver)
+        store.familyAccount = { AccountDTO(member: me, members: [me, sam]) }
+        var said: [String] = []
+        store.announce = { said.append($0) }
+        mock.seedServerEvent(EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 10), payload: ["location": "crib"], source: "tap", memberId: "m-sam"))
+        await store.refresh()
+        XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(90), location: "crib")), .dropped)
+        XCTAssertEqual(said, ["Sam started this sleep at 2:10 PM."])
+    }
+
+    func testTheNoticeClearsItselfForSightedUsersButStaysWhileVoiceOverRuns() async throws {
+        for voiceOver in [false, true] {
+            let (store, _) = try makeStore()
+            let me = MemberDTO(id: "m-me", displayName: "Clement", role: .owner)
+            store.familyAccount = { AccountDTO(member: me, members: [me]) }
+            store.voiceOverRunning = { voiceOver }
+            store.openSleepNoticeLifetime = .milliseconds(40)
+            store.noteDoubleTap(openStart: at(14, 10), by: "m-x", name: "Sam")
+            XCTAssertNotNil(store.openSleepNotice)
+            try await Task.sleep(for: .milliseconds(250))
+            if voiceOver { XCTAssertNotNil(store.openSleepNotice, "kept until tapped while VoiceOver runs") }
+            else { XCTAssertNil(store.openSleepNotice, "sighted users: it goes by itself") }
+        }
+    }
 }
