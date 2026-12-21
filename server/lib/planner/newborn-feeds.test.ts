@@ -916,3 +916,75 @@ describe("review (live-check s10): a perfect plan of the model and a baby who is
     }
   });
 });
+
+describe("P&D's conditions: the hour after a feed comes due, and the handover at its end", () => {
+  // 5 days, formula, 3 h. Fed 100 min before NOW: the next feed is due at 80.
+  const events = bottles(-100);
+  const SOME = [sleep("nap-5", "nap", 600)];
+  const planAt = (nowMin: number, madeMin: number | null) =>
+    newbornFeedPlan({
+      referenceAgeDays: 5,
+      reference: referenceRow(5),
+      feedingTypes: ["formula"],
+      events,
+      now: new Date(NOW.getTime() + nowMin * MIN),
+      planMadeAt: madeMin === null ? null : new Date(NOW.getTime() + madeMin * MIN),
+      babyName: "Milo",
+      timeZone: "America/New_York",
+    })!;
+  /** The plan saved at `nowMin`, after the plan `previous` made at `madeMin`. */
+  const saved = (nowMin: number, madeMin: number | null = null, previous: PlanRow[] | null = null) =>
+    syncOverdueFeeds(
+      fillNewbornFeeds([...SOME], planAt(nowMin, madeMin), previous),
+      events,
+      null,
+      new Date(NOW.getTime() + nowMin * MIN),
+    );
+  const shownAsDue = (rows: PlanRow[]) => rows.filter((row) => row.dueNow);
+  const isSaid = (row: PlanRow) => row.why?.startsWith("No feed logged since") === true;
+  const SAID = "No feed logged since 5:20 PM. If Milo hasn't fed, offer a feed now; newborns need a feed at least every 3 hours.";
+
+  it("condition 1: a feed that came due stays shown as due over every re-plan of its hour, the same row, never dropped", () => {
+    let plan = saved(0);
+    expect(minutesFromNow(plan)[0]).toBe(80);
+    expect(shownAsDue(plan)).toEqual([]);
+    const planned = feeds(plan)[0]!;
+    let madeAt = 0;
+    for (const nowMin of [81, 95, 110, 125, 139]) {
+      plan = saved(nowMin, madeAt, plan);
+      madeAt = nowMin;
+      // One row is shown as due: the planned feed, due since 80, with the usual reason.
+      expect(shownAsDue(plan)).toHaveLength(1);
+      expect(shownAsDue(plan)[0]).toMatchObject({ id: planned.id, dueNow: true, dueAt: t(80), why: NEWBORN_FEED_WHY });
+      // It is shown at the time it was first shown as due (81), not at its planned time in the past.
+      expect(shownAsDue(plan)[0]!.likely).toBe(t(81));
+      expect(plan.filter(isSaid)).toEqual([]);
+      // The feed after it keeps its place, 3 h after the planned time.
+      expect(minutesFromNow(plan)[1]).toBe(260);
+    }
+  });
+
+  it.each([
+    ["over re-plans", true],
+    ["with each plan made anew", false],
+  ])("condition 2: at the one-hour mark exactly one row shows, the due feed before it and the other after (%s)", (_name, chained) => {
+    const before = saved(81, 0, saved(0));
+    const at59 = chained ? saved(139, 81, before) : saved(139);
+    expect(shownAsDue(at59)).toHaveLength(1);
+    expect(shownAsDue(at59)[0]).toMatchObject({ dueAt: t(80), why: NEWBORN_FEED_WHY });
+    expect(at59.filter(isSaid)).toEqual([]);
+
+    for (const nowMin of [140, 141]) {
+      const after = chained ? saved(nowMin, 139, at59) : saved(nowMin);
+      // Due + 60 and due + 61: the one row shown as due is "No feed logged since…".
+      expect(shownAsDue(after)).toHaveLength(1);
+      expect(shownAsDue(after)[0]).toMatchObject({ dueAt: t(nowMin), likely: t(nowMin), why: SAID });
+      // The feed that was due is not shown: it is not in the plan any more.
+      expect(feeds(after).filter((row) => Date.parse(row.dueAt ?? row.likely) === Date.parse(t(80)))).toEqual([]);
+      expect(after.filter(isSaid)).toHaveLength(1);
+      // The feed after it: 3 h later. Over re-plans the feed the plan in force already had
+      // at 260 keeps its time when that is at least the band's shortest spacing (2 h) after.
+      expect(minutesFromNow(after)[1]).toBe(chained && nowMin === 140 ? 260 : nowMin + 180);
+    }
+  });
+});
