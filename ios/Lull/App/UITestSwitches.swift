@@ -29,6 +29,10 @@ nonisolated enum UITestSwitches {
             // a reply several screens long, a paragraph at a time: its own waits (LULL_CHAT_FIRST_TOKEN_MS has never applied to it)
             return StreamTiming(delayMs: 700 / speed, firstDelayMs: 1500 / speed)
         }
+        if mode == "longtokens" {
+            // the long reply a word at a time (LUL-67, measuring the per-token cost): a fast model's pace
+            return StreamTiming(delayMs: 20, firstDelayMs: 1500)
+        }
         var t = StreamTiming(delayMs: 2500 / speed, firstDelayMs: mode == "slow" ? 12_000 : 4000 / speed)
         // LULL_CHAT_FIRST_TOKEN_MS: how long the dots show before the first words (as on a fast server, or a busy test machine)
         if let ms = env["LULL_CHAT_FIRST_TOKEN_MS"].flatMap({ Int($0) }) { t.firstDelayMs = ms }
