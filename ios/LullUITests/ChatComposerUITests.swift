@@ -3,12 +3,14 @@ import XCTest
 /// The chat composer: the keyboard's Send key sends, the send button is as tall as a one-line field (and stays at the bottom as the
 /// field grows), and the field keeps focus after a send.
 final class ChatComposerUITests: XCTestCase {
-    @MainActor func launch(trace: Bool = false) -> XCUIApplication {
+    /// `focusSteps`: the app records the composer's focus steps whatever the run (LUL-85's tests read them; in the app LULL_FOLD_DIAG
+    /// only turns that recording on). Only those tests ask for it.
+    @MainActor func launch(trace: Bool = false, focusSteps: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"]
         if trace { app.launchEnvironment["LULL_CHAT_TRACE"] = "1" }
-        // the LUL-62 focus steps in the trace: only in a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1), LUL-80
-        if trace && Self.foldDiag { app.launchEnvironment["LULL_FOLD_DIAG"] = "1" }
+        // the LUL-62 focus steps in the trace: only in a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1), LUL-80, or when asked
+        if trace && (Self.foldDiag || focusSteps) { app.launchEnvironment["LULL_FOLD_DIAG"] = "1" }
         app.launch()
         return app
     }
@@ -236,7 +238,7 @@ final class ChatComposerUITests: XCTestCase {
     /// own key. It stays away, the field unfocused, for at least two seconds (the old hold's length: it brought the keyboard straight
     /// back), and a tap on the field brings it back. Typed with the on-screen keys (typeText folds the iPad's keyboard, see above).
     @MainActor func testAKeyboardDismissJustAfterASendKeepsTheKeyboardDown() {
-        let app = launch(trace: true)
+        let app = launch(trace: true, focusSteps: true)
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
@@ -268,7 +270,7 @@ final class ChatComposerUITests: XCTestCase {
     /// finger there whatever the content's height), not a swipe whose length depends on the screen. If no dismiss starts at all (the
     /// keyboard never goes), that is the gesture, not the app: skipped. A keyboard that goes and comes back fails.
     @MainActor func testADragDownJustAfterASendKeepsTheKeyboardDown() throws {
-        let app = launch(trace: true)
+        let app = launch(trace: true, focusSteps: true)
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
@@ -288,8 +290,12 @@ final class ChatComposerUITests: XCTestCase {
             // have left the tree, or left it for less than a poll. Skip only if the field never lost the focus after the send's frame
             // (the focus trace's steps after the last "settle@": a "focus=false@" or "takeBack@" is a loss the app undid)
             let steps = ((app.descendants(matching: .any)["chatFocusTrace"].firstMatch.value as? String) ?? "").split(separator: ",").map(String.init)
-            let from = steps.lastIndex { $0.hasPrefix("settle@") } ?? steps.lastIndex { $0.hasPrefix("send@") }
-            let after = from.map { Array(steps[($0 + 1)...]) } ?? steps
+            // fail-safe: with no "settle@" the recording is off (or the send never settled), and an empty trace would always skip
+            guard let from = steps.lastIndex(where: { $0.hasPrefix("settle@") }) else {
+                XCTFail("drag: focus trace off (no settle@): cannot tell a gesture from a take-back; trace \(steps)")
+                return
+            }
+            let after = Array(steps[(from + 1)...])
             let undone = after.filter { $0.hasPrefix("focus=false@") || $0.hasPrefix("takeBack@") }
             if !undone.isEmpty {
                 XCTFail("drag: the field lost the focus and got it back after the send's frame (\(undone)); trace \(steps)")
