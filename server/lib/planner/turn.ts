@@ -1319,6 +1319,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     statusLine = statusLineFromReply(said);
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
+  // The last gate on the line about to be saved, whoever wrote it: no internal id, no plan
+  // row id (LUL-82). It is then cleared as usual.
+  if (statusLine && (findInternalLeak(statusLine) || PLAN_ROW_ID_RE.test(statusLine))) {
+    statusLine = undefined;
+  }
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
   // So is the line of a plan this turn changed, when no new one could be made.

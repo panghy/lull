@@ -1082,10 +1082,12 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
   const check = (value: unknown): string | undefined =>
     typeof value === "string" ? findInternalLeak(value) : undefined;
   // A status line names no plan row either (LUL-82): "feed-3" means nothing on Home.
-  const checkStatus = (value: unknown): string | undefined =>
-    typeof value === "string"
-      ? (findInternalLeak(value) ?? PLAN_ROW_ID_RE.exec(value)?.[0])
-      : undefined;
+  // It is read as Home shows it: markdown cannot hide an id ("**feed**-3", "`let`_sleep").
+  const checkStatus = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const plain = plainStatusText(value);
+    return findInternalLeak(plain) ?? PLAN_ROW_ID_RE.exec(plain)?.[0];
+  };
   switch (name) {
     case "edit_plan_rows": {
       const fromStatus = checkStatus(obj.statusLine);
@@ -1183,7 +1185,7 @@ export function stripInternalLeaksInTool(
   };
   const cleanStatus = (value: unknown): unknown => {
     if (typeof value !== "string") return value;
-    return cleanOptional(stripPlanRowIds(value));
+    return cleanOptional(stripPlanRowIds(plainStatusText(value)));
   };
 
   let cleaned: Record<string, unknown>;
