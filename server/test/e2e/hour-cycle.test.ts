@@ -3,7 +3,10 @@
  * 12/24-hour setting, sent as `X-Lull-Hour-Cycle: h12 | h23`. With no header (older apps) they
  * are 12-hour. The stored text stays 12-hour: the cycle is applied to each response.
  */
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+
+import { plannerState } from "@/lib/db/schema";
 
 import { rawRequest, request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
@@ -22,6 +25,7 @@ function scenario() {
   ];
   return {
     events: [night, nap],
+    rows,
     script: calls(
       plan(rows),
       gradient("nap-1", {
@@ -121,6 +125,35 @@ describe("LUL-75: model-written times follow X-Lull-Hour-Cycle", () => {
       .map((frame) => JSON.parse(frame.split(/\r?\n/).find((l) => l.startsWith("data:"))!.slice(5)))[0];
     expect(done.turn.update.decision.text).toBe(TWENTY_FOUR.card);
     expect(done.turn.update.statusLine).toBe(TWENTY_FOUR.statusLine);
+  });
+
+  it("an old app (no header) gets a card with no pointAt in 12-hour time, as stored", async () => {
+    // nap-2 has no gradient: a should-wake card about it has no pointAt (as in no-ids-in-text).
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("09:00"));
+    const s = scenario();
+    ctx.openrouter.script(
+      calls(
+        plan(s.rows),
+        tool("show_decision", {
+          text: "Wake Milo by 16:55",
+          actions: [
+            { label: "Waking now", choice: "waking_now" },
+            { label: "Let sleep", choice: "let_sleep" },
+          ],
+          rowId: "nap-2",
+          point: "should_wake_by",
+        }),
+      ),
+      say("Milo is napping."),
+    );
+    const res = await request("POST", "/api/events", { token: session.token, body: { events: s.events } });
+    expect(res.status).toBe(200);
+    expect(res.body.update.decision.text).toBe("Wake Milo by 4:55 PM");
+    expect(res.body.update.decision.pointAt).toBeUndefined();
+    const [state] = await ctx.db.select().from(plannerState).where(eq(plannerState.babyId, session.baby.id));
+    expect((state!.decision as { text: string; pointAt?: string }).text).toBe("Wake Milo by 4:55 PM");
+    expect((state!.decision as { pointAt?: string }).pointAt).toBeUndefined();
   });
 
   it("keeps the stored card 12-hour, whatever the header", async () => {

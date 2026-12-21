@@ -371,3 +371,19 @@ describe("LUL-75 re-review: hour-only times with an AM/PM", () => {
     }
   });
 });
+
+describe("LUL-75 regression pin: no reference (no pointAt, no gradient point)", () => {
+  it.each([
+    // input, 12-hour, 24-hour
+    ["Wake by 16:55", "Wake by 4:55 PM", "Wake by 16:55"],
+    ["Up by 07:30", "Up by 7:30 AM", "Up by 07:30"],
+    ["Feed at 00:15", "Feed at 12:15 AM", "Feed at 00:15"],
+    // Could be either side of noon, with nothing to go by: as written.
+    ["Wake Milo by 4:00?", "Wake Milo by 4:00?", "Wake Milo by 4:00?"],
+  ])("%s", (input, h12, h23) => {
+    expect(cardTimes(input, TZ)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined)).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+});
