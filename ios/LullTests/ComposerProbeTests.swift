@@ -99,9 +99,9 @@ import XCTest
         XCTAssertEqual(count.result, "failed missed-commit 0/20")
         XCTAssertNil(ComposerProbe.Count.parse(count.result), "a test reading it fails, with the reason in the mark")
         // what the skipped tick saw, for the diagnosis: the sent text in the view (1/0) and whether the send's work had run (1/0)
-        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via -)", "the send's work had not resumed yet")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via -, commit ran 1)", "the work had not resumed at the skipped tick")
         count.resumed(byFrame: true)
-        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame)")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame, commit ran 1)")
     }
 
     /// How OneFrame resumed the send's work (by a frame, or its 250 ms fallback) goes with the skipped tick's diagnosis: "ran 1" is
@@ -111,12 +111,12 @@ import XCTest
         frame.resumed(byFrame: true)
         frame.tick(text: "", ran: true)
         frame.committed(text: "", ran: true)
-        XCTAssertEqual(frame.skipText, "skip 1 (sent 0 ran 1 via frame)")
+        XCTAssertEqual(frame.skipText, "skip 1 (sent 0 ran 1 via frame, commit ran 1)")
         var fallback = ComposerProbe.Count(sent: "q5 is the bedtiem")
         fallback.tick(text: "q5 is the bedtiem", ran: false)
         fallback.resumed(byFrame: false)
         fallback.tick(text: "", ran: true)
-        XCTAssertEqual(fallback.skipText, "skip 2 (sent 1 ran 0 via fallback)", "the first skipped tick's, with how the work resumed")
+        XCTAssertEqual(fallback.skipText, "skip 2 (sent 1 ran 0 via fallback)", "the first skipped tick's, with how the work resumed; no commit yet")
         var judged = ComposerProbe.Count(sent: "q5 is the bedtiem")
         judged.committed(text: "", ran: false)
         judged.resumed(byFrame: true)
@@ -138,14 +138,30 @@ import XCTest
         XCTAssertEqual(late.result, "0/1")
     }
 
+    /// TF43 iPad button sends: the commit observer missed the commit, yet whether the send's work had run when the observer did
+    /// fire ("commit ran") is still recorded: with ran 0 there, that commit (Core Animation's, just before the observer) held the empty
+    /// box before the work.
+    func testAMissedCommitStillRecordsWhetherTheWorkHadRunAtTheObserver() {
+        var count = ComposerProbe.Count(sent: "q2 is the feedin")
+        count.tick(text: "", ran: false)
+        count.resumed(byFrame: true)
+        count.committed(text: "", ran: false)
+        XCTAssertTrue(count.missedCommit)
+        XCTAssertEqual(count.ranAtCommit, false)
+        XCTAssertNil(count.early, "still not judged as early: frame 0 was missed")
+        XCTAssertEqual(count.skipText, "skip 1 (sent 0 ran 0 via frame, commit ran 0)")
+    }
+
     /// The probe arms after the send's turn: not in the same turn, but once the main run loop has gone round (past its commit).
     func testItArmsAfterTheSendsTurnNotInIt() {
         var armed = false
-        ComposerProbe.afterCommit { armed = true }
+        var how = ""
+        ComposerProbe.afterCommit { activity in armed = true; how = activity }
         XCTAssertFalse(armed, "not in the send's own turn")
         let end = Date().addingTimeInterval(2)
         while !armed && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
         XCTAssertTrue(armed, "armed once the run loop went round")
+        XCTAssertTrue(["bw", "aw"].contains(how), "before waiting, or after waiting when added during a before-waiting callout: \(how)")
     }
 }
 #endif

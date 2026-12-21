@@ -42,6 +42,28 @@ final class ComposerProbeVerdictTests: XCTestCase {
         else { return XCTFail("the TF42 tick (sent 1 ran 0) is inconclusive") }
     }
 
+    /// TF43 iPad button sends ("failed missed-commit 0/38 ... skip 1 (sent 0 ran 0 via frame)" x3, deterministic): the first tick after
+    /// the send found the field already empty and the work not run. That alone does not prove the empty box was committed before the
+    /// work (the work can resume at that very tick, before a commit). With "commit ran 0" it is proven: the observer runs right after
+    /// Core Animation's commit, and the work had not run by then. That is a pass; anything less stays inconclusive.
+    func testAMissedCommitPassesOnlyWhenTheWorkHadNotRunAtTheCommit() {
+        XCTAssertEqual(ProbeVerdict.judge("failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame, commit ran 0) armed aw@7.1"), .pass)
+        for mark in ["failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame, commit ran 1) armed bw",
+                     "failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame)",
+                     "failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 1 ran 0 via frame, commit ran 0)"] {
+            guard case .retry = ProbeVerdict.judge(mark) else { XCTFail("inconclusive: \(mark)"); continue }
+        }
+        // "commit ran 1" is not the skipped tick's "ran 1": it does not fail on its own
+        guard case .retry = ProbeVerdict.judge("failed missed-commit 0/20 early - first 65ms gap 20ms skip 1 (sent 0 ran 0 via fallback, commit ran 1)")
+        else { return XCTFail("commit ran 1 alone is inconclusive") }
+        // stale frames after the commit fail first
+        guard case .fail = ProbeVerdict.judge("failed missed-commit 2/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 0 via frame, commit ran 0)")
+        else { return XCTFail("stale frames fail") }
+        // and the LUL-60 ordering at the skipped tick fails, with any commit
+        guard case .fail = ProbeVerdict.judge("failed missed-commit 0/38 early - first 65ms gap 250ms skip 1 (sent 0 ran 1 via frame, commit ran 1)")
+        else { return XCTFail("ran 1 via frame fails") }
+    }
+
     /// Frames counted after the commit that still showed the sent text prove it, whether or not frame 0 was seen: a failure.
     func testAMissedCommitWithStaleFramesFails() {
         guard case .fail(let why) = ProbeVerdict.judge("failed missed-commit 3/20 early - first 244ms gap 169ms skip 1 (sent 0 ran 0)")
