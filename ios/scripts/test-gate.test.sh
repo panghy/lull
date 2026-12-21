@@ -26,6 +26,9 @@ case "$1 $2" in
   "simctl delete") rm -f "$state/sim-$3"; echo "deleted $3" >> "$state/log" ;;
   "simctl "*) ;;
   "xcresulttool get") echo '{"passedTests":3,"failedTests":0,"skippedTests":0,"testFailures":[]}' ;;
+  "xcresulttool export")   # export attachments --path X --output-path Y
+    while [ $# -gt 0 ]; do case "$1" in --path) p="$2"; shift ;; --output-path) o="$2"; shift ;; esac; shift; done
+    echo "export ${p##*/} ${o##*/}" >> "$state/log"; mkdir -p "$o"; echo '[]' > "$o/manifest.json" ;;
 esac
 FAKE
 cat > "$tmp/bin/xcodebuild" <<'FAKE'
@@ -38,6 +41,8 @@ if [ "$1" = build-for-testing ]; then   # logged as "build", not "xcodebuild": t
 fi
 for a in "$@"; do case "$prev" in -resultBundlePath) mkdir -p "$a" ;; esac; prev="$a"; done
 echo "xcodebuild $$" >> "$FAKE_STATE/log"
+# a test runner that drives the load up once it starts (its clones' first boot), as in the TF42 gate
+[ -n "${FAKE_LOAD_AFTER_START:-}" ] && echo "$FAKE_LOAD_AFTER_START" > "$FAKE_STATE/load"
 [ "${FAKE_IGNORE_TERM:-0}" = 1 ] && trap '' TERM   # a test runner that does not stop on TERM
 sleep "${FAKE_TEST_SECONDS:-120}" &
 wait $! || wait $!
@@ -51,7 +56,7 @@ cat > "$tmp/bin/sysctl" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
   vm.swapusage) echo "total = 2048.00M  used = ${FAKE_SWAP_RAW:-${FAKE_SWAP_MB:-1000.00}M}  free = 1000.00M  (encrypted)" ;;
-  vm.loadavg) echo "{ ${FAKE_LOAD:-1.00} 1.00 1.00 }" ;;
+  vm.loadavg) l="${FAKE_LOAD:-1.00}"; [ -f "$FAKE_STATE/load" ] && l="$(cat "$FAKE_STATE/load")"; echo "{ $l 1.00 1.00 }" ;;
   hw.ncpu) echo 4 ;;
 esac
 FAKE
@@ -148,7 +153,7 @@ builds_now() { grep -c '^build' "$tmp/state/log" || true; }
 gate_in() { # repo out_dir [flags...]: phone + unit on 26.5 and 27.3, building (no --skip-build) unless a flag says otherwise
   local repo="$1" out="$2"; shift 2
   env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS="${FAKE_TEST_SECONDS:-2}" \
-    bash "$repo/ios/scripts/test-gate.sh" --os "26.5 27.3" --suites "phone unit" "$@" "$out" 2>&1
+    LULL_GATE_STAGGER="${LULL_GATE_STAGGER:-0}" bash "$repo/ios/scripts/test-gate.sh" --os "26.5 27.3" --suites "phone unit" "$@" "$out" 2>&1
 }
 
 # 7. after a stop, --resume runs only the pairs that are not green yet, on the same build; a green run resumes to nothing
@@ -274,5 +279,45 @@ rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_
   LULL_GATE_SETTLE_MAX=30 bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/settle" 2>&1)" || rc=$?
 [ "$rc" -eq 0 ] && [ $(( $(date +%s) - start )) -lt 25 ] && echo "$out" | grep -q "^settle: 0.0 min, load 3.00 (limit 8) (not" \
   || fail "13: under the limit the tests start at once: $out"
+
+# 14. LULL_GATE_SETTLE_MAX is a whole number of seconds over 0; anything else is refused before any work, never read as 0 or 480
+j14=$(jobs_now)
+for v in abc 0 -5 4.5 " 30"; do
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SETTLE_MAX="$v" \
+    bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badsettle" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_SETTLE_MAX must be a positive whole number of seconds" \
+    || fail "14: LULL_GATE_SETTLE_MAX=\"$v\" is refused (rc $rc): $out"
+done
+[ "$(jobs_now)" -eq "$j14" ] || fail "14: a refused LULL_GATE_SETTLE_MAX runs no test job"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_STAGGER=x \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badsettle" 2>&1)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_STAGGER must be a whole number of seconds" || fail "14: a bad LULL_GATE_STAGGER is refused: $out"
+
+# 15. the suites start one after the other (TF42: the 4 suites' runners and clones, started at once, drove the 1-min load to 113-340
+# for ~6 min): each later suite waits LULL_GATE_STAGGER s, then for the load to settle again (at most the cap); the load at every
+# suite's start is logged (starts.log and the summary)
+rm -rf "$tmp/stagger" "$tmp/state/load"; mkdir -p "$tmp/stagger/dd/Build/Products"
+start=$(date +%s)
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 FAKE_LOAD=3.00 \
+  FAKE_LOAD_AFTER_START=50.00 LULL_GATE_STAGGER=1 LULL_GATE_SETTLE_MAX=3 LULL_GATE_SETTLE_STEP=1 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$tmp/stagger" 2>&1)" || rc=$?
+took=$(( $(date +%s) - start )); rm -f "$tmp/state/load"
+[ "$rc" -eq 0 ] || fail "15: a staggered run passes: $out"
+starts="$(cat "$tmp/stagger/run-1/26.5/starts.log" 2>/dev/null || true)"
+[ "$(printf "%s\n" "$starts" | grep -c '^start ')" -eq 2 ] || fail "15: one start line per suite: $starts"
+printf "%s\n" "$starts" | sed -n 1p | grep -q "^start phone 26.5 +0s: load 3.00 (limit 8)$" || fail "15: the first suite starts at once: $starts"
+printf "%s\n" "$starts" | sed -n 2p | grep -q "^start unit 26.5 +[0-9]*s: load 50.00 (limit 8), still over it at the cap$" \
+  || fail "15: the second suite waited for the load again, up to the cap: $starts"
+s2="$(printf "%s\n" "$starts" | sed -n '2s/^start unit 26.5 +\([0-9]*\)s.*/\1/p')"
+[ "${s2:-0}" -ge 4 ] && [ "$took" -ge 4 ] || fail "15: the second start came after the stagger and the cap (+${s2}s, took ${took}s)"
+echo "$out" | grep -q "^start unit 26.5 +[0-9]*s: load 50.00" || fail "15: the summary shows the starts: $out"
+
+# 16. every suite's attachments (the layout tests' screenshots, kept always) are exported next to its result bundle
+rm -rf "$tmp/att"; mkdir -p "$tmp/att/dd/Build/Products"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=1 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/att" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "16: the run passes: $out"
+grep -q "^export unit-26.5.xcresult unit-26.5-attachments$" "$tmp/state/log" || fail "16: the attachments were exported: $(cat "$tmp/state/log")"
+[ -f "$tmp/att/run-1/26.5/unit-26.5-attachments/manifest.json" ] || fail "16: next to the results: $(ls -R "$tmp/att/run-1")"
 
 echo "test-gate.test.sh: all passed"
