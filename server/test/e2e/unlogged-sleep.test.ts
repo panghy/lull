@@ -186,6 +186,7 @@ describe("LUL-110: the parent never gets the bounds check's own words", () => {
   const lastPlan = async () =>
     (await ctx.db.select().from(planTable).orderBy(desc(planTable.seq)).limit(1))[0]!;
 
+  // "Too many rows" cannot get this far: update_plan refuses more than 24 rows before the check.
   it.each([
     [
       "a wake window that is too long",
@@ -199,16 +200,6 @@ describe("LUL-110: the parent never gets the bounds check's own words", () => {
         feedRow("feed-2", "10:45"),
       ],
       "The plan has no nap, and none is logged today.",
-    ],
-    [
-      "too many rows",
-      () => [
-        napRow("nap-2", "09:30"),
-        ...Array.from({ length: 24 }, (_, i) =>
-          feedRow(`feed-${i + 2}`, `${String(10 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "45" : "15"}`),
-        ),
-      ],
-      "keep it to at most 24",
     ],
   ] as const)("a plan flagged for %s shows the plain line", async (_label, rows, correction) => {
     const session = await ctx.signInReady({ birthDate: TWO_WEEKS_OLD });

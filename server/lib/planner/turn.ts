@@ -1207,6 +1207,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (synced.length > 0) {
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
+        // LUL-110: the parent reads a plain line, so the reasons are kept here and in the
+        // stored note.
+        if (planStatus === "flagged") {
+          console.warn("planner saved a flagged plan", {
+            event: "plan_flagged",
+            turnId,
+            problems: boundsReport.sleepProblems,
+          });
+        }
         note =
           boundsReport.sleepProblems.length > 0
             ? stripInternalLeaks(boundsReport.sleepProblems.join(" ")) || null

@@ -103,6 +103,26 @@ export interface BoundsReport {
   details: BoundsProblem[];
 }
 
+/**
+ * LUL-110: what the parent reads on a flagged plan, whatever flagged it. The check's own words
+ * (`sleepProblems`) stay on the server: in the stored plan's `note`, and in the model's
+ * correction round. Apps show `plan.note` as it comes, so this is set where the plan is sent.
+ */
+export const FLAGGED_PLAN_NOTE =
+  "Some of today's times may be off. Check that recent sleeps and feeds are logged.";
+
+/** The fixed sentence of each message that flags a plan (`sleepProblems`), one per kind. */
+const TOO_MANY_ROWS_TEXT = "keep it to at most";
+const WAKE_WINDOW_TEXT = "That is more than twice the top of the usual range at this age";
+const NO_DAY_SLEEP_TEXT = "The plan has no day sleep, and none is logged today.";
+
+/** Every message that can flag a plan holds exactly one of these. None may reach the parent. */
+export const GUARD_MESSAGE_MARKERS: readonly string[] = [
+  TOO_MANY_ROWS_TEXT,
+  WAKE_WINDOW_TEXT,
+  NO_DAY_SLEEP_TEXT,
+];
+
 /** The plan has no predicted milk feed though feeds are logged (checked by the turn). */
 export const MISSING_FEEDS_DETAIL =
   "Milk feeds are logged in the last 24 h, but the plan has no predicted milk feed. Send " +
@@ -251,7 +271,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
   if (input.rows.length > MAX_PLAN_ROWS) {
     sleepProblems.push(
-      `The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`,
+      `The plan has ${input.rows.length} rows; ${TOO_MANY_ROWS_TEXT} ${MAX_PLAN_ROWS}.`,
     );
     details.push({
       kind: "too_many_rows",
@@ -274,8 +294,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
       const label = row.kind === "bedtime" ? "bedtime" : "a planned nap";
       const top = duration(input.reference.wakeWindowMin[1]);
       sleepProblems.push(
-        `The wake window before ${label} is ${duration(awake)}. That is more than twice the ` +
-          `top of the usual range at this age (${top}).`,
+        `The wake window before ${label} is ${duration(awake)}. ${WAKE_WINDOW_TEXT} (${top}).`,
       );
       const since = after
         ? `from the expected end of ${after.id} at ${local(from)}`
@@ -324,7 +343,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     input.rows.some((row) => row.kind === "bedtime")
   ) {
     sleepProblems.push(
-      "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
+      `${NO_DAY_SLEEP_TEXT} Under 15 months a day needs naps.`,
     );
     details.push({
       kind: "no_day_sleep",

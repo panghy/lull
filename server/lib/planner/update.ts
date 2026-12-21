@@ -6,7 +6,7 @@ import { questionJson } from "../questions";
 
 import { activeStatusKinds, openDecision, type PlanningContext } from "./context";
 import { cardTimes } from "./decision-card";
-import { canonicalizeDecisionActions, likelyUnloggedSleep } from "./guards";
+import { canonicalizeDecisionActions, FLAGGED_PLAN_NOTE, likelyUnloggedSleep } from "./guards";
 import { publicNight } from "./night";
 import { nextPlanAt } from "./state";
 import type { PlanRow } from "./types";
@@ -22,7 +22,9 @@ export function planJson(
     // Always there: the app shows its night view while `night` has no `endedAt`.
     night: publicNight(row.night),
     status: row.status,
-    ...(row.note ? { note: row.note } : {}),
+    // LUL-110: a flagged plan shows one plain line. The stored note is the bounds check's own
+    // words, for the server only, so it is never sent (not for a plan saved before this either).
+    ...(row.status === "flagged" ? { note: FLAGGED_PLAN_NOTE } : {}),
     // LUL-110: no sleep is logged since a wake that is past the wake-window limit of this age.
     // Read from the log as it is now, so it is gone as soon as a sleep is logged after it.
     ...(unlogged ? { likelyUnloggedSleep: { lastWakeAt: unlogged.lastWakeAt.toISOString() } } : {}),
