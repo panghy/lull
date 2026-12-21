@@ -69,9 +69,13 @@ import { cachedModel, defaultModel } from "../llm/models";
 import { scheduleLiveActivitySync } from "../live-activities/sync";
 import {
   CHAT_TIMEOUT_MS,
+  failureOutcome,
   formatFailureDetail,
+  isModelProblem,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
+  transientRetryDelayMs,
+  waitFor,
   type ChatMessage,
   type ChatRequest,
   type OpenRouterErrorKind,
@@ -231,6 +235,8 @@ function problemToFix(
       console.error("managed_llm_ops_alert", {
         familyId,
         kind: failure.kind,
+        status: failure.status ?? null,
+        code: failure.code,
         model,
         reason: failure.reason ?? null,
       });
@@ -250,7 +256,11 @@ function problemToFix(
         ? "OpenRouter no longer accepts your key. Enter a new key in Settings, or switch back to Lull's included AI."
         : "OpenRouter no longer accepts your key. Enter a new key in Settings.";
     case "rejected":
-      return `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`;
+      // Only when the error names the model (LUL-119). A moderation refusal is about this one
+      // message: the calm line, not a model to change.
+      return isModelProblem(failure)
+        ? `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`
+        : undefined;
     default:
       return undefined;
   }
@@ -606,10 +616,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     ? createStreamTextGate({ babyName: context.baby.name, ageDays: babyAgeDays, secretKey: key })
     : undefined;
   let emittedWork = false;
+  // LUL-119: true once answer text of the model call in flight went to the client. A call that
+  // fails after that is never sent again: the parent has read the start of its answer.
+  let textSentInCall = false;
   const emitGate = (events: TextGateOutput[]) => {
     if (!stream) return;
-    for (const ev of events) stream(ev);
+    for (const ev of events) {
+      if (ev.type === "delta") textSentInCall = true;
+      stream(ev);
+    }
   };
+  // LUL-119: one retry per turn for a failure that passes on its own, so one failure is at
+  // most two calls. A plan turn that still fails goes on to the backoff of `afterTurn`.
+  let transientRetried = false;
 
   const cancelledResult = (reached = false): TurnResult => ({
     reached,
@@ -707,10 +726,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       });
       break;
     }
-    const callStarted = performance.now();
     const stepRetryReason = retryReason;
     retryReason = null;
-    const record = {
+    let callStarted = performance.now();
+    let callBudgetMs = remaining;
+    const recordOf = () => ({
       familyId,
       memberId: input.memberId,
       purpose: CALL_PURPOSE[input.purpose],
@@ -724,78 +744,106 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       turnId,
       step: step + 1,
       retryReason: stepRetryReason,
-    };
+    });
+    let record = recordOf();
     let result;
-    try {
-      let activeReplyIndex: number | null = null;
-      let replyExtractor: JsonStringFieldExtractor | undefined;
-      result = await openrouter.chat(
-        key,
-        { ...request, messages },
-        {
-          timeoutMs: remaining,
-          idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
-          signal: input.signal,
-          ...(gate
-            ? {
-                stream: {
-                  onTextDelta(deltaText) {
-                    emitGate(gate.push(deltaText));
+    // The call, and at most once per turn the same call again after a passing failure.
+    for (;;) {
+      textSentInCall = false;
+      try {
+        let activeReplyIndex: number | null = null;
+        let replyExtractor: JsonStringFieldExtractor | undefined;
+        result = await openrouter.chat(
+          key,
+          { ...request, messages },
+          {
+            timeoutMs: callBudgetMs,
+            idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
+            signal: input.signal,
+            ...(gate
+              ? {
+                  stream: {
+                    onTextDelta(deltaText) {
+                      emitGate(gate.push(deltaText));
+                    },
+                    onToolCallStart() {
+                      // Always clear any buffered/streamed plain-text preamble when tool calls begin.
+                      emitGate(gate.reset());
+                    },
+                    onToolCallDelta({ index, name, argumentsDelta }) {
+                      if (name !== "reply" || !argumentsDelta) return;
+                      if (activeReplyIndex === null) {
+                        activeReplyIndex = index;
+                        replyExtractor = new JsonStringFieldExtractor("text");
+                      }
+                      if (activeReplyIndex !== index || !replyExtractor) return;
+                      const textDelta = replyExtractor.push(argumentsDelta);
+                      if (textDelta) emitGate(gate.push(textDelta));
+                    },
                   },
-                  onToolCallStart() {
-                    // Always clear any buffered/streamed plain-text preamble when tool calls begin.
-                    emitGate(gate.reset());
-                  },
-                  onToolCallDelta({ index, name, argumentsDelta }) {
-                    if (name !== "reply" || !argumentsDelta) return;
-                    if (activeReplyIndex === null) {
-                      activeReplyIndex = index;
-                      replyExtractor = new JsonStringFieldExtractor("text");
-                    }
-                    if (activeReplyIndex !== index || !replyExtractor) return;
-                    const textDelta = replyExtractor.push(argumentsDelta);
-                    if (textDelta) emitGate(gate.push(textDelta));
-                  },
-                },
-              }
-            : {}),
-        },
-      );
-    } catch (error) {
-      if (!(error instanceof OpenRouterError)) throw error;
-      if (gate) emitGate(gate.reset());
-      const failedLatencyMs = performance.now() - callStarted;
-      const detail = formatFailureDetail(error);
-      if (error.kind !== "cancelled") {
-        console.warn("openrouter call failed", {
-          purpose: record.purpose,
-          model: record.model,
-          turnId,
-          step: record.step,
-          retryReason: record.retryReason,
-          kind: error.kind,
-          status: error.status ?? null,
-          reason: error.reason ?? null,
-          detail,
-          latencyMs: Math.round(failedLatencyMs),
-        });
-      }
-      await logCall(db, {
-        ...record,
-        usage: null,
-        latencyMs: failedLatencyMs,
-        outcome: error.kind,
-        generationId: null,
-        toolCalls: [],
-        validation: detail,
-      });
-      if (error.kind === "cancelled") {
-        cancelled = true;
+                }
+              : {}),
+          },
+        );
         break;
+      } catch (error) {
+        if (!(error instanceof OpenRouterError)) throw error;
+        const textWasSent = textSentInCall;
+        if (gate) emitGate(gate.reset());
+        const failedLatencyMs = performance.now() - callStarted;
+        const detail = formatFailureDetail(error);
+        const leftMs = turnBudgetMs - (performance.now() - startedAt);
+        const retryInMs =
+          transientRetried || textWasSent || input.signal?.aborted
+            ? null
+            : transientRetryDelayMs(error, leftMs);
+        if (error.kind !== "cancelled") {
+          console.warn("openrouter call failed", {
+            purpose: record.purpose,
+            model: record.model,
+            turnId,
+            step: record.step,
+            retryReason: record.retryReason,
+            kind: error.kind,
+            status: error.status ?? null,
+            code: error.code,
+            reason: error.reason ?? null,
+            detail,
+            latencyMs: Math.round(failedLatencyMs),
+            retryInMs,
+          });
+        }
+        await logCall(db, {
+          ...record,
+          usage: null,
+          latencyMs: failedLatencyMs,
+          // The kind, with the HTTP status and code when there are any (LUL-119). No text.
+          outcome: failureOutcome(error),
+          generationId: null,
+          toolCalls: [],
+          validation: detail,
+        });
+        if (error.kind === "cancelled") {
+          cancelled = true;
+          break;
+        }
+        if (retryInMs === null) {
+          failure = error;
+          break;
+        }
+        transientRetried = true;
+        await (deps.retryWait ?? waitFor)(retryInMs, input.signal);
+        if (input.signal?.aborted) {
+          // The caller cancelled while the retry was waiting: nothing more is asked.
+          cancelled = true;
+          break;
+        }
+        callBudgetMs = turnBudgetMs - (performance.now() - startedAt);
+        callStarted = performance.now();
+        record = recordOf();
       }
-      failure = error;
-      break;
     }
+    if (cancelled || failure || !result) break;
     const latencyMs = performance.now() - callStarted;
     const calls = result.message.tool_calls ?? [];
     if (input.signal?.aborted) {

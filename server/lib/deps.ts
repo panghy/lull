@@ -38,6 +38,11 @@ export interface Deps {
   managedConfig: ManagedConfig;
   /** Runs a task after the answer is sent, not before `delayMs` have passed. */
   defer: Defer;
+  /**
+   * The wait before the one retry of a model call that failed in passing (LUL-119). Ends early
+   * when `signal` aborts. Absent: a real timer. A test records the wait instead of sleeping.
+   */
+  retryWait?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now: () => Date;
 }
 

@@ -252,8 +252,10 @@ describe("the OpenRouter client", () => {
     [429, "unavailable"],
     [500, "unavailable"],
     [503, "unavailable"],
-    [400, "rejected"],
-    [404, "rejected"],
+    // LUL-119: a 4xx that names nothing is not taken for a model problem. The table of what
+    // the error body says is in openrouter-failures.test.ts.
+    [400, "unavailable"],
+    [404, "unavailable"],
   ])("turns HTTP %i into the failure kind %s", async (status, kind) => {
     const { openrouter } = client(() => json({ error: { code: status, message: "nope" } }, status));
 

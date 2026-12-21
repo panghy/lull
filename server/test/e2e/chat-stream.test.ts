@@ -615,7 +615,8 @@ describe("POST /api/chat streaming (SSE)", () => {
   it("handles OpenRouter failure gracefully and emits done with the server failure message", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("15:30"));
-    ctx.openrouter.script({ fail: 503, message: "service unavailable" });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503, message: "service unavailable" }, { fail: 503, message: "service unavailable" });
 
     const raw = await rawRequest("POST", "/api/chat", {
       token: session.token,

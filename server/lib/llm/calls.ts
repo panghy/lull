@@ -13,7 +13,7 @@ import { instantOfLocal, localDate } from "../time";
 import { TOOL_NAMES } from "../tools/schemas";
 
 import { cachedModel, estimateCostUsd } from "./models";
-import type { ChatUsage } from "./openrouter";
+import { outcomeKind, type ChatUsage } from "./openrouter";
 
 export type CallPurpose = (typeof llmCall.$inferInsert)["purpose"];
 
@@ -25,7 +25,12 @@ export interface CallRecord {
   reasoning: ReasoningLevel;
   usage: ChatUsage | null;
   latencyMs: number;
-  /** "ok", or the kind of failure: timeout, unavailable, invalid_key, no_credit, rejected. */
+  /**
+   * "ok", or the kind of failure: timeout, unavailable, invalid_key, no_credit, rejected,
+   * cancelled. A failure with an HTTP status adds it, and a code when there is one
+   * ("unavailable:429", "rejected:400:invalid_model", LUL-119): read the kind with
+   * `outcomeKind`, never by comparing a failure's whole text.
+   */
   outcome: string;
   generationId: string | null;
   toolCalls: string[];
@@ -237,7 +242,8 @@ function debugCall(row: CallRow, options: RedactOptions) {
           estimated: row.estimated,
         }),
     latencyMs: row.latencyMs,
-    outcome: row.outcome ?? "ok",
+    // The HTTP status and code of a failure are vendor detail: a managed tier reads the kind.
+    outcome: redact ? outcomeKind(row.outcome) : (row.outcome ?? "ok"),
     tools: row.toolCalls,
     validation: redact ? redactManagedValidation(row.validation, row.outcome) : row.validation,
     // LUL-68: the turn the call belongs to. Old app builds ignore these keys.
@@ -383,7 +389,8 @@ export async function recentTurns(
               estimated: shown.some((call) => "estimated" in call && call.estimated === true),
             }),
         latencyMs: sumOf(shown.map((call) => call.latencyMs)),
-        outcome: shown.find((call) => call.outcome !== "ok")?.outcome ?? "ok",
+        // How the turn ended: its last call's. A turn that recovered on a retry reads "ok".
+        outcome: shown.at(-1)!.outcome,
         calls: shown,
       },
     ];

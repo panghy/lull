@@ -307,7 +307,8 @@ describe("chat", () => {
   it("answers with a short line when the model cannot be reached, and keeps the message", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("10:00"));
-    ctx.openrouter.script({ fail: 502 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 502 }, { fail: 502 });
 
     const res = await chat(session.token, "how was his night?");
 
@@ -316,7 +317,7 @@ describe("chat", () => {
     // The line the server wrote is not replayed to the model as its own words.
     ctx.openrouter.script(say("He slept well."));
     await chat(session.token, "and now?");
-    const replayed = ctx.openrouter.chats[1]!.body.messages.map((m) => messageText(m.content));
+    const replayed = ctx.openrouter.chats.at(-1)!.body.messages.map((m) => messageText(m.content));
     expect(replayed).toContain("Parent (10:00): how was his night?");
     expect(replayed).not.toContain(CHAT_FAILED_TEXT);
   });
@@ -894,7 +895,8 @@ describe("onboarding questions", () => {
 
   it("answers 503 when the model fails, so the app skips the questions", async () => {
     const session = await ctx.signInReady();
-    ctx.openrouter.script({ fail: 500 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 500 }, { fail: 500 });
 
     const res = await first(session.token);
 

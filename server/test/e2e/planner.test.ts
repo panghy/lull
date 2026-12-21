@@ -761,7 +761,8 @@ describe("the safety filter", () => {
     // No-prior-plan outage statusLine must also avoid "the model".
     const session = await ctx.signInReady();
     ctx.setNow(utc("11:00"));
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const res = await push(session.token, morningSleeps());
     expect(res.body.update.statusLine).toBe("Couldn't build the plan just now. Try again in a moment.");
     expect(res.body.update.statusLine.toLowerCase()).not.toContain("the model");

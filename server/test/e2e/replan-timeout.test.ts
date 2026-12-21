@@ -270,8 +270,10 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
 
       const debug = await request("GET", "/api/debug/calls", { token: session.token });
       expect(debug.status).toBe(200);
-      expect(debug.body.slice(0, 4).map((c: any) => [c.outcome, c.validation])).toEqual([
-        ["unavailable", "http 503: provider down"],
+      // The 503 is two calls: the failed one and its one quick retry (LUL-119).
+      expect(debug.body.slice(0, 5).map((c: any) => [c.outcome, c.validation])).toEqual([
+        ["unavailable:503", "http 503: provider down"],
+        ["unavailable:503", "http 503: provider down"],
         ["timeout", "total_timeout"],
         ["timeout", "idle_timeout"],
         ["ok", "ok"],
@@ -310,7 +312,8 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
     ctx.setNow(utc("11:00"));
 
     // 1) Failed plan turn: afterTurn must NOT fire compaction when the model failed.
-    ctx.openrouter.script({ fail: 503 });
+    // LUL-119: an outage outlasts the one quick retry of the turn.
+    ctx.openrouter.script({ fail: 503 }, { fail: 503 });
     const failedPlan = await request("POST", "/api/plan", {
       token: session.token,
       body: { reason: "manual" },
@@ -322,7 +325,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
       .from(llmCall)
       .where(eq(llmCall.familyId, session.family.id))
       .orderBy(desc(llmCall.createdAt));
-    expect(afterFailure.map((c) => c.purpose)).toEqual(["plan"]);
+    expect(afterFailure.map((c) => c.purpose)).toEqual(["plan", "plan"]);
 
     // 2) Healthy turn with a pending re-plan (chat logs a sleep without updating plan):
     //    defers compaction so the pending re-plan gets the budget; compactIfNeeded also bails
@@ -587,17 +590,29 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       // 1) Plan 503 -> unavailable + "http 503: ..."
-      ctx.openrouter.script({ fail: 503, message: "upstream overloaded" });
+      // LUL-119: an outage outlasts the one quick retry of the turn.
+      ctx.openrouter.script(
+        { fail: 503, message: "upstream overloaded" },
+        { fail: 503, message: "upstream overloaded" },
+      );
       await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
 
       // 2) Chat 429 -> unavailable + "http 429: ..."
       ctx.setNow(utc("10:05"));
-      ctx.openrouter.script({ fail: 429, message: "Rate limit exceeded" });
+      // LUL-119: an outage outlasts the one quick retry of the turn.
+      ctx.openrouter.script(
+        { fail: 429, message: "Rate limit exceeded" },
+        { fail: 429, message: "Rate limit exceeded" },
+      );
       await request("POST", "/api/chat", { token: session.token, body: { text: "How is today?" } });
 
-      // 3) Chat 400 -> rejected + "http 400: ..." (and warn includes status + detail)
+      // 3) Chat 400 that names no model -> unavailable + "http 400: ..." (and warn includes
+      //    status + detail). LUL-119: it is tried once more, and is not a model problem.
       ctx.setNow(utc("10:06"));
-      ctx.openrouter.script({ fail: 400, message: "bad model parameter" });
+      ctx.openrouter.script(
+        { fail: 400, message: "bad model parameter" },
+        { fail: 400, message: "bad model parameter" },
+      );
       await request("POST", "/api/chat", { token: session.token, body: { text: "Any updates?" } });
 
       // 4) Compact 503 -> unavailable + "http 503: ..." (after a healthy plan clears pending retry).
@@ -634,13 +649,18 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
       const debug = await request("GET", "/api/debug/calls", { token: session.token });
       expect(debug.status).toBe(200);
       expect(
-        debug.body.slice(0, 5).map((c: any) => [c.purpose, c.outcome, c.validation]),
+        debug.body.slice(0, 8).map((c: any) => [c.purpose, c.outcome, c.validation]),
       ).toEqual([
-        ["compact", "unavailable", "http 503: compact provider error"],
+        // Each failed turn is two calls: the failed one and its one quick retry (LUL-119).
+        // Compaction is background work and is not retried.
+        ["compact", "unavailable:503", "http 503: compact provider error"],
         ["plan", "ok", "ok"],
-        ["chat", "rejected", "http 400: bad model parameter"],
-        ["chat", "unavailable", "http 429: Rate limit exceeded"],
-        ["plan", "unavailable", "http 503: upstream overloaded"],
+        ["chat", "unavailable:400", "http 400: bad model parameter"],
+        ["chat", "unavailable:400", "http 400: bad model parameter"],
+        ["chat", "unavailable:429", "http 429: Rate limit exceeded"],
+        ["chat", "unavailable:429", "http 429: Rate limit exceeded"],
+        ["plan", "unavailable:503", "http 503: upstream overloaded"],
+        ["plan", "unavailable:503", "http 503: upstream overloaded"],
       ]);
 
       const failureWarns = warnSpy.mock.calls
@@ -662,7 +682,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
           }),
           expect.objectContaining({
             purpose: "chat",
-            kind: "rejected",
+            kind: "unavailable",
             status: 400,
             detail: "http 400: bad model parameter",
           }),
