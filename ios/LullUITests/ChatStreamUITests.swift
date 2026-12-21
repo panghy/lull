@@ -232,8 +232,10 @@ final class ChatStreamUITests: XCTestCase {
             let mine = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label == %@", "how is the day going \(turn)")).firstMatch
             if !mine.waitForExistence(timeout: 4) { app.buttons["chatSend"].tap() }
             XCTAssertTrue(mine.waitForExistence(timeout: 8), "sent \(turn)")
+            // no polling while it streams: each query snapshots the app's accessibility tree (every row), which would be measured too
+            sleep(30)
             let done = NSPredicate { _, _ in finals.count >= turn }
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 90), .completed, "reply \(turn) streamed in full")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 60), .completed, "reply \(turn) streamed in full")
         }
     }
 }
