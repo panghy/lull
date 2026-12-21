@@ -88,6 +88,7 @@ import {
   type TurnResult,
   type UndoCheckpointCandidate,
 } from "./turn";
+import { settleBottleFollowUp } from "./bottle-follow-up";
 import { attemptUndoTipSnapOrInFlightCancel } from "./undo";
 import type {
   DecisionRecord,
@@ -1031,6 +1032,18 @@ export async function planAfterEvents(
     }
   }
 
+  // LUL-81: a bottle follow-up answer (or its Undo) that keeps taken >= half of offered, or a
+  // repeat of an answer already planned, is a quiet fact: stored and pushed by the route, with
+  // no model turn now. Decided inside the planner_state lock, where it also advances the plan's
+  // logRev past the answer; with a call running or a re-plan pending it takes the normal path.
+  if (
+    changes.length === 1 &&
+    changes[0]!.change === "updated" &&
+    (await settleBottleFollowUp(db, babyId, changes[0]!.beforeEvent, changes[0]!.event, now()))
+  ) {
+    return NO_IN_FLIGHT_CANCEL;
+  }
+
   // An Undo (deletion) of a newly logged event that is still pending or being planned right now
   // cancels that pending/in-flight turn and has no net change of its own.
   const deletedChanges = changes.filter((change) => change.change === "deleted");
@@ -1690,7 +1703,13 @@ async function parentTurn(
   deviceId: string,
   input: Pick<
     TurnInput,
-    "purpose" | "reason" | "instruction" | "sourceDevice" | "onStreamEvent" | "safetyOrigin"
+    | "purpose"
+    | "reason"
+    | "instruction"
+    | "sourceDevice"
+    | "onStreamEvent"
+    | "safetyOrigin"
+    | "openSleepAsk"
   > & {
     text: string;
     memberId: string;
@@ -1726,6 +1745,7 @@ async function parentTurn(
       sourceDeviceId: deviceId,
       fallback: false,
       onStreamEvent: input.onStreamEvent,
+      openSleepAsk: input.openSleepAsk,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
@@ -1756,7 +1776,12 @@ export async function chatTurn(
   text: string,
   sourceDevice?: string,
   /** `hourCycle`: the app's 12/24-hour setting, for the receipts of the turn (LUL-93). */
-  options?: { onStreamEvent?: (event: ChatStreamEvent) => void; hourCycle?: HourCycle },
+  options?: {
+    onStreamEvent?: (event: ChatStreamEvent) => void;
+    hourCycle?: HourCycle;
+    /** `X-Lull-Caps: open-sleep-ask` came with the chat request (LUL-112). */
+    openSleepAsk?: boolean;
+  },
 ): Promise<ChatTurnJson> {
   const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: "chat",
@@ -1766,6 +1791,7 @@ export async function chatTurn(
     memberId,
     sourceDevice,
     onStreamEvent: options?.onStreamEvent,
+    openSleepAsk: options?.openSleepAsk,
   });
   return chatTurnJson(familyId, babyId, turn, {
     suppressSuggestion: needsParentSupport(text),

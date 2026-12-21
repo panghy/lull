@@ -97,7 +97,7 @@ import {
   type ToolName,
 } from "../tools/schemas";
 
-import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { contextForModel, loadContext, newbornFeedPlanOf, type PlanningContext } from "./context";
 import { RECEIPT_CLOCK } from "../hour-cycle";
 import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
@@ -109,11 +109,14 @@ import {
   flaggedRowIds,
   doctorAgeDays,
   doctorLine,
+  cleanParentMarkup,
+  cleanParentMarkupIn,
   findInternalLeak,
   holdsNamePlaceholder,
   inspectBounds,
   internalLeakInTool,
   MISSING_FEEDS_DETAIL,
+  newbornFeedGapProblems,
   NAME_PLACEHOLDER,
   needsDoctor,
   needsParentSupport,
@@ -123,12 +126,23 @@ import {
   statusLineFromReply,
   stripInternalLeaks,
   stripInternalLeaksInTool,
+  writeBabyName,
   unsafeAdvice,
   unsafeAdviceIn,
   type BoundsProblem,
   type BoundsReport,
 } from "./guards";
+import { coalescedBottleRepeats, pendingAfterAbsorb } from "./bottle-follow-up";
 import { emitPlanSaved } from "./hooks";
+import {
+  carryNewbornFeeds,
+  fillNewbornFeeds,
+  movedFeeds,
+  statusLineWithMovedFeeds,
+  withHungerCueLine,
+  type MovedFeed,
+  withoutNewTailFeeds,
+} from "./newborn-feeds";
 import {
   decideNight,
   sameNight,
@@ -176,6 +190,13 @@ const PARENT_FACING: ToolName[] = [
   "ask_question",
   "reply",
 ];
+
+/**
+ * Tools that log an event: its note is shown in the timeline. Markup is taken out of it and a
+ * tag or "<name>" left in it is refused (LUL-115). The safety filter and the id check do not
+ * read it: a note may hold the parent's own words.
+ */
+const EVENT_NOTED: ToolName[] = ["log_event", "edit_event"];
 
 export const SHIFTED_STATUS =
   "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
@@ -389,6 +410,8 @@ export interface TurnInput {
   budgetMs?: number;
   /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
   isMorningBatch?: boolean;
+  /** The request carried `X-Lull-Caps: open-sleep-ask` (LUL-112): see `TurnDraft.openSleepAsk`. */
+  openSleepAsk?: boolean;
 }
 
 export interface TurnResult {
@@ -543,6 +566,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     context,
     purpose: input.purpose,
     writer,
+    ...(input.openSleepAsk ? { openSleepAsk: true } : {}),
     // The row of a false start is free again before the model works on the plan.
     rows: inForce ? await freeFailedStarts(db, babyId, inForce) : null,
     planChanged: false,
@@ -653,7 +677,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   /** At the end of a plain-text reply: true when it holds an internal id and needs one rewrite. */
   const retryForLeak = (step: number): boolean => {
     if (!finalText || leakRetried || step + 1 >= MAX_STEPS) return false;
-    const leak = findInternalLeak(extractChatSuggestion(finalText).text);
+    // LUL-115: markup the server takes out itself (below, in `said`) is no reason to ask again.
+    const leak = findInternalLeak(cleanParentMarkup(extractChatSuggestion(finalText).text));
     if (!leak) return false;
     leakRetried = true;
     retryReason = "leak";
@@ -840,7 +865,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           actions: canonicalizeDecisionActions(decisionArgs.actions, context.baby.pronoun),
         };
       }
-      if (PARENT_FACING.includes(name)) {
+      if (PARENT_FACING.includes(name) || EVENT_NOTED.includes(name)) {
+        // LUL-115: markup the server can take out itself costs no repair turn:
+        // "<name>Milo</name>" reads "Milo", and a tag with no attributes goes.
+        const unmarked = cleanParentMarkupIn(parsed.args);
+        if (unmarked !== parsed.args) {
+          parsed.args = unmarked;
+          validation.push(`${name}: stripped_markup`);
+        }
         // The prompt writes its examples with <name>. A text for the parent must not.
         if (holdsNamePlaceholder(parsed.args)) {
           return {
@@ -853,7 +885,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
-        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
+        const unsafe = EVENT_NOTED.includes(name)
+          ? undefined
+          : unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
         if (unsafe) {
           return {
             refused: {
@@ -1141,9 +1175,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let said: string | undefined = extracted.text || undefined;
   let chatSuggestion: string | null = isParentTurn && !parentSupport ? extracted.suggestion : null;
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
-  // writes the name in.
-  if (said?.includes(NAME_PLACEHOLDER)) {
-    said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
+  // writes the name in. LUL-115: "<name>Milo</name>" reads "Milo" first, and simple tags go.
+  if (said?.includes("<")) {
+    said = writeBabyName(said, babyWords(context.baby).name ?? "your baby") || undefined;
   }
   // Whether `said` is still the model's own words (not a line the server put in its place).
   let saidIsModel = true;
@@ -1175,6 +1209,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   let planRows: PlanRow[] | null = null;
+  // LUL-114: the plan the model made in this turn is a newborn's, with the server's feeds.
+  let newbornPlan = false;
+  /** The model's feeds the server brought earlier, for the times in the status line. */
+  let movedFeedTimes: MovedFeed[] = [];
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
   const { openSleep } = dayOf(draft);
@@ -1203,10 +1241,38 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       else allDropped = true;
     }
     if (!allDropped) {
-      const synced = syncOverdueFeeds(keptRows, liveEvents, openSleep, now);
+      // LUL-114: up to 8 weeks the server plans the feeds the plan is still missing, day and
+      // night, whether or not the model planned any and whether or not a feed is logged yet.
+      const newborn = newbornFeedPlanOf(context, liveEvents, now);
+      // A gap of the model's plan that is longer than the age band allows is not sent back to
+      // the model and does not flag the plan: the fill below is the guarantee. It is logged.
+      const gaps = newborn ? newbornFeedGapProblems(keptRows, newborn, timeZone) : [];
+      if (gaps.length > 0) {
+        console.warn("planner filled newborn feed gaps", {
+          event: "feed_gap",
+          turnId,
+          gaps: gaps.map((gap) => gap.detail),
+        });
+        await appendCallValidation(db, lastCallId, `feed_gap: ${gaps.length} filled`);
+      }
+      const withFeeds = newborn
+        ? fillNewbornFeeds(carryNewbornFeeds(keptRows, inForce, newborn), newborn, inForce)
+        : keptRows;
+      const synced = syncOverdueFeeds(withFeeds, liveEvents, openSleep, now);
       if (synced.length > 0) {
+        newbornPlan = newborn !== null;
+        movedFeedTimes = newborn ? movedFeeds(keptRows, withFeeds) : [];
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
+        // LUL-110: the parent reads a plain line, so the reasons are kept here and in the
+        // stored note.
+        if (planStatus === "flagged") {
+          console.warn("planner saved a flagged plan", {
+            event: "plan_flagged",
+            turnId,
+            problems: boundsReport.sleepProblems,
+          });
+        }
         note =
           boundsReport.sleepProblems.length > 0
             ? stripInternalLeaks(boundsReport.sleepProblems.join(" ")) || null
@@ -1320,11 +1386,16 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     draft.planChanged &&
     planRows !== null &&
     planStatus !== "shifted" &&
-    planRowsDiffer(inForce, planRows);
+    planRowsDiffer(inForce, planRows) &&
+    // LUL-114: the same plan sent again, to which the server only added a newborn's feeds for
+    // the hours the 24 h moved on, is the same plan: the line stays.
+    (!newbornPlan || planRowsDiffer(inForce, withoutNewTailFeeds(planRows, inForce)));
   if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
     statusLine = statusLineFromReply(said);
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
+  // LUL-114: a newborn's first plan says once that the feed times are a guide.
+  const firstNewbornPlan = newbornPlan && !context.plan && planRows !== null && planStatus !== "shifted";
   // The last gate on the line about to be saved, whoever wrote it: no internal id, no plan
   // row id (LUL-82). It is then cleared as usual.
   if (statusLine && (findInternalLeak(statusLine) || PLAN_ROW_ID_RE.test(statusLine))) {
@@ -1333,6 +1404,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
   // So is the line of a plan this turn changed, when no new one could be made.
+  // A feed the server brought earlier does not leave its old time in the line.
+  if (statusLine && movedFeedTimes.length > 0) {
+    statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone, planRows ?? []);
+  }
+  if (firstNewbornPlan) statusLine = withHungerCueLine(statusLine, context.baby.pronoun);
   const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];
@@ -1499,6 +1575,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         }
       }
     }
+    // LUL-81: repeat answers to a bottle this turn saw answered (another phone, same sync
+    // window) written while it ran are covered by it: the saved plan takes their rev and their
+    // ids leave the pending queue, so the bottle re-plans once.
+    const repeats =
+      input.purpose === "plan" && failure === undefined && !superseded && planLogRev === turnLogRev
+        ? await coalescedBottleRepeats(tx, babyId, context.events, turnLogRev)
+        : undefined;
+    const savedLogRev = repeats ? Math.max(planLogRev, repeats.rev) : planLogRev;
+    const accountedLogRev = repeats ? Math.max(turnLogRev, repeats.rev) : turnLogRev;
+    const absorbed = repeats && lockedState ? pendingAfterAbsorb(lockedState, repeats) : undefined;
+    if (absorbed) {
+      await tx.update(plannerState).set(absorbed).where(eq(plannerState.babyId, babyId));
+    }
     // Capture pre-mutation tip values while holding the `baby` + `planner_state` lock.
     const [lastChat] = await tx
       .select({ seq: chatMessage.seq })
@@ -1533,7 +1622,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: resolvedDayStart,
             night: toStoredNight(night),
             nightRuledOut: night.ruledOut,
-            logRev: planLogRev,
+            logRev: savedLogRev,
             createdAt: now,
           })
         : undefined;
@@ -1542,9 +1631,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       plannerAccountedForLog &&
       latest &&
       latest.id === context.plan?.id &&
-      turnLogRev > latest.logRev
+      accountedLogRev > latest.logRev
     ) {
-      await advancePlanLogRev(tx, latest.id, turnLogRev);
+      await advancePlanLogRev(tx, latest.id, accountedLogRev);
     }
     const set = draft.question
       ? await createQuestionSet(

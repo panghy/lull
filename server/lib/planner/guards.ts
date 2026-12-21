@@ -25,6 +25,7 @@ import {
 } from "../tools/schemas";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
+import { newbornFeedBand, newbornFeedGaps, type NewbornFeedPlan } from "./newborn-feeds";
 import type { PlanRow } from "./types";
 
 export interface BoundsInput {
@@ -70,7 +71,8 @@ export type BoundsProblemKind =
   | "feed_horizon"
   | "feed_due_now"
   | "feed_inside_nap"
-  | "missing_feeds";
+  | "missing_feeds"
+  | "feed_gap";
 
 /** Words for each kind in the usage list. */
 export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
@@ -85,6 +87,7 @@ export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
   feed_due_now: "feed due now",
   feed_inside_nap: "feed inside nap",
   missing_feeds: "missing feeds",
+  feed_gap: "feed gap too long",
 };
 
 /** One problem as the model is told it: row ids, local times and a concrete fix. */
@@ -102,6 +105,26 @@ export interface BoundsReport {
   /** Every problem above, for the model's tool error (LUL-68). Never shown to the parent. */
   details: BoundsProblem[];
 }
+
+/**
+ * LUL-110: what the parent reads on a flagged plan, whatever flagged it. The check's own words
+ * (`sleepProblems`) stay on the server: in the stored plan's `note`, and in the model's
+ * correction round. Apps show `plan.note` as it comes, so this is set where the plan is sent.
+ */
+export const FLAGGED_PLAN_NOTE =
+  "Some of today's times may be off. Check that recent sleeps and feeds are logged.";
+
+/** The fixed sentence of each message that flags a plan (`sleepProblems`), one per kind. */
+const TOO_MANY_ROWS_TEXT = "keep it to at most";
+const WAKE_WINDOW_TEXT = "That is more than twice the top of the usual range at this age";
+const NO_DAY_SLEEP_TEXT = "The plan has no day sleep, and none is logged today.";
+
+/** Every message that can flag a plan holds exactly one of these. None may reach the parent. */
+export const GUARD_MESSAGE_MARKERS: readonly string[] = [
+  TOO_MANY_ROWS_TEXT,
+  WAKE_WINDOW_TEXT,
+  NO_DAY_SLEEP_TEXT,
+];
 
 /** The plan has no predicted milk feed though feeds are logged (checked by the turn). */
 export const MISSING_FEEDS_DETAIL =
@@ -208,6 +231,26 @@ function expectedWake(
   return new Date(Date.parse(row.likely) + longestNapMin * 60_000);
 }
 
+/** A last wake older than this says nothing about today: neither the check nor the hint uses it. */
+const UNLOGGED_SLEEP_MAX_AGE_MS = 24 * HOUR_MS;
+
+/**
+ * LUL-110: the last logged wake is already longer ago than the wake-window limit of this age
+ * (twice the top of the usual range), so a sleep since then was most likely not logged. The
+ * bounds check measures the next wake window from now and not from that wake, and the plan
+ * carries this as `likelyUnloggedSleep` for the app. Null while asleep, inside the limit, or a day later.
+ */
+export function likelyUnloggedSleep(
+  input: Pick<BoundsInput, "now" | "lastWakeAt" | "reference">,
+): { lastWakeAt: Date } | null {
+  if (!input.lastWakeAt) return null;
+  const awakeMs = input.now.getTime() - input.lastWakeAt.getTime();
+  const limitMs = input.reference.wakeWindowMin[1] * 2 * MINUTE_MS;
+  return awakeMs > limitMs && awakeMs < UNLOGGED_SLEEP_MAX_AGE_MS
+    ? { lastWakeAt: input.lastWakeAt }
+    : null;
+}
+
 /**
  * Checks the wide bounds of a plan and separates plan/sleep problems (which flag the plan)
  * from per-row feed problems (which trigger a retry, then drop only the offending feed row
@@ -231,7 +274,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
   if (input.rows.length > MAX_PLAN_ROWS) {
     sleepProblems.push(
-      `The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`,
+      `The plan has ${input.rows.length} rows; ${TOO_MANY_ROWS_TEXT} ${MAX_PLAN_ROWS}.`,
     );
     details.push({
       kind: "too_many_rows",
@@ -248,18 +291,20 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     (row) => !row.sleepEventId && Date.parse(row.latest) >= input.now.getTime(),
   );
 
-  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null) => {
+  // `unloggedSince`: `from` is now, because the last logged wake is already past the limit.
+  const tooLong = (from: Date, row: PlanRow, after: PlanRow | null, unloggedSince?: Date) => {
     const awake = minutesBetween(from, new Date(row.likely));
     if (awake > limit) {
       const label = row.kind === "bedtime" ? "bedtime" : "a planned nap";
       const top = duration(input.reference.wakeWindowMin[1]);
       sleepProblems.push(
-        `The wake window before ${label} is ${duration(awake)}. That is more than twice the ` +
-          `top of the usual range at this age (${top}).`,
+        `The wake window before ${label} is ${duration(awake)}. ${WAKE_WINDOW_TEXT} (${top}).`,
       );
       const since = after
         ? `from the expected end of ${after.id} at ${local(from)}`
-        : `from the wake at ${local(from)}`;
+        : unloggedSince
+          ? `from now (${local(from)}), as no sleep is logged since the wake at ${local(unloggedSince)}`
+          : `from the wake at ${local(from)}`;
       details.push({
         kind: "wake_window",
         rowId: row.id,
@@ -273,8 +318,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   };
 
   const first = upcoming[0];
-  if (first && input.lastWakeAt && input.now.getTime() - input.lastWakeAt.getTime() < 86_400_000) {
-    tooLong(input.lastWakeAt, first, null);
+  // LUL-110: a wake that is already past the limit is not measured from. No plan can fix that
+  // (the nap would have to be in the past), so the check would flag every plan until a sleep
+  // is logged. The first sleep is measured from now instead, which the model can fix, and the
+  // plan says `likelyUnloggedSleep` (see `likelyUnloggedSleep`).
+  if (
+    first &&
+    input.lastWakeAt &&
+    input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS
+  ) {
+    if (likelyUnloggedSleep(input)) tooLong(input.now, first, null, input.lastWakeAt);
+    else tooLong(input.lastWakeAt, first, null);
   }
   for (let i = 0; i + 1 < sleeps.length; i += 1) {
     const wake = expectedWake(
@@ -296,7 +350,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     input.rows.some((row) => row.kind === "bedtime")
   ) {
     sleepProblems.push(
-      "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
+      `${NO_DAY_SLEEP_TEXT} Under 15 months a day needs naps.`,
     );
     details.push({
       kind: "no_day_sleep",
@@ -436,7 +490,11 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
           "dueNow to false.",
       );
     }
-    const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);
+    // LUL-114: up to 8 weeks feeding comes before sleep, so a feed inside a nap (wake to feed) stands.
+    const overlappingNap =
+      newbornFeedBand(input.ageDays) === null
+        ? napSpans.find((span) => likely > span.start && likely < span.end)
+        : undefined;
     if (overlappingNap) {
       feedProblem(
         "feed_inside_nap",
@@ -447,6 +505,28 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     }
   }
   return { sleepProblems, feedProblems, details };
+}
+
+/**
+ * LUL-114: the longest gap between two feeds of a baby of up to 8 weeks. A check of its own,
+ * beside `inspectBounds`, and for the log only (`feed_gap`): a gap is never sent back to the
+ * model and never flags the plan. The server plans the feeds that are missing
+ * (newborn-feeds.ts), so the saved plan has no such gap whatever the model sent.
+ */
+export function newbornFeedGapProblems(
+  rows: PlanRow[],
+  plan: NewbornFeedPlan,
+  timeZone = "UTC",
+): BoundsProblem[] {
+  const local = (at: Date) => clock(at, timeZone);
+  return newbornFeedGaps(rows, plan).map((gap) => ({
+    kind: "feed_gap" as const,
+    detail:
+      `No milk feed is planned between ${local(gap.from)} and ${local(gap.to)}` +
+      `${gap.toEnd ? " (where the plan ends)" : ""}: ${duration(gap.gapMin)}. At this age the ` +
+      `longest gap between two feeds is ${duration(gap.maxMin)} ` +
+      `${gap.night ? "at night" : "by day"}. The server plans the missing feeds.`,
+  }));
 }
 
 /**
@@ -791,12 +871,314 @@ export function unsafeAdvice(
 /** How the prompt writes "the baby's name" in its rules and examples. */
 export const NAME_PLACEHOLDER = "<name>";
 
-/** True when a text of a tool call's arguments still holds the prompt's `<name>`. */
+/** The placeholder as the model may write it: any case, a space or a slash before the ">". */
+const NAME_OPEN_SOURCE = "<name\\s*\\/?>";
+const NAME_OPEN_RE = new RegExp(NAME_OPEN_SOURCE, "gi");
+const NAME_OPEN_TEST = new RegExp(NAME_OPEN_SOURCE, "i");
+
 export function holdsNamePlaceholder(value: unknown): boolean {
-  if (typeof value === "string") return value.includes(NAME_PLACEHOLDER);
+  if (typeof value === "string") return NAME_OPEN_TEST.test(value);
   if (Array.isArray(value)) return value.some(holdsNamePlaceholder);
   if (value && typeof value === "object") return holdsNamePlaceholder(Object.values(value));
   return false;
+}
+
+/* ---- Markup in a text for the parent (LUL-115) -------------------------------------------- */
+
+/** The longest text between "<name>" and "</name>" that is read as a name the model wrapped. */
+const WRAPPED_NAME_MAX = 40;
+/** The most spaces (or line ends) on either side of that text. */
+const WRAPPED_NAME_PAD = 8;
+/** "<name>Milo</name>", "<NAME> Milo </NAME>": the model wrapped a name in the placeholder's tag. */
+const WRAPPED_NAME_RE = new RegExp(
+  `<name\\s*>\\s{0,${WRAPPED_NAME_PAD}}([^<>\\s][^<>\\n]{0,${WRAPPED_NAME_MAX - 1}}?)` +
+    `\\s{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`,
+  "gi",
+);
+const EMPTY_NAME_RE = new RegExp(`<name\\s*>\\s{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`, "gi");
+const NAME_CLOSE_RE = /<\/name\s*>/gi;
+
+/**
+ * The name of a tag the server takes out itself: a letter right after "<" (or "</"), then
+ * letters, digits, "_" or "-". So "< 3 hours", "<3h", "2<3" and "->" are not tags.
+ */
+const TAG_NAME = "[a-z][a-z0-9_-]{0,30}";
+/**
+ * A run of tags with no attributes ("</p><p>"), and the spaces after it. The tags go and their
+ * inner text stays. The bare "<name>" is not one of them.
+ */
+const SIMPLE_TAG = `<\\/?(?!name\\s*\\/?>)${TAG_NAME}\\s*(?:\\/\\s*)?>`;
+const SIMPLE_TAGS_RE = new RegExp(`(?:${SIMPLE_TAG})+[ \\t]*`, "gi");
+/** After a tag's name: a word and "=" (href="…", class='x', id=a). That is what attributes look like. */
+const ATTRIBUTE = "\\s[^\\s<>=\"']+\\s*=";
+const ATTRIBUTE_TEST = new RegExp(ATTRIBUTE);
+/** The longest start of a tag with no ">" that is waited for. A longer one is a leak as it is. */
+const OPEN_TAG_MAX = 256;
+
+/**
+ * Whether a text from "<" to the next ">", with no other "<" in it, is markup. Every shape, of
+ * any length (review r2). Words between "<" and ">" with spaces and no attribute are not, and
+ * are never touched: "sleeps <an hour, then >2h", "<p10 and >p3", "a<b and c>d",
+ * "<every 3 hours>".
+ */
+function isTag(part: string): boolean {
+  const second = part[1]!;
+  // "</b>", "</x:y>", "<!DOCTYPE html>", "<?xml … ?>".
+  if (second === "/" || second === "!" || second === "?") return true;
+  // "<|im_end|>": a token of the model's own.
+  if (second === "|" || second === "｜") return !/\s/.test(part);
+  const word = /^<[a-z][^\s<>]*/i.exec(part)?.[0];
+  if (!word) return false;
+  // "<b>", "<br />", "<x:y>", "<function=reply>": one word. Not a link or an address written
+  // in angle brackets ("<https://lull.baby/help>", "<help@lull.baby>").
+  if (/^\s*(?:\/\s*)?>$/.test(part.slice(word.length))) {
+    return !word.includes("://") && !word.includes("@");
+  }
+  // '<a href="…">', "<span\nclass='x'>": a word, then attributes.
+  return ATTRIBUTE_TEST.test(part);
+}
+
+/**
+ * Where the tags of a text are, in one pass over it (review r3: a text of many "<" and no ">"
+ * costs no more than its length). A "<!-- note -->" is one tag, with what it holds.
+ */
+function tagSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  let open = text.indexOf("<");
+  let close = -1;
+  let commentsEnd = true;
+  let closes = true;
+  while (open !== -1) {
+    if (commentsEnd && text.startsWith("<!--", open)) {
+      const end = text.indexOf("-->", open + 4);
+      if (end === -1) commentsEnd = false;
+      else {
+        spans.push([open, end + 3]);
+        open = text.indexOf("<", end + 3);
+        continue;
+      }
+    }
+    const next = text.indexOf("<", open + 1);
+    if (closes && close < open) {
+      close = text.indexOf(">", open + 1);
+      if (close === -1) closes = false;
+    }
+    if (closes && (next === -1 || close < next) && isTag(text.slice(open, close + 1))) {
+      spans.push([open, close + 1]);
+    }
+    open = next;
+  }
+  return spans;
+}
+
+/**
+ * The start of a tag at the end of a text, its ">" not there: "<", "<na", "</name",
+ * '<a href="x', "<|im_".
+ */
+const OPEN_TAG_TAIL_RE = /<(?:[a-z][^<>]*|\/[^<>]*|[!?][^<>]*|[|｜][^\s<>]*)?$/i;
+
+/** That start, and whether more of it would be waited for in a stream. */
+function openTag(text: string): { index: number; kind: "tag" | "words" } | undefined {
+  const comment = text.lastIndexOf("<!--");
+  if (comment !== -1 && !text.includes("-->", comment + 4)) return { index: comment, kind: "tag" };
+  const last = text.lastIndexOf("<");
+  if (last === -1) return undefined;
+  const tail = text.slice(last);
+  if (!OPEN_TAG_TAIL_RE.test(tail)) return undefined;
+  // Words after "<word": a tag only when they read as attributes.
+  const words = /^<[a-z]/i.test(tail) && /\s/.test(tail) && !ATTRIBUTE_TEST.test(tail);
+  return { index: last, kind: words ? "words" : "tag" };
+}
+
+/**
+ * The start of a tag that never closes, at the end of a text: '<a href="…' , "<!-- …", "</b …"
+ * and more than `OPEN_TAG_MAX` characters with no ">" (review r3). It is a leak as it is, and
+ * a stream stops at it. Its first word is returned ("<a", "<!--").
+ */
+export function findRunawayTag(text: string): string | undefined {
+  if (text.length <= OPEN_TAG_MAX || !text.includes("<")) return undefined;
+  const open = openTag(text);
+  if (!open || open.kind !== "tag" || text.length - open.index <= OPEN_TAG_MAX) return undefined;
+  return /^\S+/.exec(text.slice(open.index))![0];
+}
+
+/** Tags that end a line or a block: a space takes their place, so the words stay apart. */
+const BLOCK_TAGS: ReadonlySet<string> = new Set([
+  "br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "hr",
+  "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "section", "article",
+]);
+
+/**
+ * `cleanParentMarkup` without the trim at the ends, for a text that comes in pieces (the chat
+ * stream): each change is local, so a text cleaned piece by piece (cut after a space, never
+ * inside a tag) reads the same as the whole text cleaned at once.
+ */
+export function stripParentMarkup(text: string): string {
+  if (!text.includes("<")) return text;
+  // The simple tags go first, so a name wrapped with one inside ("<name>Mi<b>lo</b></name>")
+  // is still read as the name.
+  return text
+    .replace(SIMPLE_TAGS_RE, (match, offset: number) => {
+      // One space at most where the tags were: none after a space or at the start of the text.
+      if (offset === 0 || /\s/.test(text[offset - 1]!)) return "";
+      if (/[ \t]$/.test(match)) return " ";
+      const block = [...match.matchAll(/<\/?([a-z][a-z0-9]*)/gi)].some((tag) =>
+        BLOCK_TAGS.has(tag[1]!.toLowerCase()),
+      );
+      return block ? " " : "";
+    })
+    .replace(WRAPPED_NAME_RE, "$1")
+    .replace(EMPTY_NAME_RE, NAME_PLACEHOLDER)
+    .replace(NAME_CLOSE_RE, "")
+    .replace(NAME_OPEN_RE, NAME_PLACEHOLDER);
+}
+
+/**
+ * A text for the parent with the model's markup taken out (LUL-115): "<name>Milo</name>" reads
+ * "Milo", a stray "</name>" goes, and a tag with no attributes ("<b>", "</status>", "<br>")
+ * goes while its inner text stays. A bare "<name>" stays, written "<name>": the caller writes
+ * the name in (`writeBabyName`) or refuses the call. A tag with attributes stays too:
+ * `findInternalLeak` reports it. Text that is not a tag ("< 3 hours", "<3h", "->") is not
+ * touched.
+ */
+export function cleanParentMarkup(text: string): string {
+  const cleaned = stripParentMarkup(text);
+  return cleaned === text ? text : cleaned.trim();
+}
+
+/**
+ * `cleanParentMarkup`, and then the baby's name (or the caller's fallback) for each "<name>".
+ * The name is written once where the model wrote it after the placeholder too
+ * ("<name>Milo is stirring" reads "Milo is stirring").
+ */
+export function writeBabyName(text: string, name: string): string {
+  const cleaned = cleanParentMarkup(text);
+  if (!cleaned.includes(NAME_PLACEHOLDER)) return cleaned;
+  const written = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return cleaned
+    .replace(new RegExp(`<name>\\s*${written}(?![\\p{L}\\p{N}])`, "giu"), () => name)
+    .replaceAll(NAME_PLACEHOLDER, name);
+}
+
+/**
+ * `cleanParentMarkup` on every string of a tool call's arguments. Ids, kinds and times hold no
+ * tag, so they come back as they are, and so does the whole value when nothing changed. A text
+ * that would be left empty is kept as it was: the leak check refuses it.
+ */
+export function cleanParentMarkupIn<T>(value: T): T {
+  if (typeof value === "string") {
+    const cleaned = cleanParentMarkup(value);
+    return (cleaned.length > 0 ? cleaned : value) as T;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((item) => {
+      const cleaned = cleanParentMarkupIn(item);
+      if (cleaned !== item) changed = true;
+      return cleaned;
+    });
+    return changed ? (items as T) : value;
+  }
+  if (value && typeof value === "object") {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, item]) => {
+      const cleaned = cleanParentMarkupIn(item);
+      if (cleaned !== item) changed = true;
+      return [key, cleaned] as const;
+    });
+    return changed ? (Object.fromEntries(entries) as T) : value;
+  }
+  return value;
+}
+
+/** The first tag left in a text (the bare "<name>" has its own handling), or undefined. */
+function findTag(text: string): string | undefined {
+  if (!text.includes("<")) return undefined;
+  for (const [start, end] of tagSpans(text)) {
+    const tag = text.slice(start, end);
+    if (!NAME_OPEN_TEST.test(tag)) return tag;
+  }
+  return findRunawayTag(text);
+}
+
+/** Every tag out of a text, as the last resort (`stripInternalLeaks`). The inner text stays. */
+function stripTags(text: string): string {
+  if (!text.includes("<")) return text;
+  let kept = "";
+  let from = 0;
+  for (const [start, end] of tagSpans(text)) {
+    if (NAME_OPEN_TEST.test(text.slice(start, end))) continue;
+    kept += text.slice(from, start);
+    from = end;
+  }
+  kept += text.slice(from);
+  const runaway = findRunawayTag(kept);
+  if (!runaway) return kept;
+  const at = openTag(kept)!.index;
+  return kept.slice(0, at) + kept.slice(at + runaway.length);
+}
+
+/**
+ * A "<word" with spaces after it and no attribute yet is held for this many characters: one
+ * that is a tag shows an attribute by then ('<input disabled value="x">'), and one that is
+ * not ("sleeps <an hour and wakes happy") is only late by a few words.
+ */
+const OPEN_WORDS_MAX = 64;
+/** After "<name>": a short text with no tag in it, then nothing or the start of "</name>". */
+const WRAPPED_NAME_TAIL_RE = new RegExp(
+  `<name\\s*>[^<>]{0,${WRAPPED_NAME_MAX + 2 * WRAPPED_NAME_PAD}}` +
+    "(?:<(?:\\/(?:n(?:a(?:m(?:e\\s*)?)?)?)?)?)?$",
+  "i",
+);
+
+/**
+ * Where a streamed text must be held back (LUL-115): the start of a tag that is not finished
+ * yet ("<na", "</na", '<a href="x'), or of a "<name>" whose "</name>" may still come. The text
+ * before it can be cleaned and released. `text.length` when nothing is held. A "<" before a
+ * digit or a space, and a lone "<" before more text, hold nothing. A tag that never closes is
+ * not waited for without end: see `findRunawayTag`.
+ */
+export function markupHoldIndex(text: string): number {
+  const last = text.lastIndexOf("<");
+  if (last === -1) return text.length;
+  // Only the end of the text is read: the name's tag is short, and so is what follows it.
+  const nameFrom = Math.max(0, text.length - (WRAPPED_NAME_MAX + 2 * WRAPPED_NAME_PAD + 32));
+  const wrapped = WRAPPED_NAME_TAIL_RE.exec(text.slice(nameFrom));
+  if (wrapped) return nameFrom + wrapped.index;
+  const open = openTag(text);
+  if (!open) return text.length;
+  if (open.kind === "words" && text.length - open.index > OPEN_WORDS_MAX) return text.length;
+  return open.index;
+}
+
+/**
+ * Where a streamed text can be cut for release (LUL-115): right after the last space that is
+ * before `markupHoldIndex` and not inside a whole tag ('<a href="x">') or a wrapped name
+ * ("<name> Milo </name>"). So a tag is never released in two pieces. 0 when there is no such
+ * space yet.
+ */
+export function markupCutIndex(text: string): number {
+  const hold = markupHoldIndex(text);
+  const spans: Array<[number, number]> = [];
+  if (text.includes("<")) {
+    for (const re of [WRAPPED_NAME_RE, EMPTY_NAME_RE]) {
+      for (const match of text.matchAll(re)) spans.push([match.index, match.index + match[0].length]);
+    }
+    spans.push(...tagSpans(text));
+    spans.sort((one, other) => one[0] - other[0]);
+  }
+  // The furthest end of the spans up to each one: a span may hold another ("<name> Milo </name>").
+  const reach: number[] = [];
+  for (const [, end] of spans) reach.push(Math.max(end, reach.at(-1) ?? 0));
+  // One walk over the text and one over the spans, both from the end (review r4).
+  let last = spans.length - 1;
+  for (let i = hold - 1; i >= 0; i -= 1) {
+    if (!/\s/.test(text[i]!)) continue;
+    while (last >= 0 && spans[last]![0] >= i) last -= 1;
+    if (last >= 0 && reach[last]! > i) continue;
+    return i + 1;
+  }
+  return 0;
 }
 
 /** Plain-words phrasing for each decision choice, used in context and when stripping. */
@@ -1037,6 +1419,9 @@ const isQueryParamCore = (core: string) =>
  * interior `?`, or `=` in query-like tokens).
  */
 export function findInternalLeak(text: string): string | undefined {
+  // LUL-115: a tag the server could not take out is not a text for the parent either.
+  const tag = findTag(text);
+  if (tag) return tag;
   const { masked: withoutUrls } = maskTokens(text, isUrlOrEmailCore);
   const idOrField = UUID_TEST.exec(withoutUrls)?.[0] ?? INTERNAL_FIELD_TEST.exec(withoutUrls)?.[0];
   if (idOrField) return idOrField;
@@ -1050,7 +1435,7 @@ export function findInternalLeak(text: string): string | undefined {
  * addresses, and query-param tokens intact.
  */
 export function stripInternalLeaks(text: string): string {
-  const urls = maskTokens(text, isUrlOrEmailCore);
+  const urls = maskTokens(stripTags(cleanParentMarkup(text)), isUrlOrEmailCore);
   let cleaned = urls.masked.replace(/\([^()]*\)/g, (group) =>
     UUID_TEST.test(group) || INTERNAL_FIELD_TEST.test(group) ? "" : group,
   );
@@ -1069,6 +1454,34 @@ export function stripInternalLeaks(text: string): string {
     .replace(/([,;:]){2,}/g, "$1")
     .trim();
   return urls.restore(cleaned);
+}
+
+/** The model-written texts of an event's payload: the timeline shows them. */
+const EVENT_TEXT_KEYS = ["note", "text", "details"] as const;
+
+/** The first tag in a text, or in the texts inside a list or an object. */
+function findTagIn(value: unknown): string | undefined {
+  if (typeof value === "string") return findTag(value);
+  if (!value || typeof value !== "object") return undefined;
+  for (const item of Object.values(value)) {
+    const found = findTagIn(item);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Those texts with their tags taken out. Only the tags go: the rest may be the parent's own words. */
+function stripTagsIn<T>(value: T): T {
+  if (typeof value === "string") {
+    return stripTags(cleanParentMarkup(value)).replace(/[ \t]{2,}/g, " ").trim() as T;
+  }
+  if (Array.isArray(value)) return value.map(stripTagsIn) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, stripTagsIn(item)]),
+    ) as T;
+  }
+  return value;
 }
 
 /**
@@ -1156,6 +1569,18 @@ export function internalLeakInTool(name: ToolName, args: unknown): string | unde
     }
     case "reply":
       return check(obj.text);
+    case "log_event":
+    case "edit_event": {
+      // An event's note is shown in the timeline. It may hold the parent's own words, so only
+      // markup is looked for (LUL-115): "feed_bottle" in a note is no leak.
+      const payload = obj.payload as Record<string, unknown> | null | undefined;
+      if (!payload || typeof payload !== "object") return undefined;
+      for (const key of EVENT_TEXT_KEYS) {
+        const found = findTagIn(payload[key]);
+        if (found) return found;
+      }
+      return undefined;
+    }
     default:
       return undefined;
   }
@@ -1277,6 +1702,26 @@ export function stripInternalLeaksInTool(
     }
     case "reply": {
       cleaned = { ...obj, text: cleanRequired(obj.text) };
+      break;
+    }
+    case "log_event":
+    case "edit_event": {
+      const payload = obj.payload as Record<string, unknown> | null | undefined;
+      if (!payload || typeof payload !== "object") return { ok: true, args };
+      const texts: Record<string, unknown> = { ...payload };
+      for (const key of EVENT_TEXT_KEYS) {
+        const value = texts[key];
+        if (typeof value !== "string") {
+          // A status's details: the answers of the check-in, texts inside an object.
+          if (value && typeof value === "object") texts[key] = stripTagsIn(value);
+          continue;
+        }
+        const stripped = stripTagsIn(value);
+        if (stripped.length > 0) texts[key] = stripped;
+        else if (key === "note") delete texts[key];
+        else emptied = true;
+      }
+      cleaned = { ...obj, payload: texts };
       break;
     }
     default:

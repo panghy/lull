@@ -861,12 +861,21 @@ struct DayRingGeometry: Equatable {
     }
 }
 
-/// Which ring labels fit: not two within 40 minutes of each other.
+/// Which ring labels fit (LUL-105): when two would overlap as drawn, the label of the longer sleep stays and the other is hidden (the
+/// later one on a tie). A chain is settled longest first: a label stays unless it overlaps one already kept, so a label that touches no
+/// kept one is never hidden. The hidden time stays in Coming up, History and VoiceOver.
 enum RingLabels {
-    static func visible(_ times: [Date], minGap: TimeInterval = 40 * 60) -> [Date] {
-        var out: [Date] = []
-        for t in times.sorted() where out.last.map({ t.timeIntervalSince($0) >= minGap }) ?? true { out.append(t) }
-        return out
+    struct Candidate { var length: TimeInterval; var time: Date; var box: DayRingLayout.LabelBox }
+    /// The indices (into `items`) of the labels that stay.
+    static func kept(_ items: [Candidate]) -> Set<Int> {
+        // lengths compare in whole minutes as they are shown (the app floors: 38 min 40 s reads "38 min"): it ties 38 min 00 s, and the later sleep wins
+        func minutes(_ i: Int) -> Int { Int(items[i].length / 60) }
+        let order = items.indices.sorted {
+            minutes($0) != minutes($1) ? minutes($0) > minutes($1) : items[$0].time > items[$1].time
+        }
+        var kept: [Int] = []
+        for i in order where !kept.contains(where: { items[$0].box.intersects(items[i].box) }) { kept.append(i) }
+        return Set(kept)
     }
 }
 

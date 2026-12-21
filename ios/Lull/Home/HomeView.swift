@@ -32,6 +32,8 @@ struct HomeView: View {
     @State private var stirCard: StirCardItem?
     /// The status in full, opened from a cut status card.
     @State private var statusFull: StatusFull?
+    /// LUL-81: the bottle whose Took less editor is open.
+    @State private var tookLessFor: EventDTO?
     /// Back asleep (after a stir) or Up for the day (awake late at night), from the status card's line.
     @State private var nightCard: NightCardItem?
     enum NightCardItem: String, Identifiable { case backAsleep, upForTheDay; var id: String { rawValue } }
@@ -138,6 +140,9 @@ struct HomeView: View {
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
         .sheet(item: $statusFull) { f in StatusFullCard(full: f, now: store.now, calendar: store.calendar).formSheet() }
+        .sheet(item: $tookLessFor) { e in
+            TookLessSheet(event: e, unit: store.volumeUnit) { d in store.answerBottle(e, d.answer, offered: d.offered, took: d.took) }
+        }
         .sheet(item: $nightCard) { c in
             switch c {
             case .backAsleep: BackAsleepSheet(store: store).formSheet()
@@ -403,6 +408,7 @@ struct HomeView: View {
         // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned. A
         // decision card is pinned in the buttons' place (they are hidden while it asks), so its choices are never under the zone bar
         let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize) && store.homeDecision(now: now) == nil
+            && store.bottleFollowUp(now: store.now) == nil   // LUL-81: the bottle card is pinned as a decision card is
         // the part under the ring is about 330 points; the top bar and the fade take another 60
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
         // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
@@ -825,16 +831,25 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
-        if let d = store.homeDecision(now: now) {
-            DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
-                if let follow = store.choose($0, in: d) { openDecision(follow) }
+        switch store.homeSlot(home: h, now: now) {
+        case .decision:
+            if let d = store.homeDecision(now: now) {
+                DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
+                    if let follow = store.choose($0, in: d) { openDecision(follow) }
+                }
             }
-        } else if let q = store.question, q.expiresAt > now {
-            // A new question (or a retry after a failed send) starts with no answers picked.
-            QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
-                .id("\(q.id)-\(store.answerAttempt)")
-        } else if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
-                    ?? store.visibleStatusLine.map(HomeModel.HeadlineLine.init) {
+        case .bottle(let c):
+            // LUL-81: how the bottle just logged went, in the decision card's place (the big buttons stay: the next feed or a nap may start)
+            BottleFollowUpBanner(card: c, unit: store.volumeUnit, calendar: store.calendar,
+                                 onAnswer: { store.answerBottle(c.event, $0) }, onTookLess: { tookLessFor = c.event })
+        case .question:
+            if let q = store.question {
+                // A new question (or a retry after a failed send) starts with no answers picked.
+                QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
+                    .id("\(q.id)-\(store.answerAttempt)")
+            }
+        case .headline:
+            if let line = store.headlineLine(h, now: now) {
             let headline = line.text
             // the planner's own line, when it says more than the headline
             let detail = HomeModel.statusDetail(statusLine: store.visibleStatusLine, headline: headline, home: h, plan: store.plan, now: now)
@@ -846,6 +861,9 @@ struct HomeView: View {
             .padding(Self.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+            }
+        case .none:
+            EmptyView()
         }
     }
 
