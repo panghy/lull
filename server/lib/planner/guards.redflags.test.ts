@@ -1231,6 +1231,8 @@ describe("doctor line for a bump to the face (LUL-96)", () => {
     ["pulling at his ear and drowsy", "none"],
     ["a red mark on her cheek and she's drowsy", "none"],
     ["his nose is blocked and he's drowsy", "none"],
+    // Lip smacking is a hunger cue, not an injury.
+    ["smacking his lips and drowsy", "none"],
   ] as [string, string][])("LUL-96: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);
   });

@@ -1611,7 +1611,17 @@ const ILL =
 
 /** A head injury (LUL-89): a bump, knock or fall on the head, or a fall from furniture. */
 /** The head, the forehead, or the back, side, front or top of the head (review of 2dee79d). */
+/**
+ * The parts of the head and face (LUL-96, P&D: the face counts as the head for the head-injury
+ * tier): head, forehead, face, temple, eye, eyebrow, nose, cheek, chin, mouth, lip, jaw, ear.
+ */
+const HEAD_PART =
+  "(?:(?:fore)?head|face|temples?|eyes?|eyebrows?|nose|cheeks?|chin|mouth|lips?|jaw|ears?)";
+/** The head or face with an owner: "his nose", "the back of her head", "the side of his face". */
 const HEAD_NOUN =
+  `(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?${HEAD_PART}`;
+/** Only the head and forehead (not the face): a verbless "mark on his face" may be a rash. */
+const SKULL_NOUN =
   "(?:his|her|their|the)\\s+(?:(?:back|side|front|top) of (?:his|her|their|the)\\s+)?(?:fore)?head";
 /** Soft things a head lands on when falling asleep ("his head hit the pillow"). */
 const SOFT_LANDING = "(?!\\s*(?:the |his |her |their )?(?:pillow|mattress|bed|cot mattress|sheets?|blanket|muslin)\\b)";
@@ -1619,12 +1629,17 @@ const HEAD_BUMP = new RegExp(
   "\\b(?:" +
     [
       `(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\\s+${HEAD_NOUN}`,
+      // A split lip is an injury to the mouth.
+      "split (?:his|her|their) lips?",
+      "face[- ]?plant\\w*",
       `(?:bump|knock|bang|blow|injury) (?:on|to) ${HEAD_NOUN}`,
       "(?:fore)?head (?:bump|injury|knock|bang)",
-      `(?:fore)?head (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
+      `(?:(?:fore)?head|face) (?:hit|banged|bumped|knocked|smacked)${SOFT_LANDING}\\s+(?:the|a|an|his|her|their|on|against|into)\\b`,
       `fell (?:on|onto) ${HEAD_NOUN}`,
-      // A lump or swelling on the head, with no injury verb.
-      `(?:lump|swelling|bump|bruise|egg|goose egg|mark) on ${HEAD_NOUN}`,
+      // A lump or swelling on the head, with no injury verb; on the face, only a lump or bruise
+      // ("a red mark on her cheek" or "a swelling on his eye" may be a rash or an infection).
+      `(?:lump|swelling|bump|bruise|egg|goose egg|mark) on ${SKULL_NOUN}`,
+      `(?:lump|bump|bruise|egg|goose egg) on ${HEAD_NOUN}`,
       "(?:fore)?head(?:['’]s|\\s+is)?\\s+(?:all\\s+)?swell\\w*",
       "(?:fell|fallen|rolled|tumbled) (?:off|from) (?:the |a |our |his |her |their )?(?:bed|sofa|couch|changing (?:table|mat)|chair|stairs|cot|highchair|high chair)",
       "(?:fell|fallen|tumbled|climbed) out of (?:the |a |his |her |their |our )?(?:cot|crib|bed|bassinet|pram|buggy|stroller|highchair|high chair|car seat|bouncer)",
@@ -1800,7 +1815,7 @@ function namesMeningitisFear(said: string): boolean {
 
 /** An injury to "it" (CEO review of #346): "banged it", "hit it again". The head only if named first. */
 const PRONOUN_INJURY = /\b(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b/i;
-const HEAD_WORD = /\b(?:fore)?head\b/i;
+const HEAD_WORD = new RegExp(`\\b${HEAD_PART}\\b`, "i");
 /**
  * A bruise, swelling or lump that changes (CEO review of #346): spreading, getting bigger or
  * darker, more appearing. Not "looks a bit bigger". Negation-guarded: "isn't spreading" does not
