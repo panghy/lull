@@ -36,7 +36,8 @@ enum BabySwitcher {
 ///
 /// LUL-98, at large text: the chip's text stops growing at accessibility1 (`.dynamicTypeSize(...DynamicTypeSize.accessibility1)`), so
 /// from there up it is the size it is at AX1, never taller. The avatar and the name never overlap: the avatar keeps its size and the
-/// name takes what is left of the row. The name is one line and truncates at its tail ("Maximilia…"); VoiceOver still reads it whole.
+/// name takes what is left of the row. The name is one line and truncates at its tail ("Maximilia…"); VoiceOver still reads it whole,
+/// and a long press shows it whole and large (the Large Content Viewer).
 struct BabyChip: View {
     @Bindable var store: AppStore
     var onSwitch: (BabySwitcher.Toast) -> Void
@@ -67,6 +68,8 @@ struct BabyChip: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(BabyLook.label(b.name)).accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
+            // LUL-98: the name stops growing at AX1 and truncates; a long press shows it whole and large
+            .accessibilityShowsLargeContentViewer { Text(BabyLook.label(b.name)) }
             .layoutProbe(probe)   // LUL-84: LullTests' layout harness (debug only)
             .popover(isPresented: $open, arrowEdge: .top) {
                 BabyMenu(store: store, onPick: { id in

@@ -252,6 +252,8 @@ struct NavRailView: View {
                         }
                         .hoverEffect(.highlight)
                         .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
+                        // LUL-98: the label stops growing at AX1; a long press shows it large, as the phone's tab bar does
+                        .accessibilityShowsLargeContentViewer { Image(systemName: TabBarView.icons(item.tab).off); Text(item.title) }
                         .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                     }
                 }
