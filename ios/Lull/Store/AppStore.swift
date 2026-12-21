@@ -485,7 +485,10 @@ final class AppStore {
         catch { lastError = "Could not save that. Try again." }
     }
 
-    func finishOnboarding() { setOnboardingPending(false) }
+    func finishOnboarding() { onboardedThisLaunch = true; setOnboardingPending(false) }
+
+    /// Onboarding ended in this run of the app: the reminders hint waits for the next open (LUL-108).
+    private(set) var onboardedThisLaunch = false
 
     private func setOnboardingPending(_ v: Bool) {
         onboardingPending = v

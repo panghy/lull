@@ -762,6 +762,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).accessibilityIdentifier("lastError").accessibilityHint("Dismiss")
         }
+        RemindersHintCard(store: store, hint: AppEnvironment.shared.remindersHint)
     }
 
     /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.

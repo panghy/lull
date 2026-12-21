@@ -33,6 +33,8 @@ final class AppEnvironment {
     let watchBridge: PhoneWatchBridge
     /// The calm App Store rating prompt (LUL-8).
     let ratingPrompt: RatingPromptCoordinator
+    /// The "Turn on reminders" hint on Home (LUL-108): what this phone remembers about it, and its two buttons.
+    let remindersHint: RemindersHintModel
     /// StoreKit's review prompt may be asked: never against the mock server or in a test run.
     let allowsSystemReview: Bool
     /// A UI test asked for no animations (LULL_UITEST_NO_ANIM, debug builds on the mock server only).
@@ -225,6 +227,28 @@ final class AppEnvironment {
         let ratingDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.rating.\(UUID().uuidString)") ?? .standard) : .standard
         ratingPrompt = RatingPromptCoordinator(store: RatingPromptStore(defaults: ratingDefaults), clock: clock, calendar: .current,
                                                appVersion: RatingPromptCoordinator.bundleVersion)
+        // LUL-108: the mock server and the unit tests never ask the system. LULL_NOTIF_AUTH=off|denied|on (default on) is the phone's permission.
+        let hintDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.remindersHint.\(UUID().uuidString)") ?? .standard) : .standard
+        if isMock || underTest {
+            var status: UNAuthorizationStatus
+            switch env["LULL_NOTIF_AUTH"] {
+            case "off": status = .notDetermined
+            case "denied": status = .denied
+            default: status = .authorized
+            }
+            remindersHint = RemindersHintModel(defaults: hintDefaults, clock: clock, authStatus: { status },
+                                               requestPermission: { status = .authorized; return true },
+                                               registerForPush: {}, openSettings: {})
+        } else {
+            remindersHint = RemindersHintModel(
+                defaults: hintDefaults, clock: clock,
+                authStatus: { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus },
+                requestPermission: { await NotificationSetup.requestPermission() },
+                registerForPush: { UIApplication.shared.registerForRemoteNotifications() },
+                openSettings: {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                })
+        }
         // the unit tests' host app shows no Live Activities
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
                                              defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
