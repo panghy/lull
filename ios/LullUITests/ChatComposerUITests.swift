@@ -14,6 +14,13 @@ final class ChatComposerUITests: XCTestCase {
     }
     /// A fold diagnosis run (TEST_RUNNER_LULL_FOLD_DIAG=1): the iPad-on-27 tests run, and the app records the focus steps.
     static var foldDiag: Bool { ProcessInfo.processInfo.environment["LULL_FOLD_DIAG"] == "1" }
+    /// The probe's result after "composerN:": (frames with the sent text, frames) when it is "<s>/<n>" with n >= 1, else nil.
+    static func probeCounts(_ s: String) -> (stale: Int, frames: Int)? {
+        let head = s.split(separator: " ", maxSplits: 1).first ?? ""
+        let parts = head.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let stale = Int(parts[0]), let frames = Int(parts[1]), frames >= 1, stale >= 0 else { return nil }
+        return (stale, frames)
+    }
     @MainActor func input(_ app: XCUIApplication) -> XCUIElement {
         let f = app.textFields["chatInput"]
         return f.exists ? f : app.textViews["chatInput"]
@@ -150,7 +157,7 @@ final class ChatComposerUITests: XCTestCase {
             XCTAssertTrue(left.isEmpty || left == input(app).placeholderValue, "\(how) send #\(i): the field ended with \"\(left)\"")
             let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label CONTAINS[c] %@", tag)).firstMatch
             XCTAssertTrue(bubble.waitForExistence(timeout: 8), "\(how) send #\(i) sent")
-            // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>"
+            // the probe's mark: "composer<n>:<frames with the sent text>/<frames> early <0|1> ...@<time>", or "composer<n>:failed 0/0 ..."
             let key = "composer\(i + 1):"
             let end = Date().addingTimeInterval(5)
             var steps: [String] = []
@@ -162,7 +169,11 @@ final class ChatComposerUITests: XCTestCase {
             let step = steps.first { $0.hasPrefix(key) }
             XCTAssertNotNil(step, "\(how) send #\(i): the probe reported (trace \(steps))")
             if let step {
-                XCTAssertTrue(step.dropFirst(key.count).hasPrefix("0/"), "\(how) send #\(i): frames still showing the sent text: \(step)")
+                // "<frames with the sent text>/<frames>": none with it, out of at least one frame ("failed 0/0" or "0/0": the probe
+                // counted nothing, which is not a pass; the same rule as ComposerProbe.Count.parse, LUL-80)
+                let counts = Self.probeCounts(String(step.dropFirst(key.count)))
+                XCTAssertNotNil(counts, "\(how) send #\(i): the probe counted no frame: \(step)")
+                XCTAssertEqual(counts?.stale, 0, "\(how) send #\(i): frames still showing the sent text: \(step)")
                 // the empty box is on screen before the send's work: that work (the new bubble, the thread's layout) does not hold the
                 // screen with the sent text still showing. Before the fix the keyboard's Send ran it first, holding the text ~200 ms.
                 XCTAssertTrue(step.contains(" early 0 "), "\(how) send #\(i): the bubble's work ran before the empty box was drawn (\(step))")

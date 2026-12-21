@@ -557,8 +557,10 @@ extension UIResponder {
 /// still held the sent text, and whether the send's work (the new bubble) had already run when the first frame came ("early 1": that
 /// work held the screen with the sent text still showing). "composer1:0/60 early 0 first 20ms gap 40ms skip 1@3.21": the first send, a
 /// box empty from the first frame on, drawn before the bubble's work; the times and skips are for reading, not asserted (LUL-60).
-/// Only frames after the send's own run-loop turn committed count (LUL-80): a display-link tick in that turn read the text view before
-/// SwiftUI pushed "" into it, a frame never drawn ("composer5:1/43 ... first 0ms" in the TF42 gate). Such ticks are the "skip".
+/// Only frames from the send's own run-loop turn's commit on count (LUL-80): a display-link tick in that turn read the text view before
+/// SwiftUI pushed "" into it, a frame never drawn ("composer5:1/43 ... first 0ms" in the TF42 gate). Such ticks are the "skip". The
+/// commit's own frame is frame 0: read at the commit, with whether the send's work had run by then ("early"). No counted frame in the
+/// second is "failed 0/0", never a pass.
 @MainActor final class ComposerProbe: NSObject {
     /// The counting, apart from the display link (unit-tested).
     struct Count {
@@ -567,7 +569,19 @@ extension UIResponder {
         /// Whether the send's turn has committed (its "" reached the text view): ticks before it are not frames of the send.
         private(set) var armed = false
         init(sent: String) { self.sent = sent.trimmingCharacters(in: .whitespacesAndNewlines) }
-        mutating func committed() { armed = true }
+        /// The send's turn committed: from now on ticks count, and `text` (what that commit drew) is frame 0.
+        mutating func committed(text: String) { armed = true; tick(text: text) }
+        /// No frame counted: the probe saw nothing, which must not read as a box that stayed empty.
+        var failed: Bool { frames == 0 }
+        /// "<frames with the sent text>/<frames>", or "failed 0/0".
+        var result: String { failed ? "failed 0/0" : "\(stale)/\(frames)" }
+        /// A mark's result as a test reads it (ChatComposerUITests has the same rule): nil unless it is "<stale>/<frames>" with a frame.
+        static func parse(_ s: String) -> (stale: Int, frames: Int)? {
+            let head = s.split(separator: " ", maxSplits: 1).first ?? ""
+            let parts = head.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2, let stale = Int(parts[0]), let frames = Int(parts[1]), frames >= 1, stale >= 0 else { return nil }
+            return (stale, frames)
+        }
         /// One tick reading `text`; whether it counted as a frame.
         @discardableResult mutating func tick(text: String) -> Bool {
             guard armed else { skipped += 1; return false }
@@ -605,15 +619,30 @@ extension UIResponder {
         let p = ComposerProbe(sent: sent, sendRan: sendRan)
         running = p
         let l = CADisplayLink(target: p, selector: #selector(tick)); l.add(to: .main, forMode: .common); p.link = l
-        afterCommit { [weak p] in p?.counted.committed() }
+        afterCommit { [weak p] in p?.commit() }
+    }
+
+    private static var text: String {
+        let r = FirstResponder.current
+        return (r as? UITextView)?.text ?? (r as? UITextField)?.text ?? ""
+    }
+
+    /// The send's turn committed: what it drew is frame 0, and "early" is read now (deterministic: the commit, not a later tick).
+    private func commit() {
+        guard link != nil else { return }   // the second is over
+        counted.committed(text: Self.text)
+        frameCounted(at: CACurrentMediaTime())
     }
 
     @objc private func tick() {
         let t = CACurrentMediaTime()
         if t >= start + 1 { finish(); return }
-        let r = FirstResponder.current
-        guard counted.tick(text: (r as? UITextView)?.text ?? (r as? UITextField)?.text ?? "") else { return }
-        // the first counted frame: its time, and whether the send's work had run by then
+        guard counted.tick(text: Self.text) else { return }
+        frameCounted(at: t)
+    }
+
+    /// A counted frame at `t`: the first one's time and whether the send's work had run by then, and the longest gap.
+    private func frameCounted(at t: CFTimeInterval) {
         if let l = last { maxGapMs = max(maxGapMs, Int((t - l) * 1000)) } else { firstMs = Int((t - start) * 1000); early = sendRan() }
         last = t
     }
@@ -623,7 +652,7 @@ extension UIResponder {
         l.invalidate(); link = nil
         Self.count += 1
         let c = counted
-        ChatTrace.shared.probe("composer\(Self.count):\(c.stale)/\(c.frames) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms skip \(c.skipped)")
+        ChatTrace.shared.probe("composer\(Self.count):\(c.result) early \(early ? 1 : 0) first \(firstMs)ms gap \(maxGapMs)ms skip \(c.skipped)")
         if Self.running === self { Self.running = nil }
     }
 }
