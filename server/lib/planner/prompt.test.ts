@@ -40,7 +40,23 @@ describe("the invariant system prompt", () => {
   it("writes its examples of lines for the parent with <name>", () => {
     expect(SYSTEM_PROMPT).toContain('("<name> is 15 weeks; wake windows usually stretch');
     expect(SYSTEM_PROMPT).toContain('"Let <name> sleep" is a valid choice');
-    expect(SYSTEM_PROMPT).toContain('("Wake <name> by 4:00 to protect bedtime.")');
+    expect(SYSTEM_PROMPT).toContain('("Wake <name> by 4:00 PM to protect bedtime.")');
+  });
+
+  it("LUL-99: tells the model to write card and status-line times with AM/PM, and to name the card's row and point", () => {
+    expect(SYSTEM_PROMPT).toContain(
+      'In a card and in statusLine, write every clock time with AM/PM ("4:00 PM", never "4:00" ' +
+        'or "16:00"); the app shows it in the parent\'s 12- or 24-hour format.',
+    );
+    expect(SYSTEM_PROMPT).toContain(
+      "Set rowId and point whenever the card is about a time of a plan row: the server reads " +
+        "the card's times against it.",
+    );
+    // No example of a card or a line for the parent has a bare time left.
+    expect(SYSTEM_PROMPT).not.toContain("by 4:00 to");
+    expect(babyNamingPrompt({ name: "Milo", pronoun: "he" })).toContain('"Wake <name> by 4:00 PM"');
+    // Short: the two sentences and the two "PM"s add under 300 characters to the cached prompt.
+    expect(SYSTEM_PROMPT.length).toBeLessThan(18_500);
   });
 
   it("tells the model to say the put-down time the app shows", () => {
@@ -176,7 +192,7 @@ describe("babyNamingPrompt (per-baby naming and pronoun guidance in dynamic cont
   it("tells the model to lead with the name, and when a pronoun may follow", () => {
     expect(babyNamingPrompt(milo)).toContain(
       "In everything you write for the parent, lead with the baby's name, written here as " +
-        '<name>: "Wake <name> by 4:00", "<name> is asleep", "<name>\'s next nap". Use a pronoun ' +
+        '<name>: "Wake <name> by 4:00 PM", "<name> is asleep", "<name>\'s next nap". Use a pronoun ' +
         'only when the name was just said in the same sentence, and then only "he" (he, him, ' +
         'his): "<name> woke early, so his next nap moves up."',
     );

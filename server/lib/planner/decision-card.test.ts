@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { openDecision, type PlanningContext } from "./context";
 import {
+  bareTimes,
   cardTimes,
   deadlineLimit,
   decisionHolds,
@@ -385,5 +386,52 @@ describe("LUL-75 regression pin: no reference (no pointAt, no gradient point)", 
     expect(cardTimes(input, TZ, undefined)).toBe(h12);
     expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
     expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+});
+
+describe("LUL-99 bareTimes: clock times cardTimes cannot place (no AM/PM, 1-12)", () => {
+  it.each([
+    // text, bare times
+    ["Wake Milo by 4:00?", 1],
+    ["Wake Milo by 4:00 to protect bedtime.", 1],
+    ["Nap until ~9:40, bedtime ≈7:00.", 2],
+    ["Feed at **12:10**", 1],
+    // A range with no AM/PM at all: both ends are bare.
+    ["Nap 4:00-4:30", 2],
+    ["Nap from 4:00 to 4:30", 2],
+    // With AM/PM, in any of the ways cardTimes reads.
+    ["Wake Milo by 4:00 PM", 0],
+    ["Wake Milo by 4:00pm.", 0],
+    ["Wake Milo by 4:00 p.m.", 0],
+    ["Wake Milo by 4 PM", 0],
+    // A range with one AM/PM: the start takes it (as cardTimes does in 24-hour time).
+    ["Nap 4:00-4:30 PM", 0],
+    ["Nap from 4:00 to 4:30 PM", 0],
+    ["Between 4:30 and 5 PM", 0],
+    // 24-hour times say which side of noon they are.
+    ["Wake Milo by 16:55", 0],
+    ["Up by 07:30", 0],
+    ["Feed at 0:30", 0],
+    // Not clock times.
+    ["Bedtime in 40 min", 0],
+    ["Wake Milo by 4", 0],
+    ["Took 120 ml, 3 naps today", 0],
+    ["See https://lull.family/x?t=12:30 now", 0],
+    ["Slept 1:30:00", 0],
+    ["99:10", 0],
+    ["", 0],
+  ])("%s → %i", (text, count) => {
+    expect(bareTimes(text)).toBe(count);
+  });
+
+  it("is exactly what cardTimes leaves as written with no reference, and places with one", () => {
+    const afternoon = new Date("2026-12-08T21:00:00Z"); // 4:00 PM in New York
+    for (const text of ["Wake Milo by 4:00?", "Nap 4:00-4:30", "Feed at 12:10"]) {
+      expect(bareTimes(cardTimes(text, TZ))).toBeGreaterThan(0);
+      expect(bareTimes(cardTimes(text, TZ, afternoon))).toBe(0);
+    }
+    // A 24-hour time is bare in no cycle; cardTimes rewrites it and nothing is left to count.
+    expect(bareTimes(cardTimes("Wake Milo by 16:55", TZ))).toBe(0);
+    expect(bareTimes(cardTimes("Wake Milo by 4:55 PM", "UTC", undefined, "h23"))).toBe(0);
   });
 });
