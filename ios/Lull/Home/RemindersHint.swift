@@ -51,7 +51,8 @@ nonisolated enum RemindersHint {
                 out.append(Limit(kind: .wakeBy, date: d))
             }
             if let d = r.gradient?.mustDownBy, d > since, d <= now, r.sleepEventId == nil,
-               !sleeps.contains(where: { $0.startAt <= d && $0.startAt >= r.earliest.addingTimeInterval(-3600) }) {
+               // answered: a sleep started for this row (an hour before its earliest, up to the limit), or one running at the limit
+               !sleeps.contains(where: { $0.startAt <= d && ($0.startAt >= r.earliest.addingTimeInterval(-3600) || $0.endAt.map { $0 > d } ?? true) }) {
                 out.append(Limit(kind: .downBy, date: d))
             }
         }
@@ -88,6 +89,8 @@ nonisolated enum RemindersHint {
         // inside the 7 days: quiet for the first 24 h, then only the one earlier re-show, for a limit that went unanswered after that
         // while this phone had reminders off
         guard now.timeIntervalSince(last) >= quiet else { return .hidden }
+        // the plan on screen may be a cached one that has not heard of the partner's sleep: no missed card until it is pulled and fresh
+        guard planFresh else { return .hidden }
         let missed = missedLimits(plan, events: events, since: last.addingTimeInterval(quiet), now: now)
         if let shown = state.missedShownFor { return missed.first { $0.date == shown }.map(Decision.missed) ?? .hidden }
         return missed.last.map(Decision.missed) ?? .hidden
@@ -152,7 +155,7 @@ nonisolated enum RemindersHint {
             let granted = await requestPermission()
             promptAnswered = true
             auth = await authStatus()
-            if granted { grantedNow() }
+            if granted { grantedNow() } else { notNow() }   // a refusal at the system prompt is a Not now (same quiet period)
         case .authorized, .provisional, .ephemeral:
             grantedNow()
         default:
@@ -172,7 +175,7 @@ nonisolated enum RemindersHint {
                   systemPrompt: Bool = false, planFresh: Bool = true) -> RemindersHint.Decision {
         guard let auth else { return .hidden }
         return RemindersHint.decide(now: clock(), auth: auth, plan: plan, state: state, onboardingSession: onboardingSession,
-                                    others: others, events: events, systemPrompt: systemPrompt || promptAnswered)
+                                    others: others, events: events, systemPrompt: systemPrompt || promptAnswered, planFresh: planFresh)
     }
 
     /// The missed-limit wording is shown for one limit only: remember which.
@@ -203,11 +206,13 @@ extension RemindersHint {
     static func fullCardLabel(title: String, body: String) -> String { "\(title). \(body)" }
     /// …with two custom actions.
     static let customActionNames = ["Turn on reminders", "Not now"]
-    /// Turn on opens iOS Settings only when the permission was denied; otherwise it asks (no hint).
-    static func turnOnHint(_ auth: UNAuthorizationStatus?) -> String? { auth == .denied ? "Opens Settings" : nil }
-    /// STUBS (red): r3 names.
-    static func actionNames(_ auth: UNAuthorizationStatus?) -> [String] { customActionNames }
-    static func notNowHint(count: Int) -> String { "Hides this reminder for a week" }
+    /// The element carries no hint: when Turn on goes to iOS Settings the action's name says so.
+    static func turnOnHint(_ auth: UNAuthorizationStatus?) -> String? { nil }
+    static func actionNames(_ auth: UNAuthorizationStatus?) -> [String] {
+        [auth == .denied ? "Turn on reminders in Settings" : customActionNames[0], customActionNames[1]]
+    }
+    /// What Not now really does: the first one hides the hint for a week, the second for good.
+    static func notNowHint(count: Int) -> String { count == 0 ? "Hides this reminder for a week" : "Hides this reminder" }
 }
 
 /// LUL-108: the hint under Home's ring, when nothing else is in the notice stack. Full where the whole card fits in the room under the
@@ -226,6 +231,9 @@ struct RemindersHintCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var fullHeight: Double = 0
     @State private var showSheet = false
+    @State private var onScreen = false
+
+    private func record(_ d: RemindersHint.Decision) { if onScreen && measured && fullHeight > 0 { hint.shown(d) } }
 
     /// The "Turn on" text: the dark on-accent colour (as on the + button), not the system's light text on the yellow pill.
     static func turnOnForeground(_ p: TintPalette) -> Color { p.onAccent }
@@ -240,7 +248,7 @@ struct RemindersHintCard: View {
         let pending = !AppEnvironment.shared.isMock && hint.auth.map { store.shouldAskForNotifications(status: $0) } == true
         let prompt = pending || store.promptedThisLaunch
         return hint.decision(plan: store.plan, events: store.events, onboardingSession: store.onboardingPending || store.onboardedThisLaunch,
-                             others: others, systemPrompt: prompt)
+                             others: others, systemPrompt: prompt, planFresh: store.pulledThisForeground && !store.planNotRefreshed)
     }
 
     private var decision: RemindersHint.Decision { Self.decision(store: store, hint: hint, billingBanner: billingBanner, freePill: freePill) }
@@ -268,9 +276,11 @@ struct RemindersHintCard: View {
                     .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { fullHeight = $0 }
             }
             .opacity(measured && fullHeight > 0 ? 1 : 0)
-            .accessibilityValue(form == .full ? "full" : "compact")
-            .onAppear { hint.shown(d) }
-            .onChange(of: d) { _, new in hint.shown(new) }
+            // the missed wording counts as shown only once it is really on screen: drawn, and inside the scrolled page
+            .onScrollVisibilityChange(threshold: 0.5) { onScreen = $0; record(d) }
+            .onAppear { record(d) }
+            .onChange(of: d) { _, new in record(new) }
+            .onChange(of: fullHeight) { _, _ in record(d) }
             .sheet(isPresented: $showSheet) {
                 RemindersHintSheet(hint: hint, text: bodyText(d)) { showSheet = false }
             }
@@ -299,18 +309,22 @@ private struct RemindersHintButtons: View {
     let actions: RemindersHintActions
     let stacked: Bool
     let idPrefix: String
+    /// The sheet's buttons span the width, stacked, as in our other sheets.
+    var fullWidth = false
     var body: some View {
         let turnOn = Button { Task { await actions.turnOn() } } label: {
             Text("Turn on").font(Theme.ui(15, weight: .semibold)).foregroundStyle(RemindersHintCard.turnOnForeground(TintState.shared.palette))
-                .padding(.horizontal, 18).frame(minHeight: 44).background(Capsule().fill(Theme.accent))
+                .padding(.horizontal, 18).frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44).background(Capsule().fill(Theme.accent))
         }
         .buttonStyle(.plain).accessibilityLabel("Turn on reminders").accessibilityIdentifier("\(idPrefix).turnOn")
         let notNow = Button("Not now") { actions.notNow() }
             .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sand)
-            .padding(.horizontal, 18).frame(minHeight: 44).background(Capsule().stroke(Theme.sand.opacity(0.6)))
-            .buttonStyle(.plain).accessibilityLabel("Not now").accessibilityHint("Hides this reminder for a week")
+            .padding(.horizontal, 18).frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44).background(Capsule().stroke(Theme.sand.opacity(0.6)))
+            .buttonStyle(.plain).accessibilityLabel("Not now").accessibilityHint(RemindersHint.notNowHint(count: actions.hint.state.notNowCount))
             .accessibilityIdentifier("\(idPrefix).notNow")
-        if stacked {
+        if fullWidth {
+            VStack(spacing: 10) { turnOn; notNow }
+        } else if stacked {
             VStack(alignment: .leading, spacing: 8) { turnOn; notNow }
         } else {
             HStack(spacing: 10) { turnOn; notNow }
@@ -339,9 +353,9 @@ private struct RemindersHintFull: View {
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(RemindersHint.fullCardLabel(title: RemindersHint.title(), body: text))
-        .accessibilityHint(RemindersHint.turnOnHint(hint.auth) ?? "")
-        .accessibilityAction(named: RemindersHint.customActionNames[0]) { Task { await actions.turnOn() } }
-        .accessibilityAction(named: RemindersHint.customActionNames[1]) { actions.notNow() }
+        .accessibilityAction { Task { await actions.turnOn() } }   // the default activation is Turn on
+        .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[0]) { Task { await actions.turnOn() } }
+        .accessibilityAction(named: RemindersHint.actionNames(hint.auth)[1]) { actions.notNow() }
         .accessibilityIdentifier("remindersHint")
     }
 }
@@ -351,7 +365,7 @@ struct RemindersHintSheet: View {
     let hint: RemindersHintModel
     let text: String
     let close: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var contentHeight: CGFloat = 0
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -361,10 +375,12 @@ struct RemindersHintSheet: View {
                 }
                 Text(text).font(Theme.ui(16)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("remindersHint.sheet.text")
-                RemindersHintButtons(actions: hint.actions(done: close), stacked: typeSize.isAccessibilitySize, idPrefix: "remindersHint.sheet")
+                RemindersHintButtons(actions: hint.actions(done: close), stacked: true, idPrefix: "remindersHint.sheet", fullWidth: true)
             }
             .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationBackground(Theme.bg)
+        // sized to its content (it grows with the text size, and scrolls when even the large detent is not enough)
+        .presentationDetents(contentHeight > 0 ? [.height(contentHeight + 12), .large] : [.medium, .large]).presentationBackground(Theme.bg)
     }
 }

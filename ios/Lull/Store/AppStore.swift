@@ -76,6 +76,8 @@ final class AppStore {
     /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
     /// until that pull fails. A push-driven pull is silent and does not set this.
     private(set) var foregroundPull = false
+    /// The pull that launching or coming back to the app starts has ended without failing (the reminders hint trusts the plan only then).
+    private(set) var pulledThisForeground = false
     /// "Plan not refreshed": the last pull failed and none is running now.
     var planStaleShown: Bool { planNotRefreshed && !foregroundPull }   // dims and says 'about'; there is no message any more
     /// True when the last sync failed: the plan on screen may be old.
@@ -1530,8 +1532,9 @@ final class AppStore {
     /// Pull the server state. Events with a queued change keep their local version; otherwise the server wins.
     /// Concurrent callers share one pull.
     func refresh(showPlanning: Bool = false) async {
-        if showPlanning { foregroundPull = true }
-        defer { if showPlanning { foregroundPull = false } }
+        if showPlanning { foregroundPull = true; pulledThisForeground = false }
+        // a pull that ended well: the plan and the log on screen are this foreground's, not the cache's
+        defer { if showPlanning { foregroundPull = false; if !planNotRefreshed && signedIn { pulledThisForeground = true } } }
         if let t = refreshTask { await t.value; return }
         let token = UUID()
         refreshToken = token
@@ -2084,7 +2087,7 @@ final class AppStore {
         feedPauses = [:]; lastSaved = nil; baby = nil; pronounCardDone = false; babyEdits += 1
         if hadPronoun { onPronounChanged?() }   // the buttons go back to "they" until the next account's baby arrives
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
-        onboardedThisLaunch = false; promptedThisLaunch = false
+        onboardedThisLaunch = false; promptedThisLaunch = false; pulledThisForeground = false
     }
 }
 

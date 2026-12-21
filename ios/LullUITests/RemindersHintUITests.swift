@@ -132,4 +132,32 @@ final class RemindersHintUITests: LullUITestCase {
         _ = hint(alone)
         keep(alone, "hint-alone-default")
     }
+
+    // MARK: r3: the sheet (default and AX5) and the iPad
+
+    /// The one line's sheet at the default text size: sized to its content, with the two buttons the full width.
+    @MainActor func testTheSheetAtTheDefaultSizeIsFittedWithFullWidthButtons() {
+        let app = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off"])
+        let h = hint(app)
+        if !isCompact(h) { return }   // the iPad shows the full card (below)
+        openOptions(app, h)
+        let turnOn = el(app, "remindersHint.sheet.turnOn"), notNow = el(app, "remindersHint.sheet.notNow")
+        XCTAssertTrue(turnOn.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(turnOn.frame.width, app.frame.width - 80, "full width")
+        XCTAssertGreaterThan(notNow.frame.minY, turnOn.frame.maxY, "stacked")
+        XCTAssertGreaterThan(turnOn.frame.height, 43)
+        keep(app, "sheet-default-size")
+    }
+    /// The iPad has room in its scrolling column: the full card, at the default size and at AX5.
+    @MainActor func testTheIPadShowsTheFullCard() throws {
+        try XCTSkipUnless(XCUIDevice.shared.userInterfaceIdiom == .pad, "iPad only")
+        for (size, name) in [(nil, "ipad-default"), ("UICTContentSizeCategoryAccessibilityXXXL", "ipad-ax5")] as [(String?, String)] {
+            let app = launchAt(size, extra: ["LULL_NOTIF_AUTH": "off"])
+            let h = hint(app)
+            XCTAssertNotEqual(h.label, "Reminders are off", "\(name): the full card")
+            print("LUL-108 ipad: \(name) hint frame \(h.frame) in \(app.frame)")
+            keep(app, name)
+            app.terminate()
+        }
+    }
 }
