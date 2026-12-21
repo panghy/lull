@@ -84,7 +84,7 @@ struct DayRingModel: Equatable {
     /// The labels where they are drawn. A planned time within one badge width of a badge (or a ghost) moves aside, or is left out.
     func placedLabels(layout l: DayRingLayout, typeSize: DynamicTypeSize = .large) -> [PlacedLabel] {
         let badges = markers(layout: l).map(\.degrees) + predictedFeeds.map { ghostDegrees($0, layout: l) }
-        return labels.compactMap { lab in
+        let placed: [PlacedLabel] = labels.compactMap { lab in
             switch lab.style {
             case .open: return PlacedLabel(label: lab, degrees: DayRingLayout.openLabelDegrees(timeAtDegrees: degrees(at: lab.time), night: isNight))
             case .past: return PlacedLabel(label: lab, degrees: degrees(at: lab.time) + DayRingLayout.labelOffset(.past))
@@ -93,6 +93,11 @@ struct DayRingModel: Equatable {
                     .map { PlacedLabel(label: lab, degrees: $0) }
             }
         }
+        // two that would overprint at this text size: the longer sleep's label stays (`RingLabels`)
+        let stay = RingLabels.kept(placed.map {
+            .init(length: $0.label.length, time: $0.label.time, box: l.labelBox(text: $0.label.text, style: $0.label.style, degrees: $0.degrees, typeSize: typeSize))
+        })
+        return placed.indices.filter(stay.contains).map { placed[$0] }
     }
     /// Where a ghost goes: its likely time, or, due now, just after the now knob; kept clear of both ends like the logged badges
     /// (`DayRingLayout.markers`), so a feed near sunrise sits above the dawn's glow, never on the sun or under the water.
@@ -152,7 +157,7 @@ struct DayRingModel: Equatable {
             .map { e in Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue),
                              settledAt: StirSettle.at(e, events: events, now: now)) }
 
-        // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
+        // labels: a start time near each sleep and planned nap (two that would overprint are settled when drawn, `placedLabels`), a past one not near the ring's start
         var labels: [Label] = []
         for p in planned { labels.append(Label(time: p.at, text: "~" + Fmt.clock(p.at, calendar: calendar), style: .planned, length: p.end.timeIntervalSince(p.start))) }
         for e in sleepEvents {
@@ -162,8 +167,7 @@ struct DayRingModel: Equatable {
                 labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open, length: max(0, now.timeIntervalSince(e.start))))
             } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past, length: max(0, (e.end ?? e.start).timeIntervalSince(e.start)))) }
         }
-        let shown = Set(RingLabels.visible(labels.map(\.time)))
-        labels = labels.filter { shown.contains($0.time) }.sorted { $0.time < $1.time }
+        labels.sort { $0.time < $1.time }
 
         // a time that has not happened yet is a plan, not a log: the end of the ring (bedtime by day, the morning by night) is an estimate
         // until it comes; a start is an estimate only when it was guessed
@@ -212,11 +216,13 @@ struct DayRing: View {
     var highlight: [String]? = nil
     /// Increase Contrast: the badges' outlines and glyphs at 2.2 u instead of 1.6 u.
     @Environment(\.colorSchemeContrast) private var contrast
+    /// The text size the labels are drawn at (the Home page stops it at xxxLarge): what decides which labels would overprint.
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
         let increased = contrast == .increased
-        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight) }
+        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight, typeSize: typeSize) }
             .frame(width: l.boxSize.width, height: l.boxSize.height)
             .accessibilityHidden(true)
     }
@@ -300,7 +306,7 @@ struct DayRing: View {
     static func drawsAnchorText(_ a: DayRingModel.Anchor) -> Bool { !a.text.isEmpty }
 
     static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false,
-                     highlight: [String]? = nil) {
+                     highlight: [String]? = nil, typeSize: DynamicTypeSize = .large) {
         let u = l.u
         let style = Style(model: m, increasedContrast: increasedContrast)
         func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
@@ -435,7 +441,7 @@ struct DayRing: View {
         }
 
         // labels follow the ring: turned to the tangent, flipped on the lower half; a planned time near a badge moves aside or is left out
-        for placed in m.placedLabels(layout: l) {
+        for placed in m.placedLabels(layout: l, typeSize: typeSize) {
             let lab = placed.label
             let place = l.labelPlacement(at: .degrees(placed.degrees))
             var c2 = ctx
