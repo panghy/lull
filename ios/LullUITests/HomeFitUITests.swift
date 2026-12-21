@@ -2,6 +2,12 @@ import XCTest
 
 /// Home on the phone: the ring is centred in the page when there is no zone bar, and a page that does not fit says there is more below.
 final class HomeFitUITests: XCTestCase {
+    /// The screen each layout test ended on, kept in the result bundle for the design review (LUL-80).
+    override func tearDown() {
+        MainActor.assumeIsolated { keepLayoutShotUnlessSkipped() }
+        super.tearDown()
+    }
+
     @MainActor func launch(now: String = "2026-12-08T14:10", category: String? = nil) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the phone layout")
         let app = XCUIApplication()
