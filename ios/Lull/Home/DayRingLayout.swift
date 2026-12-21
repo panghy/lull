@@ -143,8 +143,8 @@ struct DayRingLayout: Equatable {
         return (point(a, radius: labelRadius), .degrees(flipped ? mock + 180 : mock))
     }
 
-    /// A drawn time label's footprint along the ring: where it is centred and how long its text is along the label circle, with one space's
-    /// width more (the clear gap two labels need between them). Labels all sit on one circle, turned to its tangent, so the room they take
+    /// A drawn time label's footprint along the ring: where it is centred and how long its text is along the label circle, with `labelGapSpaces` of a space
+    /// more (the clear gap two labels need between them). Labels all sit on one circle, turned to its tangent, so the room they take
     /// is measured along the ring (not across it, where a neighbour's tilt would eat into the gap).
     struct LabelBox: Equatable {
         var degrees: Double
@@ -191,15 +191,17 @@ struct DayRingLayout: Equatable {
         return LabelFonts(planned: font(12.5, .semibold), regular: font(12, .medium))
     }
     /// Where a label is and how much room it takes at `degrees`: digits count as the widest digit (the text is drawn with tabular figures),
-    /// and one space's width more along the ring.
+    /// and 3/4 of a space more along the ring.
     func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, typeSize: DynamicTypeSize = .large) -> LabelBox {
         labelBox(text: text, style: style, degrees: degrees, fonts: labelFonts(typeSize: typeSize))
     }
+    /// The clear gap two labels need between their texts, in spaces of the label's own font: 3/4 (P&D). It is the floor: below it long labels' boxes cross.
+    static let labelGapSpaces: CGFloat = 0.75
     func labelBox(text: String, style: DayRingModel.Label.Style, degrees: Double, fonts: LabelFonts) -> LabelBox {
         let font = fonts.uiFont(style)
         let measured = String(text.map { $0.isNumber ? "0" : $0 })
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
-        return LabelBox(degrees: degrees, radius: labelRadius, length: (measured as NSString).size(withAttributes: [.font: font]).width + space)
+        return LabelBox(degrees: degrees, radius: labelRadius, length: (measured as NSString).size(withAttributes: [.font: font]).width + Self.labelGapSpaces * space)
     }
 
     /// Degrees after the time at which its label is centred.
