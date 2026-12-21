@@ -1,6 +1,9 @@
 import XCTest
 
 final class OnboardingUITests: LullUITestCase {
+    /// LUL-84: keeps the animations (the today step's exclusivity crash (0f3a7ec) came while its list changed).
+    override class var withoutAnimations: Bool { false }
+
     /// Public onboarding (Standard managed path): Baby → Plan Picker → Questions → Backfill → Plan → Notifications → Home,
     /// with zero OpenRouter or model-picker UI and visible non-medical-advice disclosure.
     @MainActor func testPublicManagedOnboardingSkipsOpenRouterAndModel() {
@@ -186,27 +189,11 @@ final class OnboardingUITests: LullUITestCase {
 
     /// The controls of the today step respond: toggles switch, a picked time sticks the first time, and the one-line box
     /// goes once a time is entered.
+    /// LUL-84: it starts on the today step (LULL_ONBOARDING_STEP=today); the walk there, the same taps and checks, stays in
+    /// testBackAndForwardOverTheQuestionsHasNoError.
     @MainActor func testTodayStepControlsRespond() {
-        let app = launchOnboarding()
+        let app = launchOnboarding(extra: ["LULL_ONBOARDING_STEP": "today"])
         tap(app, "mockSignIn")
-        let name = app.textFields["babyName"]
-        XCTAssertTrue(name.waitForExistence(timeout: 8))
-        name.tap(); name.typeText("Mika")
-        tap(app, "pronoun.she")
-        tap(app, "birthDateChoose")
-        tap(app, "feeding.breast")
-        tap(app, "babyContinue")
-        let key = app.secureTextFields["keyField"]
-        XCTAssertTrue(key.waitForExistence(timeout: 8))
-        key.tap(); key.typeText("sk-or-v1-abcdef123456")
-        tap(app, "keyCheck")
-        tap(app, "modelContinue")
-        var n = 0
-        while !app.descendants(matching: .any)["backfillTitle"].exists && n < 8 {
-            let option = app.descendants(matching: .any)["q.option.0"].firstMatch
-            if option.waitForExistence(timeout: 4) { option.tap() }
-            n += 1
-        }
         XCTAssertTrue(exists(app, "backfillTitle"))
         XCTAssertTrue(exists(app, "backfillText"), "the one-line box is there before any time is entered")
         // toggles switch

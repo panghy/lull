@@ -1,6 +1,9 @@
 import XCTest
 
 final class ChatUITests: LullUITestCase {
+    /// LUL-84: keeps the animations (the LUL-63 freeze came with the thread's own animations).
+    override class var withoutAnimations: Bool { false }
+
     @MainActor func testChatLogsEventWithReceiptAndUndo() {
         let app = launch()
         tap(app, "tab.chat")

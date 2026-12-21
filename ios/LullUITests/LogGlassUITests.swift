@@ -2,6 +2,9 @@ import XCTest
 
 /// The one time picker (option B) in every log form, and the Liquid Glass log sheets.
 final class LogGlassUITests: LullUITestCase {
+    /// LUL-84: keeps the animations (it measures the glass as drawn).
+    override class var withoutAnimations: Bool { false }
+
     /// The picker's parts: the time (opens the wheel, large), the line, and the whole nudge row with Now, which shows even at now.
     @MainActor private func assertPicker(_ app: XCUIApplication, _ id: String, _ form: String, file: StaticString = #filePath, line: UInt = #line) {
         let open = app.buttons["\(id).open"]

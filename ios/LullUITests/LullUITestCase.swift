@@ -5,11 +5,17 @@ import XCTest
 class LullUITestCase: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
+    /// LUL-84: the app runs without animations (LULL_UITEST_NO_ANIM), so a test waits for no transition; it checks the same states.
+    /// A class whose guard could depend on an animation in flight keeps them: ChatUITests (the LUL-63 freeze), BabiesUITests (the
+    /// pinned section's layout loop), OnboardingUITests (the today step's exclusivity crash) and LogGlassUITests (the glass it measures).
+    class var withoutAnimations: Bool { true }
+
     @MainActor func launch(now: String = "2026-12-08T14:10", extra: [String: String] = [:]) -> XCUIApplication {
         // these tests were written for the phone's portrait: on an iPad they start upright too (the device keeps the last test's orientation)
         if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now].merging(extra) { $1 }
+        let speed = Self.withoutAnimations ? ["LULL_UITEST_NO_ANIM": "1"] : [:]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now].merging(speed) { $1 }.merging(extra) { $1 }
         app.launch()
         return app
     }

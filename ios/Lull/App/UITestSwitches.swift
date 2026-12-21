@@ -1,0 +1,42 @@
+import Foundation
+
+#if DEBUG
+/// LUL-84: switches that make a UI test run faster without changing what it checks. They are read in debug builds only (a release
+/// build passes no environment), on the mock server only, and each is off unless a test asks for it:
+///
+/// - LULL_UITEST_NO_ANIM=1: no UIKit or SwiftUI animation. A test reaches the same state without waiting out each transition.
+/// - LULL_CHAT_STREAM_SPEED=N (2-10): the mock chat stream's waits divided by N. The slow server's 12 s of dots and a first wait the
+///   test chose (LULL_CHAT_FIRST_TOKEN_MS) are left as they are.
+/// - LULL_ONBOARDING_STEP=today: onboarding opens on the today step, for a test of that step's own controls.
+///
+/// Pure functions of the environment, so nonisolated (the app target is MainActor by default): LullTests calls them synchronously.
+nonisolated enum UITestSwitches {
+    static func animationsOff(_ env: [String: String], isMock: Bool) -> Bool {
+        isMock && env["LULL_UITEST_NO_ANIM"] == "1"
+    }
+
+    nonisolated struct StreamTiming: Equatable {
+        var delayMs: Int
+        var firstDelayMs: Int
+    }
+
+    /// The mock stream's waits for a LULL_CHAT_STREAM mode: slow on purpose, since a UI test needs seconds to look at each stage. At
+    /// speed 1 these are the waits the mock always had.
+    static func streamTiming(mode: String, env: [String: String]) -> StreamTiming {
+        let speed = env["LULL_CHAT_STREAM_SPEED"].flatMap { Int($0) }.map { min($0, 10) }.flatMap { $0 >= 1 ? $0 : nil } ?? 1
+        if mode == "long" {
+            // a reply several screens long, a paragraph at a time: its own waits (LULL_CHAT_FIRST_TOKEN_MS has never applied to it)
+            return StreamTiming(delayMs: 700 / speed, firstDelayMs: 1500 / speed)
+        }
+        var t = StreamTiming(delayMs: 2500 / speed, firstDelayMs: mode == "slow" ? 12_000 : 4000 / speed)
+        // LULL_CHAT_FIRST_TOKEN_MS: how long the dots show before the first words (as on a fast server, or a busy test machine)
+        if let ms = env["LULL_CHAT_FIRST_TOKEN_MS"].flatMap({ Int($0) }) { t.firstDelayMs = ms }
+        return t
+    }
+
+    /// Whether onboarding opens on the today step (the caller sets OnboardingModel's step, on the main actor).
+    static func startsOnTodayStep(_ env: [String: String], isMock: Bool) -> Bool {
+        isMock && env["LULL_ONBOARDING_STEP"] == "today"
+    }
+}
+#endif
