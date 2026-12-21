@@ -62,12 +62,20 @@ import SwiftData
         XCTAssertNil(BottleFollowUp.bottle(events: [b], now: b.start.addingTimeInterval(m(20))))
     }
 
-    /// Review nit (c): a bottle logged late (back-filled) still gets its 20 minutes, from when it was logged.
+    /// Review nit (c): a bottle logged late (back-filled) on this phone still gets its 20 minutes, from when it was logged here.
     func testABackFilledBottleGetsItsTwentyMinutesFromWhenItWasLogged() {
+        let b = bottle(at: now.addingTimeInterval(-m(45)))
+        let here: (String) -> Date? = { $0 == b.id ? self.now.addingTimeInterval(-self.m(1)) : nil }
+        XCTAssertEqual(BottleFollowUp.bottle(events: [b], now: now, loggedHere: here)?.id, b.id, "logged a minute ago")
+        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: now.addingTimeInterval(m(19)), loggedHere: here), "20 min after it was logged")
+    }
+
+    /// Round 4 (CEO): the card's window is the bottle's end (or start), plus a log or an amount/time edit on this phone. Its last write
+    /// (`updatedAt`) says nothing: a sync, a server re-save, a note edit or another phone's edit moves it.
+    func testALaterWriteAloneDoesNotBringTheCardBack() {
         var b = bottle(at: now.addingTimeInterval(-m(45)))
         b.updatedAt = now.addingTimeInterval(-m(1))
-        XCTAssertEqual(BottleFollowUp.bottle(events: [b], now: now)?.id, b.id, "logged a minute ago")
-        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: now.addingTimeInterval(m(19))), "20 min after it was logged")
+        XCTAssertNil(BottleFollowUp.bottle(events: [b], now: now), "written a minute ago, not logged or edited here")
     }
 
     /// Review round 3, should-fix B: a later write that is not the logging (a note edit at 11:00 on an unanswered 9:00 bottle) does
@@ -329,6 +337,105 @@ import SwiftData
         }
         XCTAssertTrue(text.hasPrefix("Got it. Next feed moved to ~"), text)
         XCTAssertEqual(store.event(id: bottle().id)?.payload["takenMl"], .number(0))
+    }
+
+    // MARK: Round 4 (CEO): only this phone's log or amount/time edit restarts the window
+
+    /// A bottle at 3:29, 45 minutes before now: past its 20 minutes.
+    func oldBottle() -> EventDTO { bottle(at: now.addingTimeInterval(-m(45))) }
+
+    func testASyncThatBumpsUpdatedAtDoesNotBringTheCardBack() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(oldBottle())
+        await store.refresh()
+        XCTAssertNil(store.bottleFollowUp(now: now))
+        var b = oldBottle(); b.updatedAt = now.addingTimeInterval(-m(1))   // the server re-sent it with a new updated_at
+        mock.serverUpsert(b)
+        await store.refresh()
+        XCTAssertEqual(store.event(id: b.id)?.updatedAt, b.updatedAt, "the sync merged it")
+        XCTAssertNil(store.bottleFollowUp(now: now))
+    }
+
+    func testAServerReSaveDoesNotBringTheCardBack() async throws {
+        let (store, mock) = try makeStore()
+        // first seen here only after a server re-save (a migration, a chat edit of another field): updated_at is now
+        var b = oldBottle(); b.updatedAt = now
+        mock.serverUpsert(b)
+        await store.refresh()
+        XCTAssertNil(store.bottleFollowUp(now: now))
+    }
+
+    func testAnotherPhonesAmountEditDoesNotBringTheCardBack() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(oldBottle())
+        await store.refresh()
+        var b = oldBottle(); b.payload["offeredMl"] = 150; b.payload["takenMl"] = 150; b.updatedAt = now.addingTimeInterval(-m(1))
+        mock.serverUpsert(b)
+        await store.refresh()
+        XCTAssertEqual(store.event(id: b.id)?.payload["takenMl"], .number(150))
+        XCTAssertNil(store.bottleFollowUp(now: now), "asked on the phone that edited it, not here")
+    }
+
+    func testANoteOnlyEditHereDoesNotBringTheCardBack() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(oldBottle())
+        await store.refresh()
+        var b = try XCTUnwrap(store.event(id: oldBottle().id)); b.payload["note"] = "spat up a little"
+        store.update(b)
+        await store.flush()
+        XCTAssertNil(store.bottleFollowUp(now: now))
+    }
+
+    func testAMilkOnlyEditHereDoesNotBringTheCardBack() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(oldBottle())
+        await store.refresh()
+        var b = try XCTUnwrap(store.event(id: oldBottle().id)); b.payload["milk"] = "breast_milk"
+        store.update(b)
+        XCTAssertNil(store.bottleFollowUp(now: now))
+    }
+
+    func testAnAmountEditHereWithinTheHourAsksAgain() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(oldBottle())
+        await store.refresh()
+        XCTAssertNil(store.bottleFollowUp(now: now))
+        var b = try XCTUnwrap(store.event(id: oldBottle().id)); b.payload["offeredMl"] = 150; b.payload["takenMl"] = 150
+        store.update(b)
+        await store.flush()
+        XCTAssertEqual(store.bottleFollowUp(now: now)?.event.id, b.id, "edited here: asked for 20 minutes")
+        XCTAssertNil(store.bottleFollowUp(now: now.addingTimeInterval(m(20))))
+    }
+
+    func testATimeEditHereAsksAgain() async throws {
+        let (store, mock) = try makeStore()
+        mock.serverUpsert(oldBottle())
+        await store.refresh()
+        var b = try XCTUnwrap(store.event(id: oldBottle().id))
+        b.start = now.addingTimeInterval(-m(40)); b.end = b.start
+        store.update(b)
+        XCTAssertEqual(store.bottleFollowUp(now: now)?.event.id, b.id)
+    }
+
+    func testAnEditOfAnHourOldBottleDoesNotAsk() async throws {
+        let (store, mock) = try makeStore()
+        let b0 = bottle(at: now.addingTimeInterval(-m(75)))
+        mock.serverUpsert(b0)
+        await store.refresh()
+        var b = try XCTUnwrap(store.event(id: b0.id)); b.payload["offeredMl"] = 150; b.payload["takenMl"] = 150
+        store.update(b)
+        XCTAssertNil(store.bottleFollowUp(now: now), "past the hour an edit is a correction")
+    }
+
+    func testABottleBackFilledHereIsAskedAbout() async throws {
+        let (store, _) = try makeStore()
+        let e = store.log(EventKind.bottle, start: now.addingTimeInterval(-m(45)), end: now.addingTimeInterval(-m(45)),
+                          payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120])
+        XCTAssertEqual(store.bottleFollowUp(now: now)?.event.id, e.id, "logged here just now")
+        await store.flush()
+        await store.refresh()
+        XCTAssertEqual(store.bottleFollowUp(now: now)?.event.id, e.id, "still, after the server's copy synced back")
+        XCTAssertNil(store.bottleFollowUp(now: now.addingTimeInterval(m(20))))
     }
 
     func testUndoPutsTheBottleBackAndAsksAgain() async throws {

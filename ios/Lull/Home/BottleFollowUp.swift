@@ -35,7 +35,7 @@ enum BottleFollowUp {
     /// The bottle the card asks about now, if any: the latest feed is a bottle that ended (its start, for one with no end) in the last 20
     /// minutes, or was logged in the last 20 (a bottle back-filled up to an hour late still gets its 20 minutes), with an amount, not
     /// answered, not saved as unfinished. A feed started since (a bottle, or a breast feed running or done) takes its place.
-    static func bottle(events: [EventDTO], now: Date) -> EventDTO? {
+    static func bottle(events: [EventDTO], now: Date, loggedHere: (String) -> Date? = { _ in nil }) -> EventDTO? {
         let feeds = events.filter { !$0.deleted && ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now }
         guard let last = feeds.max(by: { ($0.start, $0.id) < ($1.start, $1.id) }), last.type == EventKind.bottle else { return nil }
         let end = last.end ?? last.start
