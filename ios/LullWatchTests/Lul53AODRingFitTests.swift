@@ -3,14 +3,15 @@ import XCTest
 @testable import LullWatch
 
 /// TF45 (the TF44 shot at the largest text size: "Feeding · L…", "Started / 3:03p"): the ring's text fits inside the ring at the largest
-/// Dynamic Type size on the smallest watch, measured. It renders text with `ImageRenderer`, so it runs on the Mac (not the Linux harness).
+/// Dynamic Type size, measured, on the real rings. It renders text with `ImageRenderer`, so it runs on the Mac (not the Linux harness).
 ///
-/// The agreed wrap: the label and the subline may take two lines (at the largest sizes "Feeding · Left" reads "Feeding ·" / "Left"), they
-/// shrink to `minimumTextScale` before anything truncates, and the label keeps its lines before the subline gives way.
+/// The agreed wrap (P&D): the label and the subline may take two lines; "Feeding · Left" that cannot fit one line reads "Feeding" / "Left",
+/// no dot (`WatchAODRing.wrappedLabel`); they shrink to `minimumTextScale` before anything truncates, and the label keeps its lines before
+/// the subline gives way.
 final class Lul53AODRingFitTests: XCTestCase {
-    /// 42 mm (187 × 223 pt, compact): `WatchAODScreen` pads the ring 4 pt each side, 16.5% of the height on top and 2 pt below, so the ring is
-    /// min(187 − 8, 223 − 36.8 − 2) = 179 pt across.
-    static let ring42: CGFloat = 179
+    /// The real rings' diameters, measured on the NoMac watchOS 27.2 simulators (TF45, fee0018): the ring's frame is set by the screen's safe
+    /// area at run time, so it cannot be derived off-device. 42 mm (Series 11) is compact, 49 mm (Ultra 3) is not.
+    static let rings: [(name: String, diameter: CGFloat, compact: Bool)] = [("42 mm", 153, true), ("49 mm", 172.5, false)]
 
     @MainActor private func size(_ s: String, _ font: Font) -> CGSize {
         let r = ImageRenderer(content: Text(s).font(font).fixedSize().environment(\.dynamicTypeSize, .accessibility5))
@@ -19,8 +20,10 @@ final class Lul53AODRingFitTests: XCTestCase {
         return CGSize(width: image.width, height: image.height)
     }
 
-    /// The narrowest two-line split of `text` at a space: the wider of its two lines (one word: the word).
+    /// The width the label needs on two lines: a "Feeding · Left" label wraps as its own lines ("Feeding" / "Left"); any other label at the
+    /// narrowest split at a space (one word: the word).
     @MainActor private func twoLineWidth(_ text: String, _ font: Font) -> CGFloat {
+        if let lines = WatchAODRing.wrappedLabel(text) { return lines.map { size($0, font).width }.max()! }
         let words = text.split(separator: " ").map(String.init)
         guard words.count > 1 else { return size(text, font).width }
         return (1..<words.count).map { i in
@@ -28,18 +31,19 @@ final class Lul53AODRingFitTests: XCTestCase {
         }.min()!
     }
 
-    @MainActor func testEveryLabelAndTheLongestSublineFitTheRingAtTheLargestTextSize() {
-        let side = WatchAODRingView.textBlockSide(diameter: Self.ring42, compact: true)
+    @MainActor func testEveryLabelAndTheLongestSublineFitTheRealRingsAtTheLargestTextSize() {
         let scale = WatchAODRingView.minimumTextScale
-        let labelFont = LullActivityFont.ui(14, .semibold), subFont = LullActivityFont.ui(12, .medium)
-        for label in WatchAODRing.allowedLabels {
-            XCTAssertLessThanOrEqual(twoLineWidth(label, labelFont) * scale, side, "\"\(label)\" fits in two lines at the largest size")
+        for ring in Self.rings {
+            let side = WatchAODRingView.textBlockSide(diameter: ring.diameter, compact: ring.compact)
+            let labelFont = LullActivityFont.ui(ring.compact ? 14 : 15, .semibold), subFont = LullActivityFont.ui(ring.compact ? 12 : 13, .medium)
+            for label in WatchAODRing.allowedLabels {
+                XCTAssertLessThanOrEqual(twoLineWidth(label, labelFont) * scale, side, "\(ring.name): \"\(label)\" fits in two lines at the largest size")
+            }
+            XCTAssertLessThanOrEqual(twoLineWidth("Started 12:59p", subFont) * scale, side, ring.name)
+            // and the three blocks stack inside it: two label lines, the timer, two subline lines, all at the floor scale
+            let timer = size("12:—", .system(size: ring.compact ? 30 : 34, weight: .bold, design: .rounded)).height
+            let stack = (2 * size("Feeding", labelFont).height + timer + 2 * size("Started", subFont).height) * scale + 2
+            XCTAssertLessThanOrEqual(stack, side, "\(ring.name): label, timer and subline stack inside the ring: \(stack) of \(side)")
         }
-        let longestSubline = "Started 12:59p"
-        XCTAssertLessThanOrEqual(twoLineWidth(longestSubline, subFont) * scale, side)
-        // and the three blocks stack inside it: two label lines, the timer, two subline lines, all at the floor scale
-        let timer = size("12:—", .system(size: 30, weight: .bold, design: .rounded)).height
-        let stack = (2 * size("Feeding", labelFont).height + timer + 2 * size("Started", subFont).height) * scale + 2
-        XCTAssertLessThanOrEqual(stack, side, "label, timer and subline stack inside the ring: \(stack) of \(side)")
     }
 }

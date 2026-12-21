@@ -336,10 +336,30 @@ final class Lul53AODRingTests: XCTestCase {
     /// measured in Lul53AODRingFitTests (it renders, so it runs on the Mac only).
     func testTheRingsLabelGoesFirstWhenTheTextIsLarge() throws {
         let src = try source("LullWatch/Views/WatchAODRingView.swift")
-        let label = try section(src, from: "Text(model.label)", to: "Text(model.timer)")
+        let label = try section(src, from: "ViewThatFits(in: .horizontal)", to: "Text(model.timer)")
         XCTAssertTrue(label.contains(".layoutPriority(1)"), "the label is never the line that truncates")
         XCTAssertTrue(label.contains(".lineLimit(2)"))
         XCTAssertTrue(src.contains("Self.textBlockSide(diameter: d, compact: compact)"), "the fit test measures the view's own text block")
+    }
+
+    /// TF45 (NoMac, largest text, Now and the sheet, 42 and 49 mm): the label wrapped "Feeding" / "· Left". P&D: when it has to wrap, the
+    /// dot goes and the side takes its own line ("Feeding" / "Left"); on one line it stays "Feeding · Left". ViewThatFits picks the one-line
+    /// form first. "Feeding" with no side never wraps. On screen only: the model, the allowlist and VoiceOver keep the plain label.
+    func testWhenTheLabelWrapsTheDotGoesAndTheSideTakesTheSecondLine() throws {
+        XCTAssertEqual(WatchAODRing.wrappedLabel("Feeding · Left"), ["Feeding", "Left"])
+        XCTAssertEqual(WatchAODRing.wrappedLabel("Feeding · Right"), ["Feeding", "Right"])
+        XCTAssertNil(WatchAODRing.wrappedLabel("Feeding"), "no side: one word, never wraps")
+        XCTAssertNil(WatchAODRing.wrappedLabel("Nap in"), "labels with no dot wrap as before")
+        for label in WatchAODRing.allowedLabels {
+            for line in WatchAODRing.wrappedLabel(label) ?? [] { XCTAssertFalse(line.contains("·"), "\(label): the wrapped form has no dot") }
+        }
+        let src = try source("LullWatch/Views/WatchAODRingView.swift")
+        let label = try section(src, from: "ViewThatFits(in: .horizontal)", to: "Text(model.timer)")
+        let oneLine = try XCTUnwrap(label.range(of: "Text(model.label)"))
+        let wrapped = try XCTUnwrap(label.range(of: "WatchAODRing.wrappedLabel(model.label)"))
+        XCTAssertLessThan(oneLine.lowerBound, wrapped.lowerBound, "the one-line \"Feeding · Left\" first, then the two-line stack")
+        XCTAssertTrue(src.contains(".accessibilityLabel(model.spoken)"), "VoiceOver keeps the model's words")
+        XCTAssertFalse(try source("LullWatch/Views/BreastSheet.swift").contains("ViewThatFits"), "one ring view for Now and the sheet: no copy")
     }
 
     func testOnlyTheSublineAndElapsedLinesLoseTheirPrivacyModifier() throws {
