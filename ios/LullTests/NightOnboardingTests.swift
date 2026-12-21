@@ -1,0 +1,347 @@
+import XCTest
+import SwiftData
+@testable import Lull
+
+/// LUL-121 (app half): at night the back-fill step asks "Right now, Milo is…" and starts the first plan from there. No new API: it
+/// writes ordinary sleep and feed events, each exactly once.
+@MainActor final class NightOnboardingTests: XCTestCase {
+    var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c
+    }()
+    var clockNow = Date()
+    var containers: [ModelContainer] = []
+
+    /// 2026-12-09 at h:m (the morning after the 8th).
+    func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: d, hour: h, minute: m))! }
+
+    override func setUp() async throws { Fmt.use24hOverride = false }
+    override func tearDown() async throws { Fmt.use24hOverride = nil }
+
+    func make(now: Date, adding: Bool = false) async throws -> (OnboardingModel, AppStore, MockAPIClient) {
+        clockNow = now
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
+        store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.night121.\(UUID().uuidString)")!)
+        return (model(store, mock, adding: adding), store, mock)
+    }
+
+    func model(_ store: AppStore, _ mock: MockAPIClient, adding: Bool = false) -> OnboardingModel {
+        let registrar = DeviceRegistrar(api: mock)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
+                                registerDevice: { await registrar.registerManifest() }, adding: adding)
+        m.baby.name = "Milo"; m.baby.pronoun = .he; m.baby.feeding = ["breast"]
+        m.baby.birthDate = at(1, 12).addingTimeInterval(-90 * 86_400)
+        m.step = .backfill
+        return m
+    }
+
+    func sleeps(_ store: AppStore) -> [EventDTO] { store.events.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start } }
+    func feeds(_ store: AppStore) -> [EventDTO] { store.events.filter { $0.type == EventKind.breast } }
+
+    // MARK: Which options show, by hour
+
+    func testOptionsByHourAtTheBoundaries() {
+        func opts(_ h: Int, _ m: Int, day: Int = 9) -> [OnboardingModel.NightChoice]? {
+            let t = at(day, h, m)
+            return BackfillDraft.isNight(now: t, calendar: cal) ? OnboardingModel.NightChoice.visible(now: t, calendar: cal) : nil
+        }
+        XCTAssertNil(opts(17, 59, day: 8), "17:59 is still the day")
+        XCTAssertEqual(opts(18, 0, day: 8), [.asleep, .awake, .notInBed])
+        XCTAssertEqual(opts(23, 59, day: 8), [.asleep, .awake, .notInBed])
+        XCTAssertEqual(opts(0, 0), [.asleep, .awake])
+        XCTAssertEqual(opts(3, 59), [.asleep, .awake])
+        XCTAssertEqual(opts(4, 0), [.asleep, .awake, .upForDay])
+        XCTAssertEqual(opts(5, 59), [.asleep, .awake, .upForDay])
+        XCTAssertNil(opts(6, 0), "06:00: today's flow")
+    }
+
+    func testNothingIsPreselectedAndContinueWaitsForAChoice() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        XCTAssertTrue(m.nightMode)
+        XCTAssertNil(m.nightChoice)
+        XCTAssertFalse(m.canContinueBackfill)
+        m.chooseNight(.asleep)
+        XCTAssertTrue(m.canContinueBackfill)
+    }
+
+    func testBeforeSixInTheMorningNothingChangesInTheDayFlow() async throws {
+        let (m, store, _) = try await make(now: at(9, 7, 0))
+        XCTAssertFalse(m.nightMode)
+        XCTAssertTrue(m.canContinueBackfill, "today's flow has no required choice")
+        XCTAssertTrue(m.backfill.includeNight, "the Add last night toggle is on as before")
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(sleeps(store).count, 1)
+        XCTAssertNotNil(sleeps(store).first?.end, "last night is a finished sleep")
+    }
+
+    // MARK: Picker defaults and ranges
+
+    func testDownAtDefaults() {
+        XCTAssertEqual(OnboardingModel.defaultDownAt(now: at(9, 3, 15), calendar: cal), at(8, 19, 30), "after midnight: yesterday's 7:30 PM")
+        XCTAssertEqual(OnboardingModel.defaultDownAt(now: at(8, 21, 0), calendar: cal), at(8, 19, 30), "after 7:30 PM: today's")
+        XCTAssertEqual(OnboardingModel.defaultDownAt(now: at(8, 19, 30), calendar: cal), at(8, 19, 30))
+        XCTAssertEqual(OnboardingModel.defaultDownAt(now: at(8, 18, 40), calendar: cal), at(8, 18, 25), "earlier than 7:30 PM: 15 minutes ago")
+        XCTAssertEqual(OnboardingModel.defaultDownAt(now: at(9, 5, 59), calendar: cal), at(8, 19, 30))
+    }
+
+    func testWokeAtDefaultAndRanges() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.awake)
+        XCTAssertEqual(m.downAt, at(8, 19, 30))
+        XCTAssertEqual(m.wokeAt, at(9, 3, 10), "5 minutes ago")
+        XCTAssertEqual(m.downAtEarliest, at(8, 11, 15), "16 hours before now")
+        XCTAssertEqual(m.wokeAtEarliest, m.downAt, "Woke at is after Down for the night at")
+    }
+
+    // MARK: 1–2. Asleep for the night: one open sleep
+
+    func testAsleepWritesOneOpenNightSleepAndHomeShowsAsleepSinceWithTheNightRing() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep)
+        m.setDownAt(at(8, 20, 0))
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.step, .plan)
+        let s = sleeps(store)
+        XCTAssertEqual(s.count, 1, "exactly one sleep")
+        XCTAssertEqual(s[0].start, at(8, 20, 0))
+        XCTAssertNil(s[0].end, "open: the same as tapping Asleep")
+        XCTAssertEqual(store.home.phase, .asleep)
+        XCTAssertEqual(store.home.since, at(8, 20, 0))
+        XCTAssertTrue(store.home.isNight, "the night ring")
+        XCTAssertEqual(OnboardingText.asleepSince(at(8, 20, 0), calendar: cal), "Asleep since 8:00 PM")
+    }
+
+    func testALaterAsleepTapHasNoSecondOpenSleepToMake() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep); m.setDownAt(at(8, 20, 0))
+        _ = await m.writeBackfill()
+        clockNow = at(9, 4, 27)
+        XCTAssertEqual(store.home.phase, .asleep, "04:27: still the open night: Asleep is not offered as a new sleep")
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1)
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.first?.start, at(8, 20, 0))
+    }
+
+    // MARK: 3. Awake in the night: an ended sleep
+
+    func testAwakeWritesAnEndedSleepAndLeavesNothingOpen() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.awake)
+        m.setDownAt(at(8, 20, 0)); m.setWokeAt(at(9, 3, 5))
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        let s = sleeps(store)
+        XCTAssertEqual(s.count, 1)
+        XCTAssertEqual(s[0].start, at(8, 20, 0))
+        XCTAssertEqual(s[0].end, at(9, 3, 5))
+        XCTAssertNil(store.home.openSleep)
+    }
+
+    func testASleepAt0427AfterTheEndedNightCountsUnderTheNightNotAsANap() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.awake); m.setDownAt(at(8, 20, 0)); m.setWokeAt(at(9, 3, 5))
+        _ = await m.writeBackfill()
+        clockNow = at(9, 4, 27)
+        let later = store.log(EventKind.sleep, start: at(9, 4, 27), payload: ["location": "crib"])
+        XCTAssertTrue(HomeModel.isNightSleep(later, plan: nil, calendar: cal), "04:27 is before 5:00: the night")
+        let counts = HistoryWeek.counts(store.events.filter { cal.isDate($0.start, inSameDayAs: at(9, 12)) }, day: at(9, 12),
+                                        allEvents: store.events, plan: nil, calendar: cal)
+        XCTAssertFalse(counts.contains("nap"), "History does not count it as a nap: \(counts)")
+    }
+
+    // MARK: 4. Not in bed yet
+
+    func testNotInBedWritesNothingForTheNightAndNapsAreStillAsked() async throws {
+        let (m, store, _) = try await make(now: at(8, 21, 0))
+        m.chooseNight(.notInBed)
+        XCTAssertTrue(m.backfill.naps.isEmpty)
+        m.addNap()
+        XCTAssertEqual(m.backfill.naps.count, 1, "naps are asked as today")
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(sleeps(store).count, 1, "the nap only")
+        XCTAssertNotNil(sleeps(store).first?.end)
+        XCTAssertNil(store.home.openSleep)
+        XCTAssertTrue(feeds(store).isEmpty, "no feed row for this choice")
+    }
+
+    // MARK: 5. Up for the day
+
+    func testUpForTheDayWritesLastNightAsFinished() async throws {
+        let (m, store, _) = try await make(now: at(9, 5, 30))
+        m.chooseNight(.upForDay)
+        m.setBedtime(at(8, 19, 30)); m.setWakeTime(at(9, 5, 20))
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        let s = sleeps(store)
+        XCTAssertEqual(s.count, 1)
+        XCTAssertEqual(s[0].start, at(8, 19, 30))
+        XCTAssertEqual(s[0].end, at(9, 5, 20))
+    }
+
+    // MARK: 6–7. The last feed
+
+    func testANewbornsFeedRowIsOpenAndAGivenFeedIsWrittenPlain() async throws {
+        let (m, store, _) = try await make(now: at(9, 2, 0))
+        m.baby.birthDate = at(9, 2, 0).addingTimeInterval(-14 * 86_400)
+        XCTAssertTrue(m.feedRowOpenByDefault)
+        m.chooseNight(.asleep); m.setDownAt(at(9, 1, 30))
+        XCTAssertTrue(m.feedRowOpen)
+        m.setLastFeed(at(9, 1, 10))
+        _ = await m.writeBackfill()
+        let f = feeds(store)
+        XCTAssertEqual(f.count, 1)
+        XCTAssertEqual(f[0].start, at(9, 1, 10))
+        XCTAssertTrue(f[0].payload.isEmpty, "a plain feed, no details")
+        XCTAssertNotNil(f[0].end, "finished: it must not start a running feed timer")
+        XCTAssertNil(store.runningFeedEvent)
+    }
+
+    func testNotSureWritesNoFeed() async throws {
+        let (m, store, _) = try await make(now: at(9, 2, 0))
+        m.baby.birthDate = at(9, 2, 0).addingTimeInterval(-14 * 86_400)
+        m.chooseNight(.asleep); m.setDownAt(at(9, 1, 30))
+        m.setLastFeed(at(9, 1, 10))
+        m.feedNotSure()
+        XCTAssertNil(m.lastFeed)
+        _ = await m.writeBackfill()
+        XCTAssertTrue(feeds(store).isEmpty)
+        XCTAssertEqual(sleeps(store).count, 1)
+    }
+
+    func testOlderBabiesFeedRowIsBehindAChipAndFeedingNowSetsNow() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        XCTAssertFalse(m.feedRowOpenByDefault, "90 days old")
+        m.chooseNight(.asleep)
+        XCTAssertFalse(m.feedRowOpen)
+        m.addLastFeed()
+        XCTAssertTrue(m.feedRowOpen)
+        m.feedingNow()
+        XCTAssertEqual(m.lastFeed, at(9, 3, 15))
+        _ = await m.writeBackfill()
+        XCTAssertEqual(feeds(store).first?.start, at(9, 3, 15))
+    }
+
+    func testTheFeedRowAgeIsCorrectedByTheDueDate() async throws {
+        let (m, _, _) = try await make(now: at(9, 2, 0))
+        m.baby.birthDate = at(9, 2, 0).addingTimeInterval(-60 * 86_400)
+        XCTAssertFalse(m.feedRowOpenByDefault, "60 days old")
+        m.baby.hasDueDate = true; m.baby.dueDate = at(9, 2, 0).addingTimeInterval(-30 * 86_400)
+        XCTAssertTrue(m.feedRowOpenByDefault, "30 days corrected")
+    }
+
+    func testNoFeedRowForNotInBedYet() async throws {
+        let (m, _, _) = try await make(now: at(8, 21, 0))
+        m.chooseNight(.notInBed)
+        XCTAssertFalse(m.showsFeedRow)
+        m.chooseNight(.asleep)
+        XCTAssertTrue(m.showsFeedRow)
+    }
+
+    // MARK: 10. A nap after bedtime
+
+    func testANapAfterBedtimeIsRefused() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep); m.setDownAt(at(8, 20, 0))
+        m.backfill.naps = [NapDraft(start: at(8, 21, 0), end: at(8, 21, 45), stillAsleep: false)]
+        let ok = await m.writeBackfill()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(m.error, "A nap can't be after bedtime.")
+        XCTAssertTrue(sleeps(store).isEmpty, "nothing written")
+        // overlapping the bedtime counts too
+        m.backfill.naps = [NapDraft(start: at(8, 19, 30), end: at(8, 20, 30), stillAsleep: false)]
+        let ok2 = await m.writeBackfill()
+        XCTAssertFalse(ok2)
+        XCTAssertEqual(m.error, "A nap can't be after bedtime.")
+        m.backfill.naps = [NapDraft(start: at(8, 15, 0), end: at(8, 15, 45), stillAsleep: false)]
+        let ok3 = await m.writeBackfill()
+        XCTAssertTrue(ok3)
+        XCTAssertEqual(sleeps(store).count, 2, "yesterday's nap and the night")
+    }
+
+    // MARK: 11–12. Words
+
+    func testTheQuestionNamesTheBabyOrSaysYourBaby() {
+        XCTAssertEqual(OnboardingText.rightNow(BabyRef(name: "Milo", pronoun: .he)), "Right now, Milo is…")
+        XCTAssertEqual(OnboardingText.rightNow(BabyRef(name: nil, pronoun: .they)), "Right now, your baby is…")
+        XCTAssertEqual(OnboardingText.rightNow(BabyRef(name: "  ", pronoun: .she)), "Right now, your baby is…")
+    }
+
+    func testTimesFollowThePhonesClock() {
+        Fmt.use24hOverride = true
+        XCTAssertEqual(OnboardingText.asleepSince(at(8, 20, 0), calendar: cal), "Asleep since 20:00")
+        Fmt.use24hOverride = false
+        XCTAssertEqual(OnboardingText.asleepSince(at(9, 3, 5), calendar: cal), "Asleep since 3:05 AM")
+    }
+
+    // MARK: Open sleeps: at most one
+
+    func testAnExistingOpenSleepIsShownAndNothingNewIsOpened() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        store.log(EventKind.sleep, start: at(8, 20, 30), payload: ["location": "crib"])
+        XCTAssertEqual(m.existingOpenSleep?.start, at(8, 20, 30))
+        XCTAssertTrue(m.canContinueBackfill, "nothing to choose: the sleep is already there")
+        _ = await m.writeBackfill()
+        XCTAssertEqual(sleeps(store).count, 1, "the card wrote nothing new")
+    }
+
+    // MARK: 13. Add baby at 23:00
+
+    func testAddingABabyAt2300WritesForTheNewBabyOnly() async throws {
+        let (_, store, mock) = try await make(now: at(8, 23, 0))
+        await store.refresh()
+        let m = model(store, mock, adding: true)
+        m.baby.name = "Ava"; m.baby.pronoun = .she; m.baby.feeding = ["breast"]
+        m.baby.birthDate = at(1, 12).addingTimeInterval(-20 * 86_400)
+        _ = await m.saveBaby()
+        let ava = try XCTUnwrap(m.addedBaby?.id)
+        m.step = .backfill
+        XCTAssertTrue(m.nightMode)
+        m.chooseNight(.asleep); m.setDownAt(at(8, 22, 30))
+        let before = store.events.count
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.events.count, before, "nothing on the baby on screen")
+        let hers = store.events(ofBaby: ava).filter { $0.type == EventKind.sleep }
+        XCTAssertEqual(hers.count, 1)
+        XCTAssertNil(hers[0].end)
+        XCTAssertEqual(hers[0].start, at(8, 22, 30))
+    }
+
+    // MARK: 14. A restart mid-step
+
+    func testARestartWritesNothingTwice() async throws {
+        let (m, store, mock) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep); m.setDownAt(at(8, 20, 0)); m.addLastFeed(); m.setLastFeed(at(9, 2, 50))
+        _ = await m.writeBackfill()
+        let again = model(store, mock)   // the app starts again: a new model on the same store
+        again.chooseNight(.asleep); again.setDownAt(at(8, 20, 0)); again.addLastFeed(); again.setLastFeed(at(9, 2, 50))
+        _ = await again.writeBackfill()
+        XCTAssertEqual(sleeps(store).count, 1)
+        XCTAssertEqual(feeds(store).count, 1)
+    }
+
+    func testARestartWhileAddingABabyWritesNothingTwice() async throws {
+        let (_, store, mock) = try await make(now: at(8, 23, 0))
+        await store.refresh()
+        func run() async throws -> String {
+            let m = model(store, mock, adding: true)
+            m.baby.name = "Ava"; m.baby.pronoun = .she; m.baby.feeding = ["breast"]
+            m.baby.birthDate = at(1, 12).addingTimeInterval(-20 * 86_400)
+            _ = await m.saveBaby()
+            m.step = .backfill
+            m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(8, 22, 45)); m.setLastFeed(at(8, 22, 50))
+            _ = await m.writeBackfill()
+            return try XCTUnwrap(m.addedBaby?.id)
+        }
+        let id = try await run()
+        _ = try await run()
+        XCTAssertEqual(store.events(ofBaby: id).filter { $0.type == EventKind.sleep }.count, 1)
+        XCTAssertEqual(store.events(ofBaby: id).filter { $0.type == EventKind.breast }.count, 1)
+    }
+}
