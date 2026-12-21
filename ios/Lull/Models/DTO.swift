@@ -917,11 +917,19 @@ struct BabyList: Decodable, Equatable {
 }
 
 extension PlanDTO {
-    /// The bedtime row that is the night in progress (the one the open night's sleep id names), else the last bedtime row. With a night
-    /// going the plan holds two: this one (the morning wake in its gradient) and tonight's, a day later. The ring, the morning window, the
-    /// centre's wake and the plan-ready line all read this one.
+    /// The bedtime row that is the night in progress, else the last bedtime row. With a night going the plan holds two: this one (the
+    /// morning wake in its gradient) and tonight's, a day later. The ring, the morning window, the centre's wake and the plan-ready line
+    /// all read this one. The server ties the night's row to the sleep IN PROGRESS (server/lib/planner/night-plan.ts), which after a
+    /// waking and a re-settle is a later sleep than the one that began the night: so a row tied to the night's own sleep wins, else the
+    /// first row tied to any sleep that began inside the night (at or after it began, before the next evening). An ended night, or no
+    /// match, is the last bedtime row, as before.
     var nightBedtimeRow: PlanRow? {
-        if let id = night?.sleepEventId, let r = rows.first(where: { $0.kind == PlanKind.bedtime && $0.sleepEventId == id }) { return r }
-        return rows.last(where: { $0.kind == PlanKind.bedtime })
+        let bedtimes = rows.filter { $0.kind == PlanKind.bedtime }
+        if let night, night.isOpen {
+            if let r = bedtimes.first(where: { $0.sleepEventId == night.sleepEventId }) { return r }
+            let end = night.startedAt.addingTimeInterval(24 * 3600)
+            if let r = bedtimes.first(where: { $0.sleepEventId != nil && $0.likely >= night.startedAt && $0.likely < end }) { return r }
+        }
+        return bedtimes.last
     }
 }

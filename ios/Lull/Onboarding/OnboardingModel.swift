@@ -310,6 +310,7 @@ struct BackfillDraft: Equatable {
         case nil: bedtime = existingOpenSleep?.start
         default: break
         }
+        if nightChoice == .upForDay, backfill.naps.contains(where: { $0.start >= backfill.settled(calendar: calendar).wakeTime }) { return OnboardingText.napAfterWake(babyRef) }
         if let bed = bedtime, backfill.naps.contains(where: { $0.start >= bed || ($0.end ?? .distantFuture) > bed }) { return OnboardingText.napAfterBedtime }
         if showsFeedRow, let f = lastFeed, f > t.addingTimeInterval(slack) { return "The last feed is in the future." }
         return nil
@@ -1027,17 +1028,26 @@ struct BackfillDraft: Equatable {
         }
     }
 
+    /// "Asleep since 7:30 PM" while a sleep is open, else "Night began 7:30 PM" (awake in the night).
+    static func nightLead(asleep: Bool, began: Date, calendar: Calendar) -> String {
+        asleep ? OnboardingText.asleepSince(began, calendar: calendar) : "Night began \(Fmt.time(began, calendar: calendar))"
+    }
+    /// "Morning 6:00–7:15 AM": the ring's own range text, from the window start to the ring's end (the chip's two ends).
+    static func morningWindow(_ from: Date, _ to: Date, calendar: Calendar) -> String { "Morning \(RingText.range(from, to, calendar: calendar))" }
+
     /// "Next nap about 3:45 PM · Bedtime about 7:10 PM"
     private func summary(_ plan: PlanDTO?) -> String? { planSummaryText(plan) }
     func planSummaryText(_ plan: PlanDTO?) -> String? {
         guard let rows = plan?.rows.sorted(by: { $0.likely < $1.likely }) else { return nil }
         let t = now()
-        // A night in progress (the parent just put the baby down): from the night, in time order, tonight's bedtime left out.
-        if let plan, let night = plan.nightBedtimeRow, night.sleepEventId != nil {
-            var items: [(Date, String)] = [(.distantPast, OnboardingText.asleepSince(plan.night?.startedAt ?? night.likely, calendar: calendar))]
-            if let wake = Self.morningWake(of: night), wake > t { items.append((wake, "Wake about \(Fmt.time(wake, calendar: calendar))")) }
-            if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { items.append((nap.likely, "Next nap about \(Fmt.time(nap.likely, calendar: calendar))")) }
-            return items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: " · ")
+        // A night in progress (only an OPEN night; never the day flow): from the night, in a fixed order, tonight's bedtime left out.
+        if let plan, plan.night?.isOpen == true, let night = plan.nightBedtimeRow, night.sleepEventId != nil {
+            var items: [String] = [Self.nightLead(asleep: existingOpenSleep != nil, began: plan.night?.startedAt ?? night.likely, calendar: calendar)]
+            if let g = night.gradient, let from = g.canWakeFrom, let to = Self.morningWake(of: night) {
+                items.append(Self.morningWindow(from, to, calendar: calendar))
+            }
+            if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { items.append("Next nap about \(Fmt.time(nap.likely, calendar: calendar))") }
+            return items.joined(separator: " · ")
         }
         var parts: [String] = []
         if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { parts.append("Next nap about \(Fmt.clockAmPm(nap.likely, calendar: calendar))") }

@@ -248,17 +248,17 @@ import SwiftData
     }
 
     func testAnUpForTheDayNapAfterTheMorningWakeIsRefusedInTheirOwnWords() async throws {
-        let (m, store, _) = try await make(now: at(9, 7, 0))
+        let (m, store, _) = try await make(now: at(9, 5, 30))
         m.chooseNight(.upForDay)
         m.setBedtime(at(8, 19, 30)); m.setWakeTime(at(9, 4, 20))
-        m.backfill.naps = [NapDraft(start: at(9, 5, 30), end: at(9, 6, 0), stillAsleep: false)]
+        m.backfill.naps = [NapDraft(start: at(9, 5, 0), end: at(9, 5, 20), stillAsleep: false)]
         let ok = await m.writeBackfill()
         XCTAssertFalse(ok)
-        XCTAssertEqual(m.error, "A nap can't be after he woke up.")
+        XCTAssertEqual(m.error, OnboardingText.napAfterWake(m.babyRef))
+        XCTAssertTrue(m.error?.hasPrefix("A nap can't be after ") == true && m.error?.hasSuffix(" woke up.") == true)
         XCTAssertTrue(sleeps(store).isEmpty)
-        m.baby.pronoun = .they
-        _ = await m.writeBackfill()
-        XCTAssertEqual(m.error, "A nap can't be after they woke up.")
+        XCTAssertEqual(OnboardingText.napAfterWake(BabyRef(name: nil, pronoun: .they)), "A nap can't be after they woke up.")
+        XCTAssertEqual(OnboardingText.napAfterWake(BabyRef(name: nil, pronoun: .she)), "A nap can't be after she woke up.")
         m.backfill.naps = [NapDraft(start: at(8, 20, 0), end: at(8, 20, 30), stillAsleep: false)]
         _ = await m.writeBackfill()
         XCTAssertEqual(m.error, "A nap can't be after bedtime.", "inside the night is still after bedtime")
@@ -284,9 +284,9 @@ import SwiftData
 
     func testTheOneLineExampleAtNightIsAboutTheNightExceptForNotInBed() async throws {
         let (m, _, _) = try await make(now: at(9, 3, 15))
-        XCTAssertEqual(m.oneLineExample, "For example: down at 7:30, up at 2 for a feed.")
+        XCTAssertEqual(m.oneLineExample, OnboardingText.nightExample)
         m.chooseNight(.asleep)
-        XCTAssertEqual(m.oneLineExample, "For example: down at 7:30, up at 2 for a feed.")
+        XCTAssertEqual(m.oneLineExample, OnboardingText.nightExample)
         let (d, _, _) = try await make(now: at(9, 7, 0))
         XCTAssertEqual(d.oneLineExample, OnboardingText.example(d.babyRef), "the day flow is unchanged")
         let (n, _, _) = try await make(now: at(8, 21, 0))
