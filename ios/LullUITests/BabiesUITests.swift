@@ -1,6 +1,9 @@
 import XCTest
 
 final class BabiesUITests: LullUITestCase {
+    /// LUL-84: keeps the animations (the pinned section's layout loop (zone bar measured once) may need its transitions to show).
+    override class var withoutAnimations: Bool { false }
+
     /// A tall pinned section (the pronoun card) must not set the layout cycling: the zone bar's height is measured in one place, so whether it
     /// is pinned cannot change the height that decides it. The card stays clear of the status box, and nothing moves once laid out.
     @MainActor func testATallPinnedSectionSettlesAndThePronounCardIsNotHidden() {

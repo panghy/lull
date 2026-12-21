@@ -1,7 +1,8 @@
 # The smoke set (LUL-84): the UI tests test-gate.sh --tier full runs on each iOS version after the primary one, beside the unit
 # suite (the primary runs everything; the watch suite runs once, with the primary).
 # It holds the guards of bugs that showed on one iOS version only (LUL-60: the field kept the sent text; LUL-63: the chat stopped
-# following and froze, on 26.5) and one quick check per main screen. One test per line: suite (phone or pad)<TAB>Class/testName.
+# following and froze, on 26.5) and one quick check per main screen; the onboarding walk is
+# testBackAndForwardOverTheQuestionsHasNoError's (testTodayStepControlsRespond starts on its step, LUL-84). One test per line: suite (phone or pad)<TAB>Class/testName.
 phone	ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty
 phone	ChatComposerUITests/testTheFieldKeepsFocusAfterASend
 phone	ChatComposerUITests/testATapOnTheMessagesJustAfterASendPutsTheKeyboardAway
@@ -12,6 +13,7 @@ phone	ChatStreamUITests/testAFullThreadOpensOnTheNewestAndStillFollowsALongReply
 phone	ChatStreamUITests/testADroppedConnectionStillEndsWithTheSavedReplyAndOneSentMessage
 phone	ChatUITests/testTheChatStaysResponsiveWhenEachSendChangesTheStatePill
 phone	OnboardingUITests/testTodayStepControlsRespond
+phone	OnboardingUITests/testBackAndForwardOverTheQuestionsHasNoError
 phone	BabiesUITests/testSettingsListsTheBabiesAndACardMakesCurrentAndRemoves
 phone	HomeUITests/testHomeHasTheTabBarAndNoCueChips
 pad	IPadUITests/testTheAskDraftSurvivesRotatingAcrossTheWideThreshold

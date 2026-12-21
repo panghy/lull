@@ -35,6 +35,8 @@ final class AppEnvironment {
     let ratingPrompt: RatingPromptCoordinator
     /// StoreKit's review prompt may be asked: never against the mock server or in a test run.
     let allowsSystemReview: Bool
+    /// A UI test asked for no animations (LULL_UITEST_NO_ANIM, debug builds on the mock server only).
+    let uiTestNoAnimations: Bool
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -46,8 +48,12 @@ final class AppEnvironment {
         // The mock server exists only in debug builds: a release build always talks to lull.family.
         #if DEBUG
         isMock = env["LULL_MOCK"] == "1"
+        // LULL_UITEST_NO_ANIM=1 (LUL-84): no animation, UIKit's here and SwiftUI's at the root (LullApp)
+        uiTestNoAnimations = UITestSwitches.animationsOff(env, isMock: isMock)
+        if uiTestNoAnimations { UIView.setAnimationsEnabled(false) }
         #else
         isMock = false
+        uiTestNoAnimations = false
         #endif
         session = SessionStore(useKeychain: !isMock)
         let underTest = env["XCTestConfigurationFilePath"] != nil
@@ -131,11 +137,11 @@ final class AppEnvironment {
             if let reply = env["LULL_CHAT_REPLY"] { mock.chatReplyOverride = reply.replacingOccurrences(of: "\\n", with: "\n") }
             if let mode = env["LULL_CHAT_STREAM"] {
                 let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]
-                // slow on purpose: a UI test needs seconds to look at each stage
-                mock.streamDelayMs = 2500
-                mock.streamFirstDelayMs = mode == "slow" ? 12_000 : 4000
-                // LULL_CHAT_FIRST_TOKEN_MS: how long the dots show before the first words (as on a fast server, or a busy test machine)
-                if let ms = env["LULL_CHAT_FIRST_TOKEN_MS"].flatMap(Int.init) { mock.streamFirstDelayMs = ms }
+                // slow on purpose: a UI test needs seconds to look at each stage. LULL_CHAT_FIRST_TOKEN_MS and LULL_CHAT_STREAM_SPEED
+                // (LUL-84) in UITestSwitches.streamTiming
+                let timing = UITestSwitches.streamTiming(mode: mode, env: env)
+                mock.streamDelayMs = timing.delayMs
+                mock.streamFirstDelayMs = timing.firstDelayMs
                 switch mode {
                 case "reset": mock.streamScript = [.delta("Let me check the "), .delta("log first. "), .reset] + words.map { .delta($0) }
                 case "drop": mock.streamScript = [.delta("Today he "), .delta("is on track. ")]; mock.streamEnd = .dropped
@@ -144,7 +150,7 @@ final class AppEnvironment {
                     let paragraphs = (1...30).map { "Paragraph \($0): his naps were steady today, so the plan keeps the next one near 3:45 and bedtime at 7:00.\n\n" }
                     let parts = paragraphs + ["That is the end of the reply."]
                     mock.streamScript = parts.map { .delta($0) }
-                    mock.streamDelayMs = 700; mock.streamFirstDelayMs = 1500
+                    // its waits (700 ms a paragraph, 1500 ms first) are set above, from the mode
                     mock.chatReplyOverride = parts.joined()
                 default: mock.streamScript = words.map { .delta($0) }
                 }

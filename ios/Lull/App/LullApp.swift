@@ -53,6 +53,7 @@ struct LullApp: App {
             }
             .preferredColorScheme(.dark)
             .tint(Theme.lavender)
+            .uiTestNoAnimations(env.uiTestNoAnimations)
         }
         .onChange(of: scenePhase) { _, p in
             if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
@@ -68,6 +69,15 @@ struct LullApp: App {
 
 
 extension View {
+    /// LULL_UITEST_NO_ANIM=1 (LUL-84, debug builds only): SwiftUI's animations off below this view, so a UI test waits for no transition.
+    @ViewBuilder func uiTestNoAnimations(_ off: Bool) -> some View {
+        #if DEBUG
+        if off { transaction { t in t.disablesAnimations = true; t.animation = nil } } else { self }
+        #else
+        self
+        #endif
+    }
+
     /// LULL_WINDOW=669x951 (a debug build on the mock server only): the app lays out in a window of that size, centred on the screen, as in a
     /// resized iPad window. It stands in for the iPhone Duo's displays, which need a simulator runtime this Mac does not have.
     @ViewBuilder func debugWindow() -> some View {

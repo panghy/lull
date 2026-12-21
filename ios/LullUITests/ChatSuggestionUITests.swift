@@ -57,8 +57,9 @@ final class ChatSuggestionUITests: XCTestCase {
     }
 
     @MainActor func testHiddenWhileAReplyStreams() {
-        // the slow server: the dots hold for 12 s, a window a busy machine cannot miss
-        let app = launch(["LULL_CHAT_STREAM": "slow"])
+        // the slow server: the dots hold for 12 s, a window a busy machine cannot miss (the stream's speed leaves them as they are;
+        // LUL-84: only the words after them come faster)
+        let app = launch(["LULL_CHAT_STREAM": "slow", "LULL_CHAT_STREAM_SPEED": "3"])
         XCTAssertTrue(chip(app).waitForExistence(timeout: 10))
         chip(app).tap()
         XCTAssertTrue(app.descendants(matching: .any)["chatReplyWaiting"].firstMatch.waitForExistence(timeout: 10))

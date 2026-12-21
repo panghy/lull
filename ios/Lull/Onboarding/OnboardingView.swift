@@ -12,6 +12,10 @@ struct OnboardingView: View {
                                 signOut: { _ = await env.endSession(deleteAccount: false, force: true) },
                                 billing: env.billing)
         m.connector = env.connector
+        #if DEBUG
+        // LULL_ONBOARDING_STEP=today (LUL-84): a UI test of the today step's own controls starts there
+        if let start = UITestSwitches.onboardingStart(ProcessInfo.processInfo.environment, isMock: env.isMock) { m.step = start }
+        #endif
         _model = State(initialValue: m)
     }
 

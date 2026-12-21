@@ -65,7 +65,7 @@ final class ChatStreamUITests: XCTestCase {
     }
 
     @MainActor func testADroppedConnectionStillEndsWithTheSavedReplyAndOneSentMessage() {
-        let app = launch("drop")
+        let app = launch("drop", extra: ["LULL_CHAT_STREAM_SPEED": "3"])   // LUL-84: it waits only for the end
         send(app, "how is the day going")
         XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 60), "the saved reply is pulled")
         if let d = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"] { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: d + "/drop.png")) }
@@ -75,7 +75,7 @@ final class ChatStreamUITests: XCTestCase {
 
     /// The dots for a moment only (a fast server, or a test machine too busy to look in time): still recorded, so this never flakes.
     @MainActor func testBriefDotsAreStillRecorded() {
-        let app = launch("1", extra: ["LULL_CHAT_FIRST_TOKEN_MS": "150"])
+        let app = launch("1", extra: ["LULL_CHAT_FIRST_TOKEN_MS": "150", "LULL_CHAT_STREAM_SPEED": "3"])   // LUL-84: it waits only for the end
         send(app, "how is the day going")
         XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40), "the final reply")
         XCTAssertTrue(trace(app).hasPrefix("dots,words"), trace(app))
@@ -197,7 +197,7 @@ final class ChatStreamUITests: XCTestCase {
     /// The long reply, drawn a paragraph at a time, is still one message: one element VoiceOver reads whole, from its first paragraph to
     /// its last, with Copy on it.
     @MainActor func testALongReplyIsOneMessageWithCopy() {
-        let app = launch("long", extra: ["LULL_SEED_CHAT": "long"])
+        let app = launch("long", extra: ["LULL_SEED_CHAT": "long", "LULL_CHAT_STREAM_SPEED": "3"])   // LUL-84: it waits only for the end
         send(app, "how is the day going")
         let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
         XCTAssertTrue(final.waitForExistence(timeout: 60))
