@@ -344,7 +344,13 @@ describe("LUL-75 re-review: hour-only times with an AM/PM", () => {
     ["Keep the 3-5 PM window", "Keep the 3-5 PM window", "Keep the 15:00-17:00 window"],
     ["Naps: 2 - 7 PM bedtime", "Naps: 2 - 7 PM bedtime", "Naps: 2 - 19:00 bedtime"],
     ["Day 2 – 3 PM nap", "Day 2 – 3 PM nap", "Day 2 – 15:00 nap"],
-    ["Nap 11 to 12:30 PM", "Nap 11 to 12:30 PM", "Nap 11 to 12:30"],
+    // Only a spaced dash needs "from" / "between"; "to", "until", "till", "and" and a tight dash do not.
+    ["Nap 11 to 12:30 PM", "Nap 11 to 12:30 PM", "Nap 11:00 to 12:30"],
+    ["nap 9 to 10 PM", "nap 9 to 10 PM", "nap 21:00 to 22:00"],
+    ["Sleep 9 until 10 PM", "Sleep 9 until 10 PM", "Sleep 21:00 until 22:00"],
+    ["Nap from 2 - 3 PM", "Nap from 2 - 3 PM", "Nap from 14:00 - 15:00"],
+    ["Nap between **2** – **3 PM**", "Nap between **2** – **3 PM**", "Nap between **14:00** – **15:00**"],
+    ["Naps: **2** - **7 PM**", "Naps: **2** - **7 PM**", "Naps: **2** - **19:00**"],
     ["Nap **7 PM**", "Nap **7 PM**", "Nap **19:00**"],
     // Not times: left alone.
     ["Five 5 PMs", "Five 5 PMs", "Five 5 PMs"],
