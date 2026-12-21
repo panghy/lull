@@ -757,6 +757,17 @@ final class AppStore {
     static let doctorBannerAge: TimeInterval = 24 * 3600
     private var dismissedDoctorIDs: [String] = []
 
+    /// A doctor line with no origin in the answer to a question answered on `surface` takes that surface (LUL-86). An older or
+    /// rolled-back server sends no `safetyOrigin`, and an untagged line is in the chat only, which the parent cannot see during
+    /// onboarding. A line the server tagged keeps its tag; a line that comes any other way (a chat send, the history) is untouched.
+    static func tagUntaggedDoctorLines(in turn: ChatTurn, as surface: DoctorLineOrigin) -> ChatTurn {
+        var turn = turn
+        for i in turn.messages.indices where turn.messages[i].isDoctorLine && turn.messages[i].safetyOrigin == nil {
+            turn.messages[i].safetyOrigin = surface.rawValue
+        }
+        return turn
+    }
+
     func dismissDoctorNotice(on surface: DoctorLineOrigin) {
         guard let id = doctorNotice(on: surface)?.id else { return }
         dismissedDoctorIDs = Array((dismissedDoctorIDs + [id]).suffix(30))
@@ -1615,6 +1626,9 @@ final class AppStore {
         guard epoch == myEpoch else { return }
         let undone = Set(chat.filter(\.undone).map(\.id))
         for i in h.indices where undone.contains(h[i].id) { h[i].undone = true }
+        // a doctor line this phone tagged from the answer it sent keeps the tag while the server sends none (LUL-86)
+        let origins = Dictionary(chat.compactMap { m in m.isDoctorLine ? m.safetyOrigin.map { (m.id, $0) } : nil }, uniquingKeysWith: { a, _ in a })
+        for i in h.indices where h[i].isDoctorLine && h[i].safetyOrigin == nil { h[i].safetyOrigin = origins[h[i].id] }
         // keep local-only messages (a parent message not yet on the server) after the server list
         let known = Set(h.map(\.id))
         // the local "lost the connection" line goes once the real reply is in the server's list
@@ -1927,7 +1941,7 @@ final class AppStore {
         do {
             let turn = try await scoped { try await api.answerQuestion(id: q.id, answers: answers, surface: surface) }
             guard epoch == myEpoch else { return }
-            apply(turn: turn); saveExtra()
+            apply(turn: Self.tagUntaggedDoctorLines(in: turn, as: surface)); saveExtra()
         }
         catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: myEpoch) }
         catch {
@@ -1942,7 +1956,10 @@ final class AppStore {
     }
 
     /// A chat turn (also the answer to a question set): its events, messages and update. Also for onboarding.
-    func receive(turn: ChatTurn) { apply(turn: turn) }
+    /// `answeredOn`: the surface of the question this turn answers (onboarding), for an untagged doctor line in it.
+    func receive(turn: ChatTurn, answeredOn surface: DoctorLineOrigin? = nil) {
+        apply(turn: surface.map { Self.tagUntaggedDoctorLines(in: turn, as: $0) } ?? turn)
+    }
 
     private func apply(turn: ChatTurn) {
         for e in turn.events ?? [] {

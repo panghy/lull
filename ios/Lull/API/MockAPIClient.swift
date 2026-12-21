@@ -402,10 +402,12 @@ final class MockAPIClient: APIClient {
 
     /// The planner's escalation rule, simplified: the word "fever" in what the parent wrote or answered.
     static func escalates(_ text: String) -> Bool { text.lowercased().contains("fever") }
+    /// As a server from before LUL-86 (or rolled back past it): doctor lines carry no `safetyOrigin`.
+    var untaggedDoctorLines = false
     /// The server's `safetyOrigin` (LUL-86): where the words that triggered the line were given.
     private func doctorLine(_ now: Date, origin: DoctorLineOrigin) -> ChatMessageDTO {
         ChatMessageDTO(kind: "model", text: "A fever in a baby needs a doctor. Please call your doctor now.", createdAt: now, safety: "doctor",
-                       safetyOrigin: origin.rawValue)
+                       safetyOrigin: untaggedDoctorLines ? nil : origin.rawValue)
     }
     private func update(line: String? = nil, replanAt: Date? = nil) -> PlanUpdate {
         var p: PlanDTO? = plan.rows.isEmpty ? nil : plan

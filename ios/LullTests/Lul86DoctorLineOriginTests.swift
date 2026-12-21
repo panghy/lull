@@ -175,6 +175,9 @@ import SwiftData
         await store.answer(q, answers: fever, on: .home)
         let notice = try XCTUnwrap(store.doctorNotice(on: .home))
         XCTAssertEqual(notice.doctorOrigin, .home)
+        // the server keeps it untagged in the history
+        var stored = notice; stored.safetyOrigin = nil
+        mock.seedChat([stored])
         await store.refresh()
         XCTAssertEqual(store.doctorNotice(on: .home)?.id, notice.id, "the server's history, still untagged, keeps the phone's tag")
     }
