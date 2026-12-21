@@ -839,7 +839,7 @@ import UserNotifications
         XCTAssertEqual(bed.spoken, "Bedtime in 42 minutes, around 5:25 PM.")
         // beyond the hour: as before, and VoiceOver reads it as it reads any headline
         let far = try XCTUnwrap(awakeHome(now: t(13, 0)).headlineLine(now: t(13, 0), calendar: cal))
-        XCTAssertEqual(far.text, "Next nap around 2:55 PM for ~1 h 5 min.")
+        XCTAssertEqual(far.text, "Next nap around 2:55 PM for ~1 h 5 min.")
         XCTAssertEqual(far.spoken, HomeModel.spoken(far.text))
     }
 

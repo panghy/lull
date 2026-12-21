@@ -478,7 +478,7 @@ import SwiftData
         }
         XCTAssertEqual(try line(t(14, 15)).text, "Feed in 25 min · 2:40 PM")
         XCTAssertEqual(try line(t(14, 15)).spoken, "Feed in 25 minutes, around 2:40 PM.")
-        XCTAssertEqual(try line(t(14, 50)).text, "Feed now · was due 2:40 PM")
+        XCTAssertEqual(try line(t(14, 50)).text, "Feed now · was due 2:40 PM")
         XCTAssertEqual(try line(t(14, 50)).spoken, "Feed now. It was due at 2:40 PM.")
     }
 
