@@ -192,6 +192,38 @@ import XCTest
         XCTAssertEqual(title.minX, chip.minX, accuracy: 1, "the same side margin as Home's chip")
     }
 
+    /// Was the layout of UndoCapsuleUITests.testTheBabyToastIsTheSameCapsuleInTheSamePlace (its Undo, tapped, stays a UI test:
+    /// testTheBabyToastsUndoSwitchesBack; BabySwitchTests pins Toast.undo). "Now showing Mia · Undo" is the saved line's capsule: 44 pt,
+    /// at most 360, hugging. On the 17 Pro it fits beside the chip ("Mia"): in its row, right of it with a gap, over nothing under the
+    /// row. On the SE (375) the chip and the toast are too wide together: just below the chip row, centred, Undo in the window. The UI
+    /// test took whichever branch its phone gave (the gate's 17 Pro: beside); here each phone must give its own.
+    func testTheBabyToastIsTheSameCapsuleInTheSamePlace() async throws {
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
+            let store = try await mockStore(babies: 2)
+            let toast = try XCTUnwrap(BabySwitcher.switchTo(MockAPIClient.secondBabyID, store: store), "Theo to Mia")
+            XCTAssertEqual(toast.text, "Now showing Mia")
+            let h = try await render(store, settled: ["undoCapsule", "babyChip", "babyToastUndo", "dayRing"], device: device, toast: toast)
+            let capsule = h.frame("undoCapsule"), chip = h.frame("babyChip"), ring = h.frame("dayRing"), undo = h.frame("babyToastUndo")
+            let window = CGRect(origin: .zero, size: device.size)
+            print("LUL-84 layout: testTheBabyToastIsTheSameCapsuleInTheSamePlace \(device.name) undoCapsule=\(capsule) babyChip=\(chip) dayRing=\(ring) babyToastUndo=\(undo)")
+            XCTAssertGreaterThanOrEqual(capsule.height, 43.5, "\(device.name): 44 pt tall: \(capsule)")
+            XCTAssertLessThanOrEqual(capsule.width, 360.5, "\(device.name): at most 360 wide: \(capsule)")
+            XCTAssertLessThan(capsule.width, window.width - 40, "\(device.name): it hugs, not full width")
+            if device.size.width >= 400 {
+                XCTAssertEqual(capsule.midY, chip.midY, accuracy: 4, "\(device.name): in the chip's row, not rising from the bottom")
+                XCTAssertGreaterThanOrEqual(capsule.minX, chip.maxX + 7, "\(device.name): right of the chip")
+                XCTAssertGreaterThan(ring.minY, capsule.maxY - 1, "\(device.name): beside the chip it covers nothing under the row")
+            } else {
+                XCTAssertGreaterThanOrEqual(capsule.minY, chip.maxY, "\(device.name): below the chip row: \(capsule) \(chip)")
+                XCTAssertLessThan(capsule.minY, chip.maxY + 20, "\(device.name): just below the chip row, not rising from the bottom")
+                XCTAssertEqual(capsule.midX, window.midX, accuracy: 2, "\(device.name): centred")
+                XCTAssertTrue(window.contains(undo) && capsule.insetBy(dx: -0.5, dy: -0.5).contains(undo), "\(device.name): Undo takes taps where it floats")
+            }
+            await h.close()
+            harness = nil
+        }
+    }
+
     /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
     /// UICTContentSizeCategoryAccessibilityL, .accessibility2) "Diaper saved · Undo" does not fit beside the chip: it floats just below the chip row,
     /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is reachable: in

@@ -64,23 +64,12 @@ final class UndoCapsuleUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 1), "and it does not come back")
     }
 
-    @MainActor func testTheBabyToastIsTheSameCapsuleInTheSamePlace() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad centres it: below")
+    /// The toast's place (beside the chip on the 17 Pro, below the chip row on the SE) is HomeLayoutTests.
+    /// testTheBabyToastIsTheSameCapsuleInTheSamePlace (LUL-84 step 6b): rendered, no launch. Here: its words and its Undo, tapped.
+    @MainActor func testTheBabyToastsUndoSwitchesBack() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad: centredOverTheRing")
         let app = launch()
         switchToMia(app)
-        let capsule = el(app, "undoCapsule"), chip = app.buttons["babyChip"].firstMatch
-        assertShape(app, capsule)
-        // beside the chip where it fits (a 17 Pro), else just below the chip row, centred (an SE: "Mia" and the toast are too wide together)
-        if capsule.frame.minY < chip.frame.maxY {
-            XCTAssertEqual(capsule.frame.midY, chip.frame.midY, accuracy: 4, "in the chip's row, not rising from the bottom")
-            XCTAssertGreaterThanOrEqual(capsule.frame.minX, chip.frame.maxX + 7)
-            XCTAssertGreaterThan(el(app, "dayRing").frame.minY, capsule.frame.maxY - 1, "beside the chip it covers nothing under the row")
-        } else {
-            XCTAssertLessThan(capsule.frame.minY, chip.frame.maxY + 20, "just below the chip row, not rising from the bottom")
-            XCTAssertTrue(app.buttons["babyToastUndo"].isHittable, "Undo takes taps where it floats")
-            XCTAssertEqual(capsule.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2, "centred")
-        }
-        // below the chip it floats over the top of the page for its few seconds; the page does not move for it
         XCTAssertEqual(app.staticTexts["babyToast"].label, "Now showing Mia")
         shot(app, "iphone-toast")
         app.buttons["babyToastUndo"].tap()
