@@ -289,6 +289,8 @@ final class HTTPAPIClient: APIClient {
         if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
         if let w = WidgetActionScope.current { req.setValue(w, forHTTPHeaderField: WidgetActionScope.header) }
         req.setValue(Fmt.hourCycle, forHTTPHeaderField: Fmt.hourCycleHeader)
+        // LUL-112: this build asks about an open sleep. A Lock Screen or widget write does not: the server closes the old sleep for it.
+        if WidgetActionScope.current == nil { req.setValue(LullCaps.openSleepAsk, forHTTPHeaderField: LullCaps.header) }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
@@ -301,6 +303,7 @@ final class HTTPAPIClient: APIClient {
         guard let http = resp as? HTTPURLResponse else { throw APIError.offline }
         if let header = http.value(forHTTPHeaderField: "Date"), let t = Self.httpDate.date(from: header) { noteServerTime(t) }
         if http.statusCode == 401 { throw APIError.unauthorized }
+        if http.statusCode == 409, let c = try? LullJSON.decoder.decode(OpenSleepConflictBody.self, from: data), c.error.code == "open_sleep" { throw APIError.openSleep(c.openSleep) }
         if http.statusCode == 409, let stale = try? LullJSON.decoder.decode(DeleteResponse.self, from: data) { throw APIError.stale(stale.event) }
         guard (200..<300).contains(http.statusCode) else {
             throw APIError.server(http.statusCode, String(data: data, encoding: .utf8) ?? "")
@@ -426,6 +429,7 @@ final class HTTPAPIClient: APIClient {
                     if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
                     if let baby { req.setValue(baby, forHTTPHeaderField: BabyScope.header) }
                     req.setValue(Fmt.hourCycle, forHTTPHeaderField: Fmt.hourCycleHeader)
+                    req.setValue(LullCaps.openSleepAsk, forHTTPHeaderField: LullCaps.header)
                     req.httpBody = try LullJSON.encoder.encode(["text": text])
                     let bytes: URLSession.AsyncBytes, resp: URLResponse
                     do { (bytes, resp) = try await session.bytes(for: req) }

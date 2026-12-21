@@ -133,6 +133,7 @@ nonisolated final class WatchAPIClient: @unchecked Sendable {
         req.timeoutInterval = Self.timeout(method: method)
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         if let babyId { req.setValue(babyId, forHTTPHeaderField: "X-Lull-Baby") }
+        req.setValue("open-sleep-ask", forHTTPHeaderField: "X-Lull-Caps")   // LUL-112: the Watch asks about an open sleep too
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))

@@ -473,6 +473,16 @@ final class MockAPIClient: APIClient {
         pushHeaders.append((events.map(\.id), BabyScope.current))
         widgetActions.append(("put", events.map(\.id), WidgetActionScope.current))
         if let err = failBatchOnce { failBatchOnce = nil; throw err }
+        // LUL-112: with the capability, a batch that would start a second open sleep gets 409 for the whole batch; one that ends the open
+        // sleep first and then starts the new one passes (the events are checked in order).
+        if let open = openSleepConflict {
+            var stillOpen = true
+            for e in events where e.type == EventKind.sleep && !e.deleted {
+                if e.id == open.id { if e.end != nil { stillOpen = false } }
+                else if e.end == nil && stillOpen { throw APIError.openSleep(open) }
+            }
+            if !stillOpen { openSleepConflict = nil }
+        }
         putCount += events.count
         // A 5xx for one event fails the whole push, like a database error would.
         for e in events { if let err = rejectPut(e), case .server(let code, _) = err, code >= 500 { throw err } }
@@ -520,6 +530,7 @@ final class MockAPIClient: APIClient {
     func patchEvent(_ e: EventDTO) async throws -> EventResponse {
         try gate("put"); try gate("patch"); try scope(write: true)
         patchRequests.append(e); putCount += 1
+        if e.id == openSleepConflict?.id, e.end != nil { openSleepConflict = nil }
         widgetActions.append(("patch", [e.id], WidgetActionScope.current))
         if let err = rejectPut(e) {
             if case .server(let code, _) = err, code >= 500 { throw err }
@@ -1102,6 +1113,23 @@ final class MockAPIClient: APIClient {
     }
     func revokeWatchToken(watchKey: String?) async throws {
         try gate("revokeWatchToken"); watchRevokeKeys.append(watchKey); watchRevokes += 1; lastWatchToken = nil
+    }
+
+    /// LUL-112's switches (see AppEnvironment).
+    func applyOpenSleepSwitches(_ env: [String: String]) {
+        if env["LULL_OPEN_SLEEP_BY"] == "sam" {
+            addPartner()
+            for id in [Self.seedOpenNapID, Self.seedNightID] { if var e = stored[id]?.event, e.end == nil { e.memberId = "m-sam"; put(e) } }
+        }
+        if env["LULL_OPEN_SLEEP_RACE"] == "1" {
+            let t = clock().addingTimeInterval(-30 * 60)
+            openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t, isNight: false, expectedWakeAt: nil,
+                                              startedBy: .init(memberId: "m-sam", name: "Sam"))
+        }
+        if env["LULL_AUTO_ENDED"] == "1",
+           var e = stored.values.map(\.event).filter({ $0.type == EventKind.sleep && $0.end != nil && !$0.deleted }).max(by: { $0.start < $1.start }) {
+            e.endedBy = "auto"; put(e)
+        }
     }
 
     // MARK: Family (members, invites, roles)

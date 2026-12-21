@@ -865,13 +865,14 @@ final class AppStore {
         return e
     }
 
-    func update(_ e: EventDTO) {
+    /// `forcePut`: sent with POST /events even though the server has the event, so it can go in one batch with the next write (LUL-112).
+    func update(_ e: EventDTO, forcePut: Bool = false) {
         var e = e; e.updatedAt = stamp(after: cached(e.id)?.updatedAt)
         // An edit of an event the server has is a PATCH, so it cannot bring back an event another phone deleted.
         // A new event, an event the server may not have, and a restore of a deleted event are pushed with POST.
         var kind = "put"
         if let c = cached(e.id) {
-            if !c.localOnly && !c.tombstone { kind = "patch" }
+            if !c.localOnly && !c.tombstone && !forcePut { kind = "patch" }
             c.apply(e)
         } else { context.insert(CachedEvent(e, localOnly: true, babyId: currentKey)) }
         enqueue(kind, e.id)
@@ -1056,6 +1057,16 @@ final class AppStore {
                 if let e = error as? APIError, e.isBabyNotFound {
                     // That baby was removed: its writes can never land.
                     await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
+                    continue
+                }
+                if let e = error as? APIError, case .openSleep(let info) = e {
+                    // LUL-112: a sleep is open on the server (another phone started it): nothing was saved. One by one, to find the new sleep.
+                    if batch.count > 1 { batchLimit = 1; continue }
+                    let rejected = batch[0].event
+                    dropRejected(opID: batch[0].opID, eventID: rejected.id, kind: "put")
+                    lastError = nil
+                    needsPlan = true
+                    if onScreen { askAfterConflict(info, rejected: rejected); sleepStateChanged() }
                     continue
                 }
                 if let e = error as? APIError, Self.isRefusal(e) {

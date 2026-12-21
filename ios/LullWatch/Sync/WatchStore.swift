@@ -113,6 +113,7 @@ final class WatchStore {
         guard isSignedIn, let babyId = activeBabyId else { return nil }
         let now = clock()
         guard let planned = WatchQuickLog.plan(action, now: now, state: nowState(for: babyId, at: now), snapshot: snapshot) else { return nil }
+        if let notice = planned.notice { alreadyAsleepNotice = notice; haptic(.directionDown); return nil }
         for op in planned.ops {
             queue.enqueue(op, babyId: babyId)
             snapshot.apply(op, babyId: babyId)
@@ -316,7 +317,9 @@ final class WatchStore {
                     pendingCount = queue.count
                     await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
                     failures += 1
-                case .server(let code, _):
+                case .server(let code, let body):
+                    // LUL-112: the phone or another watch has a sleep open: this one was not saved. The next sync drops it from the cache.
+                    if code == 409, body.contains("open_sleep") { alreadyAsleepNotice = "Already asleep" }
                     if code >= 500 || code == 408 || code == 429 {
                         pendingCount = queue.count
                         await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])

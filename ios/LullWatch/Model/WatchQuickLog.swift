@@ -178,6 +178,12 @@ nonisolated enum WatchQuickLog {
         }
         switch a {
         case .asleep:
+            // LUL-112: a sleep is open: nothing is written; the Watch says since when
+            if let id = state.openSleepId {
+                let since = snapshot.events.values.joined().first { $0.id == id }?.startAt
+                return WatchPlannedLog(ops: [], undo: nil, title: "Already asleep", detail: nil,
+                                       notice: since.map { "Already asleep since \(Fmt.time($0))" } ?? "Already asleep")
+            }
             return created(event(EventKind.sleep, payload: ["location": .string(snapshot.lastLocation)]), "Asleep")
         case .wokeUp:
             guard let id = state.openSleepId else { return nil }

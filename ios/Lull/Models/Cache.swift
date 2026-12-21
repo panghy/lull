@@ -24,10 +24,12 @@ final class CachedEvent {
     var plannedRowData: Data? = nil
     /// Who logged it (the server's `memberId`). Nil for rows cached before this field, and until the server has answered.
     var memberId: String?
+    /// LUL-112: "auto" when the server closed this sleep (`EventDTO.endedBy`). Nil for older rows.
+    var endedBy: String?
 
     init(_ e: EventDTO, localOnly: Bool = false, babyId: String = "") {
         self.babyId = babyId
-        id = e.id; type = e.type; start = e.start; end = e.end; memberId = e.memberId
+        id = e.id; type = e.type; start = e.start; end = e.end; memberId = e.memberId; endedBy = e.endedBy
         payloadData = (try? JSONEncoder().encode(e.payload)) ?? Data()
         source = e.source; updatedAt = e.updatedAt; tombstone = e.deleted
         self.localOnly = localOnly
@@ -38,6 +40,7 @@ final class CachedEvent {
         type = e.type; start = e.start; end = e.end
         // a local edit does not know who logged the event: it keeps what the server said
         if let m = e.memberId { memberId = m }
+        endedBy = e.endedBy   // the server owns the mark; an edit built from a draft has none
         payloadData = (try? JSONEncoder().encode(e.payload)) ?? Data()
         source = e.source; updatedAt = e.updatedAt; tombstone = e.deleted
         // an edit made on this phone carries no snapshot: keep the server's
@@ -49,6 +52,7 @@ final class CachedEvent {
         let p = (try? JSONDecoder().decode([String: JSONValue].self, from: payloadData)) ?? [:]
         var e = EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: updatedAt, memberId: memberId)
         e.deletedAt = tombstone ? updatedAt : nil
+        e.endedBy = endedBy
         e.plannedRow = plannedRowData.flatMap { try? JSONDecoder().decode(PlanRow.self, from: $0) }
         return e
     }

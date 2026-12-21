@@ -446,7 +446,10 @@ struct SleepEntry: View {
         _still = State(initialValue: !earlier); _location = State(initialValue: store.prefs.lastLocation)
     }
 
-    private var overlap: SleepOverlap.Found? { SleepOverlap.find(start: start, end: still ? nil : end, among: store.events) }
+    /// A sleep still going is not an overlap for a new open sleep: that is asked about (LUL-112).
+    private var overlap: SleepOverlap.Found? {
+        SleepOverlap.find(start: start, end: still ? nil : end, among: store.events, ignoring: still ? store.home.openSleep?.id : nil)
+    }
 
     /// "Log sleep", or "Log sleep · 1 h 34 min" once it has an end a minute or more after the start.
     static func actionTitle(start: Date, end: Date?) -> String {
@@ -459,6 +462,10 @@ struct SleepEntry: View {
                    actionTitle: Self.actionTitle(start: start, end: still ? nil : end), actionTint: Theme.lavender, actionID: "sleep.save",
                    actionEnabled: overlap == nil && (still || end >= start), back: back,
                    onAction: {
+                       if still, store.home.openSleep != nil {
+                           _ = store.startSleep(SleepConfirm(kind: .asleep, start: min(start, store.now), earliest: nil, location: location, sleepID: nil))
+                           return   // the root swaps this sheet for the ask
+                       }
                        store.logSleep(start: min(start, store.now), end: still ? nil : min(end, store.now), location: location)
                        close()
                    }) {
@@ -537,8 +544,11 @@ struct AsleepConfirmSheet: View {
                    title: SleepCardText.asleepTitle(store.ref),
                    actionTitle: LogText.asleepButton(store.ref), actionID: "confirm.asleep",
                    onAction: {
-                       if store.confirm(confirm) != nil { dismiss() }
-                       else { refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged." }
+                       switch store.startSleep(confirm) {
+                       case .started: dismiss()
+                       case .ask: break   // the root swaps this sheet for the ask
+                       case .refused: refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged."
+                       }
                    }) {
             VStack(alignment: .leading, spacing: 16) {
                 TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
