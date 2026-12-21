@@ -76,6 +76,8 @@ final class AppStore {
     /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
     /// until that pull fails. A push-driven pull is silent and does not set this.
     private(set) var foregroundPull = false
+    /// The pull that launching or coming back to the app starts has ended without failing (the reminders hint trusts the plan only then).
+    private(set) var pulledThisForeground = false
     /// "Plan not refreshed": the last pull failed and none is running now.
     var planStaleShown: Bool { planNotRefreshed && !foregroundPull }   // dims and says 'about'; there is no message any more
     /// True when the last sync failed: the plan on screen may be old.
@@ -417,6 +419,7 @@ final class AppStore {
         recentBabies = ([id] + [currentBabyID].compactMap { $0 } + recentBabies.filter { $0 != id && $0 != currentBabyID })
         saveBlob("recentBabies", recentBabies)
         epoch += 1
+        pulledThisForeground = false   // the other baby's cached plan is not this foreground's fresh one
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
         updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false; chatStream = nil
@@ -506,7 +509,12 @@ final class AppStore {
         catch { lastError = "Could not save that. Try again." }
     }
 
-    func finishOnboarding() { setOnboardingPending(false) }
+    func finishOnboarding() { onboardedThisLaunch = true; setOnboardingPending(false) }
+
+    /// Onboarding ended in this run of the app: the reminders hint waits for the next open (LUL-108).
+    private(set) var onboardedThisLaunch = false
+    /// Home's own notification prompt ran in this run of the app (the reminders hint waits for the next open).
+    private(set) var promptedThisLaunch = false
 
     private func setOnboardingPending(_ v: Bool) {
         onboardingPending = v
@@ -521,7 +529,7 @@ final class AppStore {
 
     func markBackfillDone() { onboardingBackfillDone = true; saveBlob("onboardingBackfillDone", true) }
 
-    func markNotificationPromptDone() { notificationPromptDone = true; saveBlob("notificationPromptDone", true) }
+    func markNotificationPromptDone() { notificationPromptDone = true; promptedThisLaunch = true; saveBlob("notificationPromptDone", true) }
 
     /// Home asks once, for an account that did not go through onboarding (a reinstall, a second phone).
     func shouldAskForNotifications(status: UNAuthorizationStatus) -> Bool { !notificationPromptDone && status == .notDetermined }
@@ -1428,7 +1436,8 @@ final class AppStore {
     private func stopRetries() { retryTask?.cancel(); retryTask = nil; retryAttempt = 0 }
     private var inBackground = false
     /// The app leaves the foreground: nothing waits to retry.
-    func pauseRetries() { inBackground = true; retryTask?.cancel(); retryTask = nil }
+    /// A pull that ended before this is not this foreground's: on return the hint waits for the new one.
+    func pauseRetries() { inBackground = true; pulledThisForeground = false; retryTask?.cancel(); retryTask = nil }
     /// The app is back: if a pull is owed (the plan is old), it runs at once, and the back-off starts again.
     func resumeRetries() async {
         inBackground = false
@@ -1608,8 +1617,16 @@ final class AppStore {
     /// Pull the server state. Events with a queued change keep their local version; otherwise the server wins.
     /// Concurrent callers share one pull.
     func refresh(showPlanning: Bool = false) async {
-        if showPlanning { foregroundPull = true }
-        defer { if showPlanning { foregroundPull = false } }
+        let startEpoch = epoch
+        if showPlanning { foregroundPull = true; pulledThisForeground = false }
+        // a pull that ended well, for the baby and the session it began under, with the app still in the foreground: the plan and the log
+        // on screen are this foreground's, not the cache's
+        defer {
+            if showPlanning {
+                foregroundPull = false
+                if !planNotRefreshed && signedIn && epoch == startEpoch && !inBackground { pulledThisForeground = true }
+            }
+        }
         if let t = refreshTask { await t.value; return }
         let token = UUID()
         refreshToken = token
@@ -2162,6 +2179,7 @@ final class AppStore {
         feedPauses = [:]; lastSaved = nil; baby = nil; pronounCardDone = false; babyEdits += 1
         if hadPronoun { onPronounChanged?() }   // the buttons go back to "they" until the next account's baby arrives
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
+        onboardedThisLaunch = false; promptedThisLaunch = false; pulledThisForeground = false
     }
 }
 

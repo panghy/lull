@@ -78,6 +78,7 @@ struct HomeView: View {
         }
     }
 
+    @Environment(\.remindersHint) private var hintOverride
     @Environment(\.layoutMode) private var mode
     @Environment(\.contentWidth) private var contentWidth
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -419,22 +420,33 @@ struct HomeView: View {
                               zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
+        // LUL-108: the reminders hint sits under the ring on the iPhone page; the rest of the cards come after it
+        let hintShown = pinned && RemindersHintCard.decision(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) != .hidden
+        let hintPageHeight = HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + Self.fade)
+        let hintTopGap = HomeScroll.topGap(visible: hintPageHeight, content: metrics.layout.boxSize.height)
         let ringPage = VStack(spacing: 0) {
             // The ring, centred in the space above the pinned section; the page scrolls only when even a 230 pt ring does not fit.
             ScrollView {
                 VStack(spacing: 12) {
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
+                        // LUL-108: with the hint under it the ring keeps the place it has centred: the same gap above it, never half the hint
+                        .padding(.top, hintShown && barPinned && !statusScrolls ? hintTopGap : 0)
                         // shown once the pinned section is measured, and resized without animation: no visible jump in size
                         .opacity(!pinned || fit.measured ? 1 : 0)
                         .animation(nil, value: metrics.side)
+                    // the reminders hint, directly under the ring: only when nothing else is in the notice stack (it yields to every card)
+                    if hintShown {
+                        RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree)
+                    }
                     // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
                     if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.belowFoldGap) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
                     if statusScrolls { pronounCard(compact: false); pinnedStatus(h, now: now); offlineLine }
-                    scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned)
+                    scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned, withHint: !pinned)
                 }
                 // with room to spare the ring is centred between the chip and the status card (the leftover splits evenly); more than fits scrolls
-                .frame(minHeight: pinned ? HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + Self.fade) : nil)
+                // (with the hint the top gap is set by hand, to the same value: the page is top-aligned then)
+                .frame(minHeight: pinned ? hintPageHeight : nil, alignment: hintShown ? .top : .center)
                 .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above
             }
             .scrollPosition($homeScrollPosition)
@@ -732,7 +744,7 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool, withPronounCard: Bool = true) -> some View {
+    @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool, withPronounCard: Bool = true, withHint: Bool = true) -> some View {
         if withPronounCard { pronounCard() }
         if billing.status?.showBillingGraceBanner == true {
             BillingGraceBanner()
@@ -779,7 +791,12 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).accessibilityIdentifier("lastError").accessibilityHint("Dismiss")
         }
+        if withHint { RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) }
     }
+
+    /// The reminders hint's model: the app's, or the layout harness's.
+    private var hintModel: RemindersHintModel { hintOverride ?? AppEnvironment.shared.remindersHint }
+    private var billingBannerShows: Bool { billing.status?.showBillingGraceBanner == true || billing.status?.showTransitionGraceBanner == true }
 
     /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
     /// One quiet line under the status while offline (or the pulls keep failing): no icon, no button. The planning light goes on as it is.
