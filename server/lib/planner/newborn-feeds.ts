@@ -8,9 +8,12 @@
  *   29-56 days        2 h 30 to 3 h 30      3 h 30               4 h
  *   57 days and up    as before: the model plans feeds once a feed is logged
  *
- * Breast or mixed feeding plans at the lower end of the spacing, formula only at the upper end.
- * From three logged feeds in the last 24 h the spacing is the baby's own median interval, held
- * inside the band. No gap is planned longer than the band's longest gap.
+ * By day, breast or mixed feeding plans at the lower end of the spacing and formula only at the
+ * upper end. At night every baby is planned at the upper end: a sleeping newborn is not woken
+ * more often than the guidance needs, and the longest gap stays the cap. From three logged
+ * feeds in the last 24 h the spacing is the baby's own median interval, held inside the band by
+ * day and between the band's lower end and the night's longest gap at night. No gap is planned
+ * longer than the band's longest gap.
  *
  * The model plans feeds only once a feed is logged (prompt.ts, "# Feeds"), and it may leave
  * feeds out. A newborn's context tells it the spacing and the rule (`newbornFeedsForModel`),
@@ -29,6 +32,7 @@
 import type { FeedingType } from "../db/schema";
 import { pronounForms, type Pronoun } from "../pronoun";
 import type { EventRow } from "../serialize";
+import { localParts } from "../time";
 import { MAX_PLAN_ROWS } from "../tools/schemas";
 
 import type { AgeReferenceRow } from "./age";
@@ -83,8 +87,10 @@ export function newbornFeedBand(referenceAgeDays: number | null | undefined): Ne
 export interface NewbornFeedPlan {
   band: NewbornFeedBand;
   now: Date;
-  /** Start to start, in ms. */
+  /** Start to start by day, in ms. */
   spacingMs: number;
+  /** Start to start for a feed in the night, in ms: never shorter than by day. */
+  nightSpacingMs: number;
   /** Where the spacing is from: the feeding type, or the baby's own logged feeds. */
   basis: "feeding_type" | "logged_feeds";
   /** The start of the last logged milk feed of the last 24 h, or null when none is logged. */
@@ -142,11 +148,16 @@ export function newbornFeedPlan(input: {
         ? high
         : low
       : Math.min(Math.max(Math.round(own / MINUTE), low), high);
+  // The night: the upper end for every feeding type; the baby's own rhythm up to the night's
+  // longest gap.
+  const nightSpacingMin =
+    own === null ? high : Math.min(Math.max(Math.round(own / MINUTE), low), band.maxGapNightMin);
   const last = loggedFeedStarts(input.events, input.now).at(-1);
   return {
     band,
     now: input.now,
     spacingMs: spacingMin * MINUTE,
+    nightSpacingMs: Math.max(nightSpacingMin, spacingMin) * MINUTE,
     basis: own === null ? "feeding_type" : "logged_feeds",
     lastFedAt: last === undefined ? null : new Date(last),
     reference: input.reference,
@@ -161,8 +172,9 @@ export function newbornFeedPlan(input: {
 export const NEWBORN_FEEDS_RULE =
   'A baby of up to 8 weeks: always plan milk feeds (kind "feed"), from the first plan and ' +
   "with no feed logged yet. This comes before the rule that feed predictions are optional " +
-  "without feed history. Plan one every spacingMin minutes, day and night, from the last " +
-  "logged feed (from now when none is logged) until tomorrow morning. Never leave more than " +
+  "without feed history. Plan one every spacingMin minutes by day and every nightSpacingMin " +
+  "minutes in the night, from the last logged feed (from now when none is logged) until " +
+  "tomorrow morning. Never leave more than " +
   "maxGapDayMin minutes between two feeds by day, or maxGapNightMin at night. These night " +
   'feeds are regular feeds: baby.dreamFeed "off" does not remove them. Feeding comes before ' +
   "sleep: where a nap or the night would push a feed past the longest gap, move the nap or " +
@@ -173,6 +185,7 @@ export const NEWBORN_FEEDS_RULE =
 export function newbornFeedsForModel(plan: NewbornFeedPlan): Record<string, unknown> {
   return {
     spacingMin: Math.round(plan.spacingMs / MINUTE),
+    nightSpacingMin: Math.round(plan.nightSpacingMs / MINUTE),
     spacingFrom:
       plan.basis === "logged_feeds" ? "the feeds logged in the last 24 h" : "age and feeding type",
     maxGapDayMin: plan.band.maxGapDayMin,
@@ -335,7 +348,8 @@ const clamp = (value: number, low: number, high: number) => Math.min(Math.max(va
 
 /**
  * Plans the feeds a newborn's plan is missing for the 24 h from now: one every `spacingMs`
- * from the last logged feed (from now when none is logged), wherever the plan has a gap longer
+ * by day and every `nightSpacingMs` in the night, from the last logged feed (from now when none
+ * is logged), wherever the plan has a gap longer
  * than the band's longest gap. The rows already in the plan stay as they are, with one
  * exception: a feed of the model that is past the longest gap, but so little that no feed
  * fits before it at the band's shortest spacing, is planned earlier, at the longest gap.
@@ -356,12 +370,23 @@ export function fillNewbornFeeds(
 ): PlanRow[] {
   const nowMs = plan.now.getTime();
   const end = nowMs + HORIZON_MS;
-  const { band, spacingMs } = plan;
+  const { band } = plan;
   const minGap = band.spacingMin[0] * MINUTE;
   const dayMax = band.maxGapDayMin * MINUTE;
   const night = nightOf(rows, plan);
   const spans = napSpans(rows, plan);
   const planned = plannedFeedTimes(rows, nowMs);
+  /**
+   * When the feed after a feed at `base` is planned: one day spacing later, or, when that is
+   * in the night, one night spacing later (and then not past the day's longest gap, should
+   * that be after the morning).
+   */
+  const nextAfter = (base: number): number => {
+    const byDay = base + plan.spacingMs;
+    if (night === null || !(byDay > night.from && byDay <= night.to)) return byDay;
+    const byNight = base + plan.nightSpacingMs;
+    return byNight > night.to ? Math.min(byNight, base + dayMax) : byNight;
+  };
   /** The model's feeds that are not due yet, by time: one of them may have to come earlier. */
   const movable = new Map(
     rows
@@ -422,9 +447,10 @@ export function fillNewbornFeeds(
       index += 1;
       continue;
     }
-    if (base + spacingMs <= nowMs) {
+    if (nextAfter(base) <= nowMs) {
       // The feed after a logged feed came due and is not logged: the latest such time.
-      const slot = base + Math.floor((nowMs - base) / spacingMs) * spacingMs;
+      let slot = nextAfter(base);
+      while (nextAfter(slot) <= nowMs) slot = nextAfter(slot);
       if (nowMs - slot < REMINDER_MS) added.push(rowAt(slot));
       last = slot;
       continue;
@@ -444,12 +470,13 @@ export function fillNewbornFeeds(
         earliest: new Date(Math.max(nowMs, Date.parse(late.earliest) + delta)).toISOString(),
         likely: new Date(to).toISOString(),
         latest: new Date(Date.parse(late.latest) + delta).toISOString(),
+        why: movedFeedWhy(band),
       });
       last = to;
       index += 1;
       continue;
     }
-    let at = base + spacingMs;
+    let at = nextAfter(base);
     if (next !== null) {
       // Where it can be, the feed is also a band's gap before the feed after it.
       const low = Math.max(base + minGap, next - maxGapBefore(next, night, band));
@@ -462,6 +489,72 @@ export function fillNewbornFeeds(
   }
   if (added.length === 0 && moved.size === 0) return rows;
   return byLikely([...rows.map((row) => moved.get(row.id) ?? row), ...added]);
+}
+
+/** "3 hours", "3½ hours", "4 hours": a number of minutes as the app's lines write it. */
+function hoursInWords(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (rest === 0) return hours === 1 ? "1 hour" : `${hours} hours`;
+  if (rest === 30) return `${hours}½ hours`;
+  return `${hours} h ${rest} min`;
+}
+
+/** The reason on a feed of the model that the server planned earlier, with the band's longest gap by day. */
+export function movedFeedWhy(band: NewbornFeedBand): string {
+  return `A little earlier: at this age feeds are no more than ${hoursInWords(band.maxGapDayMin)} apart.`;
+}
+
+/** A feed row that has another time after the fill than before it. */
+export interface MovedFeed {
+  from: Date;
+  to: Date;
+}
+
+/** The feeds of `before` that `after` has at another time: the ones the server brought earlier. */
+export function movedFeeds(before: PlanRow[], after: PlanRow[]): MovedFeed[] {
+  const was = new Map(before.filter(isFeed).map((row) => [row.id, Date.parse(row.likely)]));
+  return after
+    .filter((row) => isFeed(row) && was.has(row.id) && was.get(row.id) !== Date.parse(row.likely))
+    .map((row) => ({ from: new Date(was.get(row.id)!), to: new Date(row.likely) }));
+}
+
+const two = (value: number) => String(value).padStart(2, "0");
+
+/**
+ * The status line with the new time of each feed the server moved, where the line holds the
+ * old time as it was written: with AM/PM ("7:45 PM", "7:45pm") or on the 24-hour clock
+ * ("19:45"). A line that does not hold it verbatim stays as it is: a time of another row, or a
+ * time with no AM/PM that could be either half of the day, is never touched.
+ */
+export function statusLineWithMovedFeeds(line: string, moves: MovedFeed[], timeZone: string): string {
+  let out = line;
+  for (const move of moves) {
+    const from = localParts(move.from, timeZone);
+    const to = localParts(move.to, timeZone);
+    const hour12 = (hour: number) => (hour % 12 === 0 ? 12 : hour % 12);
+    const half = (hour: number) => (hour < 12 ? "a" : "p");
+    const written12 = new RegExp(
+      `(?<![\\d:])${hour12(from.hour)}:${two(from.minute)}(\\s?)(${half(from.hour)})(\\.?m\\.?)`,
+      "i",
+    );
+    if (written12.test(out)) {
+      out = out.replace(written12, (_all, space: string, letter: string, rest: string) => {
+        const upper = letter === letter.toUpperCase();
+        const newLetter = upper ? half(to.hour).toUpperCase() : half(to.hour);
+        return `${hour12(to.hour)}:${two(to.minute)}${space}${newLetter}${rest}`;
+      });
+      continue;
+    }
+    const written24 = new RegExp(
+      `(?<![\\d:])(0?)${from.hour}:${two(from.minute)}(?![\\d:])(?!\\s?[ap]\\.?m)`,
+      "i",
+    );
+    out = out.replace(written24, (_all, zero: string) =>
+      `${zero !== "" || from.hour >= 10 ? two(to.hour) : to.hour}:${two(to.minute)}`,
+    );
+  }
+  return out;
 }
 
 /**

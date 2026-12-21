@@ -287,8 +287,9 @@ describe("fillNewbornFeeds", () => {
     const model = [feed("feed-1", 100, { method: "bottle" }), feed("feed-n1", 400)];
     const rows = fillNewbornFeeds([...EVENING, ...model], planFor(20, { events: bottles(-40) }));
     expect(rows.filter((row) => row.why === "The model's own.")).toEqual(model);
-    // 100 to 400 is 5 h, the later feed in the night (longest gap 3 h 30): one feed between.
-    expect(minutesFromNow(rows).slice(0, 3)).toEqual([100, 220, 400]);
+    // 100 to 400 is 5 h, the later feed in the night (longest gap 3 h 30): one feed between,
+    // a night's spacing (3 h) after the first.
+    expect(minutesFromNow(rows).slice(0, 3)).toEqual([100, 280, 400]);
   });
 
   it("brings a feed of the model earlier when it is a little past the longest gap", () => {
@@ -299,7 +300,7 @@ describe("fillNewbornFeeds", () => {
     expect(minutesFromNow(rows).slice(0, 2)).toEqual([180, 390]);
     expect(feeds(rows)[0]).toMatchObject({
       id: "feed-1",
-      why: "The model's own.",
+      why: "A little earlier: at this age feeds are no more than 3½ hours apart.",
       method: "bottle",
       volumeMl: { min: 100, max: 120 },
       earliest: t(165),
@@ -327,7 +328,8 @@ describe("fillNewbornFeeds", () => {
     expect(minutesFromNow(fillNewbornFeeds([due, ...EVENING], planFor(5))).slice(0, 2)).toEqual([-5, 100]);
     const dream: PlanRow = { id: "dream-feed", kind: "dream_feed", earliest: t(230), likely: t(240), latest: t(250) };
     const rows = fillNewbornFeeds([...EVENING, dream], planFor(5));
-    expect(minutesFromNow(rows).slice(0, 2)).toEqual([120, 360]);
+    // After the dream feed at 240, in the night: 3 h later.
+    expect(minutesFromNow(rows).slice(0, 2)).toEqual([120, 420]);
   });
 
   it("plans a feed on waking in place of inside a nap, when the longest gap allows it", () => {
@@ -368,7 +370,7 @@ describe("fillNewbornFeeds", () => {
     // Fed 2 h 20 ago, 2 h spacing: due 20 min ago.
     const plan = planFor(5, { events: bottles(-140) });
     const rows = fillNewbornFeeds(EVENING, plan);
-    expect(minutesFromNow(rows).slice(0, 3)).toEqual([-20, 100, 220]);
+    expect(minutesFromNow(rows).slice(0, 3)).toEqual([-20, 100, 280]);
     const synced = syncOverdueFeeds(rows, bottles(-140), null, NOW);
     expect(feeds(synced)[0]).toMatchObject({ dueNow: true, dueAt: t(-20), likely: NOW.toISOString() });
     // The next plan keeps that row as it is, and the feeds after it where they were.
@@ -490,7 +492,7 @@ describe("the status line", () => {
 
   it("does not count the feeds added at the end of the 24 h as a change of the plan", () => {
     const first = fillNewbornFeeds(EVENING, planFor(5));
-    const later = planFor(5, { nowMin: 150 });
+    const later = planFor(5, { nowMin: 100 });
     const second = fillNewbornFeeds(carryNewbornFeeds(EVENING, first, later), later, first);
     expect(feeds(second).length).toBe(feeds(first).length + 1);
     expect(withoutNewTailFeeds(second, first)).toEqual(first);

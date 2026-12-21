@@ -133,7 +133,10 @@ import { emitPlanSaved } from "./hooks";
 import {
   carryNewbornFeeds,
   fillNewbornFeeds,
+  movedFeeds,
+  statusLineWithMovedFeeds,
   withHungerCueLine,
+  type MovedFeed,
   withoutNewTailFeeds,
 } from "./newborn-feeds";
 import {
@@ -1184,6 +1187,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let planRows: PlanRow[] | null = null;
   // LUL-114: the plan the model made in this turn is a newborn's, with the server's feeds.
   let newbornPlan = false;
+  /** The model's feeds the server brought earlier, for the times in the status line. */
+  let movedFeedTimes: MovedFeed[] = [];
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
   const { openSleep } = dayOf(draft);
@@ -1232,6 +1237,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       const synced = syncOverdueFeeds(withFeeds, liveEvents, openSleep, now);
       if (synced.length > 0) {
         newbornPlan = newborn !== null;
+        movedFeedTimes = newborn ? movedFeeds(keptRows, withFeeds) : [];
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
         // LUL-110: the parent reads a plain line, so the reasons are kept here and in the
@@ -1374,6 +1380,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // After a correction with no new reply or status line, the line written for the plan the
   // check sent back is cleared, so the parent never reads a note about the rejected plan.
   // So is the line of a plan this turn changed, when no new one could be made.
+  // A feed the server brought earlier does not leave its old time in the line.
+  if (statusLine && movedFeedTimes.length > 0) {
+    statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone);
+  }
   if (firstNewbornPlan) statusLine = withHungerCueLine(statusLine, context.baby.pronoun);
   const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
 
