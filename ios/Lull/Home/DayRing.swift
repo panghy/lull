@@ -146,7 +146,7 @@ struct DayRingModel: Equatable {
             if !g.isNight, let next = h.upcoming.first(where: { $0.isSleep && $0.id != h.sleepRow?.id }), let w = putDown(next.gradient) { windows.append(w) }
         }
         // by night the morning window is shown whatever the baby is doing (awake at 3 AM too)
-        if g.isNight, !windows.contains(where: { $0.kind == .wake }), let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }),
+        if g.isNight, !windows.contains(where: { $0.kind == .wake }), let bed = plan?.nightBedtimeRow,
            let gr = bed.gradient, let o = gr.canWakeFrom, o > g.start, let c = gr.mustWakeBy ?? gr.shouldWakeBy {
             windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))
         }

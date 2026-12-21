@@ -392,10 +392,11 @@ struct RingCentre: Equatable {
         chip = p.text; chipShort = p.short; chipSpoken = p.spoken; chipIsElapsed = true
     }
 
+    static func wakeGradient(isNight: Bool, own: Gradient?, plan: PlanDTO?) -> Gradient? { own ?? (isNight ? plan?.nightBedtimeRow?.gradient : nil) }
     /// The gradient whose wake the centre counts to while asleep: the sleep's own row, else by night the plan's bedtime row (the morning).
     static func wakeGradient(home h: HomeModel, plan: PlanDTO?) -> Gradient? {
         let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
-        return own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
+        return wakeGradient(isNight: h.isNight, own: own, plan: plan)
     }
 
     /// The night's morning gradient for the zone bar: `wakeGradient`, else (a cached bedtime that knows only when the morning may begin)
@@ -809,7 +810,7 @@ struct DayRingGeometry: Equatable {
             let morning = calendar.nextDate(after: start.addingTimeInterval(6 * 3600), matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime)
                 ?? start.addingTimeInterval(11.5 * 3600)
             // the ring ends at 7:00, or later when the plan's morning window closes later (a 7:15 to 7:45 window must show)
-            let wakeClose = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient.flatMap { g in g.canWakeFrom != nil ? (g.mustWakeBy ?? g.shouldWakeBy) : nil }
+            let wakeClose = plan?.nightBedtimeRow?.gradient.flatMap { g in g.canWakeFrom != nil ? (g.mustWakeBy ?? g.shouldWakeBy) : nil }
             let end = wakeClose.flatMap { $0 > morning && $0.timeIntervalSince(start) < 18 * 3600 ? $0 : nil } ?? morning
             return DayRingGeometry(start: start, end: end, isNight: true, startIsGuess: evening == nil, endIsGuess: true)
         }

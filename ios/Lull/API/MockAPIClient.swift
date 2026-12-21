@@ -949,6 +949,26 @@ final class MockAPIClient: APIClient {
         let nap = t.addingTimeInterval(100 * 60)
         let bed = max(at(19, 10), t.addingTimeInterval(5 * 3600))
         let open = plan.nightKnown && plan.night?.endedAt == nil ? plan.night : nil
+        // LUL-121: a night that onboarding just opened (an open sleep that began in the evening or before 5:00). The server's plan then holds
+        // a bedtime row that IS this night (sleepEventId set, likely = the start, the morning wake in its gradient).
+        // The server also holds the night open while the baby is awake in it (an ended sleep and no day start after it).
+        let evs = stored.values.map(\.event).filter { !$0.deleted }
+        let nightSleep = evs.filter({ $0.type == EventKind.sleep && $0.end == nil }).max(by: { $0.start < $1.start })
+            ?? evs.filter({ e in (calendar.component(.hour, from: t) >= 18 || calendar.component(.hour, from: t) < 6) && e.type == EventKind.sleep && e.end != nil && !evs.contains(where: { $0.type == EventKind.dayStart && $0.start >= (e.end ?? e.start) }) }).max(by: { $0.start < $1.start })
+        if reason == "onboarding", let o = nightSleep,
+           calendar.component(.hour, from: o.start) >= 18 || calendar.component(.hour, from: o.start) < 5 {
+            let h = calendar.component(.hour, from: o.start)
+            let morning = calendar.date(byAdding: .day, value: h < 5 ? 0 : 1, to: calendar.startOfDay(for: o.start)) ?? o.start
+            func m(_ hh: Int, _ mm: Int) -> Date { calendar.date(bySettingHour: hh, minute: mm, second: 0, of: morning) ?? morning }
+            var night = PlanRow(id: "p-night", kind: PlanKind.bedtime, earliest: o.start, likely: o.start, latest: o.start,
+                                gradient: Gradient(canWakeFrom: m(6, 0), shouldWakeBy: m(6, 45), mustWakeBy: m(7, 15)), sleepEventId: o.id)
+            night.why = "The night in progress."
+            plan = PlanDTO(rows: [night, napRow(id: "p-n1", likely: m(9, 30)),
+                                  napRow(id: "p-bed", likely: calendar.date(byAdding: .hour, value: 10, to: m(9, 30)) ?? m(19, 30), kind: PlanKind.bedtime)],
+                           dayStart: o.start, createdAt: t)
+            plan.night = NightDTO(sleepEventId: o.id, startedAt: o.start); plan.nightKnown = true
+            return update(line: "Asleep since \(Fmt.time(o.start, calendar: calendar)). Morning from \(Fmt.time(m(6, 0), calendar: calendar)).")
+        }
         plan = PlanDTO(rows: [napRow(id: "p-n1", likely: nap), napRow(id: "p-bed", likely: bed, kind: PlanKind.bedtime)],
                        dayStart: t.addingTimeInterval(-7 * 3600), createdAt: t)
         // the night still open stays open in the new plan, as on the server (LULL_EVENING, LULL_PLAN_NIGHT=open)

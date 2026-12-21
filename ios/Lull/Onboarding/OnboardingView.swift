@@ -15,6 +15,10 @@ struct OnboardingView: View {
         #if DEBUG
         // LULL_ONBOARDING_STEP=today (LUL-84): a UI test of the today step's own controls starts there
         if UITestSwitches.startsOnTodayStep(ProcessInfo.processInfo.environment, isMock: env.isMock) { m.step = .backfill }
+        // LULL_BABY_AGE_DAYS=14 (LUL-121, mock only): the baby is that many days old, so a test sees the open "Last feed" row of a newborn.
+        if env.isMock, let d = ProcessInfo.processInfo.environment["LULL_BABY_AGE_DAYS"].flatMap(Double.init) {
+            m.baby.birthDate = store.now.addingTimeInterval(-d * 86_400)
+        }
         #endif
         _model = State(initialValue: m)
     }
@@ -130,12 +134,15 @@ struct PrimaryButton: View {
     var busy = false
     var id: String
     var filled = true
+    var enabled = true
+    var disabledHint: String?
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) { if busy { ProgressView() }; Text(title) }
         }
-        .buttonStyle(BigButtonStyle(filled: filled)).disabled(busy).accessibilityIdentifier(id)
+        .buttonStyle(BigButtonStyle(filled: filled)).disabled(busy || !enabled)
+        .accessibilityHint(enabled ? "" : (disabledHint ?? "")).accessibilityIdentifier(id)
     }
 }
 
@@ -356,11 +363,19 @@ struct BackfillStep: View {
     @Bindable var model: OnboardingModel
     @FocusState private var lineFocused: Bool
     var body: some View {
-        StepTitle(title: "What has happened today?", subtitle: "Last night and today's naps, so the first plan starts from the real day.")
-            .accessibilityIdentifier("backfillTitle")
+        if model.nightMode {
+            StepTitle(title: OnboardingText.nightTitle, subtitle: OnboardingText.nightSubtitle).accessibilityIdentifier("backfillTitle")
+        } else {
+            StepTitle(title: "What has happened today?", subtitle: "Last night and today's naps, so the first plan starts from the real day.")
+                .accessibilityIdentifier("backfillTitle")
+        }
         if model.passesBackfillThrough {
             // Today is already in (a restart, or a sleep today): nothing to ask and nothing to say; on to the plan.
             ProgressView().frame(maxWidth: .infinity).padding(.top, 24).task { await model.writeBackfill() }
+        } else {
+        if model.nightMode {
+            NightCard(model: model)
+            if model.showsFeedRow { LastFeedRow(model: model) }
         } else {
         Field {
             VStack(alignment: .leading, spacing: 10) {
@@ -376,6 +391,46 @@ struct BackfillStep: View {
                 }
             }
         }
+        }
+        if model.nightMode {
+            // Naps are optional at night: collapsed, "today's" before midnight and "yesterday's" after it.
+            let open = model.napsOpen || !model.backfill.naps.isEmpty
+            Button { model.napsOpen.toggle() } label: {
+                HStack {
+                    Text(model.napsHeading).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(Theme.textDim).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("addNapsDisclosure").accessibilityValue(open ? "expanded" : "collapsed")
+            if open { napRows }
+        } else {
+            napRows
+        }
+        if model.oneLineVisible {
+            Field { TextField("Or tell me in one line", text: $model.backfill.freeText, axis: .vertical).focused($lineFocused)
+                .submitLabel(.done).onSubmit { lineFocused = false }.accessibilityIdentifier("backfillText") }
+            if lineFocused {
+                // The multi-line box has no Done key: this button, a tap outside and scrolling all close the keyboard.
+                Button("Done") { lineFocused = false }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+                    .accessibilityIdentifier("keyboardDone")
+            }
+            Text(model.oneLineExample).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        } else {
+            Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        }
+        ErrorLine(text: model.error)
+        PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue", enabled: model.canContinueBackfill, disabledHint: "Choose one first") { Task { await model.writeBackfill() } }
+            // Asked at Continue, never while a picker is open. No Cancel: the parent picks one.
+            .alert("Your times and your line say different things", isPresented: $model.askWhichToKeep) {
+                Button("Use my times") { Task { await model.chooseTimes() } }
+                Button("Use my line") { Task { await model.chooseLine() } }
+            } message: { Text("Which one should Lull use?") }
+        }
+    }
+
+    @ViewBuilder private var napRows: some View {
         // Read-only copies: every change goes through the model by id, so no binding into the list is read while the list changes.
         ForEach(model.backfill.naps) { nap in
             let id = nap.id
@@ -398,26 +453,6 @@ struct BackfillStep: View {
             }
         }
         Button { model.addNap() } label: { Label("Add a nap", systemImage: "plus").chip() }.accessibilityIdentifier("addNap")
-        if model.oneLineVisible {
-            Field { TextField("Or tell me in one line", text: $model.backfill.freeText, axis: .vertical).focused($lineFocused)
-                .submitLabel(.done).onSubmit { lineFocused = false }.accessibilityIdentifier("backfillText") }
-            if lineFocused {
-                // The multi-line box has no Done key: this button, a tap outside and scrolling all close the keyboard.
-                Button("Done") { lineFocused = false }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
-                    .accessibilityIdentifier("keyboardDone")
-            }
-            Text(OnboardingText.example(model.babyRef)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-        } else {
-            Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-        }
-        ErrorLine(text: model.error)
-        PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue") { Task { await model.writeBackfill() } }
-            // Asked at Continue, never while a picker is open. No Cancel: the parent picks one.
-            .alert("Your times and your line say different things", isPresented: $model.askWhichToKeep) {
-                Button("Use my times") { Task { await model.chooseTimes() } }
-                Button("Use my line") { Task { await model.chooseLine() } }
-            } message: { Text("Which one should Lull use?") }
-        }
     }
 }
 
@@ -466,6 +501,106 @@ struct DreamFeedInfoCard: View {
         ActionCard(kind: "dreamFeed", eyebrow: "", title: DreamFeedText.cardTitle, actionTitle: "Got it", actionID: "dreamFeedGotIt", icon: "moon", onAction: close) {
             Text(DreamFeedText.explanation(ref)).font(Theme.ui(16)).foregroundStyle(Theme.text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("dreamFeedExplanation")
+        }
+    }
+}
+
+
+/// "Right now, Milo is…": the night card (LUL-121). One choice, nothing preselected; the pickers belong to the choice.
+struct NightCard: View {
+    @Bindable var model: OnboardingModel
+    private func label(_ c: OnboardingModel.NightChoice) -> String {
+        switch c {
+        case .asleep: "Asleep for the night"
+        case .awake: "Awake in the night"
+        case .notInBed: "Not in bed for the night yet"
+        case .upForDay: "Up for the day"
+        }
+    }
+    var body: some View {
+        card.onAppear { model.refreshNightDefaults() }
+    }
+    private var card: some View {
+        Field {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(OnboardingText.rightNow(model.babyRef)).font(Theme.ui(17, weight: .semibold)).accessibilityIdentifier("nightQuestion")
+                if let open = model.existingOpenSleep {
+                    Text(OnboardingText.asleepSince(open.start, calendar: model.calendar)).font(Theme.ui(17)).accessibilityIdentifier("nightExisting")
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        let choices = model.nightChoices
+                        ForEach(Array(choices.enumerated()), id: \.element) { i, c in option(c, index: i, count: choices.count) }
+                    }
+                    .accessibilityElement(children: .contain).accessibilityLabel(OnboardingText.rightNow(model.babyRef))
+                    switch model.nightChoice {
+                    case .asleep:
+                        TimeSelector(label: "Went down at", date: Binding(get: { model.downAt }, set: { model.setDownAt($0) }),
+                                     now: model.now, earliest: model.downAtEarliest, id: "downAt", timeBelow: true)
+                    case .awake:
+                        TimeSelector(label: "Went down at", date: Binding(get: { model.downAt }, set: { model.setDownAt($0) }),
+                                     now: model.now, earliest: model.downAtEarliest, id: "downAt", timeBelow: true)
+                        TimeSelector(label: "Woke at", date: Binding(get: { model.wokeAt }, set: { model.setWokeAt($0) }),
+                                     now: model.now, earliest: model.wokeAtEarliest, id: "wokeAt", timeBelow: true)
+                    case .upForDay:
+                        TimeSelector(label: "Bedtime last night", date: Binding(get: { model.backfill.bedtime }, set: { model.setBedtime($0) }),
+                                     now: model.now, id: "bedtime", timeBelow: true)
+                        TimeSelector(label: "Woke up at", date: Binding(get: { model.backfill.wakeTime }, set: { model.setWakeTime($0) }),
+                                     now: model.now, id: "wakeTime", timeBelow: true)
+                    case .notInBed, nil: EmptyView()
+                    }
+                }
+            }
+        }
+    }
+
+    private func option(_ c: OnboardingModel.NightChoice, index: Int, count: Int) -> some View {
+        let on = model.nightChoice == c
+        return Button { model.chooseNight(c) } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle").foregroundStyle(on ? Theme.lavender : Theme.textDim).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label(c)).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text)
+                    if c == .awake { Text("A feed or a settle, going back down after").font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("night.\(c.rawValue)")
+        .accessibilityLabel(c == .awake ? "\(label(c)), a feed or a settle, going back down after" : label(c))
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityValue("\(index + 1) of \(count)")
+    }
+}
+
+/// "Last feed" under the night card: open by default for a baby of 56 days or less, behind "Add last feed" for an older one. Optional.
+struct LastFeedRow: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        if model.feedRowOpen {
+            Field {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let f = model.lastFeed {
+                        TimeSelector(label: "Last feed", date: Binding(get: { f }, set: { model.setLastFeed($0) }), now: model.now, id: "lastFeed", accent: Theme.mint, timeBelow: true)
+                    } else {
+                        Text("Last feed: not sure").font(Theme.ui(17)).accessibilityIdentifier("lastFeedNotSure")
+                    }
+                    HStack(spacing: 10) {
+                        Button { model.feedingNow() } label: { Text("Feeding now").chip() }
+                            .accessibilityLabel("Feeding now, set the last feed to now").accessibilityIdentifier("feedingNow")
+                        if model.lastFeed != nil {
+                            Button { model.feedNotSure() } label: { Text("Not sure").chip() }
+                                .accessibilityLabel("Not sure, no last feed").accessibilityIdentifier("feedNotSure")
+                        } else {
+                            Button { model.addLastFeed() } label: { Text("Set the time").chip() }.accessibilityIdentifier("feedSetTime")
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            Button { model.addLastFeed() } label: { Label("Add last feed", systemImage: "plus").chip() }.accessibilityIdentifier("addLastFeed")
         }
     }
 }
