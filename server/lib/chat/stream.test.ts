@@ -176,6 +176,49 @@ describe("StreamTextGate (leak-safe release)", () => {
     expect(events).toEqual([{ type: "delta", text: "Soon " }, { type: "reset" }]);
   });
 
+  it("releases a name the model wrapped in <name>…</name> clean, split across chunks (LUL-115)", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["<na", "me>Milo</na", "me> is", " stirring at 35 minutes"]);
+
+    expect(events.every((e) => e.type === "delta")).toBe(true);
+    expect(gate.emittedText).toBe("Milo is stirring at 35 minutes");
+  });
+
+  it.each([
+    [["<name>Milo</name> is stirring at 35 minutes"], "Milo is stirring at 35 minutes"],
+    [["Soon <name> Mi", "lo </name> will nap."], "Soon Milo will nap."],
+    [["Soon Milo</na", "me> will nap."], "Soon Milo will nap."],
+    [["<NAME>Milo</NAME> is up."], "Milo is up."],
+    [["<b>Nap</", "b> at 3, ", "<stat", "us>bed at 7</status>."], "Nap at 3, bed at 7."],
+    [["Naps of < 3 hours, feeds <3h apart, a -> b, 2<3."], "Naps of < 3 hours, feeds <3h apart, a -> b, 2<3."],
+  ])("streams %j as clean text (LUL-115)", (chunks, text) => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, chunks);
+
+    expect(events.every((e) => e.type === "delta")).toBe(true);
+    expect(events.map((e) => (e.type === "delta" ? e.text : "")).join("")).toBe(text);
+    expect(gate.emittedText).toBe(text);
+  });
+
+  it("never streams a part of a tag: no '<', 'name>' or '</na' leaves the gate (LUL-115)", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const text = "Soon <name>Milo</name> will nap. <b>Bed</b> at 7.";
+    const streamed: string[] = [];
+    for (const ch of text) {
+      for (const e of gate.push(ch)) if (e.type === "delta") streamed.push(e.text);
+      expect(streamed.join("")).not.toMatch(/[<>]|name/);
+    }
+    for (const e of gate.flush()) if (e.type === "delta") streamed.push(e.text);
+    expect(streamed.join("")).toBe("Soon Milo will nap. Bed at 7.");
+  });
+
+  it("blocks a tag it cannot clean, as any leak (LUL-115)", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["See ", '<a href="x">this</a>', " now."]);
+
+    expect(events).toEqual([{ type: "delta", text: "See " }, { type: "reset" }]);
+  });
+
   it("blocks unsafe advice and resets any prefix", () => {
     const gate = createStreamTextGate({ babyName: "Milo" });
     const events = collect(gate, ["Try putting ", "Milo ", "on his ", "tummy ", "to sleep."]);

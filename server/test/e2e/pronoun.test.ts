@@ -513,6 +513,55 @@ describe("<name> is the prompt's word for the name, not a word for the parent", 
     },
   );
 
+  it("unwraps a name the model wrapped in the tag, with no repair turn (LUL-115)", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(
+        nap("<name>Mila</name> naps around <b>12:45</b>.", "<name>Mila</name> is stirring at 35 minutes"),
+        reply("<name>Mila</name>'s nap is around 12:45."),
+      ),
+    );
+
+    const res = await push(session.token, morning());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.update.plan.rows[0].why).toBe("Mila naps around 12:45.");
+    expect(res.body.update.statusLine).toBe("Mila is stirring at 35 minutes");
+    expect(JSON.stringify(res.body)).not.toMatch(/<\/?name>/i);
+  });
+
+  it("makes the status line from a plain reply with the tag unwrapped (LUL-115)", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("<name>Mila</name> is stirring at 35 minutes."));
+
+    const res = await push(session.token, morning());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.update.statusLine).toBe("Mila is stirring at 35 minutes.");
+    expect(JSON.stringify(res.body)).not.toMatch(/<\/?name>/i);
+  });
+
+  it.each([
+    ["Mila", "<name>Mila</name> is stirring at 35 minutes.", "Mila is stirring at 35 minutes."],
+    ["Mila", "<NAME>Mila</NAME> is up. Mila</name> ate.", "Mila is up. Mila ate."],
+    ["Mila", "<b>Nap</b> at 3, feeds <3h apart.", "Nap at 3, feeds <3h apart."],
+    ["Mila", 'Nap <span class="x">at 3</span>.', "Nap at 3."],
+    [null, "<name>Mila</name> is up. Wake <name> by 4:00.", "Mila is up. Wake your baby by 4:00."],
+  ] as const)(
+    "cleans markup out of a plain chat reply (name %s): %s",
+    async (name, text, shown) => {
+      const session = await ctx.signInReady({ name, pronoun: "she" });
+      ctx.setNow(utc("11:00"));
+      ctx.openrouter.script(say(text), say(shown));
+
+      const res = await chat(session.token, "how is it going?");
+
+      expect(res.body.messages.map((m: any) => m.text)).toEqual([shown]);
+    },
+  );
+
   it("lets a text about another kind of name through", async () => {
     const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
     ctx.setNow(utc("11:00"));

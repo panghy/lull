@@ -109,6 +109,8 @@ import {
   flaggedRowIds,
   doctorAgeDays,
   doctorLine,
+  cleanParentMarkup,
+  cleanParentMarkupIn,
   findInternalLeak,
   holdsNamePlaceholder,
   inspectBounds,
@@ -124,6 +126,7 @@ import {
   statusLineFromReply,
   stripInternalLeaks,
   stripInternalLeaksInTool,
+  writeBabyName,
   unsafeAdvice,
   unsafeAdviceIn,
   type BoundsProblem,
@@ -667,7 +670,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   /** At the end of a plain-text reply: true when it holds an internal id and needs one rewrite. */
   const retryForLeak = (step: number): boolean => {
     if (!finalText || leakRetried || step + 1 >= MAX_STEPS) return false;
-    const leak = findInternalLeak(extractChatSuggestion(finalText).text);
+    // LUL-115: markup the server takes out itself (below, in `said`) is no reason to ask again.
+    const leak = findInternalLeak(cleanParentMarkup(extractChatSuggestion(finalText).text));
     if (!leak) return false;
     leakRetried = true;
     retryReason = "leak";
@@ -855,6 +859,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         };
       }
       if (PARENT_FACING.includes(name)) {
+        // LUL-115: markup the server can take out itself costs no repair turn:
+        // "<name>Milo</name>" reads "Milo", and a tag with no attributes goes.
+        const unmarked = cleanParentMarkupIn(parsed.args);
+        if (unmarked !== parsed.args) {
+          parsed.args = unmarked;
+          validation.push(`${name}: stripped_markup`);
+        }
         // The prompt writes its examples with <name>. A text for the parent must not.
         if (holdsNamePlaceholder(parsed.args)) {
           return {
@@ -1155,9 +1166,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let said: string | undefined = extracted.text || undefined;
   let chatSuggestion: string | null = isParentTurn && !parentSupport ? extracted.suggestion : null;
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
-  // writes the name in.
-  if (said?.includes(NAME_PLACEHOLDER)) {
-    said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
+  // writes the name in. LUL-115: "<name>Milo</name>" reads "Milo" first, and simple tags go.
+  if (said?.includes("<")) {
+    said = writeBabyName(said, babyWords(context.baby).name ?? "your baby") || undefined;
   }
   // Whether `said` is still the model's own words (not a line the server put in its place).
   let saidIsModel = true;

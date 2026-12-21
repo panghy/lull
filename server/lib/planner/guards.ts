@@ -871,12 +871,188 @@ export function unsafeAdvice(
 /** How the prompt writes "the baby's name" in its rules and examples. */
 export const NAME_PLACEHOLDER = "<name>";
 
-/** True when a text of a tool call's arguments still holds the prompt's `<name>`. */
+/** The placeholder as the model may write it: any case, a space or a slash before the ">". */
+const NAME_OPEN_SOURCE = "<name\\s*\\/?>";
+const NAME_OPEN_RE = new RegExp(NAME_OPEN_SOURCE, "gi");
+const NAME_OPEN_TEST = new RegExp(NAME_OPEN_SOURCE, "i");
+
 export function holdsNamePlaceholder(value: unknown): boolean {
-  if (typeof value === "string") return value.includes(NAME_PLACEHOLDER);
+  if (typeof value === "string") return NAME_OPEN_TEST.test(value);
   if (Array.isArray(value)) return value.some(holdsNamePlaceholder);
   if (value && typeof value === "object") return holdsNamePlaceholder(Object.values(value));
   return false;
+}
+
+/* ---- Markup in a text for the parent (LUL-115) -------------------------------------------- */
+
+/** The longest text between "<name>" and "</name>" that is read as a name the model wrapped. */
+const WRAPPED_NAME_MAX = 40;
+/** The most spaces on either side of that text. */
+const WRAPPED_NAME_PAD = 8;
+/** "<name>Milo</name>", "<NAME> Milo </NAME>": the model wrapped a name in the placeholder's tag. */
+const WRAPPED_NAME_RE = new RegExp(
+  `<name\\s*>[^\\S\\n]{0,${WRAPPED_NAME_PAD}}([^<>\\s][^<>\\n]{0,${WRAPPED_NAME_MAX - 1}}?)` +
+    `[^\\S\\n]{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`,
+  "gi",
+);
+const EMPTY_NAME_RE = new RegExp(`<name\\s*>[^\\S\\n]{0,${WRAPPED_NAME_PAD}}<\\/name\\s*>`, "gi");
+const NAME_CLOSE_RE = /<\/name\s*>/gi;
+
+/**
+ * An HTML/XML-like tag: "<b>", "</status>", "<br/>", "<a href=…>". The name starts with a
+ * letter right after "<" (or "</"), so "< 3 hours", "<3h", "2<3" and "->" are not tags.
+ */
+const TAG_NAME = "[a-z][a-z0-9_-]{0,30}";
+const TAG_ATTRS_MAX = 80;
+const TAG_SOURCE = `<\\/?(${TAG_NAME})(?:\\s[^<>]{0,${TAG_ATTRS_MAX}})?>`;
+/**
+ * A run of tags with no attributes ("</p><p>"), and the spaces after it. The tags go and their
+ * inner text stays. The bare "<name>" is not one of them.
+ */
+const SIMPLE_TAG = `<\\/?(?!name\\s*\\/?>)${TAG_NAME}\\s*\\/?>`;
+const SIMPLE_TAGS_RE = new RegExp(`(?:${SIMPLE_TAG})+[ \\t]*`, "gi");
+const TAG_RE = new RegExp(TAG_SOURCE, "gi");
+/** Tags that end a line or a block: a space takes their place, so the words stay apart. */
+const BLOCK_TAGS: ReadonlySet<string> = new Set([
+  "br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "hr",
+  "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "section", "article",
+]);
+
+/**
+ * `cleanParentMarkup` without the trim at the ends, for a text that comes in pieces (the chat
+ * stream): each change is local, so a text cleaned piece by piece (cut after a space, never
+ * inside a tag) reads the same as the whole text cleaned at once.
+ */
+export function stripParentMarkup(text: string): string {
+  if (!text.includes("<")) return text;
+  const unwrapped = text
+    .replace(WRAPPED_NAME_RE, "$1")
+    .replace(EMPTY_NAME_RE, NAME_PLACEHOLDER)
+    .replace(NAME_CLOSE_RE, "")
+    .replace(NAME_OPEN_RE, NAME_PLACEHOLDER);
+  return unwrapped.replace(SIMPLE_TAGS_RE, (match, offset: number) => {
+    // One space at most where the tags were: none after a space or at the start of the text.
+    if (offset === 0 || /\s/.test(unwrapped[offset - 1]!)) return "";
+    if (/[ \t]$/.test(match)) return " ";
+    const block = [...match.matchAll(/<\/?([a-z][a-z0-9]*)/gi)].some((tag) =>
+      BLOCK_TAGS.has(tag[1]!.toLowerCase()),
+    );
+    return block ? " " : "";
+  });
+}
+
+/**
+ * A text for the parent with the model's markup taken out (LUL-115): "<name>Milo</name>" reads
+ * "Milo", a stray "</name>" goes, and a tag with no attributes ("<b>", "</status>", "<br>")
+ * goes while its inner text stays. A bare "<name>" stays, written "<name>": the caller writes
+ * the name in (`writeBabyName`) or refuses the call. A tag with attributes stays too:
+ * `findInternalLeak` reports it. Text that is not a tag ("< 3 hours", "<3h", "->") is not
+ * touched.
+ */
+export function cleanParentMarkup(text: string): string {
+  const cleaned = stripParentMarkup(text);
+  return cleaned === text ? text : cleaned.trim();
+}
+
+/** `cleanParentMarkup`, and then the baby's name (or the caller's fallback) for each "<name>". */
+export function writeBabyName(text: string, name: string): string {
+  const cleaned = cleanParentMarkup(text);
+  return cleaned.includes(NAME_PLACEHOLDER) ? cleaned.replaceAll(NAME_PLACEHOLDER, name) : cleaned;
+}
+
+/**
+ * `cleanParentMarkup` on every string of a tool call's arguments. Ids, kinds and times hold no
+ * tag, so they come back as they are, and so does the whole value when nothing changed. A text
+ * that would be left empty is kept as it was: the leak check refuses it.
+ */
+export function cleanParentMarkupIn<T>(value: T): T {
+  if (typeof value === "string") {
+    const cleaned = cleanParentMarkup(value);
+    return (cleaned.length > 0 ? cleaned : value) as T;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((item) => {
+      const cleaned = cleanParentMarkupIn(item);
+      if (cleaned !== item) changed = true;
+      return cleaned;
+    });
+    return changed ? (items as T) : value;
+  }
+  if (value && typeof value === "object") {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, item]) => {
+      const cleaned = cleanParentMarkupIn(item);
+      if (cleaned !== item) changed = true;
+      return [key, cleaned] as const;
+    });
+    return changed ? (Object.fromEntries(entries) as T) : value;
+  }
+  return value;
+}
+
+/** The first tag left in a text (the bare "<name>" has its own handling), or undefined. */
+function findTag(text: string): string | undefined {
+  if (!text.includes("<")) return undefined;
+  for (const match of text.matchAll(TAG_RE)) {
+    if (!NAME_OPEN_TEST.test(match[0])) return match[0];
+  }
+  return undefined;
+}
+
+/** Every tag out of a text, as the last resort (`stripInternalLeaks`). The inner text stays. */
+function stripTags(text: string): string {
+  if (!text.includes("<")) return text;
+  return text.replace(TAG_RE, (match) => (NAME_OPEN_TEST.test(match) ? match : ""));
+}
+
+/** An unfinished tag at the end of a streamed text: "<na", "</name", '<a href="x'. */
+const OPEN_TAG_TAIL_RE = new RegExp(
+  `<(?:\\/?(?:${TAG_NAME}(?:\\s[^<>]{0,${TAG_ATTRS_MAX}})?)?)$`,
+  "i",
+);
+/** After "<name>": a short text with no tag in it, then nothing or the start of "</name>". */
+const WRAPPED_NAME_TAIL_RE = new RegExp(
+  `<name\\s*>[^<>\\n]{0,${WRAPPED_NAME_MAX + 2 * WRAPPED_NAME_PAD}}` +
+    "(?:<(?:\\/(?:n(?:a(?:m(?:e\\s*)?)?)?)?)?)?$",
+  "i",
+);
+
+/**
+ * Where a streamed text must be held back (LUL-115): the start of a tag that is not finished
+ * yet ("<na", "</na"), or of a "<name>" whose "</name>" may still come. The text before it can
+ * be cleaned and released. `text.length` when nothing is held. A "<" before a digit or a
+ * space, and a lone "<" before more text, hold nothing.
+ */
+export function markupHoldIndex(text: string): number {
+  const lastOpen = text.lastIndexOf("<");
+  if (lastOpen === -1) return text.length;
+  const wrapped = WRAPPED_NAME_TAIL_RE.exec(text);
+  if (wrapped) return wrapped.index;
+  const tail = OPEN_TAG_TAIL_RE.exec(text);
+  return tail ? tail.index : text.length;
+}
+
+/**
+ * Where a streamed text can be cut for release (LUL-115): right after the last space that is
+ * before `markupHoldIndex` and not inside a whole tag ('<a href="x">') or a wrapped name
+ * ("<name> Milo </name>"). So a tag is never released in two pieces. 0 when there is no such
+ * space yet.
+ */
+export function markupCutIndex(text: string): number {
+  const hold = markupHoldIndex(text);
+  const spans: Array<[number, number]> = [];
+  if (text.includes("<")) {
+    for (const re of [WRAPPED_NAME_RE, EMPTY_NAME_RE, TAG_RE]) {
+      for (const match of text.matchAll(re)) spans.push([match.index, match.index + match[0].length]);
+    }
+  }
+  for (let i = hold - 1; i >= 0; i -= 1) {
+    if (!/\s/.test(text[i]!)) continue;
+    if (spans.some(([start, end]) => start < i && i < end)) continue;
+    return i + 1;
+  }
+  return 0;
 }
 
 /** Plain-words phrasing for each decision choice, used in context and when stripping. */
@@ -1117,6 +1293,9 @@ const isQueryParamCore = (core: string) =>
  * interior `?`, or `=` in query-like tokens).
  */
 export function findInternalLeak(text: string): string | undefined {
+  // LUL-115: a tag the server could not take out is not a text for the parent either.
+  const tag = findTag(text);
+  if (tag) return tag;
   const { masked: withoutUrls } = maskTokens(text, isUrlOrEmailCore);
   const idOrField = UUID_TEST.exec(withoutUrls)?.[0] ?? INTERNAL_FIELD_TEST.exec(withoutUrls)?.[0];
   if (idOrField) return idOrField;
@@ -1130,7 +1309,7 @@ export function findInternalLeak(text: string): string | undefined {
  * addresses, and query-param tokens intact.
  */
 export function stripInternalLeaks(text: string): string {
-  const urls = maskTokens(text, isUrlOrEmailCore);
+  const urls = maskTokens(stripTags(cleanParentMarkup(text)), isUrlOrEmailCore);
   let cleaned = urls.masked.replace(/\([^()]*\)/g, (group) =>
     UUID_TEST.test(group) || INTERNAL_FIELD_TEST.test(group) ? "" : group,
   );
