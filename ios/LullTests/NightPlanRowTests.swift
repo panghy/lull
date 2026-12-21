@@ -38,4 +38,35 @@ import XCTest
     func testThePlanReadyWakeAndTheRingEndAreTheSameField() {
         XCTAssertEqual(OnboardingModel.morningWake(of: plan().nightBedtimeRow), at(9, 7, 45))
     }
+
+    // MARK: LUL-121 r3: the night's row after a waking and a re-settle (the server ties it to the sleep IN PROGRESS)
+
+    func testALaterSleepOfTheNightIsTheNightsRowNotTonights() {
+        var p = plan()   // the night began with s1; after a waking and a re-settle the server's row names s2
+        p.rows[0].sleepEventId = "s2"
+        p.night = NightDTO(sleepEventId: "s1", startedAt: at(8, 20)); p.nightKnown = true
+        XCTAssertEqual(p.nightBedtimeRow?.id, "night", "the night's row, not tonight's")
+        XCTAssertEqual(RingCentre.wakeGradient(isNight: true, own: nil, plan: p)?.mustWakeBy, at(9, 7, 45))
+    }
+
+    func testARowOfALaterSleepNeedsATimeInsideTheNight() {
+        var p = plan()
+        p.rows[0].sleepEventId = "s2"; p.rows[0].likely = at(8, 18)   // before the night began: not this night's
+        XCTAssertEqual(p.nightBedtimeRow?.id, "tonight", "falls back to the last bedtime row")
+    }
+
+    func testAnEndedNightUsesTheLastBedtimeRow() {
+        var p = plan()
+        p.night = NightDTO(sleepEventId: "s1", startedAt: at(8, 20), endedAt: at(9, 6, 30)); p.nightKnown = true
+        XCTAssertEqual(p.nightBedtimeRow?.id, "tonight", "as on main")
+    }
+
+    func testAnUnmatchedNightIdUsesTheLastBedtimeRowWithoutCrashing() {
+        var p = plan()
+        p.night = NightDTO(sleepEventId: "gone", startedAt: at(9, 12)); p.nightKnown = true
+        p.rows[0].sleepEventId = nil
+        XCTAssertEqual(p.nightBedtimeRow?.id, "tonight")
+        p.rows = []
+        XCTAssertNil(p.nightBedtimeRow)
+    }
 }

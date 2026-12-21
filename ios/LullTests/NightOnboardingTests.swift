@@ -207,18 +207,55 @@ import SwiftData
 
     // MARK: The plan-ready summary
 
-    func testNightSummaryIsInTimeOrderFromTheNightAndUsesTheDeviceClock() async throws {
-        let (m, _, _) = try await make(now: at(9, 3, 15))
+    func nightPlan() -> PlanDTO {
         let night = PlanRow(id: "b0", kind: PlanKind.bedtime, earliest: at(8, 19, 30), likely: at(8, 19, 30), latest: at(8, 19, 30),
                             gradient: Gradient(canWakeFrom: at(9, 6, 0), shouldWakeBy: at(9, 6, 45), mustWakeBy: at(9, 7, 15)), sleepEventId: "s1")
         let nap = PlanRow(id: "n1", kind: PlanKind.nap, earliest: at(9, 9), likely: at(9, 9, 30), latest: at(9, 10))
         let tonight = PlanRow(id: "b1", kind: PlanKind.bedtime, earliest: at(9, 19), likely: at(9, 19, 30), latest: at(9, 20))
         var plan = PlanDTO(rows: [tonight, nap, night], createdAt: at(9, 3))
         plan.night = NightDTO(sleepEventId: "s1", startedAt: at(8, 19, 30)); plan.nightKnown = true
-        let sum = try XCTUnwrap(m.planSummaryText(plan))
-        XCTAssertEqual(sum, "Asleep since 7:30 PM · Wake about 7:15 AM · Next nap about 9:30 AM")
+        return plan
+    }
+
+    func testNightSummaryWhileAsleepNamesTheMorningWindow() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep); m.setDownAt(at(8, 19, 30))
+        _ = await m.writeBackfill()
+        XCTAssertNotNil(m.existingOpenSleep)
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 7:30 PM · Morning 6:00–7:15 AM · Next nap about 9:30 AM")
         Fmt.use24hOverride = true
-        XCTAssertEqual(m.planSummaryText(plan), "Asleep since 19:30 · Wake about 07:15 · Next nap about 09:30")
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Asleep since 19:30 · Morning 06:00–07:15 · Next nap about 09:30")
+    }
+
+    func testNightSummaryAwakeInTheNightUsesThePlaceholderLine() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.awake); m.setDownAt(at(8, 19, 30)); m.setWokeAt(at(9, 2, 0))
+        _ = await m.writeBackfill()
+        XCTAssertNil(m.existingOpenSleep)
+        XCTAssertEqual(m.planSummaryText(nightPlan()), "Night began 7:30 PM · Morning 6:00–7:15 AM · Next nap about 9:30 AM")
+    }
+
+    func testAnEndedNightGetsTheDayLine() async throws {
+        let (m, _, _) = try await make(now: at(9, 7, 0))
+        var p = nightPlan(); p.night = NightDTO(sleepEventId: "s1", startedAt: at(8, 19, 30), endedAt: at(9, 6, 30))
+        XCTAssertEqual(m.planSummaryText(p), "Next nap about 9:30 AM · Bedtime about 7:30 PM")
+    }
+
+    func testAnUpForTheDayNapAfterTheMorningWakeIsRefusedInTheirOwnWords() async throws {
+        let (m, store, _) = try await make(now: at(9, 7, 0))
+        m.chooseNight(.upForDay)
+        m.setBedtime(at(8, 19, 30)); m.setWakeTime(at(9, 4, 20))
+        m.backfill.naps = [NapDraft(start: at(9, 5, 30), end: at(9, 6, 0), stillAsleep: false)]
+        let ok = await m.writeBackfill()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(m.error, "A nap can't be after he woke up.")
+        XCTAssertTrue(sleeps(store).isEmpty)
+        m.baby.pronoun = .they
+        _ = await m.writeBackfill()
+        XCTAssertEqual(m.error, "A nap can't be after they woke up.")
+        m.backfill.naps = [NapDraft(start: at(8, 20, 0), end: at(8, 20, 30), stillAsleep: false)]
+        _ = await m.writeBackfill()
+        XCTAssertEqual(m.error, "A nap can't be after bedtime.", "inside the night is still after bedtime")
     }
 
     func testTheDaySummaryIsUnchanged() async throws {
