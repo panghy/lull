@@ -14,6 +14,7 @@ import {
 import { referenceRow } from "./age";
 import { eventForModel } from "./context";
 import {
+  BOUNDS_PROBLEM_WORDS,
   boundsErrorText,
   checkBounds,
   checkedCallIndex,
@@ -1593,5 +1594,53 @@ describe("the words of the bounds check stay on the server (LUL-110)", () => {
     );
     for (const marker of GUARD_MESSAGE_MARKERS) expect(FLAGGED_PLAN_NOTE).not.toContain(marker);
     expect(findInternalLeak(FLAGGED_PLAN_NOTE)).toBeUndefined();
+  });
+});
+
+describe("the bounds while a night is in progress (LUL-121)", () => {
+  const ny = (hhmm: string, day = 8) => new Date(`2026-12-${String(day).padStart(2, "0")}T${hhmm}:00-05:00`);
+  const sleep = (id: string, kind: "nap" | "bedtime", likely: Date, extra: Partial<PlanRow> = {}): PlanRow => ({
+    id,
+    kind,
+    earliest: likely.toISOString(),
+    likely: likely.toISOString(),
+    latest: likely.toISOString(),
+    why: "Sleep.",
+    ...extra,
+  });
+  /** 3:15, a 14-week-old awake since 3:05 in a night that began at 8:00 PM. */
+  const awake = (rows: PlanRow[], nightMorningAt: Date | null) => ({
+    rows,
+    now: ny("03:15"),
+    ageDays: 98,
+    reference: referenceRow(98),
+    lastWakeAt: ny("03:05"),
+    openSleepId: null,
+    napsLoggedToday: 0,
+    nightMorningAt,
+  });
+  const night = sleep("bedtime", "bedtime", ny("20:00", 7), { sleepEventId: "s1" });
+  const firstNap = sleep("nap-1", "nap", ny("08:30"));
+
+  it("a waking in the night does not start the wake window of the day's first nap", () => {
+    expect(inspectBounds(awake([night, firstNap], ny("06:00"))).sleepProblems).toEqual([]);
+    // By day the same gap is too long: 5 h 25 min awake at 14 weeks.
+    expect(inspectBounds(awake([night, firstNap], null)).sleepProblems).toHaveLength(1);
+  });
+
+  it("still measures a sleep planned before the morning from that waking", () => {
+    // Awake at 21:00 in a night whose morning is 6:00: a re-settle planned for 2:00 is too far.
+    const input = { ...awake([sleep("bedtime-2", "bedtime", ny("02:00"))], ny("06:00")), now: ny("21:10", 7), lastWakeAt: ny("21:00", 7) };
+    expect(inspectBounds(input).details.map((d) => d.kind)).toEqual(["wake_window"]);
+  });
+
+  it("a plan of the night alone is not a plan without day sleep", () => {
+    expect(inspectBounds(awake([night], ny("06:00"))).sleepProblems).toEqual([]);
+    expect(inspectBounds(awake([night], null)).details.map((d) => d.kind)).toEqual(["no_day_sleep"]);
+  });
+
+  it("has words for the two checks of a first plan in the night", () => {
+    expect(BOUNDS_PROBLEM_WORDS.night_row).toBe("no row for the night in progress");
+    expect(BOUNDS_PROBLEM_WORDS.sleep_before_morning).toBe("sleep planned before the morning wake");
   });
 });

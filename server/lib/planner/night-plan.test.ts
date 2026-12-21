@@ -58,7 +58,6 @@ const input = (rows: PlanRow[], extra: Partial<NightPlanInput> = {}): NightPlanI
   rows,
   night: NIGHT,
   sleeps: OPEN,
-  now: new Date(t("03:15")),
   timeZone: ZONE,
   reference: REFERENCE,
   ...extra,
@@ -120,7 +119,7 @@ describe("nightPlanProblems", () => {
   it("takes a row tied to a later sleep of the same night for the night's row", () => {
     const sleeps = [sleep("s1", t("20:00", 7), t("03:05")), sleep("s2", t("04:27"))];
     const row = nightRow({ sleepEventId: "s2" });
-    expect(nightPlanProblems(input([row, ...DAY], { sleeps, now: new Date(t("04:30")) }))).toEqual([]);
+    expect(nightPlanProblems(input([row, ...DAY], { sleeps }))).toEqual([]);
   });
 
   it("leaves the rows of the day before the night alone", () => {
@@ -162,13 +161,9 @@ describe("repairNightPlan", () => {
       latest: t("20:00", 7),
       why: "Down for the night.",
     });
-    // The put-down zone is over; the morning is the server's estimate.
-    expect(row.gradient).toEqual({
-      canWakeFrom: t("06:00"),
-      shouldWakeBy: t("06:45"),
-      mustWakeBy: t("07:30"),
-      ladder: [],
-    });
+    // The put-down zone is over; the morning is the server's estimate: no wake prompt comes
+    // from it (only canWakeFrom).
+    expect(row.gradient).toEqual({ canWakeFrom: t("06:00"), ladder: [] });
     expect(fixed.repairs).toEqual(["tied bedtime to the night", "morning wake estimated", "dropped nap-0"]);
     expect(fixed.lineStale).toBe(true);
   });
@@ -179,7 +174,7 @@ describe("repairNightPlan", () => {
 
     expect(fixed.rows.map((r) => r.id)).toEqual(["bedtime-night", "nap-1", "nap-2", "bedtime"]);
     expect(fixed.rows[0]).toMatchObject({ kind: "bedtime", sleepEventId: "s1", likely: t("20:00", 7) });
-    expect(fixed.rows[0]!.gradient?.shouldWakeBy).toBe(t("06:45"));
+    expect(fixed.rows[0]!.gradient).toEqual({ canWakeFrom: t("06:00"), ladder: [] });
     expect(fixed.rows[3]).toBe(next);
     expect(fixed.repairs).toEqual(["added the night's row", "morning wake estimated"]);
     // The model's line is about the day after the morning: it stands.
@@ -188,7 +183,7 @@ describe("repairNightPlan", () => {
 
   it("estimates a morning for a night's row that has none, and keeps the model's own", () => {
     const bare = repairNightPlan(input([nightRow({ gradient: undefined }), ...DAY]));
-    expect(bare.rows[0]!.gradient).toMatchObject({ canWakeFrom: t("06:00"), shouldWakeBy: t("06:45") });
+    expect(bare.rows[0]!.gradient).toEqual({ canWakeFrom: t("06:00"), ladder: [] });
     expect(bare.repairs).toEqual(["morning wake estimated"]);
 
     const own = { canWakeFrom: t("05:30"), ladder: [] };
@@ -204,6 +199,16 @@ describe("repairNightPlan", () => {
     expect(fixed.rows[0]).toMatchObject({ sleepEventId: "s1", likely: t("20:00", 7) });
   });
 
+  it("keeps one row for the night when the model tied its sleep to a nap row", () => {
+    const asNap = planRow("nap-5", "nap", t("20:00", 7), { sleepEventId: "s1" });
+    const fixed = repairNightPlan(input([asNap, ...DAY]));
+    expect(fixed.rows.map((r) => [r.id, r.kind, r.sleepEventId])).toEqual([
+      ["bedtime", "bedtime", "s1"],
+      ["nap-1", "nap", undefined],
+      ["nap-2", "nap", undefined],
+    ]);
+  });
+
   it("does nothing without an open night", () => {
     const rows = [planRow("nap-0", "nap", t("03:50")), planRow("bedtime", "bedtime", t("04:45"))];
     expect(repairNightPlan(input(rows, { night: null })).rows).toBe(rows);
@@ -211,30 +216,25 @@ describe("repairNightPlan", () => {
 });
 
 describe("morningWakeOf", () => {
-  it("is the usual night length of the age, counted from the start of the night", () => {
-    expect(morningWakeOf(new Date(t("20:00", 7)), new Date(t("03:15")), ZONE, REFERENCE)).toEqual({
-      canWakeFrom: t("06:00"),
-      shouldWakeBy: t("06:45"),
-      mustWakeBy: t("07:30"),
+  it("is the shortest usual night of the age, counted from the start of the night", () => {
+    expect(morningWakeOf(new Date(t("20:00", 7)), ZONE, REFERENCE)).toEqual({ canWakeFrom: t("06:00") });
+    expect(morningWakeOf(new Date(t("21:30", 7)), ZONE, { nightSleepHours: [8, 9.5] })).toEqual({
+      canWakeFrom: t("05:30"),
     });
   });
 
-  it("is never before 5:00, and its expected wake is never in the past", () => {
+  it("is never before 5:00", () => {
     // Down at 17:30: ten hours later is 3:30, which is not a morning.
-    const early = morningWakeOf(new Date(t("17:30", 7)), new Date(t("03:15")), ZONE, REFERENCE);
-    expect(early.canWakeFrom).toBe(t("05:00"));
-    expect(Date.parse(early.shouldWakeBy)).toBeGreaterThanOrEqual(Date.parse(t("05:30")));
-    // Still asleep at 5:40 after a night from 18:00.
-    const late = morningWakeOf(new Date(t("18:00", 7)), new Date(t("05:40")), ZONE, REFERENCE);
-    expect(Date.parse(late.shouldWakeBy)).toBeGreaterThan(Date.parse(t("05:40")));
-    expect(Date.parse(late.mustWakeBy)).toBeGreaterThan(Date.parse(late.shouldWakeBy));
+    expect(morningWakeOf(new Date(t("17:30", 7)), ZONE, REFERENCE)).toEqual({ canWakeFrom: t("05:00") });
+    // A night that began after midnight ends the same morning.
+    expect(morningWakeOf(new Date(t("00:30")), ZONE, { nightSleepHours: [4, 6] })).toEqual({
+      canWakeFrom: t("05:00"),
+    });
   });
 
-  it("uses 10 to 12 hours when the age is not known", () => {
-    expect(morningWakeOf(new Date(t("20:00", 7)), new Date(t("03:15")), ZONE, null)).toEqual({
-      canWakeFrom: t("06:00"),
-      shouldWakeBy: t("07:00"),
-      mustWakeBy: t("08:00"),
-    });
+  it("sets no time that sends a wake prompt, and uses 10 hours when the age is not known", () => {
+    const morning = morningWakeOf(new Date(t("20:00", 7)), ZONE, null);
+    expect(morning).toEqual({ canWakeFrom: t("06:00") });
+    expect(Object.keys(morning)).toEqual(["canWakeFrom"]);
   });
 });

@@ -46,6 +46,12 @@ export interface BoundsInput {
   timeZone?: string;
   /** When the sleep in progress started (the logged event), for the model's problem details. */
   openSleepStartAt?: Date | null;
+  /**
+   * LUL-121: set while the night is in progress (night.ts), asleep or awake in it: the time
+   * from which a wake-up is the morning. A waking in the night does not start the wake window
+   * of a sleep planned for after that morning, and the day's naps come with the morning's plan.
+   */
+  nightMorningAt?: Date | null;
 }
 
 const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
@@ -72,7 +78,9 @@ export type BoundsProblemKind =
   | "feed_due_now"
   | "feed_inside_nap"
   | "missing_feeds"
-  | "feed_gap";
+  | "feed_gap"
+  | "night_row"
+  | "sleep_before_morning";
 
 /** Words for each kind in the usage list. */
 export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
@@ -88,6 +96,8 @@ export const BOUNDS_PROBLEM_WORDS: Record<BoundsProblemKind, string> = {
   feed_inside_nap: "feed inside nap",
   missing_feeds: "missing feeds",
   feed_gap: "feed gap too long",
+  night_row: "no row for the night in progress",
+  sleep_before_morning: "sleep planned before the morning wake",
 };
 
 /** One problem as the model is told it: row ids, local times and a concrete fix. */
@@ -322,9 +332,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   // (the nap would have to be in the past), so the check would flag every plan until a sleep
   // is logged. The first sleep is measured from now instead, which the model can fix, and the
   // plan says `likelyUnloggedSleep` (see `likelyUnloggedSleep`).
+  // LUL-121: awake in a night that is in progress, the last wake is a night waking. A sleep
+  // planned for after the morning is measured from the morning wake, not from that waking; a
+  // sleep planned before it (a re-settle) is measured as before.
+  const afterNight =
+    first !== undefined &&
+    input.nightMorningAt != null &&
+    Date.parse(first.likely) >= input.nightMorningAt.getTime();
   if (
     first &&
     input.lastWakeAt &&
+    !afterNight &&
     input.now.getTime() - input.lastWakeAt.getTime() < UNLOGGED_SLEEP_MAX_AGE_MS
   ) {
     if (likelyUnloggedSleep(input)) tooLong(input.now, first, null, input.lastWakeAt);
@@ -347,6 +365,9 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     input.ageDays < DAY_SLEEP_REQUIRED_UNTIL_DAYS &&
     plannedNaps.length === 0 &&
     input.napsLoggedToday === 0 &&
+    // LUL-121: in a night that is in progress the day has not begun; its naps come with the
+    // plan of the morning wake.
+    input.nightMorningAt == null &&
     input.rows.some((row) => row.kind === "bedtime")
   ) {
     sleepProblems.push(
