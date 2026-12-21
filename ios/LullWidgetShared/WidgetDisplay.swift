@@ -55,11 +55,11 @@ nonisolated enum WidgetClock {
 }
 
 /// What a widget draws for one baby at one moment, worked out from the snapshot's dates alone: the same words as the Live Activity
-/// (`LullActivityPresentation`), so "Next nap in", "Nap soon", "Nap now" and "Nap overdue" read the same on the Lock Screen and in the app.
+/// (`LullActivityPresentation`), so "Nap in", "Nap now" and "Nap overdue" read the same on the Lock Screen and in the app.
 /// Pure: the views draw it, the tests read it.
 nonisolated struct WidgetDisplay: Equatable {
     enum Kind: Equatable {
-        /// Awake with a nap or bedtime to come ("Next nap in", "Nap soon", "Nap now", "Nap overdue").
+        /// Awake with a nap or bedtime to come ("Nap in", "Nap now", "Nap overdue").
         case putDown
         case awake, asleep, feeding
         /// The snapshot is too old to trust: "Open Lull · Tap to refresh".
@@ -127,14 +127,15 @@ nonisolated struct WidgetDisplay: Equatable {
     }
     var hasRunningClock: Bool { clockDate != nil }
     var countsDown: Bool { if case .countDown = clock { true } else { false } }
-    /// How far along its window the phase is at `date`, 0...1: the Lock Screen gauge's arc. Overdue and open-ended phases read full.
+    /// How far along its window the phase is at `date`, 0...1: the Lock Screen gauge's arc. Overdue reads full; LUL-79: a phase with no
+    /// end (a feed, a plain nap) reads empty, never a full arc that looks done.
     func progress(at date: Date) -> Double {
         switch track {
         case .progress(let r):
             let span = r.upperBound.timeIntervalSince(r.lowerBound)
             return span > 0 ? min(1, max(0, date.timeIntervalSince(r.lowerBound) / span)) : 1
         case .solid:
-            return kind == .empty || kind == .stale ? 0 : 1
+            return kind == .empty || kind == .stale || tint != .overdue ? 0 : 1
         }
     }
 

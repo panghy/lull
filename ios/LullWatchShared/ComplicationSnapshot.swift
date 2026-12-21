@@ -8,7 +8,7 @@ nonisolated struct ComplicationSnapshot: Codable, Equatable, Sendable {
     var phaseIcon: String
     /// A time the complication counts to (a nap soon) or from (asleep since): `Text(_, style: .timer)` does both.
     var targetDate: Date?
-    /// A short, generic phase word ("Asleep", "Awake", "Nap soon", "Overdue", "Feeding").
+    /// A short, generic phase word ("Asleep", "Awake", "Nap soon", "Overdue", "Feeding"): no number beside it, so "… soon" (LUL-79).
     var phaseLabel: String
     var updatedAt: Date
     /// The phase colour family (additive: a snapshot written before it decodes as nil and draws the neutral look).

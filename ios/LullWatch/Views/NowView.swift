@@ -221,9 +221,14 @@ struct WatchHero: View {
                 }
             }
             .frame(height: Self.headerRowHeight(compact: compact))
-            LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)
-                .frame(height: Self.barHeight)
-                .opacity(dimmed ? 0.6 : 1)
+            // LUL-79: no end, no bar; the pane never scrolls, so the slot stays (clear) and the pill and tiles never jump
+            if state.track.showsBar {
+                LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)
+                    .frame(height: Self.barHeight)
+                    .opacity(dimmed ? 0.6 : 1)
+            } else {
+                Color.clear.frame(height: Self.barHeight)
+            }
         }
         .padding(.leading, 4).padding(.trailing, 10)
         .accessibilityElement(children: .ignore)

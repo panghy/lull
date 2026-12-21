@@ -53,6 +53,13 @@ nonisolated enum Fmt {
         let m = max(0, Int(s / 60))
         return m < 60 ? "\(m)m" : String(format: "%dh %02dm", m / 60, m % 60)
     }
+    /// LUL-79: a duration or an amount never wraps inside itself ("~1 h 45 min", "120 ml", "13 h 58"): the spaces inside it become
+    /// non-breaking, the spaces between words stay. For text that may wrap; VoiceOver reads the plain string.
+    static func keepingAmountsTogether(_ s: String) -> String {
+        let nb = "\u{00A0}"
+        let units = s.replacingOccurrences(of: #"(?<=\d) (?=(?:h|hr|min|sec|ml|oz)\b)"#, with: nb, options: .regularExpression)
+        return units.replacingOccurrences(of: #"(?<=\d\u00A0h) (?=\d)"#, with: nb, options: .regularExpression)
+    }
     static func timer(_ s: TimeInterval) -> String {
         let t = max(0, Int(s))
         let h = t / 3600, m = (t % 3600) / 60, sec = t % 60

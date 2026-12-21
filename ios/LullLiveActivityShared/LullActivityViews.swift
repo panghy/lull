@@ -49,7 +49,8 @@ struct LullActivityClockText: View {
     }
 }
 
-/// The zone bar: a native progress over a fixed range on the phase's gradient, or a solid bar when the phase has no end.
+/// The zone bar: a native progress over a fixed range on the phase's gradient. LUL-79: nothing when the phase has no end (callers leave it
+/// out, so the line under it moves up).
 struct LullZoneBar: View {
     let track: LullActivityPresentation.Track
     let tint: Color
@@ -79,7 +80,7 @@ struct LullZoneBar: View {
             .frame(height: height)
             .accessibilityHidden(true)
         case .solid:
-            Capsule().fill(tint).frame(height: height).accessibilityHidden(true)
+            EmptyView()
         }
         #else
         switch track {
@@ -90,7 +91,7 @@ struct LullZoneBar: View {
                 .background(Capsule().fill(LinearGradient(colors: [tint.opacity(0.12), tint.opacity(0.38)], startPoint: .leading, endPoint: .trailing)))
                 .accessibilityHidden(true)
         case .solid:
-            Capsule().fill(tint).frame(height: height).accessibilityHidden(true)
+            EmptyView()
         }
         #endif
     }
@@ -158,7 +159,8 @@ struct LullLockScreenCard: View {
             } else {
                 header
                 VStack(alignment: .leading, spacing: 6) {
-                    LullZoneBar(track: p.track, tint: p.tint.color)
+                    // LUL-79: no end, no bar: the target line ("Started 4:40") takes its place
+                    if p.track.showsBar { LullZoneBar(track: p.track, tint: p.tint.color) }
                     targetRow
                 }
             }

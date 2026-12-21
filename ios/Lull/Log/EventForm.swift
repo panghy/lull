@@ -63,8 +63,8 @@ struct EventDraft: Equatable {
     /// On: no end. Off: it ended now, or at the start when that is later.
     mutating func setStillGoing(_ on: Bool, now: Date) { end = on ? nil : max(now, start) }
 
-    /// The line under the times card: "Slept 1 h 27 min" or "Asleep for 11 h 26 min"; a breast feed's "Feeding 22 min" (with its
-    /// pauses) when it has minutes per side. Nil otherwise.
+    /// The line under the times card: "Slept 1 h 27 min" or "Asleep for 11 h 26 min"; a breast feed's "Fed 22 min" (with its pauses)
+    /// once it has ended, "Feeding for 22 min" while "Still feeding" is on (LUL-79), when it has minutes per side. Nil otherwise.
     func timesSummary(now: Date) -> String? {
         switch type {
         case EventKind.sleep:
@@ -73,7 +73,7 @@ struct EventDraft: Equatable {
         case EventKind.breast:
             guard let f = feedingMinutes else { return nil }
             let paused = pausedMinutes.map { $0 > 0 ? " · paused \($0) min" : "" } ?? ""
-            return "Feeding \(f) min\(paused)"
+            return end == nil ? "Feeding for \(f) min" : "Fed \(f) min\(paused)"
         default:
             return nil
         }

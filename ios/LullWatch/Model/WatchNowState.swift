@@ -23,13 +23,16 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var elapsedSince: Date? = nil
     /// "Awake" or "Asleep", with `elapsedSince`.
     var elapsedWord: String? = nil
+    /// A nap or bedtime countdown inside its cue window (from `cueFrom`). LUL-79: the words stay "Nap in" / "Bedtime in"; the Watch face,
+    /// which shows no number, says "Nap soon" / "Bedtime soon" from here.
+    var inCueZone = false
 
     var isAsleep: Bool { mode == .asleep }
 
     /// "Feed in", "Feed now", "Feed overdue", "Dream feed in", "Dream feed now".
     var isFeedPhase: Bool { mode != .nursing && (phaseLabel.hasPrefix("Feed") || phaseLabel.hasPrefix("Dream feed")) }
-    /// "Nap soon" / "Bedtime soon" (from `cueFrom`), "Nap now" / "Bedtime now". "Next nap in" / "Bedtime in" is still the awake look.
-    private var isPutDownPhase: Bool { !isFeedPhase && (phaseLabel.contains("soon") || phaseLabel.contains("now")) }
+    /// In the cue window (from `cueFrom`), or "Nap now" / "Bedtime now". "Nap in" / "Bedtime in" before `cueFrom` is still the awake look.
+    private var isPutDownPhase: Bool { !isFeedPhase && (inCueZone || phaseLabel.contains("now")) }
 
     /// The generic, name-free cue the Watch face may show.
     func complication(now: Date) -> ComplicationSnapshot {
@@ -144,12 +147,13 @@ nonisolated struct WatchNowState: Equatable, Sendable {
                                  subline: (f.isDreamFeed ? "dream feed " : "feed ") + WatchFmt.short(f.likely), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
         }
         if let row = sleepRow, let ideal, ideal.timeIntervalSince(now) <= 3600 {
-            // the same boundary as the Live Activity: "Next nap in" until cueFrom, "Nap soon" from it (cueFrom ?? earliest, never after ideal)
+            // LUL-79: "Nap in" / "Bedtime in" beside the countdown either side of cueFrom; the cue window (the same boundary as the Live
+            // Activity: cueFrom ?? earliest, never after ideal) changes only the Watch face
             let cueFrom = min(row.gradient?.cueFrom ?? row.earliest, ideal)
-            let label = now >= cueFrom ? (bed ? "Bedtime soon" : "Nap soon") : (bed ? "Bedtime in" : "Next nap in")
-            return WatchNowState(mode: .awake, phaseLabel: label, symbol: "moon.stars.fill", tint: .sun,
+            return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime in" : "Nap in", symbol: "moon.stars.fill", tint: .sun,
                                  clock: .countDown(to: ideal), track: progress(to: ideal),
-                                 subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                                 subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed,
+                                 inCueZone: now >= cueFrom)
         }
 
         // 4. Nothing within the hour: how long the baby has been awake (0:00 right after "Woke up"), and what is planned next
