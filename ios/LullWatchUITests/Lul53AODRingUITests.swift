@@ -121,7 +121,7 @@ final class Lul53AODRingUITests: XCTestCase {
         ("wakein", "wake-in-under-60m"), ("asleeplong", "asleep-60m-plus"), ("precue", "nap-in"), ("overdue", "overdue"),
         ("noplan", "awake-no-plan-halo"), ("timetowake", "time-to-wake"), ("feedin", "feed-in"), ("bedtimein", "bedtime-in"),
         ("nursing", "feeding-left-now"), ("nursingright", "feeding-right-now"), ("nursingnoside", "feeding-unknown-side-now"),
-        ("breastrun", "feeding-left-breast-card"),
+        ("breastrun", "feeding-left-breast-card"), ("breastrunright", "feeding-right-breast-card"),
     ]
 
     @MainActor func testShotsWristDownNextToWristUp() throws {
@@ -129,7 +129,7 @@ final class Lul53AODRingUITests: XCTestCase {
         for (scenario, name) in Self.shots {
             for aod in [true, false] {
                 let app = launch(scenario, aod: aod)
-                let ready = aod ? element(app, "aodRing") : element(app, scenario == "breastrun" ? "breastCard" : "primaryPill")
+                let ready = aod ? element(app, "aodRing") : element(app, scenario.hasPrefix("breastrun") ? "breastCard" : "primaryPill")
                 XCTAssertTrue(ready.waitForExistence(timeout: 10), "\(scenario) aod=\(aod)")
                 sleep(1)
                 attach(app, "\(name) \(aod ? "aod" : "wrist-up")")

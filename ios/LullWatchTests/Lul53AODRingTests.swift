@@ -344,11 +344,38 @@ final class Lul53AODRingTests: XCTestCase {
         let label = try section(src, from: "struct WatchAODRingLabel: View {", to: "struct ShrinkableLine: Layout {")
         let oneLine = try section(label, from: "ViewThatFits(in: .horizontal)", to: "if let lines = WatchAODRing.wrappedLabel(label)")
         XCTAssertTrue(oneLine.contains("ShrinkableLine(minimumScale: WatchAODRing.oneLineMinimumScale)"))
+        XCTAssertTrue(oneLine.contains("Text(WatchAODRing.fitReference(label)).lineLimit(1).hidden()"), "the fit is judged on the reference")
         XCTAssertTrue(oneLine.contains("Text(label).lineLimit(1).minimumScaleFactor(WatchAODRing.oneLineMinimumScale)"))
         let wrapped = try section(label, from: "if let lines = WatchAODRing.wrappedLabel(label)", to: "} else {")
         XCTAssertFalse(wrapped.contains("minimumScaleFactor"), "the wrapped Feeding / side never shrinks")
         let layout = try section(src, from: "struct ShrinkableLine: Layout {", to: nil)
-        XCTAssertTrue(layout.contains("ideal.width * minimumScale"), "offers its child's width scaled by the minimum")
+        XCTAssertTrue(layout.contains("ideal.width * minimumScale"), "offers its reference's width scaled by the minimum")
+        XCTAssertTrue(layout.contains("WatchAODRing.sharedLineScale("), "one scale, from the reference, for the shown label")
+    }
+
+    /// P&D (B, NoMac run 3): Switch never changes the ring's text. "Feeding · Left" and "Feeding · Right" choose one line or two, and their
+    /// shrink, from the wider "Feeding · Right", so both render the same at every watch and text size. "Feeding" alone keeps its own fit.
+    func testLeftAndRightShareOneFitAndOneScaleSoSwitchNeverChangesTheText() {
+        XCTAssertEqual(WatchAODRing.fitReference("Feeding · Left"), "Feeding · Right")
+        XCTAssertEqual(WatchAODRing.fitReference("Feeding · Right"), "Feeding · Right")
+        XCTAssertEqual(WatchAODRing.fitReference("Feeding"), "Feeding", "no side: its own fit")
+        XCTAssertEqual(WatchAODRing.fitReference("Nap in"), "Nap in")
+        for label in WatchAODRing.allowedLabels { XCTAssertTrue(WatchAODRing.allowedLabels.contains(WatchAODRing.fitReference(label)), label) }
+        // the shared scale: full size when the reference fits, down to the minimum, nil (two lines) past it
+        XCTAssertEqual(WatchAODRing.sharedLineScale(available: 120, referenceWidth: 100, minimum: 0.9), 1)
+        XCTAssertEqual(WatchAODRing.sharedLineScale(available: 94, referenceWidth: 100, minimum: 0.9)!, 0.94, accuracy: 1e-9)
+        XCTAssertEqual(WatchAODRing.sharedLineScale(available: 90, referenceWidth: 100, minimum: 0.9)!, 0.9, accuracy: 1e-9)
+        XCTAssertNil(WatchAODRing.sharedLineScale(available: 89.9, referenceWidth: 100, minimum: 0.9), "past 10%: two lines")
+        XCTAssertNil(WatchAODRing.sharedLineScale(available: 50, referenceWidth: 0, minimum: 0.9).flatMap { $0 > 1 ? $0 : nil })
+    }
+
+    /// A right-side breast sheet to photograph next to the left one (made-up data, CISO).
+    func testThereIsARightSideBreastSheetDemo() throws {
+        let demo = try source("LullWatch/App/WatchDemo.swift")
+        XCTAssertTrue(demo.contains("case \"breastrunright\""), "breastrunright: a right-side feed")
+        let now = try source("LullWatch/Views/NowView.swift")
+        XCTAssertTrue(now.contains("\"breastrunright\""), "and it opens the breast sheet")
+        XCTAssertTrue(try source("LullWatchUITests/Lul53AODRingUITests.swift").contains("(\"breastrunright\", \"feeding-right-breast-card\")"))
     }
 
     /// Review nit 1: the UI size test and the fit test use the same measured ring sizes, so a drift fails the gate instead of the fit test

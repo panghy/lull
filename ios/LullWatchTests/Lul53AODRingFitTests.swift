@@ -21,9 +21,9 @@ final class Lul53AODRingFitTests: XCTestCase {
         render(Text(s).font(font).fixedSize(), type)
     }
 
-    @MainActor private func render(_ view: some View, _ type: DynamicTypeSize) -> CGSize {
+    @MainActor private func render(_ view: some View, _ type: DynamicTypeSize, scale: CGFloat = 1) -> CGSize {
         let r = ImageRenderer(content: view.environment(\.dynamicTypeSize, type))
-        r.scale = 1
+        r.scale = scale
         guard let image = r.cgImage else { return CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude) }
         return CGSize(width: image.width, height: image.height)
     }
@@ -40,7 +40,8 @@ final class Lul53AODRingFitTests: XCTestCase {
     }
 
     /// P&D (B): at default text "Feeding · Left" and "Feeding · Right" stay on one line on both real rings, shrunk by at most 10%; the
-    /// real label view (`WatchAODRingLabel`) draws one line there, and two at the largest size.
+    /// real label view (`WatchAODRingLabel`) draws one line there. (Whether they wrap at the largest size depends on the device's type
+    /// metrics, so that is pinned as Switch-invariance below, not as a line count.)
     @MainActor func testFeedingWithASideFitsOneLineAtDefaultTextShrinkingAtMostTenPercent() {
         for ring in Self.rings {
             let side = WatchAODRingView.textBlockSide(diameter: ring.diameter, compact: ring.compact)
@@ -50,8 +51,23 @@ final class Lul53AODRingFitTests: XCTestCase {
                 XCTAssertLessThanOrEqual(size(label, font, .large).width * WatchAODRing.oneLineMinimumScale, side, "\(ring.name): \(label)")
                 let drawn = render(WatchAODRingLabel(label: label, compact: ring.compact).frame(width: side), .large)
                 XCTAssertLessThan(drawn.height, line * 1.5, "\(ring.name): \(label) is one line at default text: \(drawn)")
-                let largest = render(WatchAODRingLabel(label: label, compact: ring.compact).frame(width: side), .accessibility5)
-                XCTAssertGreaterThan(largest.height, size("Feeding", font).height * 1.5, "\(ring.name): \(label) wraps at the largest size")
+            }
+        }
+    }
+
+    /// P&D (B, NoMac run 3: on 49 mm at the largest size Left fit one line and Right wrapped): Switch never changes the text. On every ring
+    /// from 41 to 49 mm (and either side of them), compact or not, at default and the largest size, the drawn "Feeding · Left" and
+    /// "Feeding · Right" are the same height: the same line count and the same scale. Device-independent: no line count is assumed.
+    @MainActor func testLeftAndRightDrawTheSameLinesAtTheSameScaleOnEveryRing() {
+        for diameter in stride(from: CGFloat(140), through: 182, by: 1.5) {
+            for compact in [true, false] {
+                let side = WatchAODRingView.textBlockSide(diameter: diameter, compact: compact)
+                for type in [DynamicTypeSize.large, .accessibility5] {
+                    let left = render(WatchAODRingLabel(label: "Feeding · Left", compact: compact).frame(width: side), type, scale: 3)
+                    let right = render(WatchAODRingLabel(label: "Feeding · Right", compact: compact).frame(width: side), type, scale: 3)
+                    XCTAssertEqual(left.height, right.height, accuracy: 1,
+                                   "ring \(diameter) compact \(compact) \(type): Left \(left) vs Right \(right) (px at 3x)")
+                }
             }
         }
     }
