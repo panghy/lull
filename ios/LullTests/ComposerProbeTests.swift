@@ -164,6 +164,20 @@ import XCTest
         XCTAssertTrue(["bw", "aw"].contains(how), "before waiting, or after waiting when added during a before-waiting callout: \(how)")
     }
 
+    /// TF43 button sends: a gesture's action runs inside UIKit's before-waiting observer (order ~0). A probe started there is not
+    /// called in that pass; it arms after the wait ("aw"), ahead of the next frame's display-link callbacks, never a pass later.
+    func testStartedInsideABeforeWaitingCalloutItArmsAfterTheWait() {
+        var how: String?
+        let gesture = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0) { _, _ in
+            MainActor.assumeIsolated { ComposerProbe.afterCommit { how = $0 } }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), gesture, .commonModes)
+        let end = Date().addingTimeInterval(2)
+        while how == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        CFRunLoopObserverInvalidate(gesture)
+        XCTAssertEqual(how, "aw", "armed by the after-waiting that follows the callout's pass")
+    }
+
     /// A tap can leave the main run loop in UIKit's tracking mode for the commit's pass: the observer is in the common modes, so it
     /// fires there too, and in a mode joined to the common set after it was added (LUL-80, TF43 button sends).
     func testItArmsInTheTrackingModeAndInAnyCommonMode() {
