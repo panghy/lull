@@ -1,6 +1,6 @@
 # The smoke set (LUL-84): the UI tests test-gate.sh --tier full runs on each iOS version after the primary one (by default the
 # primary is 27.3 and the smoke pass is 26.5), beside the whole unit suite. The primary runs everything; the watch suite runs once,
-# with the primary.
+# with the smoke pass (where the load is low).
 #
 # Review the primary version (test-gate.sh's --tier full default) if the users' iOS mix shifts toward 26: Ops tracks it.
 #
@@ -14,7 +14,7 @@
 #   unit: a LullTests class. The unit suite runs whole on every version; these rows only say what covers an area there.
 #
 # The Watch: the watch suite runs on its own watch simulator (the newest watchOS, not paired with any iPhone), so the iOS version
-# does not reach it, and running it again with the smoke pass would test the same thing. What the iOS version can change is the
+# does not reach it, and running it with both passes would test the same thing: it runs once, with the smoke pass. What the iOS version can change is the
 # phone's side: the Watch bridge and the complication pushes, in the unit suite (below).
 # The Live Activity: FeedUITests/testBreastTimerFromFeedingSwitchPauseAndDone checks the real card (UI tests run the app with
 # ActivityKit) through the app's debug readout (LULL_LA_READOUT): a feed_breast card while the feed runs, none for it after Done,

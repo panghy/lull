@@ -4,7 +4,8 @@
 #   ios/scripts/test-gate.sh [options] OUT_DIR
 #
 #   --os "26.5 27.3"            iOS runtimes to test on (default: both). Each OS gets its own iPhone and iPad.
-#   --suites "phone pad unit watch"   which suites to run (default: all four). watch runs once, on the newest watchOS.
+#   --suites "phone pad unit watch"   which suites to run (default: all four). watch runs once, on the newest watchOS, with the
+#                               first --os version (--tier full: with the smoke pass, below)
 #   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 2; raise it only after measuring peak swap)
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
@@ -12,10 +13,12 @@
 #   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. change needs --primary-os.
 #                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas only (the
 #                                         iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
-#                                 full:   everything on --primary-os first, then on each other --os version the unit suite and
-#                                         the smoke set (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check
-#                                         per screen, and what covers Home, logging, chat, the Watch and the Live Activity);
-#                                         the watch suite runs once, with --primary-os. Defaults (Clement, LUL-84):
+#                                 full:   everything on --primary-os first, the iPad suite started first (the slowest after the
+#                                         iPhone's), then on each other --os version the unit suite and the smoke set
+#                                         (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check per screen,
+#                                         and what covers Home, logging, chat, the Watch and the Live Activity); the watch suite
+#                                         runs once, with the first of those other versions, where the load is low (with
+#                                         --primary-os if it is the only one). Defaults (Clement, LUL-84):
 #                                         --primary-os 27.3 and --os "27.3 26.5", the smoke pass on 26.5; an explicit
 #                                         --primary-os or --os overrides them (review if the users' iOS mix moves to 26)
 #   --areas "AREA ..."          with --tier change: the areas to test (gate/areas.tsv maps each to its UI classes)
@@ -120,6 +123,11 @@ if [ -n "$TIER" ]; then
 else
   [ -z "$PRIMARY_OS" ] || refuse "--primary-os goes with --tier"
 fi
+# the iOS pass the watch suite rides with (once per run): it has its own watch simulator, paired with no iPhone, so the iOS version
+# does not reach it. --tier full: the first version after the primary, the smoke pass, where the load is low (LUL-84 Mac, Dec 21:
+# beside the primary's suites the iPad ran 22.0 min, 15.7 in TF43); the primary if it is the only one. Otherwise the first version.
+WATCH_WITH="${OSES%% *}"
+if [ "$TIER" = full ] && [ "$OSES" != "$PRIMARY_OS" ]; then WATCH_WITH="${OSES#"$PRIMARY_OS" }"; WATCH_WITH="${WATCH_WITH%% *}"; fi
 if [ "$TIER" = change ]; then
   [ -n "$AREAS" ] || refuse "--tier change needs --areas (gate/areas.tsv)"
   AREA_CLASSES="$(python3 "$GATE_PY" area-classes "$AREAS_FILE" "$AREAS")" || exit 2
@@ -174,7 +182,7 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -302,13 +310,12 @@ filters_for() { # suite os -> FILTERS: the -only-testing selection (empty: this 
   return 0   # the last in_area may be false: under set -e that must not end the job that asked
 }
 # whether a suite runs on this version: --tier full's other versions run the unit suite and the smoke set (phone, pad), the watch
-# suite rides with the primary only, and a suite whose
-# selection is empty (--tier change with no iPad test in its areas) does not run
+# suite rides with WATCH_WITH only, and a suite whose selection is empty (--tier change with no iPad test in its areas) does not run
 suite_runs() { # suite os
   has_suite "$1" || return 1
   case "$1" in
     phone|pad) filters_for "$1" "$2"; [ "${#FILTERS[@]}" -gt 0 ] ;;
-    watch) [ "$TIER" != full ] || [ "$2" = "$PRIMARY_OS" ] ;;
+    watch) [ "$2" = "$WATCH_WITH" ] ;;
     *) return 0 ;;
   esac
 }
@@ -442,11 +449,11 @@ stagger() {
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version the suites
-# run side by side, started one after the other (stagger). The watch suite rides with the first version.
+# run side by side, started one after the other (stagger): the iPhone first, except on --tier full's primary, where the iPad starts
+# first (after the iPhone it is the longest suite there, and the one the load slows most). The watch suite rides with WATCH_WITH.
 overall=0
 RAN_ANY=0
 for k in $(seq 1 "$REPEAT"); do
-  first_os=1
   for os in $OSES; do
     RD="$OUT_DIR/run-$k/$os"
     # --resume: the pairs already green here are kept, the others run again (test_gate.py green)
@@ -454,12 +461,12 @@ for k in $(seq 1 "$REPEAT"); do
     [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
     kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    for suite in phone pad unit; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
-    if [ "$first_os" = 1 ] && suite_runs watch "$os"; then
+    order="phone pad unit"; [ "$TIER" = full ] && [ "$os" = "$PRIMARY_OS" ] && order="pad phone unit"
+    for suite in $order; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    if suite_runs watch "$os"; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
       kept watch "$wv" || JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
-    first_os=0
     if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
       RAN_ANY=1
       rm -f "$RD/memory-guard"   # a stop that came after every suite had finished green does not count against them

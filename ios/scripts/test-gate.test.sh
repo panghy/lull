@@ -493,7 +493,8 @@ rc=0; out="$(gate_in "$tmp/r19" "$tmp/o19" --resume --tier change --areas chat -
 [ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "19: a changed smoke set is refused: $out"
 
 # 20. --tier full's defaults (Clement, LUL-84): --primary-os 27.3 and --os "27.3 26.5" (the smoke pass on 26.5); an explicit
-# --primary-os or --os still wins; the watch suite runs once, with the primary; without --tier the gate keeps 26.5 then 27.3
+# --primary-os or --os still wins; the watch suite runs once, with the smoke pass (section 21); without --tier the gate keeps 26.5
+# then 27.3
 jobs_in_order() { cut -d' ' -f1 "$tmp/state/args" | tr '\n' ' '; }
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t20a" --tier full --suites "phone pad unit watch")" || rc=$?
@@ -501,8 +502,8 @@ rc=0; out="$(tier_run "$tmp/t20a" --tier full --suites "phone pad unit watch")" 
 echo "$out" | grep -q "^tier full: everything on iOS 27.3; .* on 26.5$" || fail "20: 27.3 is the primary, 26.5 the smoke pass: $out"
 [ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | grep -v '^27.0$' | uniq | tr '\n' ' ')" = "27.3 26.5 " ] || fail "20: 27.3 first: $(jobs_in_order)"
 [ "$(grep -c '^watch-' "$tmp/state/args")" = 1 ] || fail "20: the watch suite runs once: $(jobs_in_order)"
-grep -qx "watch 27.0" "$tmp/t20a/run-1/27.3/expected" || fail "20: with the primary: $(cat "$tmp/t20a/run-1/27.3/expected")"
-grep -q "^watch" "$tmp/t20a/run-1/26.5/expected" && fail "20: not with the smoke pass"
+grep -qx "watch 27.0" "$tmp/t20a/run-1/26.5/expected" || fail "20: with the smoke pass: $(cat "$tmp/t20a/run-1/26.5/expected")"
+grep -q "^watch" "$tmp/t20a/run-1/27.3/expected" && fail "20: not with the primary"
 grep -q "os=\[27.3 26.5\] .*primary=\[27.3\]" "$tmp/t20a/opts" || fail "20: the run records the defaults it used: $(cat "$tmp/t20a/opts")"
 cp "$tmp/state/args" "$tmp/t20a.args"
 : > "$tmp/state/args"
@@ -524,5 +525,46 @@ grep -q "^unit" "$here/gate/smoke.tsv" || fail "20: smoke.tsv names the unit cla
 for c in $(grep '^unit' "$here/gate/smoke.tsv" | cut -f2); do
   grep -q "LullUITests/$c\b" "$tmp/t20a.args" && fail "20: $c is a unit class, never a UI filter"
 done
+
+# 21. --tier full's order (LUL-84 Mac, Dec 21: the iPad ran 22.0 min beside unit and watch, 15.7 in full4): on the primary the iPad
+# suite starts first; the watch suite runs once, with the first other version (the smoke pass, where the load is low; it has its own
+# watch simulator, paired with no iPhone, so the iOS pass it rides with does not matter). Without --tier nothing changes.
+starts_of() { sed -n 's/^start \([a-z]*\) .*/\1/p' "$1/starts.log" | tr '\n' ' '; }
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t21a" --tier full --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] || fail "21: a full run passes: $out"
+[ "$(starts_of "$tmp/t21a/run-1/27.3")" = "pad phone unit " ] || fail "21: the iPad starts first on the primary: $(starts_of "$tmp/t21a/run-1/27.3")"
+[ "$(starts_of "$tmp/t21a/run-1/26.5")" = "phone pad unit watch " ] || fail "21: the smoke pass, then the watch: $(starts_of "$tmp/t21a/run-1/26.5")"
+[ "$(grep -c '^watch-' "$tmp/state/args")" = 1 ] || fail "21: the watch suite runs once: $(jobs_in_order)"
+grep -q "watch-with=\[26.5\]" "$tmp/t21a/opts" || fail "21: the run records where the watch suite runs: $(cat "$tmp/t21a/opts")"
+grep -q "^start watch 27.0 " <<< "$out" || fail "21: the summary shows the watch start: $out"
+# an explicit --primary-os 26.5: the watch suite rides with 27.3, now the other version
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t21b" --tier full --primary-os 26.5 --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] || fail "21b: passes: $out"
+[ "$(starts_of "$tmp/t21b/run-1/26.5")" = "pad phone unit " ] && [ "$(starts_of "$tmp/t21b/run-1/27.3")" = "phone pad unit watch " ] \
+  || fail "21b: iPad first on 26.5, the watch with 27.3: $(starts_of "$tmp/t21b/run-1/26.5")/ $(starts_of "$tmp/t21b/run-1/27.3")"
+# one version only: no smoke pass, so the watch suite still runs, once, with the primary
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t21c" --tier full --os 27.3 --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(starts_of "$tmp/t21c/run-1/27.3")" = "pad phone unit watch " ] \
+  || fail "21c: one version: the watch with it: $(starts_of "$tmp/t21c/run-1/27.3") $out"
+[ "$(grep -c '^watch-' "$tmp/state/args")" = 1 ] || fail "21c: once: $(jobs_in_order)"
+# --repeat 2: once per run
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t21d" --tier full --repeat 2 --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(grep -c '^watch-' "$tmp/state/args")" = 2 ] || fail "21d: once per repeat: $(jobs_in_order) $out"
+grep -q "^watch" "$tmp/t21d/run-2/26.5/expected" || fail "21d: with the smoke pass in run 2 too"
+# --tier change: one version, the watch with it, the order as before
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t21e" --tier change --areas "stats chat" --primary-os 27.3 --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(starts_of "$tmp/t21e/run-1/27.3")" = "phone pad unit watch " ] || fail "21e: change keeps its order: $(starts_of "$tmp/t21e/run-1/27.3") $out"
+# without --tier: unchanged, the iPhone first and the watch with the first version (26.5)
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/t21f" --suites "phone pad unit watch")" || rc=$?
+[ "$rc" -eq 0 ] || fail "21f: the default passes: $out"
+[ "$(starts_of "$tmp/t21f/run-1/26.5")" = "phone pad unit watch " ] && [ "$(starts_of "$tmp/t21f/run-1/27.3")" = "phone pad unit " ] \
+  || fail "21f: the default order: $(starts_of "$tmp/t21f/run-1/26.5")/ $(starts_of "$tmp/t21f/run-1/27.3")"
+grep -q "watch-with=\[26.5\]" "$tmp/t21f/opts" || fail "21f: recorded: $(cat "$tmp/t21f/opts")"
 
 echo "test-gate.test.sh: all passed"
