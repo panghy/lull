@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// LUL-108: the "Turn on reminders" hint on Home. LULL_NOTIF_AUTH=off is a phone that has not been asked; "denied" one that said no.
@@ -150,7 +151,7 @@ final class RemindersHintUITests: LullUITestCase {
     }
     /// The iPad has room in its scrolling column: the full card, at the default size and at AX5.
     @MainActor func testTheIPadShowsTheFullCard() throws {
-        try XCTSkipUnless(XCUIDevice.shared.userInterfaceIdiom == .pad, "iPad only")
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         for (size, name) in [(nil, "ipad-default"), ("UICTContentSizeCategoryAccessibilityXXXL", "ipad-ax5")] as [(String?, String)] {
             let app = launchAt(size, extra: ["LULL_NOTIF_AUTH": "off"])
             let h = hint(app)
