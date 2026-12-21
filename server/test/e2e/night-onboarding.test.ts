@@ -816,7 +816,43 @@ describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
     expect(feeds).toEqual([]);
   });
 
-  it.todo("LUL-117: an older baby gets no awake feed shortly after bedtime (a dream feed is fine)");
+  it("LUL-117: an older baby gets no awake feed shortly after bedtime (a dream feed is fine)", async () => {
+    // 17 weeks old, down at 7:15 PM, dream feed on. At 7:40 PM the model plans the night with
+    // a regular feed at 8:15 PM, a dream feed at 10:30 PM and a night feed at 3:30 AM.
+    const session = await ctx.signInReady({ birthDate: bornDaysAgo(119) });
+    const patched = await request("PATCH", "/api/baby", { token: session.token, body: { dreamFeed: "open" } });
+    expect(patched.status).toBe(200);
+    const sleep = event("sleep", at("19:15", -1), {}, null);
+    const rows = [
+      nightRow(sleep),
+      row("feed-4", "feed", at("20:00", -1), at("20:15", -1), at("20:30", -1), "About 3 h after the last feed."),
+      row("dream-feed", "dream_feed", at("22:15", -1), at("22:30", -1), at("22:45", -1), "Before your own bedtime."),
+      row("feed-n1", "feed", at("03:15"), at("03:30"), at("03:45"), "Usual night feed."),
+      ...NEXT_DAY,
+    ];
+    const line = "Asleep since 7:15 PM. Morning around 6:45 AM.";
+    const { plan: made } = await backfill(ctx, session.token, utc("19:40", -1), [sleep], [
+      calls(plan(rows, line), gradient("bedtime", MORNING), reply(line)),
+    ]);
+
+    // One model call: the server takes the feed out itself and does not ask the model again.
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(made.status).toBe("fresh");
+    expectNightPlan(made.rows, sleep.id);
+    const feeds = made.rows
+      .filter((r) => r.kind === "feed" || r.kind === "dream_feed")
+      .sort((a, b) => ms(a.likely) - ms(b.likely));
+    expect(feeds.map((r) => [r.id, r.likely])).toEqual([
+      ["dream-feed", utc("22:30", -1)],
+      ["feed-n1", utc("03:30")],
+    ]);
+    // What is stored is what the app pulls.
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+    expect(pulled.body.plan.rows.map((r: Row) => r.id)).not.toContain("feed-4");
+    expect((await validations(ctx, session.family.id)).join(";")).toMatch(
+      /post_bedtime_feed_dropped: feed-4 /,
+    );
+  });
 });
 
 describe("LUL-121 case 9: 07:00 is today's flow, unchanged", () => {
