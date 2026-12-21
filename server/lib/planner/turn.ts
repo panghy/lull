@@ -669,7 +669,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // (night-plan.ts). Every other plan of a night is the model's, as it was: a false start in
   // the evening still gets its new bedtime. (A second event push of the onboarding step plans
   // for reason "events" and is not held; the plan request then does not answer with that plan
-  // unless it is a plan of the night: index.ts, `requestPlan`.)
+  // unless it is a plan of the night: index.ts, `replanNow`.)
   const guardsNightPlan = !context.plan || input.reason.kind === "onboarding";
   /**
    * When the night in progress ends, for the bounds of a plan the guard holds: from this time
@@ -735,9 +735,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     ) {
       problems.push({ kind: "missing_feeds", detail: MISSING_FEEDS_DETAIL });
     }
-    if (draft.planChanged && draft.rows !== null) {
-      const nightInput = nightPlanInput(draft.rows);
-      if (guardsNightPlan) problems.push(...nightPlanProblems(nightInput));
+    if (guardsNightPlan && draft.planChanged && draft.rows !== null) {
+      problems.push(...nightPlanProblems(nightPlanInput(draft.rows)));
     }
     return problems;
   };

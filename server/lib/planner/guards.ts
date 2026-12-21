@@ -365,8 +365,9 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   // no nap could fit: an evening plan of the bedtime alone is not a day without naps. Counted
   // from now (where the plan starts) to the likely time of the first bedtime that has not
   // started. Only for a bedtime in the evening or the night (from 16:00, before 5:00): a
-  // "bedtime" at 9:10 in the morning is still a day without naps. A plan with no such bedtime
-  // (none at all, or only the night in progress) is judged as before.
+  // "bedtime" at 9:10 in the morning is still a day without naps. As before, a plan with no
+  // bedtime row at all is never "no day sleep" (the condition below), and a plan whose only
+  // bedtime is the night in progress is judged as it was.
   const nextBedtime = sleeps.find((row) => row.kind === "bedtime" && !row.sleepEventId);
   const bedtimeHour = nextBedtime ? localParts(new Date(nextBedtime.likely), zone).hour : null;
   const eveningBedtime = bedtimeHour !== null && (bedtimeHour >= 16 || bedtimeHour < 5);
@@ -381,6 +382,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     // LUL-121: in a night that is in progress the day has not begun; its naps come with the
     // plan of the morning wake.
     input.nightMorningAt == null &&
+    input.rows.some((row) => row.kind === "bedtime") &&
     napCouldFit
   ) {
     sleepProblems.push(
