@@ -186,7 +186,7 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
   // model reads that in words of its own, not as the stored key.
   const endAtApproximate = row.type === "sleep" && row.endAt !== null && payload.endedBy === "auto";
   if (endAtApproximate) {
-    const { endedBy: _mark, ...rest } = payload;
+    const { endedBy: _mark, endedByAt: _at, ...rest } = payload;
     payload = rest;
   }
   return {

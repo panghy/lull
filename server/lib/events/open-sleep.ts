@@ -36,14 +36,43 @@ export function capsOf(header: string | null | undefined): Set<string> {
 export const ENDED_BY_KEY = "endedBy";
 export const ENDED_BY_AUTO = "auto";
 
+/**
+ * Next to the mark: the `updatedAt` the server gave the sleep when it closed it (ISO). While
+ * the row's `updatedAt` is still that time, nobody has written the sleep since.
+ */
+export const ENDED_BY_AT_KEY = "endedByAt";
+
 export const isAutoEnded = (row: Pick<EventRow, "type" | "endAt" | "payload">): boolean =>
   row.type === "sleep" && row.endAt !== null && row.payload[ENDED_BY_KEY] === ENDED_BY_AUTO;
+
+/** The mark and its time, as the server writes them when it closes a sleep. */
+export const autoEndedMark = (updatedAt: Date) => ({
+  [ENDED_BY_KEY]: ENDED_BY_AUTO,
+  [ENDED_BY_AT_KEY]: updatedAt.toISOString(),
+});
+
+/** A payload without the server's keys. */
+export function withoutEndedBy(payload: Record<string, unknown>): Record<string, unknown> {
+  const { [ENDED_BY_KEY]: _mark, [ENDED_BY_AT_KEY]: _at, ...rest } = payload;
+  return rest;
+}
+
+/**
+ * True for a live sleep that the server closed and that nothing has written since: its end
+ * is still only the server's guess.
+ */
+export const untouchedSinceAutoClose = (
+  row: Pick<EventRow, "type" | "endAt" | "payload" | "updatedAt" | "deletedAt">,
+): boolean =>
+  isAutoEnded(row) &&
+  row.deletedAt === null &&
+  row.payload[ENDED_BY_AT_KEY] === row.updatedAt.toISOString();
 
 /**
  * The payload to store for a write by the app or the model. The mark belongs to the server:
  * a client can neither set it nor keep it. It stays on a sleep the server closed for as long
- * as the end is the one the server set, also when the writer does not send the key back (an
- * older app does not know it).
+ * as the end is the one the server set, also when the writer does not send the keys back (an
+ * older app does not know them).
  */
 export function ownEndedBy(
   next: { type: string; endAt: Date | null; payload: Record<string, unknown> },
@@ -55,9 +84,17 @@ export function ownEndedBy(
     next.type === "sleep" &&
     next.endAt !== null &&
     next.endAt.getTime() === stored.endAt!.getTime();
-  if (!keep && !(ENDED_BY_KEY in next.payload)) return next.payload;
-  const { [ENDED_BY_KEY]: _dropped, ...rest } = next.payload;
-  return keep ? { ...rest, [ENDED_BY_KEY]: ENDED_BY_AUTO } : rest;
+  if (!keep && !(ENDED_BY_KEY in next.payload) && !(ENDED_BY_AT_KEY in next.payload)) {
+    return next.payload;
+  }
+  const rest = withoutEndedBy(next.payload);
+  if (!keep) return rest;
+  const at = stored.payload[ENDED_BY_AT_KEY];
+  return {
+    ...rest,
+    [ENDED_BY_KEY]: ENDED_BY_AUTO,
+    ...(typeof at === "string" ? { [ENDED_BY_AT_KEY]: at } : {}),
+  };
 }
 
 /** What the store knows when it judges an open sleep. */

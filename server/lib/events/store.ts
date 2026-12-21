@@ -19,12 +19,12 @@ import { eventJson, type EventRow } from "../serialize";
 
 import {
   autoCloseEnd,
-  isAutoEnded,
-  ENDED_BY_AUTO,
-  ENDED_BY_KEY,
+  autoEndedMark,
   OpenSleepConflict,
   openSleepInfo,
   ownEndedBy,
+  untouchedSinceAutoClose,
+  withoutEndedBy,
   type OpenSleepContext,
 } from "./open-sleep";
 import {
@@ -137,23 +137,39 @@ async function openSleepConflict(
 
 /** What the server writes to a sleep it closes because another one opens at `newStart`. */
 function autoClosedFields(row: EventRow, newStart: Date, context: OpenSleepContext, now: Date) {
+  // The server's own write, stamped "now". A real wake-up still wins: `lateRealWrite`.
+  const times = wonTimes(writeTime(undefined, now), row);
   return {
     endAt: autoCloseEnd(row, newStart, context),
-    payload: { ...row.payload, [ENDED_BY_KEY]: ENDED_BY_AUTO },
-    // The server's own write, stamped "now". A real wake-up still wins: `realEndBeatsGuess`.
-    ...wonTimes(writeTime(undefined, now), row),
+    payload: { ...withoutEndedBy(row.payload), ...autoEndedMark(times.updatedAt) },
+    ...times,
   };
 }
 
 /**
- * A write that gives a sleep the server closed a real end is never stale (LUL-112): the
- * parent's "woke at 3:00" may have waited on a phone that was offline while a widget started
- * the next sleep, and its clock time is then older than the server's guess.
+ * What a stale write may still change on a sleep the server closed (LUL-112). The parent's
+ * "woke at 3:00", or their delete, may have waited on a phone that was offline while a widget
+ * started the next sleep: its clock time is then older than the server's guess, and it is
+ * still what really happened. Only while nothing but the auto-close has written the sleep
+ * since, and only this much of the older write: a real end that differs from the guess (the
+ * mark goes), or the delete. Never its other fields. Undefined: the write is just stale.
  */
-const realEndBeatsGuess = (
+function lateRealWrite(
   stored: EventRow,
-  next: { type: string; endAt: Date | null; deletedAt?: Date | null },
-) => isAutoEnded(stored) && next.type === "sleep" && next.endAt !== null && !next.deletedAt;
+  next: { type: string; endAt: Date | null; deletedAt: Date | null },
+): Partial<EventRow> | undefined {
+  if (!untouchedSinceAutoClose(stored)) return undefined;
+  if (next.deletedAt) return { deletedAt: next.deletedAt };
+  if (
+    next.type !== "sleep" ||
+    next.endAt === null ||
+    next.endAt.getTime() === stored.endAt!.getTime() ||
+    next.endAt.getTime() < stored.startAt.getTime()
+  ) {
+    return undefined;
+  }
+  return { endAt: next.endAt, payload: withoutEndedBy(stored.payload) };
+}
 
 /**
  * Locks the family for event writes and returns its current rev. The lock is the one an
@@ -276,9 +292,10 @@ function wonTimes(time: WriteTime, stored: EventRow | undefined) {
  * gets stuck. The caller must have checked that every raw event has a UUID id.
  *
  * A sleep that this push opens (a new one, or one it opens again) while the baby has a sleep
- * in progress (LUL-112): the events are judged in the order of the push, so a push that ends
- * the open sleep first is fine, and each sleep by its last version in the push, so [a new
- * sleep, the same sleep ended] opens nothing. Else, with `openSleepAsk`, the whole push is
+ * in progress (LUL-112): the whole push is applied first and the rule is judged once, on
+ * what it leaves behind. So the order inside a push does not matter ([the open sleep ended,
+ * a new sleep] and the reverse are both fine), [a new sleep, the same sleep ended] opens
+ * nothing, and a version that lost as stale does not count. Else, with `openSleepAsk`, the whole push is
  * refused (`OpenSleepConflict`); without it the other sleep is closed here, in the same
  * transaction, and comes back in `autoClosed` unless the push itself wrote that sleep (then
  * it is in `results`). The family lock makes two such pushes wait for each other, so they
@@ -348,10 +365,6 @@ export async function upsertEventsWithBefore(
         latestPlanRows,
       );
     }
-    // A sleep is judged by its last version in the push: one that the push ends, deletes or
-    // turns into another event further on opens nothing.
-    const lastVersion = new Map<string, EventInput>();
-    for (const { id, input } of parsed) if (input.ok) lastVersion.set(id, input.value);
     const autoBefore = new Map<string, EventRow>();
 
     const dirty = new Set<string>();
@@ -367,7 +380,6 @@ export async function upsertEventsWithBefore(
       }
       // `state` holds what this push has applied so far, so a second version of one event in
       // the same push is compared with the first one, not with the row in the database.
-      const wasOpen = state.has(id) && isOpenSleep(state.get(id)!);
       const status = applyInput(
         state,
         input.value,
@@ -377,33 +389,47 @@ export async function upsertEventsWithBefore(
         latestPlanRows,
         claimedRowIds,
       );
-      const opened = state.get(id)!;
-      if (
-        openSleepContext &&
-        (status === "created" || status === "updated") &&
-        !wasOpen &&
-        isOpenSleep(opened) &&
-        isOpenSleep(lastVersion.get(id)!)
-      ) {
+      if (status === "created" || status === "updated") dirty.add(id);
+      outcomes.push({ id, status });
+    }
+
+    // LUL-112, on the state the push leaves behind: the sleeps it opened (open now, not open
+    // before it). The one that started last stays open; every other sleep in progress is a
+    // conflict for a build that asks, and is closed for one that does not.
+    if (openSleepContext) {
+      const wasOpen = (id: string) => {
+        const before = beforeById.get(id);
+        return before !== undefined && isOpenSleep(before);
+      };
+      const opened = [...dirty]
+        .map((id) => state.get(id)!)
+        .filter((row) => isOpenSleep(row) && !wasOpen(row.id));
+      if (opened.length > 0) {
+        const openedIds = new Set(opened.map((row) => row.id));
+        const keeper = opened.reduce((best, row) =>
+          row.startAt.getTime() >= best.startAt.getTime() ? row : best,
+        );
+        // A sleep that was in progress before the push comes first: it is the one to ask about.
         const inProgress = [...openOutside.values(), ...state.values()]
-          .filter((row) => row.id !== id && isOpenSleep(row))
-          .sort((a, b) => b.startAt.getTime() - a.startAt.getTime());
+          .filter((row) => row.id !== keeper.id && isOpenSleep(row))
+          .sort(
+            (a, b) =>
+              Number(openedIds.has(a.id)) - Number(openedIds.has(b.id)) ||
+              b.startAt.getTime() - a.startAt.getTime(),
+          );
         if (inProgress.length > 0 && options.openSleepAsk) {
           // Thrown inside the transaction: nothing of this push is stored.
           throw await openSleepConflict(tx, inProgress[0]!, openSleepContext);
         }
         for (const row of inProgress) {
-          if (!autoBefore.has(row.id)) autoBefore.set(row.id, beforeById.get(row.id) ?? row);
+          autoBefore.set(row.id, beforeById.get(row.id) ?? row);
           state.set(row.id, {
             ...row,
-            ...autoClosedFields(row, opened.startAt, openSleepContext, now),
+            ...autoClosedFields(row, keeper.startAt, openSleepContext, now),
           });
-          openOutside.delete(row.id);
           dirty.add(row.id);
         }
       }
-      if (status === "created" || status === "updated") dirty.add(id);
-      outcomes.push({ id, status });
     }
 
     if (dirty.size > 0) {
@@ -508,7 +534,12 @@ function applyInput(
     return "created";
   }
   if (sameContent(current, input)) return "unchanged";
-  if (!realEndBeatsGuess(current, input) && isStale(time, current, now)) return "stale";
+  if (isStale(time, current, now)) {
+    const late = lateRealWrite(current, input);
+    if (!late) return "stale";
+    state.set(input.id, { ...current, ...late, ...wonTimes(time, current) });
+    return "updated";
+  }
 
   state.set(input.id, {
     ...current,
@@ -587,14 +618,24 @@ export async function patchEventWithBefore(
     });
     if (!next.ok) throw new HttpError(400, "invalid_request", next.message);
     // Editing the end of a sleep the server closed removes its mark (LUL-112).
-    const content = { ...next.value, payload: ownEndedBy(next.value, current) };
+    let content = { ...next.value, payload: ownEndedBy(next.value, current) };
     if (sameContent(current, { ...content, deletedAt: null })) {
       return { event: current, before: current, autoClosed: [] };
     }
 
     const time = writeTime(patch.updatedAt, now);
-    if (!realEndBeatsGuess(current, content) && isStale(time, current, now)) {
-      throw staleError(current);
+    if (isStale(time, current, now)) {
+      // Only a real end this edit sets may still land on the server's guess (`lateRealWrite`).
+      const late = patch.endAt
+        ? lateRealWrite(current, { type: content.type, endAt: patch.endAt, deletedAt: null })
+        : undefined;
+      if (!late) throw staleError(current);
+      content = {
+        type: current.type,
+        startAt: current.startAt,
+        endAt: late.endAt!,
+        payload: late.payload as Record<string, unknown>,
+      };
     }
     const autoClosed: AutoClosedSleep[] = [];
     let nextRev = rev;
@@ -684,7 +725,10 @@ export async function deleteEventWithBefore(
     if (current.deletedAt) return { event: current, before: current };
 
     const time = writeTime(clientTime, now);
-    if (isStale(time, current, now)) throw staleError(current);
+    // A delete that waited offline still removes a sleep that only the server has closed.
+    if (isStale(time, current, now) && !untouchedSinceAutoClose(current)) {
+      throw staleError(current);
+    }
     const times = wonTimes(time, current);
     const deleted = await writeEvent(tx, session, rev, id, { deletedAt: times.updatedAt, ...times });
     return { event: deleted, before: current };

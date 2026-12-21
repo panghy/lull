@@ -315,8 +315,9 @@ with `409 { "error": { "code": "open_sleep", … }, "openSleep": … }` and noth
 without it the write is stored and the server ends the other sleep in the same transaction (at
 the new start, capped by the age's nap length or the night's planned morning wake), marks it
 `endedBy: "auto"` (in `payload`, and as a top-level key of the event JSON) and returns it in
-`autoClosed`. Editing the `endAt` removes the mark, and a real end always wins over the guess,
-whatever its `updatedAt`. The rule lives in `lib/events/open-sleep.ts`; the header, the 409
+`autoClosed`. Editing the `endAt` removes the mark. While only the server has written the closed
+sleep, an older write that brings a real end, or a delete, still lands (only that end or that
+delete is taken). A push is applied as a whole and the rule is judged on what it leaves behind. The rule lives in `lib/events/open-sleep.ts`; the header, the 409
 body and the mark are written out in [`ios/API.md`](../ios/API.md) ("Starting a sleep while
 one is open"). "Never two open sleeps" relies on the family row lock: every event write takes
 it first in its transaction (`lockFamily`, `SELECT … FOR NO KEY UPDATE`), and under READ

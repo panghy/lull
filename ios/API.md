@@ -108,8 +108,10 @@ or turns another event into a sleep with no end. What the server does depends on
   else must-wake; else its planned length), or `null` when the plan says nothing. `startedBy`: the member who logged
   it (`name` is `null` without a display name; the whole object is `null` for an event with no member); compare
   `memberId` with your own to say "Sam started a nap at 2:10 PM". The whole push is refused, whatever else it holds.
-  A push is judged in its order, so `[the open sleep with an endAt, the new sleep]` in one push is stored. A sleep is judged by its last version in the push: `[a new sleep, the same sleep with an endAt]`
-  opens nothing and is stored. A repeat of a sleep the server already has is `unchanged`, never a 409. A `PATCH`
+  A push is applied as a whole and judged on what it leaves behind, so the order inside it does not matter:
+  `[the open sleep with an endAt, the new sleep]` and the reverse are both stored, and
+  `[a new sleep, the same sleep with an endAt]` opens nothing. A version that loses as `stale` does not count: if
+  the push still leaves a second sleep open, it is refused. A repeat of a sleep the server already has is `unchanged`, never a 409. A `PATCH`
   that would open a second sleep gets the same 409. Two phones that start a sleep at the same moment:
   one is stored, the other gets this 409. So "woke earlier" can also be one push: the open sleep with its `endAt`,
   then the new sleep.
@@ -128,9 +130,14 @@ or turns another event into a sleep with no end. What the server does depends on
   reader (`POST /events`, `PATCH /events/:id`, `GET /sync`, chat `events`): as a top-level key of the event, which is the one the app reads (it is
   also in `payload.endedBy`, where the server stores it). The key is absent on every other event. Its end is a guess: show it as
   approximate. The key belongs to the server: an edit that changes `endAt` (the parent fixes the wake-up) removes
-  it, an edit of anything else keeps it also when the app does not send it back, and a client cannot set it. A write
-  that gives such a sleep a real `endAt` always wins, also with an `updatedAt` older than the server's guess (a
-  "woke up" that waited in an offline queue): it is never `stale`.
+  it, an edit of anything else keeps it also when the app does not send it back, and a client cannot set it. `payload` also holds
+  `endedByAt`, the server's own note of when it closed the sleep; the app ignores it.
+- **A real wake-up, or a delete, that waited offline.** While nothing but the server's close has written the sleep,
+  a write with an older `updatedAt` (normally `stale`) still lands in two cases: one that brings an `endAt`
+  different from the guess (a queued "woke at 3:00 PM"), and a delete (`deletedAt` in a push, or
+  `DELETE /events/:id?updatedAt=`). Of the older write the server takes only that: the new `endAt` (and the mark
+  goes), or the delete; never its `startAt`, `type` or `payload`. Once anyone has edited or deleted the sleep
+  after the guess, an older write is `stale` again.
 - **Ask Lull.** With the cap on the `POST /chat` request, "he's asleep" while a sleep is open logs nothing: the model
   is told about the open sleep and asks when the baby woke. Without the cap the sleep is logged, the earlier one is
   closed as above, and the turn has a receipt for each: "Ended nap 2:10–4:10 PM (the end is a guess)", which has no
