@@ -98,6 +98,7 @@ import {
 } from "../tools/schemas";
 
 import { contextForModel, loadContext, type PlanningContext } from "./context";
+import { RECEIPT_CLOCK } from "../hour-cycle";
 import { logBareTimes } from "./bare-time-metric";
 import { refusalLogLine, type Refusal } from "./refusal-log";
 import {
@@ -1375,7 +1376,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const receiptRows: NewChatRow[] = draft.receipts.map((receipt) => ({
     kind: "receipt",
     visible: true,
-    content: { text: receipt.text, undo: receipt.undo },
+    // LUL-93: the times of the text are 24-hour (`describeEvent`); the mark says so.
+    content: { text: receipt.text, undo: receipt.undo, clock: RECEIPT_CLOCK },
   }));
 
   const turnLogRev = Math.max(

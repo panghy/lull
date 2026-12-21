@@ -485,8 +485,8 @@ describe("Scenario 7: update_plan and set_sleep_gradient totals integration", ()
       null,
       { takenMl: 118 },
     );
-    expect(describeEvent(bottle1, TZ, "ml")).toBe("bottle 118 ml at 7:00");
-    expect(describeEvent(bottle1, TZ, "oz")).toBe("bottle 4 oz at 7:00");
+    expect(describeEvent(bottle1, TZ, "ml")).toBe("bottle 118 ml at 07:00");
+    expect(describeEvent(bottle1, TZ, "oz")).toBe("bottle 4 oz at 07:00");
 
     const dOz = {
       ...plannerDraft([bottle1]),
