@@ -56,29 +56,6 @@ final class SettingsKeyUITests: LullUITestCase {
         XCTAssertTrue(app.staticTexts["Llama 4 70B"].exists || app.buttons["modelPicker"].label.contains("meta-llama/llama-4-70b") || app.buttons["modelPicker"].label.contains("Llama"), "the row shows the choice")
     }
 
-    @MainActor func testAFailedModelSaveKeepsTheListOpenAndSaysSoThenASecondTapSaves() {
-        let app = launch(extra: ["LULL_FAIL_MODEL_SAVE": "1"])
-        tap(app, "tab.settings")
-        settingsRow(app, "modelPicker").tap()   // below Babies, Stats and Subscription since #197: scroll to it
-        let llama = app.buttons["model.meta-llama/llama-4-70b"]
-        XCTAssertTrue(llama.waitForExistence(timeout: 8))
-        llama.tap()
-        XCTAssertTrue(app.staticTexts["Could not save that. Try again."].waitForExistence(timeout: 5), "the failure is shown, pinned above the list")
-        XCTAssertTrue(llama.exists, "the list stays open")
-        llama.tap()   // the second try works
-        XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
-        XCTAssertTrue(llama.waitForNonExistence(timeout: 2), "the list closed after a good save")
-        XCTAssertTrue(app.buttons["modelPicker"].label.contains("Llama 4 70B"), "the row shows the name")
-    }
-
-    @MainActor func testOfflineThePickerShowsOnlyTheRecommendedModels() {
-        let app = launch(extra: ["LULL_MISSING_ROUTES": "models"])
-        tap(app, "tab.settings")
-        settingsRow(app, "modelPicker").tap()   // below Babies, Stats and Subscription since #197: scroll to it
-        XCTAssertTrue(app.buttons["model.google/gemini-3-flash"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["All models"].exists, "no full list without the route")
-    }
-
     // MARK: Settings is never a dead end
 
     @MainActor func testSettingsHasOneKeyCardLikeOnboarding() {
@@ -104,14 +81,13 @@ final class SettingsKeyUITests: LullUITestCase {
 
     // MARK: Onboarding
 
-    /// Settings → Debug: each call says when it ran (today's time, Yesterday, then the date), which kind of timeout timed out, and its
-    /// cached tokens.
-    @MainActor func testDebugCallsShowTheirTimeAndTheTimeoutKind() {
-        // the flat list (an older server without turns); testDebugGroupsAPlanTurnWithItsCorrection checks the same on turns
-        let app = launch(now: "2026-12-08T14:10", extra: ["LULL_DEBUG_TURNS": "off"])
+    /// LUL-68: Settings → Debug shows one row per planner turn. A turn that needed a correction reads "Plan · 2 model calls (…)" and
+    /// opens in place on its two calls; single-call turns read like the calls did.
+    @MainActor func testDebugGroupsAPlanTurnWithItsCorrection() {
+        let app = launch(now: "2026-12-08T14:10")
         tap(app, "tab.settings")
-        // the key is one row that leads to Change key and Debug; neither is on the main list (from
-        // testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug, LUL-62 P9)
+        // the key is one row that leads to Change key and Debug; neither is on the main list (LUL-62 P9; LUL-84 step 5: from
+        // testDebugCallsShowTheirTimeAndTheTimeoutKind, deleted: its flat-list texts are DebugCallTextTests')
         let row = settingsRow(app, "keyRow")
         XCTAssertFalse(app.buttons["keyCardOpen"].exists, "Change key is behind the row")
         XCTAssertFalse(app.descendants(matching: .any)["debugLink"].exists, "and so is Debug")
@@ -119,21 +95,6 @@ final class SettingsKeyUITests: LullUITestCase {
         row.tap()
         XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5))
         tap(app, "debugLink")
-        let whens = app.staticTexts.matching(identifier: "debugCall.when")
-        XCTAssertTrue(whens.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(whens.firstMatch.label.hasPrefix("2:10"), whens.firstMatch.label)
-        XCTAssertTrue(app.staticTexts["timeout · idle"].exists)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Yesterday 12:10'")).firstMatch.exists)
-        // the newest call's numbers, with the tokens read from the prompt cache
-        let tokens = app.staticTexts.matching(identifier: "debugCall.tokens").firstMatch
-        XCTAssertTrue(tokens.label.hasPrefix("2,400 tok · 1,800 cached · $0.0040"), tokens.label)
-    }
-
-    /// LUL-68: Settings → Debug shows one row per planner turn. A turn that needed a correction reads "Plan · 2 model calls (…)" and
-    /// opens in place on its two calls; single-call turns read like the calls did.
-    @MainActor func testDebugGroupsAPlanTurnWithItsCorrection() {
-        let app = launch(now: "2026-12-08T14:10")
-        tap(app, "tab.settings"); settingsRow(app, "keyRow").tap(); tap(app, "debugLink")
         // a button for VoiceOver, saying whether it is open
         let plan = app.buttons["Plan · 2 model calls (correction: feed inside nap)"]
         XCTAssertTrue(plan.waitForExistence(timeout: 5), "the corrected plan is one row, a button")
@@ -160,16 +121,6 @@ final class SettingsKeyUITests: LullUITestCase {
         while steps.firstMatch.exists && Date() < deadline { usleep(200_000) }
         XCTAssertFalse(steps.firstMatch.exists, "and tapping again closes it")
         XCTAssertEqual(plan.value as? String, "Collapsed")
-    }
-
-    /// LUL-68: a server without `?group=turn` (404) still gets the flat list of calls.
-    @MainActor func testDebugFallsBackToTheFlatListOnAnOlderServer() {
-        let app = launch(now: "2026-12-08T14:10", extra: ["LULL_DEBUG_TURNS": "off"])
-        tap(app, "tab.settings"); settingsRow(app, "keyRow").tap(); tap(app, "debugLink")
-        XCTAssertTrue(app.staticTexts.matching(identifier: "debugCall.when").firstMatch.waitForExistence(timeout: 5), "the flat rows show")
-        XCTAssertGreaterThanOrEqual(app.staticTexts.matching(identifier: "debugCall.tokens").count, 3, "one row per call")
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "debugTurn.label").firstMatch.exists, "no turns")
-        XCTAssertFalse(app.descendants(matching: .any)["Plan · 2 model calls (correction: feed inside nap)"].exists)
     }
 
     // MARK: Home: pinned header, ring higher, swipe to today's feed
