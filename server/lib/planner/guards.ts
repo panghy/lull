@@ -1633,7 +1633,8 @@ const MENINGITIS_SIGNS = anyOf([
   "high[- ]?pitched (?:cry|crying|scream(?:s|ing)?|wail(?:s|ing)?|moan(?:s|ing)?)",
   "(?:cry\\w*|scream\\w*|wail\\w*|shriek\\w*)[^.;?!]{0,30}?\\bhigh[- ]?pitched",
   "blotchy and (?:cold|clammy)|(?:cold|clammy) and blotchy",
-  `(?:weak|whimpering|feeble) (?:cry|crying)|crying weakly|(?:only|just) whimper(?:s|ing)(?!${IN_SLEEP})`,
+  // "Just whimpering" on its own is the generic line (P&D, Dec 21): see VAGUE_SIGNS.
+  "(?:weak|whimpering|feeble) (?:cry|crying)|crying weakly",
   "mottled|blotchy skin|(?:grey|gray|greyish|grayish|ashen) skin",
   "skin\\s+(?:(?:is|are|looks?|looking|seems?|went|gone|turned|turning|going|was|a|bit|really|very|quite|all|so)\\s+){1,3}(?:mottled|blotchy|pale|grey|gray|greyish|grayish|ashen)",
   "(?:very|really|so|deathly|unusually) pale",
