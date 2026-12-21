@@ -224,6 +224,28 @@ import XCTest
         }
     }
 
+    /// Was HomeUITests.testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft. A two-line banner (LULL_DECISION=putdown at
+    /// 14:35) with the zone bar: the ring (its box; its anchor times are drawn inside it) ends above whatever is pinned under it. Where
+    /// the bar is pinned (the 17 Pro) it says the time left; where it scrolls under the ring (the SE, 375 wide) it does not, so no
+    /// half-faded "opens in" peeks out above the banner. The UI test ran only the branch its phone gave (the gate's 17 Pro: pinned);
+    /// the SE half is new to the gate.
+    func testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft() async throws {
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
+            let store = try await mockStore(now: "2026-12-08T14:35", decision: "putdown")
+            let h = try await render(store, settled: ["decisionBanner", "dayRing", "zoneBar"], device: device)
+            let ring = h.frame("dayRing"), banner = h.frame("decisionBanner"), bar = h.frame("zoneBar")
+            print("LUL-84 layout: testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft \(device.name) dayRing=\(ring) decisionBanner=\(banner) zoneBar=\(bar) zoneLeft=\(h.frames["zoneLeft"].map { "\($0)" } ?? "none")")
+            XCTAssertLessThanOrEqual(ring.maxY, min(banner.minY, bar.minY) + 0.5, "\(device.name): the anchors are above what is pinned")
+            if device.size.width < 380 {
+                XCTAssertNil(h.frames["zoneLeft"], "\(device.name): the bar scrolls under the ring: no half-faded 'opens in' above the banner")
+            } else {
+                XCTAssertNotNil(h.frames["zoneLeft"], "\(device.name): a pinned bar says the time left")
+            }
+            await h.close()
+            harness = nil
+        }
+    }
+
     /// Was UndoCapsuleUITests.testAtALargeTextSizeItDropsBelowTheChipRowCentred. At a large text size (AX-L, the UI test's
     /// UICTContentSizeCategoryAccessibilityL, .accessibility2) "Diaper saved · Undo" does not fit beside the chip: it floats just below the chip row,
     /// centred, at most 360 wide, and Home does not move for it (the ring's top and height as before it showed). Undo is reachable: in

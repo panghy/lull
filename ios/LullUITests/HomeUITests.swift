@@ -81,22 +81,8 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "still there after a scroll")
     }
 
-    /// On any phone: a two-line banner. Where the zone bar is pinned it says the time left; where it scrolls under the ring (a short
-    /// phone) it does not, so no half-faded line peeks out above the banner. The ring's anchor times stay above the pinned section.
-    @MainActor func testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft() {
-        let app = launch(now: "2026-12-08T14:35", extra: ["LULL_DECISION": "putdown"])
-        let banner = app.descendants(matching: .any)["decisionBanner"].firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 8))
-        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
-        let bar = app.descendants(matching: .any)["zoneBar"].firstMatch
-        XCTAssertTrue(bar.exists)
-        XCTAssertLessThanOrEqual(ring.frame.maxY, min(banner.frame.minY, bar.frame.minY) + 0.5, "the anchors are above what is pinned")
-        if app.windows.firstMatch.frame.width < 380 {   // an SE (375 wide): the bar scrolls under the ring and says no time left
-            XCTAssertFalse(app.staticTexts["zoneLeft"].exists, "no half-faded 'opens in' above the banner")
-        } else {
-            XCTAssertTrue(app.staticTexts["zoneLeft"].exists, "a pinned bar says the time left")
-        }
-    }
+    // With a tall banner the ring's times show, and a scrolled zone bar has no time left (17 Pro and SE): HomeLayoutTests.
+    // testWithATallBannerTheRingsTimesShowAndAScrolledZoneBarHasNoTimeLeft (LUL-84 step 6b): rendered, no launch.
 
     /// Offline the pulls fail, so the plan is stale: one quiet line, "Plan not refreshed · Try again", its note saying offline. The offline
     /// line steps aside for it.
