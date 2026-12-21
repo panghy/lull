@@ -124,7 +124,7 @@ import XCTest
         let g = Gradient(cueFrom: t(15, 30), idealDown: t(16, 30), mustDownBy: t(17), shouldWakeBy: t(16, 0), mustWakeBy: t(16, 30))
         let plan = PlanDTO(rows: [PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(15, 30), likely: t(16, 30), latest: t(17), gradient: g)], dayStart: t(7), createdAt: t(7))
         let sleep = EventDTO(id: "s", type: EventKind.sleep, start: t(14, 30), end: nil, updatedAt: t(14, 30))
-        var nudges = LocalNudges(center: PlannerFieldsTests.FakeCenter()); nudges.calendar = cal
+        let nudges = LocalNudges(center: PlannerFieldsTests.FakeCenter()); nudges.calendar = cal
         let pts = nudges.points(plan: plan, events: [sleep], now: t(6))
         return pts.first { $0.id == "n1.should" }?.title ?? "none"
     }

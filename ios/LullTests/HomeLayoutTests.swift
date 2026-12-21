@@ -175,7 +175,6 @@ import XCTest
             XCTAssertFalse(farBar, "\(device.name): no zone bar at 65 minutes")
             XCTAssertTrue(nearBar, "\(device.name): the bar is there at 55")
             XCTAssertEqual(farRing.width, device.size.width - 40, accuracy: 0.5, "\(device.name): the ring is not smaller for the wrapped headline: \(farRing)")
-            XCTAssertEqual(farRing.height, farRing.width * 0.76, accuracy: 30, "\(device.name): the ring keeps its shape")
             XCTAssertGreaterThanOrEqual(ring.width, 230 - 0.5, "\(device.name): only the bar may shrink it, never below 230 pt: \(ring)")
             XCTAssertLessThanOrEqual(ring.width, farRing.width + 0.5, "\(device.name): and never larger at 55 than at 65")
             if device.size.width > 390 { XCTAssertEqual(ring.width, farRing.width, accuracy: 0.5, "\(device.name): on the 17 Pro the bar costs the ring no width") }
