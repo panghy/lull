@@ -5,16 +5,24 @@ import XCTest
 /// TF45 (the TF44 shot at the largest text size: "Feeding · L…", "Started / 3:03p"): the ring's text fits inside the ring at the largest
 /// Dynamic Type size, measured, on the real rings. It renders text with `ImageRenderer`, so it runs on the Mac (not the Linux harness).
 ///
-/// The agreed wrap (P&D): the label and the subline may take two lines; "Feeding · Left" that cannot fit one line reads "Feeding" / "Left",
-/// no dot (`WatchAODRing.wrappedLabel`); they shrink to `minimumTextScale` before anything truncates, and the label keeps its lines before
-/// the subline gives way.
+/// The agreed wrap (P&D): "Feeding · Left" stays on one line if it fits shrunk by at most 10% (`oneLineMinimumScale`); otherwise it reads
+/// "Feeding" / "Left", no dot (`WatchAODRing.wrappedLabel`), at full size: the wrapped form never shrinks. Other labels and the subline may
+/// take two lines and shrink to `minimumTextScale` before anything truncates, and the label keeps its lines before the subline gives way.
 final class Lul53AODRingFitTests: XCTestCase {
     /// The real rings' diameters, measured on the NoMac watchOS 27.2 simulators (TF45, fee0018): the ring's frame is set by the screen's safe
     /// area at run time, so it cannot be derived off-device. 42 mm (Series 11) is compact, 49 mm (Ultra 3) is not.
     static let rings: [(name: String, diameter: CGFloat, compact: Bool)] = [("42 mm", 153, true), ("49 mm", 172.5, false)]
 
-    @MainActor private func size(_ s: String, _ font: Font) -> CGSize {
-        let r = ImageRenderer(content: Text(s).font(font).fixedSize().environment(\.dynamicTypeSize, .accessibility5))
+    /// Every subline form, at its widest: each "<word> <time>" prefix at 12:59p, and the elapsed lines at 10h 59m.
+    static let sublines = ["Wake by", "Ideal", "Down by", "Due", "Feed", "Dream feed", "Nap", "Bed", "Started"].map { $0 + " 12:59p" }
+        + ["Awake 10h 59m", "Asleep 10h 59m"]
+
+    @MainActor private func size(_ s: String, _ font: Font, _ type: DynamicTypeSize = .accessibility5) -> CGSize {
+        render(Text(s).font(font).fixedSize(), type)
+    }
+
+    @MainActor private func render(_ view: some View, _ type: DynamicTypeSize) -> CGSize {
+        let r = ImageRenderer(content: view.environment(\.dynamicTypeSize, type))
         r.scale = 1
         guard let image = r.cgImage else { return CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude) }
         return CGSize(width: image.width, height: image.height)
@@ -31,18 +39,41 @@ final class Lul53AODRingFitTests: XCTestCase {
         }.min()!
     }
 
+    /// P&D (B): at default text "Feeding · Left" and "Feeding · Right" stay on one line on both real rings, shrunk by at most 10%; the
+    /// real label view (`WatchAODRingLabel`) draws one line there, and two at the largest size.
+    @MainActor func testFeedingWithASideFitsOneLineAtDefaultTextShrinkingAtMostTenPercent() {
+        for ring in Self.rings {
+            let side = WatchAODRingView.textBlockSide(diameter: ring.diameter, compact: ring.compact)
+            let font = LullActivityFont.ui(ring.compact ? 14 : 15, .semibold)
+            let line = size("Feeding", font, .large).height
+            for label in ["Feeding · Left", "Feeding · Right"] {
+                XCTAssertLessThanOrEqual(size(label, font, .large).width * WatchAODRing.oneLineMinimumScale, side, "\(ring.name): \(label)")
+                let drawn = render(WatchAODRingLabel(label: label, compact: ring.compact).frame(width: side), .large)
+                XCTAssertLessThan(drawn.height, line * 1.5, "\(ring.name): \(label) is one line at default text: \(drawn)")
+                let largest = render(WatchAODRingLabel(label: label, compact: ring.compact).frame(width: side), .accessibility5)
+                XCTAssertGreaterThan(largest.height, size("Feeding", font).height * 1.5, "\(ring.name): \(label) wraps at the largest size")
+            }
+        }
+    }
+
     @MainActor func testEveryLabelAndTheLongestSublineFitTheRealRingsAtTheLargestTextSize() {
         let scale = WatchAODRingView.minimumTextScale
         for ring in Self.rings {
             let side = WatchAODRingView.textBlockSide(diameter: ring.diameter, compact: ring.compact)
             let labelFont = LullActivityFont.ui(ring.compact ? 14 : 15, .semibold), subFont = LullActivityFont.ui(ring.compact ? 12 : 13, .medium)
             for label in WatchAODRing.allowedLabels {
-                XCTAssertLessThanOrEqual(twoLineWidth(label, labelFont) * scale, side, "\(ring.name): \"\(label)\" fits in two lines at the largest size")
+                // the wrapped "Feeding" / "<side>" never shrinks; every other label may, to minimumTextScale
+                let floor = WatchAODRing.wrappedLabel(label) == nil ? scale : 1
+                XCTAssertLessThanOrEqual(twoLineWidth(label, labelFont) * floor, side, "\(ring.name): \"\(label)\" fits in two lines at the largest size")
             }
-            XCTAssertLessThanOrEqual(twoLineWidth("Started 12:59p", subFont) * scale, side, ring.name)
+            // review nit 2: every subline form the ring shows (WatchAODRing.isAllowedSubline), at its widest time
+            for sub in Self.sublines {
+                XCTAssertTrue(WatchAODRing.isAllowedSubline(sub), sub)
+                XCTAssertLessThanOrEqual(twoLineWidth(sub, subFont) * scale, side, "\(ring.name): \"\(sub)\"")
+            }
             // and the three blocks stack inside it: two label lines, the timer, two subline lines, all at the floor scale
             let timer = size("12:—", .system(size: ring.compact ? 30 : 34, weight: .bold, design: .rounded)).height
-            let stack = (2 * size("Feeding", labelFont).height + timer + 2 * size("Started", subFont).height) * scale + 2
+            let stack = 2 * size("Feeding", labelFont).height + (timer + 2 * size("Started", subFont).height) * scale + 2
             XCTAssertLessThanOrEqual(stack, side, "\(ring.name): label, timer and subline stack inside the ring: \(stack) of \(side)")
         }
     }

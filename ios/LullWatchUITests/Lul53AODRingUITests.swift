@@ -80,10 +80,13 @@ final class Lul53AODRingUITests: XCTestCase {
     /// runs it on both the 42 and the 49 mm simulators. P&D: if hiding the scroll bar ever costs ring geometry, the bar stays.
     @MainActor func testTheBreastSheetsAODRingIsNowsRingSameSizeSamePlace() {
         for largest in [false, true] {
-            let now = aodRingFrame("nursing", inside: nil, largestText: largest)
-            let breast = aodRingFrame("breastrun", inside: "breastAOD", largestText: largest)
+            let (now, screenWidth) = aodRingFrame("nursing", inside: nil, largestText: largest)
+            let (breast, _) = aodRingFrame("breastrun", inside: "breastAOD", largestText: largest)
             let note = "largest text \(largest): Now \(now), breast sheet \(breast)"
             XCTAssertGreaterThan(now.width, 100, note)
+            // review nit 1: Now's ring is still the size the fit test measures against (Lul53AODRingFitTests.rings)
+            XCTAssertEqual(min(now.width, now.height), Self.fitTestDiameter(screenWidth: screenWidth), accuracy: 2,
+                           "Now's ring drifted from the fit test's measured size; update both: " + note)
             XCTAssertEqual(breast.width, now.width, accuracy: 2, "same size: " + note)
             XCTAssertEqual(breast.height, now.height, accuracy: 2, "same size: " + note)
             XCTAssertEqual(breast.midX, now.midX, accuracy: 2, "same place: " + note)
@@ -91,8 +94,12 @@ final class Lul53AODRingUITests: XCTestCase {
         }
     }
 
+    /// The ring sizes the fit test measures against (Lul53AODRingFitTests.rings, NoMac watchOS 27.2): the smaller screen is 42 mm.
+    static let fitTestRings: [(name: String, diameter: CGFloat)] = [("42 mm", diameter: 153), ("49 mm", diameter: 172.5)]
+    static func fitTestDiameter(screenWidth: CGFloat) -> CGFloat { screenWidth < 195 ? fitTestRings[0].diameter : fitTestRings[1].diameter }
+
     /// The wrist-down ring's frame for a scenario, found inside `container` when given (the breast sheet), after the cross-fade.
-    @MainActor private func aodRingFrame(_ scenario: String, inside container: String?, largestText: Bool) -> CGRect {
+    @MainActor private func aodRingFrame(_ scenario: String, inside container: String?, largestText: Bool) -> (CGRect, screenWidth: CGFloat) {
         let app = launch(scenario, aod: true, largestText: largestText)
         defer { app.terminate() }
         var root: XCUIElement = app
@@ -103,7 +110,7 @@ final class Lul53AODRingUITests: XCTestCase {
         let ring = root.descendants(matching: .any)["aodRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 10), scenario)
         sleep(1)
-        return ring.frame
+        return (ring.frame, app.windows.firstMatch.frame.width)
     }
 
     // MARK: Shots for P&D (attached)
