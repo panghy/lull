@@ -24,6 +24,8 @@ import { at, plan, reply, row, TIME_ZONE, utc } from "../planner-helpers";
 
 const CAP = { "x-lull-caps": "open-sleep-ask" };
 const MINUTE = 60_000;
+/** The payload of a sleep the server closed: the mark, and when the server set it. */
+const AUTO = { endedBy: "auto", endedByAt: expect.any(String) };
 
 /** The test baby is born on 2026-09-01: 98 days old on the scenario day ("3 months"). */
 const AGE_DAYS = 98;
@@ -128,7 +130,7 @@ describe("LUL-112: a sleep starts while one is open", () => {
       expect(NAP_TOP_MIN).toBe(120);
       expect(closed.endAt?.toISOString()).toBe(plusMin(utc("14:10"), NAP_TOP_MIN));
       expect(closed.endAt?.toISOString()).not.toBe(utc("18:00"));
-      expect(closed.payload).toEqual({ endedBy: "auto" });
+      expect(closed.payload).toEqual(AUTO);
       // The new sleep is the one in progress, and carries no mark.
       const fresh = await stored(next.id);
       expect(fresh.endAt).toBeNull();
@@ -153,7 +155,7 @@ describe("LUL-112: a sleep starts while one is open", () => {
       expect(res.status).toBe(200);
       const closed = await stored(nap.id);
       expect(closed.endAt?.toISOString()).toBe(utc("14:40"));
-      expect(closed.payload).toEqual({ endedBy: "auto" });
+      expect(closed.payload).toEqual(AUTO);
       expect(await openCount()).toBe(1);
     });
 
@@ -629,6 +631,123 @@ describe("LUL-112: a sleep starts while one is open", () => {
     });
   });
 
+  describe("the rule is judged on what the push leaves behind", () => {
+    for (const [label, headers] of [
+      ["with the cap", CAP],
+      ["without the cap", {}],
+    ] as const) {
+      for (const [clock, endedAt] of [
+        ["the same clock time", "15:00"],
+        ["an older clock time", "14:59"],
+      ] as const) {
+        it(`${label}: [a new sleep, the same sleep ended with ${clock}] leaves the new sleep open`, async () => {
+          const session = await ready();
+          ctx.setNow(utc("14:10"));
+          const open = sleepStart(at("14:10"));
+          await push(session.token, [open]);
+          ctx.setNow(utc("15:30"));
+          const fresh = sleepStart(at("15:00"), { updatedAt: utc("15:00") });
+
+          const res = await push(
+            session.token,
+            [fresh, { ...fresh, endAt: at("15:20"), updatedAt: utc(endedAt) }],
+            headers,
+          );
+
+          if ("x-lull-caps" in headers) {
+            expect(res.status, JSON.stringify(res.body)).toBe(409);
+            expect(res.body).toMatchObject({
+              error: { code: "open_sleep" },
+              openSleep: { id: open.id },
+            });
+            expect(await sleeps()).toHaveLength(1);
+            expect((await stored(open.id)).endAt).toBeNull();
+          } else {
+            expect(res.status).toBe(200);
+            expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "stale"]);
+            expect((await stored(fresh.id)).endAt).toBeNull();
+            const closed = await stored(open.id);
+            expect(closed.endAt?.toISOString()).toBe(utc("15:00"));
+            expect(closed.payload).toEqual(AUTO);
+          }
+          expect(await openCount()).toBe(1);
+        });
+      }
+
+      it(`${label}: a stored sleep opened again, then ended by a stale version, counts as open`, async () => {
+        const session = await ready();
+        ctx.setNow(utc("14:50"));
+        const target = sleepStart(at("14:10"), { endAt: at("14:40"), updatedAt: utc("14:40") });
+        const forgotten = sleepStart(at("13:00"));
+        await push(session.token, [target, forgotten]);
+        ctx.setNow(utc("15:00"));
+
+        const res = await push(
+          session.token,
+          [
+            { ...target, endAt: null, updatedAt: utc("14:58") },
+            { ...target, endAt: at("14:40"), updatedAt: utc("14:57") },
+          ],
+          headers,
+        );
+
+        if ("x-lull-caps" in headers) {
+          expect(res.status).toBe(409);
+          expect((await stored(target.id)).endAt).not.toBeNull();
+          expect((await stored(forgotten.id)).endAt).toBeNull();
+        } else {
+          expect(res.status).toBe(200);
+          expect(res.body.results.map((r: any) => r.status)).toEqual(["updated", "stale"]);
+          expect((await stored(target.id)).endAt).toBeNull();
+          expect((await stored(forgotten.id)).payload).toEqual(AUTO);
+        }
+        expect(await openCount()).toBe(1);
+      });
+
+      it(`${label}: [a new sleep, then the open sleep ended] is taken in that order too`, async () => {
+        const session = await ready();
+        ctx.setNow(utc("14:10"));
+        const open = sleepStart(at("14:10"));
+        await push(session.token, [open]);
+        ctx.setNow(utc("15:00"));
+        const next = sleepStart(at("15:00"));
+
+        const res = await push(
+          session.token,
+          [next, { ...open, endAt: at("14:50"), updatedAt: utc("15:00") }],
+          headers,
+        );
+
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "updated"]);
+        expect(res.body).not.toHaveProperty("autoClosed");
+        const ended = await stored(open.id);
+        expect(ended.endAt?.toISOString()).toBe(utc("14:50"));
+        expect(ended.payload).toEqual({});
+        expect(await openCount()).toBe(1);
+      });
+    }
+
+    it("two new open sleeps in one push: the cap refuses, an older build keeps the later one", async () => {
+      const session = await ready();
+      ctx.setNow(utc("15:00"));
+      const first = sleepStart(at("14:10"));
+      const second = sleepStart(at("14:50"));
+
+      const refused = await push(session.token, [first, second], CAP);
+      expect(refused.status).toBe(409);
+      expect(await sleeps()).toHaveLength(0);
+
+      const taken = await push(session.token, [first, second]);
+      expect(taken.status).toBe(200);
+      expect((await stored(first.id)).endAt?.toISOString()).toBe(utc("14:50"));
+      expect((await stored(first.id)).payload).toEqual(AUTO);
+      expect((await stored(second.id)).endAt).toBeNull();
+      expect(taken.body.results[0].event).toMatchObject({ endedBy: "auto" });
+      expect(taken.body).not.toHaveProperty("autoClosed");
+    });
+  });
+
   describe("a real wake-up after the server's guess", () => {
     /** Nap at 2:10 PM; "woke at 3:00 PM" waits on a phone offline; a widget starts a sleep at 3:30 PM. */
     async function offlineStory() {
@@ -667,6 +786,132 @@ describe("LUL-112: a sleep starts while one is open", () => {
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(res.body.event).toMatchObject({ endAt: utc("15:00"), payload: {} });
       expect(res.body.event).not.toHaveProperty("endedBy");
+    });
+
+    it("(a) does not bring back a sleep the parent deleted after the guess", async () => {
+      const { session, nap } = await offlineStory();
+      ctx.setNow(utc("15:40"));
+      await request("DELETE", `/api/events/${nap.id}`, { token: session.token });
+
+      const res = await push(session.token, [
+        { ...nap, endAt: at("15:00"), updatedAt: utc("15:00") },
+      ]);
+      expect(res.body.results[0].status).toBe("stale");
+      const late = await patch(session.token, nap.id, { endAt: at("15:00"), updatedAt: utc("15:00") });
+      expect(late.status).toBe(404);
+      expect((await stored(nap.id)).deletedAt).not.toBeNull();
+    });
+
+    it("(b) is only for a write that brings a new end, and only while nobody has edited the sleep since", async () => {
+      const { session, nap } = await offlineStory();
+
+      // Older writes with no new end lose, as ever.
+      const note = await patch(session.token, nap.id, {
+        payload: { note: "old" },
+        updatedAt: utc("15:00"),
+      });
+      expect(note.status).toBe(409);
+      expect(note.body.error.code).toBe("stale");
+      const start = await patch(session.token, nap.id, { startAt: at("14:00"), updatedAt: utc("15:00") });
+      expect(start.status).toBe(409);
+      const guess = await patch(session.token, nap.id, { endAt: at("15:30"), updatedAt: utc("15:00") });
+      expect(guess.body.event).toMatchObject({ endedBy: "auto" });
+
+      // The parent edits the sleep after the guess: from then on an older write is just stale.
+      ctx.setNow(utc("15:40"));
+      const edited = await patch(session.token, nap.id, { payload: { note: "in the car" } });
+      expect(edited.body.event).toMatchObject({ endedBy: "auto", payload: { note: "in the car" } });
+      const late = await patch(session.token, nap.id, { endAt: at("15:00"), updatedAt: utc("15:00") });
+      expect(late.status).toBe(409);
+      const pushed = await push(session.token, [
+        { ...nap, endAt: at("15:00"), updatedAt: utc("15:00") },
+      ]);
+      expect(pushed.body.results[0].status).toBe("stale");
+      const kept = await stored(nap.id);
+      expect(kept.endAt?.toISOString()).toBe(utc("15:30"));
+      expect(kept.payload).toMatchObject({ note: "in the car", endedBy: "auto" });
+    });
+
+    it("(c) takes only the end from the older write, never its other fields", async () => {
+      const { session, nap } = await offlineStory();
+
+      const res = await push(session.token, [
+        {
+          ...nap,
+          startAt: at("14:00"),
+          endAt: at("15:00"),
+          payload: { location: "car" },
+          updatedAt: utc("15:00"),
+        },
+      ]);
+
+      expect(res.body.results[0].status).toBe("updated");
+      const fixed = await stored(nap.id);
+      expect(fixed.startAt.toISOString()).toBe(utc("14:10"));
+      expect(fixed.endAt?.toISOString()).toBe(utc("15:00"));
+      expect(fixed.payload).toEqual({});
+
+      const { session: other, nap: second } = await (async () => {
+        const again = await ctx.signInReady({ key: false, tier: "free", sub: "second-family" });
+        ctx.setNow(utc("14:10"));
+        const item = sleepStart(at("14:10"), { updatedAt: utc("14:10") });
+        await push(again.token, [item]);
+        ctx.setNow(utc("15:30"));
+        await push(again.token, [sleepStart(at("15:30"))]);
+        ctx.setNow(utc("15:35"));
+        return { session: again, nap: item };
+      })();
+      const patched = await patch(other.token, second.id, {
+        startAt: at("14:00"),
+        endAt: at("15:00"),
+        payload: { location: "car" },
+        updatedAt: utc("15:00"),
+      });
+      expect(patched.status).toBe(200);
+      expect(patched.body.event).toMatchObject({
+        startAt: utc("14:10"),
+        endAt: utc("15:00"),
+        payload: {},
+      });
+      expect(patched.body.event).not.toHaveProperty("endedBy");
+    });
+
+    it("an offline delete of the sleep the server then closed goes through, by push and by DELETE", async () => {
+      const first = await offlineStory();
+      const pushed = await push(first.session.token, [
+        { ...first.nap, deletedAt: utc("15:00"), updatedAt: utc("15:00") },
+      ]);
+      expect(pushed.body.results[0].status).toBe("updated");
+      expect((await stored(first.nap.id)).deletedAt).not.toBeNull();
+
+      const session = await ctx.signInReady({ key: false, tier: "free", sub: "delete-family" });
+      ctx.setNow(utc("14:10"));
+      const nap = sleepStart(at("14:10"), { updatedAt: utc("14:10") });
+      await push(session.token, [nap]);
+      ctx.setNow(utc("15:30"));
+      await push(session.token, [sleepStart(at("15:30"))]);
+      ctx.setNow(utc("15:35"));
+      const stamp = encodeURIComponent(utc("15:00"));
+      const deleted = await request("DELETE", `/api/events/${nap.id}?updatedAt=${stamp}`, {
+        token: session.token,
+      });
+      expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+      expect(deleted.body.event.deletedAt).not.toBeNull();
+
+      // Once the parent has edited the closed sleep, an older delete is stale again.
+      const third = await ctx.signInReady({ key: false, tier: "free", sub: "edited-family" });
+      ctx.setNow(utc("14:10"));
+      const kept = sleepStart(at("14:10"), { updatedAt: utc("14:10") });
+      await push(third.token, [kept]);
+      ctx.setNow(utc("15:30"));
+      await push(third.token, [sleepStart(at("15:30"))]);
+      ctx.setNow(utc("15:40"));
+      await patch(third.token, kept.id, { payload: { note: "kept" } });
+      const refused = await request("DELETE", `/api/events/${kept.id}?updatedAt=${stamp}`, {
+        token: third.token,
+      });
+      expect(refused.status).toBe(409);
+      expect((await stored(kept.id)).deletedAt).toBeNull();
     });
 
     it("an older write that sets no end still loses", async () => {
