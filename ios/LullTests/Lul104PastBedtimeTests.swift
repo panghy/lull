@@ -176,6 +176,40 @@ import SwiftUI
         }
     }
 
+    // MARK: The natural case (P&D): awake past the planned bedtime, no special plan
+
+    func diaper(_ id: String, _ at: Date) -> EventDTO { EventDTO(id: id, type: EventKind.diaper, start: at, end: nil, payload: ["kind": "wet"], updatedAt: at) }
+    /// A late nap ending before 5:45 PM (a nap by every rule), then awake; now 9:00 PM, bedtime 7:00 PM not logged; a feed at 7:10 PM and a
+    /// nappy at 7:55 PM after it. The plan is an ordinary one: no `night` field, made at 5:34 PM.
+    func natural(now: Date = Date(timeIntervalSince1970: 0)) -> DayRingModel {
+        let n = now == Date(timeIntervalSince1970: 0) ? t(21) : now
+        let ev = [sleep("s0900", t(9), t(10)), sleep("late", t(16, 30), t(17, 20)), bottle("b0700", t(7, 5)), bottle("b1910", t(19, 10)), diaper("d1955", t(19, 55))]
+        let h = HomeModel.make(events: ev, plan: plan, now: n, calendar: cal)
+        return DayRingModel.make(events: ev, plan: plan, now: n, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+    }
+
+    func testTheNaturalCaseIsADayRingThatRunsOnToNow() {
+        let m = natural()
+        XCTAssertFalse(m.isNight)
+        XCTAssertEqual(m.end, t(21)); XCTAssertEqual(m.bedtime, t(19))
+        XCTAssertEqual(m.pastBedtime, t(19)...t(21))
+    }
+
+    func testAFeedAndANappyAfterBedtimeDrawInsideTheRingAtTheirOwnAngles() throws {
+        let m = natural()
+        XCTAssertTrue(m.feeds.contains { $0.id == "b1910" }); XCTAssertTrue(m.diapers.contains { $0.id == "d1955" })
+        for w in widths {
+            let l = DayRingLayout(boxWidth: w)
+            let marks = m.markers(layout: l)
+            for (id, at) in [("b1910", t(19, 10)), ("d1955", t(19, 55))] {
+                let mk = try XCTUnwrap(marks.first { $0.ids == [id] }, "\(id) has its own badge (\(w) pt)")
+                XCTAssertEqual(mk.degrees, m.degrees(at: at), accuracy: 1e-6, "\(id) is at its own angle (\(w) pt)")
+                XCTAssertGreaterThan(mk.degrees, m.degrees(at: t(19)), "\(id) is after the bedtime marker (\(w) pt)")
+                XCTAssertLessThan(mk.degrees, endDeg - l.badgeEndClearance, "\(id) is inside the ring, clear of its end (\(w) pt)")
+            }
+        }
+    }
+
     // MARK: Once bedtime is logged, the night
 
     func testOnceBedtimeIsLoggedTheNightRingTakesOver() {
