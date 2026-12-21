@@ -409,6 +409,59 @@ import SwiftUI
         await store.flush()
         XCTAssertNil(store.lastError, "no stale-conflict message")
         XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1, "the new sleep is open")
+        XCTAssertEqual(store.event(id: theirs.id)?.end, at(14, 35), "their real wake time is not overwritten")
+    }
+
+    func testAnEndAlreadyInTheCacheIsLeftAloneToo() async throws {
+        let (store, mock) = try makeStore()
+        var theirs = EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 30), end: at(14, 35), payload: ["location": "crib"], source: "tap")
+        theirs.updatedAt = at(14, 36)
+        mock.seedServerEvent(theirs)
+        await store.refresh()   // the cache holds their end before the call
+        let a = ask(info(start: at(14, 30), id: theirs.id), newStart: at(14, 45), now: at(14, 45))
+        let r = await store.answerWokeEarlier(a, at: at(14, 40))
+        XCTAssertEqual(r, .saved)
+        await store.flush()
+        XCTAssertEqual(store.event(id: theirs.id)?.end, at(14, 35))
+        XCTAssertFalse(mock.pushedEvents.contains { $0.id == theirs.id && $0.end == at(14, 40) }, "their event was not written with our end")
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1)
+    }
+
+    func testTwoTapsOnSaveLeaveOneNewOpenSleepAndOnePut() async throws {
+        let (store, mock) = try makeStore()
+        let nap = openNap(store); await store.flush()
+        guard case .ask(let a) = store.startSleep(.asleep(now: clockNow, location: "crib")) else { return XCTFail("expected an ask") }
+        let r1 = await store.answerWokeEarlier(a, at: at(14, 30))
+        let r2 = await store.answerWokeEarlier(a, at: at(14, 30))   // the second tap, with the sheet's own ask
+        XCTAssertEqual(r1, .saved); XCTAssertEqual(r2, .saved)
+        await store.flush()
+        XCTAssertEqual(sleeps(store).filter { $0.end == nil }.count, 1, "one new open sleep")
+        XCTAssertEqual(mock.pushedEvents.filter { $0.type == EventKind.sleep && $0.end == nil && $0.id != nap.id }.count, 1, "one put of the new sleep")
+    }
+
+    func testASecondAsksRetryIsNotClearedByTheFirstOnesEnd() async throws {
+        let (store, a) = try askedStore()
+        await store.presentOpenSleepAsk(a, present: { show in
+            if !show { store.openSleepRepresentingCount += 1 }   // another ask's retry starts while this one runs
+        }, wait: { _ in })
+        XCTAssertEqual(store.openSleepRepresentingCount, 1, "only the other retry is still counted")
+        XCTAssertTrue(store.openSleepRepresenting)
+    }
+
+    func testTheAnnouncementWaitsForTheSheetToClose() async throws {
+        let (store, mock) = try makeStore()
+        let me = MemberDTO(id: "m-me", displayName: "Clement", role: .owner)
+        let sam = MemberDTO(id: "m-sam", displayName: "Sam", role: .caregiver)
+        store.familyAccount = { AccountDTO(member: me, members: [me, sam]) }
+        var said: [String] = []
+        store.announce = { said.append($0) }
+        store.openSleepAnnounceDelay = .milliseconds(80)
+        mock.seedServerEvent(EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 10), payload: ["location": "crib"], source: "tap", memberId: "m-sam"))
+        await store.refresh()
+        XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(90), location: "crib")), .dropped)
+        XCTAssertTrue(said.isEmpty, "not at once: VoiceOver would drop it while the sheet closes")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(said, ["Sam started this sleep at 2:10 PM."])
     }
 
     func testAPlainMy409CopyWhenIStartedTheOpenSleepMyself() async throws {
@@ -711,7 +764,9 @@ import SwiftUI
         store.announce = { said.append($0) }
         mock.seedServerEvent(EventDTO(id: "7a7a7a7a-0000-4000-8000-000000000002", type: EventKind.sleep, start: at(14, 10), payload: ["location": "crib"], source: "tap", memberId: "m-sam"))
         await store.refresh()
+        store.openSleepAnnounceDelay = .zero
         XCTAssertEqual(store.startSleep(.asleep(now: twoMinutes(90), location: "crib")), .dropped)
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(said, ["Sam started this sleep at 2:10 PM."])
     }
 
