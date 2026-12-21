@@ -182,8 +182,8 @@ describe("S1: repair and drop are counted per call", () => {
     ]);
     expect(await ctx.db.select().from(eventTable)).toHaveLength(2);
     expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      "Logged nap 9:00–10:00",
-      "Logged nap 1:00–2:00",
+      "Logged nap 9:00–10:00 AM",
+      "Logged nap 1:00–2:00 PM",
       "Logged both naps.",
     ]);
   });

@@ -116,46 +116,65 @@ describe("LUL-75 review: the status line with a shared AM/PM", () => {
 
 describe("LUL-93 receiptInHourCycle: a stored 24-hour receipt in the app's hour cycle", () => {
   it.each([
-    // stored, 12-hour (as before LUL-93: no AM/PM), 24-hour
-    ["Logged nap 14:10–15:05", "Logged nap 2:10–3:05", "Logged nap 14:10–15:05"],
-    ["Logged sleep from 09:05", "Logged sleep from 9:05", "Logged sleep from 09:05"],
-    ["Logged bottle 130 ml at 15:48", "Logged bottle 130 ml at 3:48", "Logged bottle 130 ml at 15:48"],
-    ["Logged bottle 4 oz at 07:00", "Logged bottle 4 oz at 7:00", "Logged bottle 4 oz at 07:00"],
-    ["Logged night sleep 19:30–07:00", "Logged night sleep 7:30–7:00", "Logged night sleep 19:30–07:00"],
-    ["Deleted wet diaper at 00:30", "Deleted wet diaper at 12:30", "Deleted wet diaper at 00:30"],
-    ["Logged breast feed at 12:00", "Logged breast feed at 12:00", "Logged breast feed at 12:00"],
+    // stored (24-hour), 12-hour, 24-hour
+    // A single time: its AM/PM.
+    ["Logged sleep from 14:10", "Logged sleep from 2:10 PM", "Logged sleep from 14:10"],
+    ["Logged sleep from 09:05", "Logged sleep from 9:05 AM", "Logged sleep from 09:05"],
+    ["Logged bottle 130 ml at 15:48", "Logged bottle 130 ml at 3:48 PM", "Logged bottle 130 ml at 15:48"],
+    ["Logged bottle 4 oz at 07:00", "Logged bottle 4 oz at 7:00 AM", "Logged bottle 4 oz at 07:00"],
+    ["Logged bottle 120 ml at 23:59", "Logged bottle 120 ml at 11:59 PM", "Logged bottle 120 ml at 23:59"],
+    // Noon and midnight: 12:xx PM and 12:xx AM.
+    ["Logged breast feed at 12:00", "Logged breast feed at 12:00 PM", "Logged breast feed at 12:00"],
+    ["Logged wet diaper at 12:59", "Logged wet diaper at 12:59 PM", "Logged wet diaper at 12:59"],
+    ["Deleted wet diaper at 00:00", "Deleted wet diaper at 12:00 AM", "Deleted wet diaper at 00:00"],
+    ["Deleted wet diaper at 00:30", "Deleted wet diaper at 12:30 AM", "Deleted wet diaper at 00:30"],
+    ["Logged wet diaper at 11:59", "Logged wet diaper at 11:59 AM", "Logged wet diaper at 11:59"],
+    ["Logged wet diaper at 13:00", "Logged wet diaper at 1:00 PM", "Logged wet diaper at 13:00"],
+    // A range in one half of the day: the AM/PM once, at its end.
+    ["Logged nap 14:10–15:05", "Logged nap 2:10–3:05 PM", "Logged nap 14:10–15:05"],
+    ["Logged nap 09:00–10:00", "Logged nap 9:00–10:00 AM", "Logged nap 09:00–10:00"],
+    ["Logged nap 12:10–12:50", "Logged nap 12:10–12:50 PM", "Logged nap 12:10–12:50"],
+    ["Logged breast feed 00:10–00:40", "Logged breast feed 12:10–12:40 AM", "Logged breast feed 00:10–00:40"],
+    ["Logged nap 12:40–13:30", "Logged nap 12:40–1:30 PM", "Logged nap 12:40–13:30"],
+    ["Logged breast feed 00:50–01:10", "Logged breast feed 12:50–1:10 AM", "Logged breast feed 00:50–01:10"],
+    // A range across noon or midnight: both.
+    ["Logged nap 11:40–12:20", "Logged nap 11:40 AM–12:20 PM", "Logged nap 11:40–12:20"],
+    ["Logged nap 11:59–12:00", "Logged nap 11:59 AM–12:00 PM", "Logged nap 11:59–12:00"],
+    ["Logged breast feed 23:50–00:20", "Logged breast feed 11:50 PM–12:20 AM", "Logged breast feed 23:50–00:20"],
+    ["Logged night sleep 19:30–07:00", "Logged night sleep 7:30 PM–7:00 AM", "Logged night sleep 19:30–07:00"],
+    // An edit: each of its two values on its own.
     [
       "Changed nap 14:10–15:05 (was nap 14:10–14:50)",
-      "Changed nap 2:10–3:05 (was nap 2:10–2:50)",
+      "Changed nap 2:10–3:05 PM (was nap 2:10–2:50 PM)",
       "Changed nap 14:10–15:05 (was nap 14:10–14:50)",
+    ],
+    [
+      "Changed nap 11:40–12:20 (was nap 11:40–11:55)",
+      "Changed nap 11:40 AM–12:20 PM (was nap 11:40–11:55 AM)",
+      "Changed nap 11:40–12:20 (was nap 11:40–11:55)",
+    ],
+    [
+      "Changed bottle 130 ml at 13:05 (was bottle 120 ml at 13:05)",
+      "Changed bottle 130 ml at 1:05 PM (was bottle 120 ml at 1:05 PM)",
+      "Changed bottle 130 ml at 13:05 (was bottle 120 ml at 13:05)",
     ],
     // No time, and numbers that are not times.
     ["Logged teething status", "Logged teething status", "Logged teething status"],
-    ["Logged bottle 120 ml at 23:59", "Logged bottle 120 ml at 11:59", "Logged bottle 120 ml at 23:59"],
+    ["Logged bottle 120 ml", "Logged bottle 120 ml", "Logged bottle 120 ml"],
   ])("%s", (stored, h12, h23) => {
     expect(receiptInHourCycle(stored, undefined)).toBe(h12);
     expect(receiptInHourCycle(stored, "h12")).toBe(h12);
     expect(receiptInHourCycle(stored, "h23")).toBe(h23);
   });
 
-  it.each([
-    // A receipt stored before LUL-93 is 12-hour with no AM/PM: it stays as written in both.
-    "Logged nap 2:10–3:05",
-    "Logged sleep from 9:05",
-    "Logged dirty diaper at 10:50",
-    "Changed nap 12:10–1:05 (was nap 12:10–12:50)",
-  ])("leaves an old receipt as written: %s", (old) => {
-    expect(receiptInHourCycle(old, "h12")).toBe(old);
-    expect(receiptInHourCycle(old, "h23")).toBe(old);
-  });
-
-  it("writes every minute of the day in 12-hour time exactly as the receipts did before", () => {
+  it("writes every minute of the day in 12-hour time: the old clock, and its AM/PM", () => {
     const zone = "America/New_York";
     for (let minute = 0; minute < 1440; minute += 1) {
       const at = new Date(Date.parse("2026-12-08T05:00:00Z") + minute * 60_000);
       const stored = clock24(at, zone);
       expect(stored).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/);
-      expect(receiptInHourCycle(`at ${stored}`, "h12")).toBe(`at ${clock12(at, zone)}`);
+      const half = minute < 720 ? "AM" : "PM";
+      expect(receiptInHourCycle(`at ${stored}`, "h12")).toBe(`at ${clock12(at, zone)} ${half}`);
       expect(receiptInHourCycle(`at ${stored}`, "h23")).toBe(`at ${stored}`);
     }
   });
