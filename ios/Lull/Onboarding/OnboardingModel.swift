@@ -397,9 +397,9 @@ struct BackfillDraft: Equatable {
         let fresh = BackfillDraft(now: now(), calendar: calendar)
         backfill = fresh
         defaultBackfill = fresh
-        downAt = Self.defaultDownAt(now: now(), calendar: calendar)
+        let down = Self.defaultDownAt(now: now(), calendar: calendar)
+        downAt = down; defaultDownAt = down
         wokeAt = now().addingTimeInterval(-5 * 60)
-        defaultDownAt = downAt
     }
 
     // MARK: Navigation
