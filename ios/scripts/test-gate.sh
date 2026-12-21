@@ -28,7 +28,8 @@
 # Every suite's attachments (screenshots a test keeps with lifetime .keepAlways, e.g. the layout tests') are exported next to its
 # result bundle: <suite>-<os>-attachments/ (xcresulttool export attachments; its manifest.json maps the files to the tests).
 # The suites start one after the other (LUL-80): each later one waits LULL_GATE_STAGGER s (30), then for the load to settle again
-# (as after the boots, at most LULL_GATE_SETTLE_MAX s); starts.log and the summary give each suite's start and the load then.
+# (as after the boots, at most LULL_GATE_STAGGER_SETTLE_MAX s, 120), unless every earlier suite has finished; starts.log and the
+# summary give each suite's start and the load then.
 #
 # Simulators: the script creates fresh ones named lull-gate-<pid>-* and deletes them when it ends, and deletes any lull-gate-<pid>-*
 # whose gate process is gone (a stopped run's). It never touches other simulators (test_gate_test.py checks the name rules).
@@ -71,8 +72,11 @@ python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a nu
 # default); a typo is never read as no wait or as the default
 SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-480}"
 case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a positive whole number of seconds: \"$SETTLE_MAX\"" >&2; exit 2 ;; esac
+STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-120}"
+case "$STAGGER_SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a positive whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
 STAGGER="${LULL_GATE_STAGGER:-30}"
-case "$STAGGER" in ''|*[!0-9]*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
+# 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
+case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do
   case "$s" in phone|pad|unit|watch) ;; *) echo "unknown suite $s (phone, pad, unit, watch)" >&2; exit 2 ;; esac
 done
@@ -229,10 +233,11 @@ run_job() { # suite os udid rundir
   xcodebuild test-without-building "${args[@]}" -destination "id=$udid" \
     -resultBundlePath "$rd/$suite-$os.xcresult" > "$rd/$suite-$os.log" 2>&1 || rc=$?
   t1="$(now)"
+  # the result first: the export below never holds up or changes the suite's verdict, and the wall time leaves it out
+  echo "$suite $os $rc $t0 $t1" > "$rd/$suite-$os.time"
   # the screenshots the tests kept (P&D reviews them from the gate): an export that fails is logged and never fails the suite
   xcrun xcresulttool export attachments --path "$rd/$suite-$os.xcresult" --output-path "$rd/$suite-$os-attachments" \
     > "$rd/$suite-$os-attachments.log" 2>&1 || echo "attachments export failed (exit $?)" >> "$rd/$suite-$os-attachments.log"
-  echo "$suite $os $rc $t0 $t1" > "$rd/$suite-$os.time"
 }
 
 sim_for() { # suite os -> udid (a fresh simulator)
@@ -284,35 +289,53 @@ stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours
 # cores for 8-10 min from each version's start), and a UI test launched into it can wait ~100 s for the app to idle and time out.
 # So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (480). An unreadable load does
 # not hold the run. Prints the wait and the last load; the test-phase wall time leaves the wait out. It also stops waiting once the
-# memory guard has fired (RD/memory-guard), so that a stop is never held up by a wait.
+# memory guard has fired (RD/memory-guard), so that a stop is never held up by a wait. settle [CAP]: CAP s instead of SETTLE_MAX.
+load_limit() { # 2x the cores (10 cores if unreadable)
+  local cores; cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
+  echo $((2 * cores))
+}
+load_now() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'; }
 settle() {
-  local cores limit end l
-  cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
-  limit=$((2 * cores)); end=$(( $(date +%s) + SETTLE_MAX ))
+  local limit end l
+  limit="$(load_limit)"; end=$(( $(date +%s) + ${1:-$SETTLE_MAX} ))
   while :; do
-    l="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+    l="$(load_now)"
     SETTLE_LOAD="${l:-unknown} (limit $limit)"
     python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$l" "$limit" 2>/dev/null && return 0
     case "$l" in ''|*[!0-9.]*) return 0 ;; esac
+    sampler_check
     [ ! -f "$RD/memory-guard" ] || return 0
     [ "$(date +%s)" -lt "$end" ] || { SETTLE_LOAD="$SETTLE_LOAD, still over it at the cap"; return 0; }
     sleep "${LULL_GATE_SETTLE_STEP:-10}"
   done
 }
 
-# Before every suite but the first (LUL-80): wait STAGGER s, then settle again; the earlier suites' runners and clones are what drive
-# the load now (TF42: 4 suites started at once took the 1-min load to 113-340 for ~6 min, and load-sensitive tests timed out in it).
-# Stops at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
+# A memory sampler that died cannot guard anything: that stops the run (checked wherever the gate waits).
+sampler_check() {
+  if [ -n "$MEM_PID" ] && [ ! -f "$RD/memory-guard" ] && ! kill -0 "$MEM_PID" 2>/dev/null; then
+    echo "the memory sampler stopped" > "$RD/memory-guard"
+  fi
+}
+
+# Before every suite but the first (LUL-80): wait STAGGER s, then settle again, at most STAGGER_SETTLE_MAX s; the earlier suites'
+# runners and clones are what drive the load now (TF42: 4 suites started at once took the 1-min load to 113-340 for ~6 min, and
+# load-sensitive tests timed out in it). Once every earlier suite has finished nothing of ours drives the load: no wait then. Stops
+# at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
 stagger() {
   local end=$(( $(date +%s) + STAGGER ))
-  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ]; do sleep 1; done
-  settle
+  while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep 1; done
+  if jobs_running; then
+    settle "$STAGGER_SETTLE_MAX"
+  else
+    SETTLE_LOAD="$(load_now)"
+    SETTLE_LOAD="${SETTLE_LOAD:-unknown} (limit $(load_limit)), the earlier suites have finished"
+  fi
 }
 
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
-# The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version every suite
-# runs at the same time. The watch suite rides with the first version.
+# The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version the suites
+# run side by side, started one after the other (stagger). The watch suite rides with the first version.
 overall=0
 RAN_ANY=0
 for k in $(seq 1 "$REPEAT"); do
@@ -342,7 +365,7 @@ for k in $(seq 1 "$REPEAT"); do
     [ "${#JOBS[@]}" -gt 0 ] || continue
     if [ -n "$KEEP" ]; then
       # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
-      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time"; done
+      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
       rm -f "$RD/memory-guard" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
@@ -378,7 +401,7 @@ for k in $(seq 1 "$REPEAT"); do
     # poll (no signals): stop the jobs as soon as the memory guard writes its reason
     while jobs_running; do
       # a sampler that died cannot guard anything: that stops the run too
-      if [ ! -f "$RD/memory-guard" ] && ! kill -0 "$MEM_PID" 2>/dev/null; then echo "the memory sampler stopped" > "$RD/memory-guard"; fi
+      sampler_check
       if [ -f "$RD/memory-guard" ]; then stop_jobs; fi
       sleep 1
     done
