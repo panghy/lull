@@ -290,7 +290,7 @@ describe("LUL-75 review: a range with one shared AM/PM", () => {
     ["Feed 11:30-12:15 AM", "Feed 11:30-12:15 AM", "Feed 23:30-00:15"],
     // Every range word, with or without spaces and marks.
     ["Nap 10:30 - 11:00 PM", "Nap 10:30 - 11:00 PM", "Nap 22:30 - 23:00"],
-    ["Nap 10:30—11:00 p.m.", "Nap 10:30—11:00 p.m.", "Nap 22:30—23:00"],
+    ["Nap 10:30—11:00 p.m. today", "Nap 10:30—11:00 p.m. today", "Nap 22:30—23:00 today"],
     ["Nap 4:30 to 5:00 PM", "Nap 4:30 to 5:00 PM", "Nap 16:30 to 17:00"],
     ["Sleep 4:30 until 5:00 PM", "Sleep 4:30 until 5:00 PM", "Sleep 16:30 until 17:00"],
     ["Sleep 4:30 till ~5:00 PM", "Sleep 4:30 till ~5:00 PM", "Sleep 16:30 till ~17:00"],

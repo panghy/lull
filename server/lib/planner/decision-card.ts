@@ -180,6 +180,15 @@ export function liveDecision(
 export type HourCycle = "h12" | "h23";
 
 /**
+ * What follows the start of a range that has one AM/PM, at its end: a range word ("-", "–",
+ * "—", "to", "and", "until", "till") then a 12-hour time with its AM/PM ("-11:00 PM", " and
+ * ~5:00 pm"). Groups: the end's hour, minute and AM/PM letter.
+ */
+const SHARED_HALF = new RegExp(
+  String.raw`^(?:\s*[-–—]\s*|\s+(?:to|and|until|till)\s+)[~≈*_«‹]*(\d{1,2}):([0-5]\d)\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`,
+);
+
+/**
  * Any clock time to rewrite, with its AM/PM when it has one ("4:55 PM", "16:55pm"). A time
  * followed by a word that only starts like AM/PM ("4:55 AMANDA") is left alone.
  */
@@ -198,7 +207,8 @@ const CLOCK_TOKEN = new RegExp(
  * A time that could be either side of noon ("4:00", from the prompt's examples; "12:10", noon
  * or midnight) is the one nearer `reference`, the structured time behind the text (the card's
  * point). With no `reference` it is left as written: nothing says which it is. Numbers that are
- * not times are left alone.
+ * not times are left alone. The start of a range with one AM/PM ("10:30-11:00 PM") takes the
+ * range's AM/PM in h23 ("22:30-23:00") and stays as written in h12.
  */
 export function cardTimes(
   text: string,
@@ -230,6 +240,18 @@ export function cardTimes(
       // Already 12-hour with AM/PM: h12 keeps it as written.
       if (cycle === "h12") return match;
       hour = (hour % 12) + (half.toLowerCase() === "p" ? 12 : 0);
+    } else if (half === undefined && hour >= 1 && hour <= 12 && !h.startsWith("0") && SHARED_HALF.test(after)) {
+      // The start of a range with one AM/PM ("10:30-11:00 PM", "4:30 and 5:00 PM"): the range's
+      // AM/PM, or the other one when that would put the start after the end ("11:30-12:15 PM").
+      // h12 keeps it as written: the one AM/PM already reads for both.
+      if (cycle === "h12") return match;
+      const [, endH, endM, endHalf] = SHARED_HALF.exec(after)!;
+      const endHour = Number(endH);
+      if (endHour < 1 || endHour > 12) return match;
+      const pm = endHalf.toLowerCase() === "p";
+      const end = ((endHour % 12) + (pm ? 12 : 0)) * 60 + Number(endM);
+      hour = (hour % 12) + (pm ? 12 : 0);
+      if (hour * 60 + minute > end) hour = (hour + 12) % 24;
     } else if (half === undefined && hour >= 1 && hour <= 12 && !h.startsWith("0")) {
       // Either side of noon ("4:00"), or noon or midnight ("12:10"): take the one nearer the
       // card's own time. On a tie, 1-11 stay AM and 12 stays noon. No time to go by: as written.

@@ -190,7 +190,7 @@ Send `Accept: text/event-stream` on `POST /chat` (with the same `{ text }` JSON 
 
 ### Hour cycle (`X-Lull-Hour-Cycle`, LUL-75)
 
-The app sends `X-Lull-Hour-Cycle: h12 | h23` on every request (the device's 12/24-hour setting, `Fmt.hourCycle`). The server writes the clock times of the open decision card and the Home status line of every `update` (`GET /plan`, `POST /plan`, `GET /sync`, `POST /events`, `PATCH/DELETE /events/:id`, `POST /chat` and its streamed `done`, `POST /questions/:id/answers`) in that cycle: "4:55 PM" or "16:55", keeping marks such as "~", "≈", "**", "«»". No header, or any other value, is `h12` (older apps). The stored text stays 12-hour; chat messages, receipts and pushes are not rewritten.
+The iPhone app sends `X-Lull-Hour-Cycle: h12 | h23` on every request it makes (not the Watch, which does not show these texts) (the device's 12/24-hour setting, `Fmt.hourCycle`). The server writes the clock times of the open decision card and the Home status line of every `update` (`GET /plan`, `POST /plan`, `GET /sync`, `POST /events`, `PATCH/DELETE /events/:id`, `POST /chat` and its streamed `done`, `POST /questions/:id/answers`) in that cycle: "4:55 PM" or "16:55", keeping marks such as "~", "≈", "**", "«»". No header, or any other value, is `h12` (older apps). The stored text stays 12-hour; chat messages, receipts and pushes are not rewritten.
 
 ### Multiple babies (`X-Lull-Baby`)
 

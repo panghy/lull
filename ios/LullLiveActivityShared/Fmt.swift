@@ -40,8 +40,10 @@ nonisolated enum Fmt {
     static var hourCycle: String { phoneUses24h ? "h23" : "h12" }
     static let hourCycleHeader = "X-Lull-Hour-Cycle"
     /// Whether the phone shows 24-hour time (Settings, General, Date & Time, or the region's style).
+    /// 24-hour only when the hour is "H" or "k": a 12-hour hour ("h", "K") can come with "a" or another day period ("B", zh_Hant_TW).
     static func uses24Hour(locale: Locale = .autoupdatingCurrent) -> Bool {
-        !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a").contains("a")
+        let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a"
+        return pattern.contains("H") || pattern.contains("k")
     }
     static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String {
         let h = calendar.component(.hour, from: d)
