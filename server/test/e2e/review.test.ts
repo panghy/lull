@@ -1076,6 +1076,103 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
     expect(latest.body.plan.logRev).toBeGreaterThanOrEqual(third.body.event.rev);
   });
 
+  // LUL-81 review round 3, must-fix A: the app's event form (EventForm.payload) drops
+  // `followUp` whenever the amounts change, so the server sees "followUp changed". That edit is a
+  // new fact and must re-plan; only an answer, or its Undo, is quiet. Server-side, so it holds for
+  // old builds and other phones.
+  const formEdits: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+    ['"all" 120/120, edited to 200/200', { followUp: "all" }, { offeredMl: 200, takenMl: 200 }],
+    ['"all" 120/120, edited to 70/120', { followUp: "all" }, { offeredMl: 120, takenMl: 70 }],
+    ['"less" 60/120, edited to 100/120', { takenMl: 60, followUp: "less" }, { offeredMl: 120, takenMl: 100 }],
+  ];
+  it.each(formEdits)(
+    "LUL-81: the event form editing an answered bottle (%s, followUp dropped) re-plans",
+    async (_name, answer, edit) => {
+      const session = await ctx.signInReady();
+      const token = session.token;
+      ctx.setNow(utc("11:00"));
+      const given = { milk: "formula", offeredMl: 120, takenMl: 120 };
+      const bottle = event("feed_bottle", at("10:40"), given, at("10:50"));
+      ctx.openrouter.script(calls(plan(FED), reply("Next nap around 12:45.")));
+      await push(token, [...morningSleeps(), bottle]);
+
+      ctx.setNow(utc("11:05"));
+      const answered = await request("PATCH", `/api/events/${bottle.id}`, {
+        token,
+        body: { payload: { ...given, ...answer } },
+      });
+      expect(answered.body.replanPending).toBe(false);
+      const callsBefore = ctx.openrouter.chats.length;
+
+      // The form's payload: the bottle's fields with the new amounts, and no followUp.
+      ctx.setNow(utc("11:06"));
+      ctx.openrouter.script(calls(plan(FED), reply("Plan updated.")));
+      const edited = await request("PATCH", `/api/events/${bottle.id}`, {
+        token,
+        body: { payload: { milk: "formula", ...edit } },
+      });
+      expect(edited.status).toBe(200);
+      expect(edited.body.event.payload.followUp).toBeUndefined();
+      await ctx.advance(25_000);
+      expect(ctx.openrouter.chats.length).toBeGreaterThan(callsBefore);
+      const after = await request("GET", "/api/plan", { token });
+      expect(after.body.plan.logRev).toBeGreaterThanOrEqual(edited.body.event.rev);
+    },
+  );
+
+  it("LUL-81: the editor saving \"all\" with a raised Offered (150/150 on a 120 bottle) re-plans", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const given = { milk: "formula", offeredMl: 120, takenMl: 120 };
+    const bottle = event("feed_bottle", at("10:40"), given, at("10:50"));
+    ctx.openrouter.script(calls(plan(FED), reply("Next nap around 12:45.")));
+    await push(token, [...morningSleeps(), bottle]);
+    const callsBefore = ctx.openrouter.chats.length;
+
+    ctx.setNow(utc("11:05"));
+    ctx.openrouter.script(calls(plan(FED), reply("Plan updated.")));
+    const patched = await request("PATCH", `/api/events/${bottle.id}`, {
+      token,
+      body: { payload: { ...given, offeredMl: 150, takenMl: 150, followUp: "all" } },
+    });
+    expect(patched.status).toBe(200);
+    await ctx.advance(25_000);
+    expect(ctx.openrouter.chats.length).toBeGreaterThan(callsBefore);
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.plan.logRev).toBeGreaterThanOrEqual(patched.body.event.rev);
+  });
+
+  // Review round 3, nit 2: "Took it all" tapped while the bottle's own re-plan runs is covered by
+  // that turn: one model turn, no second one after it.
+  it("LUL-81: Took it all during the bottle's own re-plan makes no second model call", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const given = { milk: "formula", offeredMl: 120, takenMl: 120 };
+    const bottle = event("feed_bottle", at("10:40"), given, at("10:50"));
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [plan(FED), reply("Next nap around 12:45.")],
+      during: async () => {
+        ctx.setNow(plus(2_000));
+        during.patched = await request("PATCH", `/api/events/${bottle.id}`, {
+          token,
+          body: { payload: { ...given, followUp: "all" } },
+        });
+      },
+    });
+    await push(token, [...morningSleeps(), bottle]);
+    expect(during.patched.status).toBe(200);
+    const callsAfterTurn = ctx.openrouter.chats.length;
+
+    await ctx.advance(25_000);
+    expect(ctx.openrouter.chats.length).toBe(callsAfterTurn);
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.plan.logRev).toBeGreaterThanOrEqual(during.patched.body.event.rev);
+    expect(after.body.replanAt).toBeUndefined();
+  });
+
   it("sends confidence as one of three words and volumeMl as a pair of numbers", async () => {
     // The app once decoded both as plain numbers; this pins what goes over the wire.
     const session = await ctx.signInReady();

@@ -128,7 +128,7 @@ export async function coalescedBottleRepeats(
   babyId: string,
   seen: readonly EventRow[],
   turnLogRev: number,
-): Promise<{ ids: string[]; rev: number } | undefined> {
+): Promise<{ ids: string[]; rev: number; writtenAt: Date } | undefined> {
   const newer = await tx
     .select()
     .from(event)
@@ -138,5 +138,24 @@ export async function coalescedBottleRepeats(
   for (const row of newer) {
     if (bottleFollowUpKind(byId.get(row.id), row as EventRow) !== "repeat") return undefined;
   }
-  return { ids: newer.map((row) => row.id), rev: Math.max(...newer.map((row) => row.rev)) };
+  return {
+    ids: newer.map((row) => row.id),
+    rev: Math.max(...newer.map((row) => row.rev)),
+    writtenAt: new Date(Math.min(...newer.map((row) => row.updatedAt.getTime()))),
+  };
+}
+
+/**
+ * The `planner_state` change when a turn absorbs answers (`coalescedBottleRepeats`): their ids
+ * leave the pending queue. Undefined when none of them is pending.
+ */
+export function pendingAfterAbsorb(
+  state: { pendingEventIds: string[]; pendingReason: string | null; pendingSince: Date | null },
+  absorbed: { ids: string[]; writtenAt: Date },
+): { pendingEventIds: string[]; pendingSince?: null; retryAfter?: null } | undefined {
+  const left = state.pendingEventIds.filter((id) => !absorbed.ids.includes(id));
+  if (left.length === state.pendingEventIds.length) return undefined;
+  return left.length === 0 && state.pendingReason === null
+    ? { pendingEventIds: [], pendingSince: null, retryAfter: null }
+    : { pendingEventIds: left };
 }

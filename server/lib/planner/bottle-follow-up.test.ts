@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
-import { bottleFollowUpKind, isQuietBottleFollowUp } from "./bottle-follow-up";
+import {
+  bottleFollowUpKind,
+  isQuietBottleFollowUp,
+  pendingAfterAbsorb,
+} from "./bottle-follow-up";
 
 const AT = new Date("2026-12-21T09:10:00.000Z");
 const bottle = (payload: Record<string, unknown>, extra: Partial<EventRow> = {}): EventRow =>
@@ -25,12 +29,13 @@ describe("LUL-81 isQuietBottleFollowUp", () => {
     expect(
       isQuietBottleFollowUp(bottle(logged), bottle({ ...logged, takenMl: 60, followUp: "less" })),
     ).toBe(true);
+    // Review round 3: "less" keeps the offered amount; a new Offered is a new fact and re-plans.
     expect(
       isQuietBottleFollowUp(
         bottle(logged),
         bottle({ ...logged, offeredMl: 150, takenMl: 100, followUp: "less" }),
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("Took less under half of offered re-plans", () => {
@@ -174,5 +179,109 @@ describe("LUL-81 bottleFollowUpKind", () => {
   it("anything that is not a follow-up answer is undefined", () => {
     expect(bottleFollowUpKind(bottle(logged), bottle({ ...logged, takenMl: 100 }))).toBeUndefined();
     expect(bottleFollowUpKind(undefined, bottle({ ...logged, followUp: "all" }))).toBeUndefined();
+  });
+});
+
+// Review round 3, must-fix A: the app's event form drops `followUp` on any amount edit, so the
+// server sees "followUp changed". Only the shape of an answer, or of its Undo, is quiet.
+describe("LUL-81 round 3: a followUp change is quiet only in the shape of an answer or its Undo", () => {
+  const kind = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    bottleFollowUpKind(bottle(a), bottle(b));
+
+  it("the form editing an answered \"all\" 120/120 to 200/200 (followUp dropped) re-plans", () => {
+    expect(kind({ ...logged, followUp: "all" }, { ...logged, offeredMl: 200, takenMl: 200 })).toBe(
+      "replan",
+    );
+  });
+
+  it("the form editing an answered \"all\" 120/120 to 70/120 (followUp dropped) re-plans", () => {
+    expect(kind({ ...logged, followUp: "all" }, { ...logged, offeredMl: 120, takenMl: 70 })).toBe(
+      "replan",
+    );
+  });
+
+  it("the form editing an answered \"less\" 60/120 to 100/120 (followUp dropped) re-plans", () => {
+    expect(
+      kind({ ...logged, takenMl: 60, followUp: "less" }, { ...logged, offeredMl: 120, takenMl: 100 }),
+    ).toBe("replan");
+  });
+
+  it("the editor saving \"all\" with a raised Offered (150/150 on a 120 bottle) re-plans", () => {
+    expect(kind(logged, { ...logged, offeredMl: 150, takenMl: 150, followUp: "all" })).toBe("replan");
+  });
+
+  it("an answer whose other side is not finished re-plans (a saved \"didn't finish\" bottle)", () => {
+    expect(
+      kind({ ...logged, takenMl: 100 }, { ...logged, takenMl: 100, followUp: "less" }),
+    ).toBe("replan");
+  });
+
+  it("a changed answer (\"all\" to \"less\") is not an answer or its Undo: re-plan", () => {
+    expect(
+      kind({ ...logged, followUp: "all" }, { ...logged, takenMl: 80, followUp: "less" }),
+    ).toBe("replan");
+  });
+
+  it("the card's own answers and their Undos stay quiet", () => {
+    expect(kind(logged, { ...logged, followUp: "all" })).toBe("quiet");
+    expect(kind({ ...logged, followUp: "all" }, logged)).toBe("quiet");
+    expect(kind(logged, { ...logged, takenMl: 60, followUp: "less" })).toBe("quiet");
+    expect(kind({ ...logged, takenMl: 60, followUp: "less" }, logged)).toBe("quiet");
+    // a finished bottle logged with only one amount is still the bottle as given
+    expect(kind({ milk: "formula", takenMl: 120 }, { ...logged, followUp: "all" })).toBe("quiet");
+  });
+});
+
+// Review round 3, nit 1: absorbing repeat answers at a turn's commit clears the pending wake only
+// when that wake is no older than the absorbed writes (else it is another wake, e.g. the restore
+// after a cancelled turn, and stays).
+describe("LUL-81 round 3: pendingAfterAbsorb", () => {
+  const written = new Date("2026-12-21T11:05:02.000Z");
+  const absorbed = { ids: ["b1"], writtenAt: written };
+
+  it("clears the wake the absorbed answer set", () => {
+    expect(
+      pendingAfterAbsorb(
+        { pendingEventIds: ["b1"], pendingReason: null, pendingSince: written },
+        absorbed,
+      ),
+    ).toEqual({ pendingEventIds: [], pendingSince: null, retryAfter: null });
+  });
+
+  it("keeps an older wake (the restore after a cancelled turn)", () => {
+    expect(
+      pendingAfterAbsorb(
+        {
+          pendingEventIds: ["b1"],
+          pendingReason: null,
+          pendingSince: new Date("2026-12-21T11:04:00.000Z"),
+        },
+        absorbed,
+      ),
+    ).toEqual({ pendingEventIds: [] });
+  });
+
+  it("keeps other pending ids and a pending reason", () => {
+    expect(
+      pendingAfterAbsorb(
+        { pendingEventIds: ["b1", "e2"], pendingReason: null, pendingSince: written },
+        absorbed,
+      ),
+    ).toEqual({ pendingEventIds: ["e2"] });
+    expect(
+      pendingAfterAbsorb(
+        { pendingEventIds: ["b1"], pendingReason: "profile", pendingSince: written },
+        absorbed,
+      ),
+    ).toEqual({ pendingEventIds: [] });
+  });
+
+  it("changes nothing when no absorbed id is pending", () => {
+    expect(
+      pendingAfterAbsorb(
+        { pendingEventIds: ["e2"], pendingReason: null, pendingSince: written },
+        absorbed,
+      ),
+    ).toBeUndefined();
   });
 });
