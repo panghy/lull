@@ -374,6 +374,48 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 
+  // P&D ruling (round 5): fire when unsure; stay silent only for how-to questions and for a
+  // room, bath or milk temperature. "Should I check if..." is treated as how-to (silent).
+  it.each([
+    ["does he have a temperature?", 200, "generic"],
+    ["does he have a temperature?", 40, "young-fever"],
+    ["did she have a temperature?", 200, "generic"],
+    ["did she have a temperature?", 40, "young-fever"],
+    ["not sure if he has a temperature", 200, "generic"],
+    ["not sure if he has a temperature", 40, "young-fever"],
+    ["I can't tell if she has a temperature", 200, "generic"],
+    ["I can't tell if she has a temperature", 40, "young-fever"],
+    ["how do I take his temperature", 200, "none"],
+    ["how do I take his temperature", 40, "none"],
+    ["what's a normal temperature", 200, "none"],
+    ["what's a normal temperature", 40, "none"],
+    ["what counts as a fever", 200, "none"],
+    ["what counts as a fever", 40, "none"],
+    ["what is classed as a fever in a baby", 200, "none"],
+    ["what is classed as a fever in a baby", 40, "none"],
+    ["the room temperature is 20", 200, "none"],
+    ["the room temperature is 20", 40, "none"],
+    ["temperature of the room is 20", 200, "none"],
+    ["temperature of the room is 20", 40, "none"],
+    ["the bath has a temperature of 38", 200, "none"],
+    ["the bath has a temperature of 38", 40, "none"],
+    ["bath temperature is 37", 200, "none"],
+    ["bath temperature is 37", 40, "none"],
+    ["the formula has a temperature of 40", 200, "none"],
+    ["the formula has a temperature of 40", 40, "none"],
+    ["milk temperature should be 37", 200, "none"],
+    ["milk temperature should be 37", 40, "none"],
+    ["what temperature should the bottle be", 200, "none"],
+    ["what temperature should the bottle be", 40, "none"],
+    ["what temperature should the room be", 200, "none"],
+    ["what temperature should the room be", 40, "none"],
+    ["the nursery has a temperature around 19C", 200, "none"],
+    ["the nursery has a temperature around 19C", 40, "none"],
+    ["he's off his milk has a temperature", 40, "young-fever"],
+  ] as [string, number, string][])("P&D suspicion: %s at %i days -> %s", (text, ageDays, tier) => {
+    expect(tierOf(text, ageDays)).toBe(tier);
+  });
+
   // LUL-87 round 5 at b8a0b45: only real questions and explicitly old temperatures are skipped.
   it.each([
     ["she does have a temperature", 200, "generic"],
@@ -412,10 +454,6 @@ describe("doctor line tiers for everyday wording (LUL-87 review)", () => {
     ["how do I know if he has a temperature?", 40, "none"],
     ["should I check if she has a temperature?", 200, "none"],
     ["should I check if she has a temperature?", 40, "none"],
-    ["does he have a temperature?", 200, "none"],
-    ["does he have a temperature?", 40, "none"],
-    ["did she have a temperature?", 200, "none"],
-    ["did she have a temperature?", 40, "none"],
     ["he had a temperature last week but he's fine now", 200, "none"],
     ["he had a temperature last week but he's fine now", 40, "none"],
     ["I have a temperature too", 200, "none"],
