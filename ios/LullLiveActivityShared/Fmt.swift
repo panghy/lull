@@ -33,6 +33,12 @@ nonisolated enum Fmt {
         if use24h { return ZoneClock(main: String(format: "%02d:%02d", h, m), suffix: nil) }
         return ZoneClock(main: String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), suffix: h < 12 ? "AM" : "PM")
     }
+    /// LUL-75: the one helper for a structured time in full (a card's `pointAt`, an invite's expiry): "4:55 PM", or "16:55" / "07:25"
+    /// with no AM/PM when the device is set to 24-hour time.
+    static func time(_ d: Date, calendar: Calendar = .current) -> String { zoneClock(d, calendar: calendar).text }
+    /// LUL-75: the device's setting as the server reads it (`X-Lull-Hour-Cycle`), so the times the model writes match the app's.
+    static var hourCycle: String { phoneUses24h ? "h23" : "h12" }
+    static let hourCycleHeader = "X-Lull-Hour-Cycle"
     /// Whether the phone shows 24-hour time (Settings, General, Date & Time, or the region's style).
     static func uses24Hour(locale: Locale = .autoupdatingCurrent) -> Bool {
         !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a").contains("a")
