@@ -282,12 +282,14 @@ struct DayRing: View {
         return zip(m.sleeps, l.sleepTubeSpans(raw)).map { s, span in SleepTube(id: s.id, isOpen: s.end == nil, span: span, path: l.tubePath(span)) }
     }
 
-    /// The running feed's arc, as the Canvas draws it: its outline (the capped arc stroked at the feed's width), its round end at the
-    /// shading's edge. Nil when there is no running feed, or it starts after now.
+    /// The running feed's arc, as the Canvas draws it: its outline (the capped arc stroked at the feed's width), its round tip at the
+    /// shading's edge (now). A feed younger than its two caps is a dot as wide as the feed, ending at now (like an open sleep): never
+    /// drawn into the future. Nil when there is no running feed, or it starts after now.
     static func runningFeedPath(model m: DayRingModel, layout l: DayRingLayout) -> Path? {
         guard let rf = m.runningFeed, rf.start <= m.now else { return nil }
-        let from = m.degrees(at: rf.start), now = m.degrees(at: m.now)
-        return l.cappedArc(from: .degrees(from), to: .degrees(l.arcEndAtNow(start: from, now: now)), width: l.runningFeedWidth)
+        let now = m.degrees(at: m.now)
+        let from = min(m.degrees(at: rf.start), now - 2 * l.capDegrees(l.runningFeedWidth))
+        return l.cappedArc(from: .degrees(from), to: .degrees(now), width: l.runningFeedWidth)
             .strokedPath(StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
     }
 
