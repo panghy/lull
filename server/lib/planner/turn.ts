@@ -149,11 +149,13 @@ import {
 } from "./newborn-feeds";
 import {
   decideNight,
+  nightCloseTime,
   sameNight,
   storedNightState,
   toStoredNight,
   type NightState,
 } from "./night";
+import { nightPlanProblems, repairNightPlan, type NightPlanInput } from "./night-plan";
 import {
   advancePlanLogRev,
   endPutDownOfStarted,
@@ -474,6 +476,9 @@ function openingMessage(context: PlanningContext, input: TurnInput): string {
 
 const isToolName = (name: string): name is ToolName => (TOOL_NAMES as string[]).includes(name);
 
+/** LUL-121: "bedtime" or "bed time" in the line of a plan made while the night is in progress. */
+const NIGHT_LINE_BEDTIME_RE = /\bbed ?time\b/i;
+
 export async function runTurn(prepared: Prepared, input: TurnInput): Promise<TurnResult> {
   const deps = getDeps();
   const { db, openrouter } = deps;
@@ -645,14 +650,53 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     question: null,
   });
 
+  // The night as the turn has left it, for the rows it would save: the model may have tied a
+  // sleep to a row or moved the morning in this turn.
+  const nightWith = (rows: PlanRow[] | null): NightState =>
+    decideNight({
+      before: storedNightState(context.plan?.night, context.plan?.nightRuledOut),
+      sleeps: eventsOf(draft).filter((row) => row.type === "sleep"),
+      dayStarts: eventsOf(draft).filter((row) => row.type === "day_start"),
+      rowsBefore: inForce,
+      rows: rows ?? inForce,
+      modelTies: draft.modelTies,
+      modelCanWake: draft.modelCanWake,
+      now,
+      timeZone,
+    });
+  // LUL-121: a plan made in the night with no plan in force (the first plan of an onboarding
+  // in the night), or made again for onboarding, is held to the rules of a plan of the night
+  // (night-plan.ts). Every other plan of a night is the model's, as it was: a false start in
+  // the evening still gets its new bedtime. (A second event push of the onboarding step plans
+  // for reason "events" and is not held; the plan request then does not answer with that plan
+  // unless it is a plan of the night: index.ts, `replanNow`.)
+  const guardsNightPlan = !context.plan || input.reason.kind === "onboarding";
+  /**
+   * When the night in progress ends, for the bounds of a plan the guard holds: from this time
+   * a wake-up is the morning. Null by day, and in a night the guard does not hold.
+   */
+  const nightMorningWith = (rows: PlanRow[]): Date | null => {
+    const { night } = nightWith(rows);
+    return night && night.endedAt === undefined && guardsNightPlan
+      ? nightCloseTime(night, rows, inForce, timeZone, draft.modelCanWake)
+      : null;
+  };
+  const nightPlanInput = (rows: PlanRow[]): NightPlanInput => ({
+    rows,
+    night: nightWith(rows).night,
+    sleeps: eventsOf(draft).filter((row) => row.type === "sleep"),
+    timeZone,
+    reference: context.reference?.row ?? null,
+  });
+
   // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
-  const outOfBounds = (): BoundsReport => {
-    if (!(draft.planChanged && draft.rows && context.age && context.reference)) {
+  const outOfBounds = (rows: PlanRow[] | null = draft.rows): BoundsReport => {
+    if (!(draft.planChanged && rows && context.age && context.reference)) {
       return { sleepProblems: [], feedProblems: [], details: [] };
     }
     const day = dayOf(draft);
     return inspectBounds({
-      rows: draft.rows,
+      rows,
       now,
       ageDays: context.age.referenceAgeDays,
       reference: context.reference.row,
@@ -662,6 +706,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       napsLoggedToday: day.napsToday.length,
       dreamFeed: context.baby.dreamFeed,
       timeZone,
+      nightMorningAt: nightMorningWith(rows),
     });
   };
 
@@ -689,6 +734,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       !draft.rows.some((row) => row.kind === "feed" || row.kind === "dream_feed")
     ) {
       problems.push({ kind: "missing_feeds", detail: MISSING_FEEDS_DETAIL });
+    }
+    if (guardsNightPlan && draft.planChanged && draft.rows !== null) {
+      problems.push(...nightPlanProblems(nightPlanInput(draft.rows)));
     }
     return problems;
   };
@@ -1263,6 +1311,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let movedFeedTimes: MovedFeed[] = [];
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
+  /** LUL-121: the server took out or re-tied a row the model's line may name. */
+  let nightLineStale = false;
   const { openSleep } = dayOf(draft);
   const liveEvents = eventsOf(draft);
   if (draft.planChanged && draft.rows) {
@@ -1287,6 +1337,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       const filtered = draft.rows.filter((row) => !badFeedIds.has(row.id));
       if (filtered.length > 0) keptRows = filtered;
       else allDropped = true;
+    }
+    if (!allDropped && guardsNightPlan) {
+      // LUL-121: what a plan of the night still gets wrong after its one correction round is
+      // put right here: the night has its row with a morning wake, and no bedtime or nap is
+      // planned before that morning. Logged, never flagged: the parent reads no warning.
+      const repaired = repairNightPlan(nightPlanInput(keptRows));
+      if (repaired.repairs.length > 0) {
+        console.warn("planner repaired a plan made in the night", {
+          event: "night_rows_fixed",
+          turnId,
+          repairs: repaired.repairs,
+        });
+        await appendCallValidation(db, lastCallId, `night_rows_fixed: ${repaired.repairs.join("; ")}`);
+        keptRows = repaired.rows;
+        nightLineStale = repaired.lineStale;
+        // The plan that is saved is judged as it is now: a wake window measured from a row
+        // that is gone, or to it, is no longer a problem of this plan.
+        boundsReport = { ...boundsReport, sleepProblems: outOfBounds(keptRows).sleepProblems };
+      }
     }
     if (!allDropped) {
       // LUL-114: up to 8 weeks the server plans the feeds the plan is still missing, day and
@@ -1413,6 +1482,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   );
   let statusLine: string | undefined = draft.statusLine;
   if (isPlanTurn && !statusLine && said && !PLAN_ROW_ID_RE.test(said)) statusLine = said;
+  // LUL-121: the line of a plan of the night never names a bedtime: the night has begun. A line
+  // written for rows the server took out or re-tied is not shown either. Home says "Asleep
+  // since ..." from the night itself.
+  const withoutNightBedtime = (line: string | undefined): string | undefined =>
+    line &&
+    planRows !== null &&
+    night.night !== null &&
+    night.night.endedAt === undefined &&
+    guardsNightPlan &&
+    (nightLineStale || NIGHT_LINE_BEDTIME_RE.test(line))
+      ? undefined
+      : line;
+  statusLine = withoutNightBedtime(statusLine);
   if (planStatus === "shifted") {
     // A key or model problem does not pass on its own: say what to do, not "try again".
     statusLine = toFix
@@ -1439,7 +1521,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // the hours the 24 h moved on, is the same plan: the line stays.
     (!newbornPlan || planRowsDiffer(inForce, withoutNewTailFeeds(planRows, inForce)));
   if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
-    statusLine = statusLineFromReply(said);
+    // LUL-121: a line taken from the reply is held to the same rule.
+    statusLine = withoutNightBedtime(statusLineFromReply(said));
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
   // LUL-114: a newborn's first plan says once that the feed times are a guide.

@@ -47,6 +47,12 @@ export interface PlanningContext {
   events: EventRow[];
   /** Highest event `rev` of this baby (including edits and deletions) when this context was read. */
   logRev: number;
+  /**
+   * The night as the log and the clock have it now, with no word of the model. With a plan in
+   * force it is that plan's night brought up to date; without one (LUL-121: a first plan made
+   * in the night) it is what the clock rule says of the logged sleeps.
+   */
+  night: Night | null;
   day: DayState;
   facts: Record<string, unknown>;
   activeStatuses: EventRow[];
@@ -108,18 +114,17 @@ export async function loadContext(
   const today = localDate(now, timeZone);
   const age = babyRow.birthDate ? babyAge(babyRow.birthDate, babyRow.dueDate, today) : null;
   const plan = await latestPlanRow(db, babyRow.id);
-  const effectiveNight = plan
-    ? decideNight({
-        before: storedNightState(plan.night, plan.nightRuledOut),
-        sleeps: events.filter((row) => row.type === "sleep"),
-        dayStarts: events.filter((row) => row.type === "day_start"),
-        rowsBefore: plan.rows as PlanRow[],
-        rows: plan.rows as PlanRow[],
-        modelTies: new Map(),
-        now,
-        timeZone,
-      }).night
-    : null;
+  const planRows = plan ? (plan.rows as PlanRow[]) : null;
+  const effectiveNight = decideNight({
+    before: storedNightState(plan?.night, plan?.nightRuledOut),
+    sleeps: events.filter((row) => row.type === "sleep"),
+    dayStarts: events.filter((row) => row.type === "day_start"),
+    rowsBefore: planRows,
+    rows: planRows,
+    modelTies: new Map(),
+    now,
+    timeZone,
+  }).night;
 
   return {
     family: familyRow,
@@ -131,6 +136,7 @@ export async function loadContext(
     reference: age ? ageReference(age.referenceAgeDays) : null,
     events,
     logRev: latestRev?.rev ?? 0,
+    night: effectiveNight,
     day: dayState(events, now, timeZone, effectiveNight),
     facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
     activeStatuses,
@@ -390,8 +396,9 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
               }
             : {}),
         },
-    // What the app shows as the night: see "The night" in the prompt.
-    night: nightForModel(publicNight(context.plan?.night), timeZone),
+    // What the app shows as the night: see "The night" in the prompt. Before the first plan
+    // (LUL-121) there is no plan to say it, so it is the night by the clock rule.
+    night: nightForModel(context.plan ? publicNight(context.plan.night) : context.night, timeZone),
     today: {
       ...(day.dayStart ? { morningWake: toLocalIso(day.dayStart, timeZone) } : {}),
       napsSoFar: day.napsToday.length,

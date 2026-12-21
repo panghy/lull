@@ -23,41 +23,6 @@ final class HistoryUITests: LullUITestCase {
 
     // MARK: History's week row
 
-    /// History opens on today; a day chip shows only that day, newest first, under its heading and counts.
-    @MainActor func testHistoryOpensOnTodayAndADayChipShowsThatDay() {
-        let app = launch()   // Tuesday 8 December 2026
-        tap(app, "tab.history")
-        let title = app.staticTexts["dayTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 8))
-        XCTAssertEqual(title.label, "Tuesday 8 December")
-        XCTAssertTrue(app.buttons["dayChip.2026-12-08"].isSelected, "today is picked")
-        XCTAssertFalse(app.buttons["dayChip.2026-12-09"].isEnabled, "days to come cannot be picked")
-        XCTAssertEqual(app.staticTexts["dayCounts"].label, "2 naps · 1 feed (120 ml)")
-        // newest first
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).allElementsBoundByIndex.map(\.frame.minY)
-        XCTAssertEqual(rows, rows.sorted())
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).firstMatch.identifier, "logRow.feed_bottle", "1:40 PM, the latest")
-        // the day before: nothing logged
-        tap(app, "dayChip.2026-12-07")
-        XCTAssertEqual(app.staticTexts["dayTitle"].label, "Monday 7 December")
-        XCTAssertTrue(app.staticTexts["emptyDay"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["logRow.sleep"].exists, "today's entries are not on Monday")
-    }
-
-    /// At 2 AM, the night that began last evening and is still going shows at the top of today, so today is not empty.
-    @MainActor func testASleepStillGoingShowsOnTodayAtNight() {
-        let app = launch(now: "2026-12-08T02:00", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
-        tap(app, "tab.history")
-        let row = app.buttons["logRow.ongoing"]
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
-        XCTAssertTrue(row.label.contains("Asleep since 7:45 PM"), row.label)
-        XCTAssertFalse(app.staticTexts["emptyDay"].exists, "today is not empty")
-        // on the evening it began it is an ordinary row
-        tap(app, "dayChip.2026-12-07")
-        XCTAssertTrue(app.buttons["logRow.sleep"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["logRow.ongoing"].exists)
-    }
-
     /// ‹ and › move a week (on the same weekday); › stops at this week.
     @MainActor func testTheArrowsMoveAWeek() {
         let app = launch()

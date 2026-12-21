@@ -307,6 +307,9 @@ describe("plan.night", () => {
           ]),
           reply("Sleep well. Tomorrow starts around 7:00."),
         ),
+        // LUL-121: a first plan made in the night is asked once for the night's own row. The
+        // model only repeats its words, so the server adds that row.
+        calls(reply("Sleep well. Tomorrow starts around 7:00.")),
       );
 
       const res = await push(token, [
@@ -319,6 +322,20 @@ describe("plan.night", () => {
       expect(res.body.update.plan.night).toEqual({
         sleepEventId: sleep.id,
         startedAt: utc("20:45"),
+      });
+      expect(res.body.update.plan.rows.map((r: { id: string }) => r.id)).toEqual([
+        "bedtime-night",
+        "nap-1",
+        "nap-2",
+        "nap-3",
+        "nap-4",
+        "bedtime",
+      ]);
+      expect(res.body.update.plan.rows[0]).toMatchObject({
+        kind: "bedtime",
+        sleepEventId: sleep.id,
+        likely: utc("20:45"),
+        gradient: { canWakeFrom: utc("06:00", 1) },
       });
     });
 

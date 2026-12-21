@@ -35,6 +35,16 @@ import XCTest
         XCTAssertNil(m.scanError)
     }
 
+    /// LUL-84 step 5: replaces CaregiverUITests.testAnInvalidLinkSaysSo: an opened link to an unknown invite opens the join sheet
+    /// and says the invite is not valid (the sheet's Close is the kept link tests' path).
+    func testAnInvalidLinkOpensTheSheetAndSaysSo() async {
+        let (m, _, _) = make()
+        let opened = await m.open(url: URL(string: "https://lull.family/join/nope")!)
+        XCTAssertTrue(opened, "a lull.family/join link is ours")
+        XCTAssertTrue(m.presented, "the join sheet opens")
+        XCTAssertEqual(m.phase, .failed(.init(message: "This invite is not valid. Ask for a new one.", canRetry: false)))
+    }
+
     func testOpeningALinkShowsThePreviewWithoutSigningIn() async {
         let (m, _, _) = make(signedIn: false)
         let opened = await m.open(url: URL(string: "https://lull.family/join/tok1")!)
