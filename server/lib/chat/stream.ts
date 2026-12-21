@@ -11,6 +11,7 @@ import {
   findRunawayTag,
   holdsNamePlaceholder,
   markupCutIndex,
+  markupHoldIndex,
   stripParentMarkup,
   unsafeAdvice,
 } from "../planner/guards";
@@ -167,6 +168,9 @@ function classifySuggestLinePrefix(rawPrefix: string): "match" | "prefix" | "no"
   return "no";
 }
 
+/** A held-back piece longer than this is read for a leak before more of it is waited for. */
+const MAX_HELD_BEFORE_LEAK_CHECK = 256;
+
 /**
  * Hold-back buffer that gates streamed reply text through Lull's leak and safety checks.
  *
@@ -317,7 +321,18 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
       // A tag that never closes is not waited for without end: it is a leak as it is.
       if (findRunawayTag(pending) !== undefined) return trip();
       const lastWs = markupCutIndex(pending) - 1;
-      if (lastWs === -1) return [];
+      if (lastWs === -1) {
+        // Nothing to release yet. A long piece with no space outside its tags is not kept
+        // growing when a whole tag in it is a leak already ("x<a b=1 c>y" again and again).
+        if (
+          pending.length > MAX_HELD_BEFORE_LEAK_CHECK &&
+          findInternalLeak(stripParentMarkup(pending.slice(0, markupHoldIndex(pending)))) !==
+            undefined
+        ) {
+          return trip();
+        }
+        return [];
+      }
 
       let fullReleasable = stripParentMarkup(pending.slice(0, lastWs + 1));
       const remainder = pending.slice(lastWs + 1);

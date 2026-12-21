@@ -1165,10 +1165,17 @@ export function markupCutIndex(text: string): number {
       for (const match of text.matchAll(re)) spans.push([match.index, match.index + match[0].length]);
     }
     spans.push(...tagSpans(text));
+    spans.sort((one, other) => one[0] - other[0]);
   }
+  // The furthest end of the spans up to each one: a span may hold another ("<name> Milo </name>").
+  const reach: number[] = [];
+  for (const [, end] of spans) reach.push(Math.max(end, reach.at(-1) ?? 0));
+  // One walk over the text and one over the spans, both from the end (review r4).
+  let last = spans.length - 1;
   for (let i = hold - 1; i >= 0; i -= 1) {
     if (!/\s/.test(text[i]!)) continue;
-    if (spans.some(([start, end]) => start < i && i < end)) continue;
+    while (last >= 0 && spans[last]![0] >= i) last -= 1;
+    if (last >= 0 && reach[last]! > i) continue;
     return i + 1;
   }
   return 0;

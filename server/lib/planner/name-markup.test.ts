@@ -314,7 +314,11 @@ describe("a long text with no closing > is read in linear time (review r3)", () 
     ["<a       …", `<a${fill(" ")}b`],
     ["<a b= … >", `<a${fill(" b=")}>`],
     ["< < < <", fill("<a ")],
-  ])("%s", (label, text) => {
+    ["<a b=1><a b=1>…", fill("<a b=1>")],
+    ["x<a b=1 c>y…", fill("x<a b=1 c>y")],
+    ["<b ><b >…", fill("<b >")],
+    ["<name> Milo </name>…", fill("<name> Milo </name>")],
+  ])("%s", (_label, text) => {
     // The best of three: the other test files run at the same time. A read that grows with
     // the square of the length takes seconds here.
     const times = [0, 1, 2].map(() => {
@@ -325,7 +329,8 @@ describe("a long text with no closing > is read in linear time (review r3)", () 
       markupCutIndex(text);
       return performance.now() - started;
     });
-    expect(Math.min(...times)).toBeLessThan(label === "<a b= b= …" ? 200 : 500);
+    // A read that grows with the square of the length takes ~14 s; a slow runner stays under this.
+    expect(Math.min(...times)).toBeLessThan(2000);
   });
 
   it("calls a tag that never closes a leak, and takes its start out as the last resort", () => {
