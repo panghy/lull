@@ -163,5 +163,22 @@ import XCTest
         XCTAssertTrue(armed, "armed once the run loop went round")
         XCTAssertTrue(["bw", "aw"].contains(how), "before waiting, or after waiting when added during a before-waiting callout: \(how)")
     }
+
+    /// A tap can leave the main run loop in UIKit's tracking mode for the commit's pass: the observer is in the common modes, so it
+    /// fires there too, and in a mode joined to the common set after it was added (LUL-80, TF43 button sends).
+    func testItArmsInTheTrackingModeAndInAnyCommonMode() {
+        for mode in [RunLoop.Mode.tracking, RunLoop.Mode("LullProbeTestMode")] {
+            var armed = false
+            ComposerProbe.afterCommit { _ in armed = true }
+            if mode.rawValue == "LullProbeTestMode" { CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(mode.rawValue as CFString)) }
+            // a timer keeps the mode's run loop from returning at once for want of sources
+            let keep = Timer(timeInterval: 0.01, repeats: true) { _ in }
+            RunLoop.main.add(keep, forMode: mode)
+            let end = Date().addingTimeInterval(2)
+            while !armed && Date() < end { RunLoop.main.run(mode: mode, before: Date().addingTimeInterval(0.05)) }
+            keep.invalidate()
+            XCTAssertTrue(armed, "armed while the main run loop runs in \(mode.rawValue)")
+        }
+    }
 }
 #endif
