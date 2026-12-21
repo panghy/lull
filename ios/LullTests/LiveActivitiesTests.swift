@@ -93,7 +93,7 @@ import SwiftUI
             let payload: [String: Any] = ["aps": ["timestamp": 1_796_752_800, "event": "update", "content-state": raw, "stale-date": 1_796_780_700]]
             XCTAssertLessThan(try JSONSerialization.data(withJSONObject: payload).count, 1200, name)
             // every state draws: words, a timer or a target, and its buttons
-            let p = LullActivityPresentation(babyId: babyId, state: s, now: Date(timeIntervalSince1970: s.startedAt ?? s.targetTimeAt ?? 0), calendar: cal)
+            let p = LullActivityPresentation(babyId: babyId, style: .full, state: s, now: Date(timeIntervalSince1970: s.startedAt ?? s.targetTimeAt ?? 0), calendar: cal)
             XCTAssertFalse(p.phaseLabel.isEmpty, name)
             XCTAssertEqual(p.pills.count, 2, name)
             XCTAssertFalse(p.accessibilityLabel.isEmpty, name)
@@ -112,11 +112,11 @@ import SwiftUI
         let dream = try decode(XCTUnwrap(states["dream_feed_night_upcoming"]))
         XCTAssertEqual(dream.isDreamFeed, true)
         XCTAssertEqual(dream.feedAmountMl, 110)
-        let p = LullActivityPresentation(babyId: "b", state: dream, calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: dream, calendar: cal)
         XCTAssertEqual(p.pills.map(\.title), ["Skip", "Log 110 ml"])
         XCTAssertEqual(p.babyName, "Theo")
         let wakeOpen = try decode(XCTUnwrap(states["nap_wake_open"]))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: wakeOpen, calendar: cal).track, .solid, "no frozen 0:00 for an open wake")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: wakeOpen, calendar: cal).track, .solid, "no frozen 0:00 for an open wake")
     }
 
     // MARK: Presentation
@@ -126,7 +126,7 @@ import SwiftUI
         var nap = base(.napWakeSoon)
         nap.openEventId = "s1"; nap.planRowId = "nap-2"; nap.startedAt = sec(start); nap.windowStartAt = sec(t(14)); nap.windowEndAt = sec(ideal)
         nap.targetKind = "wake_in"; nap.targetTimeAt = sec(ideal)
-        var p = LullActivityPresentation(babyId: "b", state: nap, now: t(14, 10), calendar: cal)
+        var p = LullActivityPresentation(babyId: "b", style: .full, state: nap, now: t(14, 10), calendar: cal)
         // LUL-54: "Wake in", as on Home, the Watch and the widgets
         XCTAssertEqual(p.phaseLabel, "Wake in")
         XCTAssertEqual(p.tint, .lavender)
@@ -141,12 +141,12 @@ import SwiftUI
 
         // a night wake: Awake is Up for the day
         var night = nap; night.phase = LullActivityPhase.nightWakeSoon.rawValue; night.isNight = true
-        p = LullActivityPresentation(babyId: "b", state: night, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: night, calendar: cal)
         XCTAssertTrue(p.pills[1].request.isNight)
 
         var must = base(.napMustWake); must.openEventId = "s1"; must.planRowId = "nap-2"; must.startedAt = sec(start)
         must.targetKind = "wake_now"; must.targetTimeAt = sec(t(15))
-        p = LullActivityPresentation(babyId: "b", state: must, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: must, calendar: cal)
         XCTAssertEqual(p.tint, .overdue)
         XCTAssertEqual(p.pills.map(\.request.action), [.tenMore, .wakeNow])
         XCTAssertEqual(p.pills[0].request.point, "must_wake_by", "the server's prompt point (parsePromptId)")
@@ -156,7 +156,7 @@ import SwiftUI
         XCTAssertEqual(p.clock, .countUp(from: start))
 
         var over = base(.putDownOverdue); over.planRowId = "nap-3"; over.isBedtime = true; over.targetKind = "nap_overdue"; over.targetTimeAt = sec(t(19))
-        p = LullActivityPresentation(babyId: "b", state: over, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: over, calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Bedtime overdue")
         XCTAssertEqual(p.clock, .countUp(from: t(19)), "how long it has been due, not a frozen 0:00")
         XCTAssertEqual(p.tint, .overdue)
@@ -164,57 +164,57 @@ import SwiftUI
         XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/sleep", "Log Actual opens the Sleep entry")
         XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .asleep)
         var soonDown = over; soonDown.phase = LullActivityPhase.putDownIdeal.rawValue; soonDown.targetKind = "ideal_down"
-        p = LullActivityPresentation(babyId: "b", state: soonDown, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: soonDown, calendar: cal)
         XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Asleep"], "not yet overdue: the snooze")
         XCTAssertEqual(p.pills[0].request.point, "must_down_by")
 
         var bottle = base(.feedUpcoming); bottle.planRowId = "feed-2"; bottle.feedMethod = "bottle"; bottle.targetKind = "feed_at"; bottle.targetTimeAt = sec(t(15))
-        p = LullActivityPresentation(babyId: "b", state: bottle, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: bottle, calendar: cal)
         XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Log feed"], "no amount: the button opens the Feeding card")
         XCTAssertEqual(p.pills[1].link?.absoluteString, "lull://baby/b/feed/feed-2")
         bottle.feedAmountMl = 120
-        p = LullActivityPresentation(babyId: "b", state: bottle, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: bottle, calendar: cal)
         XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · 3:00 PM")
         XCTAssertEqual(p.pills[1].request.action, .logBottle)
         XCTAssertEqual(p.pills[1].request.amountMl, 120)
         bottle.feedMethod = "breast"
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: bottle, calendar: cal).pills.map(\.title), ["Push 10 min", "Start feed"])
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: bottle, calendar: cal).pills.map(\.title), ["Push 10 min", "Start feed"])
 
         var feeding = base(.feedBreast); feeding.openEventId = "f1"; feeding.feedSide = "right"; feeding.startedAt = sec(t(14))
-        p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: feeding, calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Feeding · Right")
         XCTAssertEqual(p.pills.map(\.title), ["Pause", "Done"])
         XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: a breast feed has no end, so no bar (it read as done)")
         XCTAssertEqual(p.islandTrack, .halo, "the Island keeps its still halo")
         XCTAssertEqual(p.targetLabel, "Started 2:00 PM", "the line under the bar moves up into its place")
         feeding.localFeedPausedSec = 754
-        p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: feeding, calendar: cal)
         XCTAssertEqual(p.clock, .paused(seconds: 754))
         XCTAssertEqual(p.badge, "Paused")
         XCTAssertEqual(p.pills.map(\.title), ["Resume", "Done"])
 
         feeding.localUndo = UndoBanner(token: "tok", label: "Feed saved", actionKind: "done", targetEventIds: ["f1"], expiresAt: 0)
-        p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: feeding, calendar: cal)
         XCTAssertEqual(p.pills.map(\.title), ["Undo"])
         XCTAssertEqual(p.pills[0].request, LullActivityRequest(babyId: "b", action: .undo, token: "tok"))
         XCTAssertTrue(p.accessibilityLabel.contains("Feed saved. Undo available"))
 
         // the name shows for a single-baby family too, even from an older payload that says showBabyName: false
         XCTAssertEqual(nap.showBabyName, false)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).babyName, "Theo")
-        XCTAssertTrue(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).accessibilityLabel.contains("Theo"))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: nap, calendar: cal).babyName, "Theo")
+        XCTAssertTrue(LullActivityPresentation(babyId: "b", style: .full, state: nap, calendar: cal).accessibilityLabel.contains("Theo"))
         // two babies: the name and its colour
         var two = nap; two.showBabyName = true; two.babyName = "  "
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: two, calendar: cal).babyName, "Baby")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: two, calendar: cal).babyName, "Baby")
         // a 24-hour phone
         Fmt.use24hOverride = true
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).targetLabel, "Ideal wake 14:30")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: nap, calendar: cal).targetLabel, "Ideal wake 14:30")
     }
 
     func testOverdueFeedsAreWarmAmberWithLogActualAndANowButton() throws {
         var bottle = base(.feedOverdue); bottle.planRowId = "feed-2"; bottle.feedMethod = "bottle"; bottle.feedAmountMl = 120
         bottle.targetKind = "feed_now"; bottle.targetTimeAt = sec(t(15))
-        var p = LullActivityPresentation(babyId: "b", state: bottle, now: t(15, 20), calendar: cal)
+        var p = LullActivityPresentation(babyId: "b", style: .full, state: bottle, now: t(15, 20), calendar: cal)
         XCTAssertEqual(p.tint, .overdue); XCTAssertEqual(p.symbol, "drop.fill")
         XCTAssertEqual(p.phaseLabel, "Feed overdue")
         XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00 PM")
@@ -227,22 +227,22 @@ import SwiftUI
 
         // no amount: one link only (Log feed opens the Feeding card)
         var noAmount = bottle; noAmount.feedAmountMl = nil
-        p = LullActivityPresentation(babyId: "b", state: noAmount, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: noAmount, calendar: cal)
         XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Log feed"])
         XCTAssertEqual(p.pills.compactMap(\.link).count, 1)
 
         var breast = bottle; breast.feedMethod = "breast"; breast.feedAmountMl = nil; breast.planRowId = nil
-        p = LullActivityPresentation(babyId: "b", state: breast, calendar: cal)
+        p = LullActivityPresentation(babyId: "b", style: .full, state: breast, calendar: cal)
         XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Start Now"])
         XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/feed")
         XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .startFeed)
 
         var dream = bottle; dream.isDreamFeed = true
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: dream, calendar: cal).phaseLabel, "Dream feed overdue")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: dream, calendar: cal).phaseLabel, "Dream feed overdue")
 
         // the stopwatch is coral only when it counts how late it is
         XCTAssertEqual(p.clockColor, LullPalette.overdue)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: base(.feedDue), calendar: cal).clockColor, LullPalette.text)
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: base(.feedDue), calendar: cal).clockColor, LullPalette.text)
     }
 
     /// Overdue is a calm warm amber-orange, never the destructive coral: the same tint on the Lock Screen, StandBy and the Dynamic Island.
@@ -255,8 +255,8 @@ import SwiftUI
         XCTAssertNotEqual(LullPalette.overdue, LullPalette.coral, "coral stays for destructive actions and errors")
         XCTAssertNotEqual(LullPalette.overdue, LullPalette.sand)
         var must = base(.napMustWake); must.targetKind = "wake_now"; must.targetTimeAt = sec(t(15))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: must, calendar: cal).clockColor, LullPalette.overdue)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: base(.nap), calendar: cal).clockColor, LullPalette.text)
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: must, calendar: cal).clockColor, LullPalette.overdue)
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: base(.nap), calendar: cal).clockColor, LullPalette.text)
     }
 
     func testTheIntentCarriesTheRequest() {
@@ -815,7 +815,7 @@ import SwiftUI
         let decision = try XCTUnwrap(store.events(ofBaby: mia.id).first { $0.id == ids.last })
         XCTAssertEqual(decision.text("promptId"), "m-n2:should_wake_by", "the server's parsePromptId point")
         var should = base(.napShouldWake); should.openEventId = sleep.id; should.planRowId = "m-n2"
-        let pills = LullActivityPresentation(babyId: mia.id, state: should, calendar: cal).pills
+        let pills = LullActivityPresentation(babyId: mia.id, style: .full, state: should, calendar: cal).pills
         XCTAssertEqual(pills.map(\.request.action), [.tenMore, .wakeNow])
         XCTAssertEqual(pills.map(\.request.point), ["should_wake_by", "should_wake_by"])
     }
@@ -967,16 +967,16 @@ import SwiftUI
         let ideal = t(14)
         var s = base(.putDownSoon)
         s.windowStartAt = sec(t(13)); s.windowEndAt = sec(ideal); s.targetKind = "ideal_down"; s.targetTimeAt = sec(ideal)
-        let pre = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        let pre = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 8), calendar: cal)
         XCTAssertEqual(pre.phaseLabel, "Nap in")
         XCTAssertTrue(pre.accessibilityLabel.contains("Nap in 52 minutes"), pre.accessibilityLabel)
         XCTAssertFalse(pre.accessibilityLabel.contains("in in"), pre.accessibilityLabel)
         s.isBedtime = true
-        let bed = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        let bed = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 8), calendar: cal)
         XCTAssertTrue(bed.accessibilityLabel.contains("Bedtime in 52 minutes"), bed.accessibilityLabel)
         XCTAssertFalse(bed.accessibilityLabel.contains("in in"), bed.accessibilityLabel)
         s.inCueZone = true
-        let cue = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        let cue = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 8), calendar: cal)
         XCTAssertEqual(cue.phaseLabel, "Bedtime in")
         XCTAssertTrue(cue.accessibilityLabel.contains("Bedtime in 52 minutes"), cue.accessibilityLabel)
     }
@@ -999,7 +999,7 @@ import SwiftUI
         XCTAssertEqual(up.staleAt, sec(t(16)), "feedEnd: an hour after it was due (LUL-64)")
         let due = try XCTUnwrap(project([feed], at: t(15, 5)))
         XCTAssertEqual(due.phaseKind, .feedDue); XCTAssertEqual(due.target, .feedNow); XCTAssertNil(due.windowStartAt)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: due, calendar: cal).tint, .sand, "due: amber")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: due, calendar: cal).tint, .sand, "due: amber")
         XCTAssertEqual(project([feed], at: t(15, 14))?.phaseKind, .feedDue)
         let over = try XCTUnwrap(project([feed], at: t(15, 20)))
         XCTAssertEqual(over.phaseKind, .feedOverdue, "15 minutes past due")
@@ -1106,7 +1106,7 @@ import SwiftUI
         let open = napRow(ideal: t(13), must: t(13, 15), canWake: t(14))
         let s = try XCTUnwrap(project([open], [sleep("s1", t(13))], at: t(14, 5)))
         XCTAssertEqual(s.phaseKind, .napWakeOpen); XCTAssertEqual(s.target, .wakeOpen); XCTAssertNil(s.windowEndAt)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel, "Can wake anytime")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).targetLabel, "Can wake anytime")
     }
 
     func testTheNightStaysDarkExceptFeedsAndTheMorningWake() throws {
@@ -1125,7 +1125,7 @@ import SwiftUI
         // LUL-54: the morning wake lead is 60 minutes, so the bar starts at 5:30 (an hour before the 6:30 ideal wake), not 6:00
         XCTAssertEqual(morning.windowStartAt, sec(t(5, 30, day: 12))); XCTAssertEqual(morning.windowEndAt, sec(t(6, 30, day: 12)))
         XCTAssertEqual(morning.target, .wakeIn)
-        let awake = LullActivityPresentation(babyId: "b", state: morning, calendar: cal).pills[1].request
+        let awake = LullActivityPresentation(babyId: "b", style: .full, state: morning, calendar: cal).pills[1].request
         XCTAssertEqual(awake.action, .awake); XCTAssertTrue(awake.isNight, "Awake is Up for the day")
         XCTAssertEqual(project([bed], [woke, later], at: t(6, 40, day: 12), isNight: true, nightStartedAt: t(19, 5))?.phaseKind, .napShouldWake)
 
@@ -1193,7 +1193,7 @@ import SwiftUI
         XCTAssertEqual(soon.phaseKind, .napWakeSoon, "55 minutes before the 2:30 ideal wake")
         XCTAssertEqual(soon.target, .wakeIn); XCTAssertEqual(soon.targetTimeAt, sec(t(14, 30)))
         XCTAssertEqual(soon.windowStartAt, sec(t(13, 30))); XCTAssertEqual(soon.windowEndAt, sec(t(14, 30)))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: soon, now: t(13, 35), calendar: cal).clock, .countDown(to: t(14, 30)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: soon, now: t(13, 35), calendar: cal).clock, .countDown(to: t(14, 30)))
         XCTAssertEqual(project([row], [s], at: t(13, 25))?.phaseKind, .nap, "65 minutes before: still asleep")
     }
 
@@ -1211,12 +1211,12 @@ import SwiftUI
         var nap = base(.napWakeSoon)
         nap.openEventId = "s1"; nap.planRowId = "nap-2"; nap.startedAt = sec(t(13)); nap.windowStartAt = sec(t(13, 30)); nap.windowEndAt = sec(ideal)
         nap.targetKind = "wake_in"; nap.targetTimeAt = sec(ideal)
-        let day = LullActivityPresentation(babyId: "b", state: nap, now: t(14, 10), calendar: cal)
+        let day = LullActivityPresentation(babyId: "b", style: .full, state: nap, now: t(14, 10), calendar: cal)
         XCTAssertEqual(day.phaseLabel, "Wake in")
         XCTAssertEqual(day.clock, .countDown(to: ideal))
         XCTAssertEqual(day.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 PM, asleep for 1 hour 10 minutes", "never \"Wake in in\"")
         var night = nap; night.phase = LullActivityPhase.nightWakeSoon.rawValue; night.isNight = true
-        let morning = LullActivityPresentation(babyId: "b", state: night, now: t(14, 10), calendar: cal)
+        let morning = LullActivityPresentation(babyId: "b", style: .full, state: night, now: t(14, 10), calendar: cal)
         XCTAssertEqual(morning.phaseLabel, "Wake in")
         XCTAssertEqual(morning.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 PM, asleep for 1 hour 10 minutes")
     }
@@ -1225,7 +1225,7 @@ import SwiftUI
         var s = base(.napShouldWake)
         s.openEventId = "s1"; s.planRowId = "n1"; s.startedAt = sec(t(13))
         s.targetKind = "wake_by"; s.targetTimeAt = sec(t(15)); s.windowStartAt = sec(t(14, 30)); s.windowEndAt = sec(t(15))
-        let p = LullActivityPresentation(babyId: "b", state: s, now: t(14, 35), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(14, 35), calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Time to wake")
         XCTAssertEqual(p.clock, .countDown(to: t(15)), "counts down to the must-wake, not up from the put-down")
         XCTAssertEqual(p.track, .progress(t(14, 30)...t(15)))
@@ -1235,33 +1235,33 @@ import SwiftUI
         let row = napRow(ideal: t(13), must: t(13, 15), should: t(14, 30), mustWake: t(15))
         let projected = try XCTUnwrap(project([row], [sleep("s1", t(13, 2))], at: t(14, 35)))
         XCTAssertEqual(projected.phaseKind, .napShouldWake)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: projected, now: t(14, 35), calendar: cal).clock, .countDown(to: t(15)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: projected, now: t(14, 35), calendar: cal).clock, .countDown(to: t(15)))
     }
 
     func testTimeToWakeWithNoMustWakeKeepsCountingUp() throws {
         var s = base(.napShouldWake)
         s.openEventId = "s1"; s.planRowId = "n1"; s.startedAt = sec(t(13))
         s.targetKind = "wake_by"; s.targetTimeAt = sec(t(14, 30))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: s, now: t(14, 35), calendar: cal).clock, .countUp(from: t(13)),
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(14, 35), calendar: cal).clock, .countUp(from: t(13)),
                        "no must-wake (no window end): how long it has slept")
         // the projection: no must-wake, so no window
         let noMust = napRow(ideal: t(13), must: t(13, 15), should: t(14, 30))
         let projected = try XCTUnwrap(project([noMust], [sleep("s1", t(13, 2))], at: t(14, 35)))
         XCTAssertEqual(projected.phaseKind, .napShouldWake); XCTAssertNil(projected.windowEndAt)
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: projected, now: t(14, 35), calendar: cal).clock, .countUp(from: t(13, 2)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: projected, now: t(14, 35), calendar: cal).clock, .countUp(from: t(13, 2)))
         // asleep or stirring with a "wake by" bar still count up from the put-down
         var nap = base(.nap)
         nap.startedAt = sec(t(13)); nap.targetKind = "wake_by"; nap.targetTimeAt = sec(t(16)); nap.windowStartAt = sec(t(13)); nap.windowEndAt = sec(t(16))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, now: t(13, 20), calendar: cal).clock, .countUp(from: t(13)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: nap, now: t(13, 20), calendar: cal).clock, .countUp(from: t(13)))
         var stirring = nap; stirring.phase = LullActivityPhase.napStirring.rawValue
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: stirring, now: t(13, 20), calendar: cal).clock, .countUp(from: t(13)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: stirring, now: t(13, 20), calendar: cal).clock, .countUp(from: t(13)))
     }
 
     func testNapWakeOpenWithAMustWakeCountsDown() throws {
         var s = base(.napWakeOpen)
         s.openEventId = "s1"; s.planRowId = "n1"; s.startedAt = sec(t(13))
         s.targetKind = "wake_by"; s.targetTimeAt = sec(t(15)); s.windowStartAt = sec(t(14)); s.windowEndAt = sec(t(15))
-        let p = LullActivityPresentation(babyId: "b", state: s, now: t(14, 5), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(14, 5), calendar: cal)
         XCTAssertEqual(p.clock, .countDown(to: t(15)))
         XCTAssertEqual(p.track, .progress(t(14)...t(15)))
         XCTAssertEqual(p.phaseLabel, "Can wake")
@@ -1269,7 +1269,7 @@ import SwiftUI
         XCTAssertEqual(p.accessibilityLabel, "Theo, Can wake, 55 minutes left, wake by 3:00 PM, asleep for 1 hour 5 minutes")
         // an open wake with no must-wake still counts up
         var open = base(.napWakeOpen); open.startedAt = sec(t(13)); open.targetKind = "wake_open"; open.targetTimeAt = sec(t(14))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: open, now: t(14, 5), calendar: cal).clock, .countUp(from: t(13)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: open, now: t(14, 5), calendar: cal).clock, .countUp(from: t(13)))
     }
 
     // MARK: LUL-54: keepingShownWindow (the server-pushed window start wins when the card is otherwise the same)
@@ -1399,12 +1399,12 @@ import SwiftUI
     /// timer, the header is as tall as its tallest side, and every variant is shorter (or, with nothing to push down, the same).
     func testTheLockScreenHeaderCentresTheNameAndPhaseOnTheTimer() throws {
         XCTAssertEqual(LullLockScreenCard.headerAlignment, .center)
-        XCTAssertEqual(LullLockScreenCard(p: LullActivityPresentation(babyId: "b", state: base())).headerAlignment, .center, "the default")
+        XCTAssertEqual(LullLockScreenCard(p: LullActivityPresentation(babyId: "b", style: .full, state: base())).headerAlignment, .center, "the default")
         let (babyId, states) = try fixture()
         func presentation(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
             var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
             edit(&s)
-            return LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+            return LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)
         }
         var paused = try presentation("feed_breast_overlap_night") { $0.localFeedPausedSec = 754; $0.asleepSinceAt = nil }
         XCTAssertEqual(paused.badge, "Paused")
@@ -1442,7 +1442,7 @@ import SwiftUI
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let (babyId, states) = try fixture()
         let ps = try ["put_down_soon", "put_down_overdue"].map { name in
-            LullActivityPresentation(babyId: babyId, state: Self.shifted(try decode(try XCTUnwrap(states[name])), to: Date()), calendar: .current)
+            LullActivityPresentation(babyId: babyId, style: .full, state: Self.shifted(try decode(try XCTUnwrap(states[name])), to: Date()), calendar: .current)
         }
         let sheet = VStack(spacing: 16) {
             ForEach(Array(ps.enumerated()), id: \.offset) { _, p in
@@ -1499,7 +1499,7 @@ import SwiftUI
         func p(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
             var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
             edit(&s)
-            return LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+            return LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)
         }
         var noName = try p("put_down_soon"); noName.babyName = nil
         return [("normal", try p("put_down_soon")), ("overdue", try p("put_down_overdue")),
@@ -1604,7 +1604,7 @@ import SwiftUI
             guard let st = try? decode(raw) else { continue }
             var dream = st; dream.isDreamFeed = true
             for s in [st, dream] {
-                if let sub = LullWatchCard.subline(LullActivityPresentation(babyId: babyId, state: Self.shifted(s, to: Date()), calendar: .current)) { sublines.insert(sub) }
+                if let sub = LullWatchCard.subline(LullActivityPresentation(babyId: babyId, style: .full, state: Self.shifted(s, to: Date()), calendar: .current)) { sublines.insert(sub) }
             }
         }
         XCTAssertGreaterThan(sublines.count, 4)
@@ -1627,16 +1627,16 @@ import SwiftUI
         // the longest phase: "Dream feed overdue"
         let (babyId, states) = try fixture()
         var dream = Self.shifted(try decode(try XCTUnwrap(states["feed_overdue"])), to: Date()); dream.isDreamFeed = true
-        ps.insert(("dream-overdue", LullActivityPresentation(babyId: babyId, state: dream, calendar: .current)), at: 2)
+        ps.insert(("dream-overdue", LullActivityPresentation(babyId: babyId, style: .full, state: dream, calendar: .current)), at: 2)
         // LUL-54 (P&D): "Wake in" counting down an hour ahead, and "Time to wake" counting down to the must-wake
         for name in ["nap_wake_soon", "nap_should_wake"] {
             let s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
-            ps.append((name, LullActivityPresentation(babyId: babyId, state: s, calendar: .current)))
+            ps.append((name, LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)))
         }
         // LUL-54 (P&D option B): "Time to wake" at the start of its should → must bar and near its end (the bar fills as the Lock Screen's)
         let shouldWake = try decode(try XCTUnwrap(states["nap_should_wake"]))
         for (name, at) in [("time-to-wake-start", 0.03), ("time-to-wake-end", 0.95)] {
-            ps.append((name, LullActivityPresentation(babyId: babyId, state: Self.shifted(shouldWake, to: Date(), at: at), calendar: .current)))
+            ps.append((name, LullActivityPresentation(babyId: babyId, style: .full, state: Self.shifted(shouldWake, to: Date(), at: at), calendar: .current)))
         }
         let sheet = HStack(alignment: .top, spacing: 14) {
             ForEach(LullWatchCard.smartStackWidths, id: \.self) { w in
@@ -1671,7 +1671,7 @@ import SwiftUI
         let nursing = Self.shifted(try decode(try XCTUnwrap(states["feed_breast_overlap_night"])), to: now)
         let family = Self.shifted(try decode(try XCTUnwrap(states["nap_stirring"])), to: now)
         return [("under-60m", soon), ("60m-plus", long), ("nursing", nursing), ("multi-baby", family)].map {
-            ($0.0, LullActivityPresentation(babyId: babyId, state: $0.1, now: now, calendar: .current))
+            ($0.0, LullActivityPresentation(babyId: babyId, style: .full, state: $0.1, now: now, calendar: .current))
         }
     }
 
@@ -1682,14 +1682,14 @@ import SwiftUI
         s.startedAt = sec(Date().addingTimeInterval(-3600)); s.windowStartAt = sec(Date().addingTimeInterval(-600))
         s.windowEndAt = sec(Date().addingTimeInterval(1800))
         XCTAssertNil(s.isMultiBaby)
-        let single = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        let single = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
         XCTAssertFalse(single.isMultiBaby, "no key: one baby")
         XCTAssertNotNil(single.babyName, "the name is always set, so it cannot be the test for the dot")
         s.isMultiBaby = true
-        let family = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        let family = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
         XCTAssertTrue(family.isMultiBaby)
         s.isMultiBaby = false
-        XCTAssertFalse(LullActivityPresentation(babyId: "b", state: s, calendar: cal).isMultiBaby)
+        XCTAssertFalse(LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).isMultiBaby)
 
         let w1 = fittedWidth(LullIslandCompactLeading(p: single)), w2 = fittedWidth(LullIslandCompactLeading(p: family))
         XCTAssertGreaterThan(w1, 0)
@@ -1713,7 +1713,7 @@ import SwiftUI
         let w45 = fittedWidth(LullIslandCompactTrailing(p: soon)), w2h = fittedWidth(LullIslandCompactTrailing(p: long))
         XCTAssertEqual(w45, w2h, accuracy: 0.5, "45:12 and 2:14:05 take the same width: no jump at the hour")
         var fresh = base(.nap); fresh.startedAt = sec(Date().addingTimeInterval(-5 * 60))
-        let w5 = fittedWidth(LullIslandCompactTrailing(p: LullActivityPresentation(babyId: "b", state: fresh, calendar: cal)))
+        let w5 = fittedWidth(LullIslandCompactTrailing(p: LullActivityPresentation(babyId: "b", style: .full, state: fresh, calendar: cal)))
         XCTAssertEqual(w5, w45, accuracy: 0.5, "a count-up at 5:00 takes the same pinned width as the 45-minute countdown")
         XCTAssertGreaterThanOrEqual(LullIslandTimerText.countUpSpan, LiveActivityProjection.activeStale,
                                     "the count-up's cap is never reached before the card goes stale")
@@ -1748,7 +1748,7 @@ import SwiftUI
         // drawn with a target already past: it renders (no trap) in the same pinned slot
         var s = base(.napWakeSoon)
         s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(Date().addingTimeInterval(-90))
-        let p = LullActivityPresentation(babyId: "b", state: s, calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
         guard case .countDown = p.islandTimer else { return XCTFail("a countdown: \(p.islandTimer)") }
         XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
                        fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1)
@@ -1803,7 +1803,7 @@ import SwiftUI
     func testIslandRingIsProgressForBoundedTracksAndAHaloForOpenCountUps() throws {
         let (babyId, states) = try fixture()
         func p(_ name: String) throws -> LullActivityPresentation {
-            LullActivityPresentation(babyId: babyId, state: try decode(try XCTUnwrap(states[name], name)), calendar: cal)
+            LullActivityPresentation(babyId: babyId, style: .full, state: try decode(try XCTUnwrap(states[name], name)), calendar: cal)
         }
         let soon = try p("nap_wake_soon")
         guard case .progress(let range) = soon.track else { return XCTFail("nap_wake_soon has a bar") }
@@ -1811,7 +1811,7 @@ import SwiftUI
         XCTAssertEqual(try p("feed_breast_overlap_night").islandTrack, .halo, "nursing counts up with no end")
         XCTAssertEqual(try p("nap_wake_open").islandTrack, .halo)
         var asleep = base(.nap); asleep.startedAt = sec(t(13))
-        XCTAssertEqual(LullActivityPresentation(babyId: babyId, state: asleep, calendar: cal).islandTrack, .halo, "an open sleep with no window")
+        XCTAssertEqual(LullActivityPresentation(babyId: babyId, style: .full, state: asleep, calendar: cal).islandTrack, .halo, "an open sleep with no window")
         let mustWake = try p("nap_must_wake")
         XCTAssertEqual(mustWake.track, .solid)
         XCTAssertEqual(mustWake.islandTrack, .halo)
@@ -1866,54 +1866,54 @@ import SwiftUI
     func testTheLockScreenTargetLineCarriesTheElapsedTime() throws {
         var soon = base(.putDownSoon)
         soon.targetKind = LullActivityTargetKind.idealDown.rawValue; soon.targetTimeAt = sec(t(15, 35)); soon.awakeSinceAt = sec(t(13, 25))
-        let p = LullActivityPresentation(babyId: "b", state: soon, now: t(15, 30), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: soon, now: t(15, 30), calendar: cal)
         XCTAssertEqual(p.elapsed, LullActivityPresentation.Elapsed(word: "Awake", since: t(13, 25)))
         XCTAssertEqual(p.targetLabel, "Ideal 3:35 PM", "the plain target stays")
         XCTAssertTrue(p.accessibilityLabel.hasSuffix("awake for 2 hours 5 minutes"), p.accessibilityLabel)
         soon.awakeSinceAt = nil
-        let none = LullActivityPresentation(babyId: "b", state: soon, now: t(15, 30), calendar: cal)
+        let none = LullActivityPresentation(babyId: "b", style: .full, state: soon, now: t(15, 30), calendar: cal)
         XCTAssertNil(none.elapsed, "no wake known: the target line as before")
         XCTAssertFalse(none.accessibilityLabel.contains("awake for"))
 
         var nap = base(.napWakeSoon)
         nap.startedAt = sec(t(14, 48)); nap.targetKind = LullActivityTargetKind.wakeIn.rawValue; nap.targetTimeAt = sec(t(15, 45))
-        let wakeIn = LullActivityPresentation(babyId: "b", state: nap, now: t(15, 30), calendar: cal)
+        let wakeIn = LullActivityPresentation(babyId: "b", style: .full, state: nap, now: t(15, 30), calendar: cal)
         XCTAssertEqual(wakeIn.elapsed, LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)))
         // E&R review: VoiceOver says the shown "Asleep …" line too, not only "Awake …"
         XCTAssertTrue(wakeIn.accessibilityLabel.hasSuffix(", asleep for 42 minutes"), wakeIn.accessibilityLabel)
         // asleep is capped at 24 hours (PR-a's HomeModel.asleepSinceMax); awake at 18
         nap.startedAt = sec(t(15, 30, day: 10))
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, now: t(15, 30), calendar: cal).elapsed?.word, "Asleep", "24:00 is kept")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: nap, now: t(15, 30), calendar: cal).elapsed?.word, "Asleep", "24:00 is kept")
         nap.startedAt = sec(t(15, 29, day: 10))
-        XCTAssertNil(LullActivityPresentation(babyId: "b", state: nap, now: t(15, 30), calendar: cal).elapsed, "24:01: none")
+        XCTAssertNil(LullActivityPresentation(babyId: "b", style: .full, state: nap, now: t(15, 30), calendar: cal).elapsed, "24:01: none")
         XCTAssertEqual(Fmt.asleepMax, 24 * 3600); XCTAssertEqual(Fmt.elapsedMax, 18 * 3600)
         // P&D option A: a plain nap's timer already counts up from the sleep's start: no second line saying the same
         var asleep = base(.nap); asleep.startedAt = sec(t(14, 48))
-        let plain = LullActivityPresentation(babyId: "b", state: asleep, calendar: cal)
+        let plain = LullActivityPresentation(babyId: "b", style: .full, state: asleep, calendar: cal)
         XCTAssertEqual(plain.clock, .countUp(from: t(14, 48)))
         XCTAssertNil(plain.elapsed, "a plain nap: the line is hidden")
         // an awake prompt that counts up from its due time (Nap now with no down-by, Feed now) still says how long the baby has been up
         var due = base(.feedDue)
         due.targetKind = LullActivityTargetKind.feedNow.rawValue; due.targetTimeAt = sec(t(15)); due.awakeSinceAt = sec(t(13, 25))
-        let feedNow = LullActivityPresentation(babyId: "b", state: due, now: t(15, 10), calendar: cal)
+        let feedNow = LullActivityPresentation(babyId: "b", style: .full, state: due, now: t(15, 10), calendar: cal)
         XCTAssertEqual(feedNow.clock, .countUp(from: t(15)))
         XCTAssertEqual(feedNow.elapsed, LullActivityPresentation.Elapsed(word: "Awake", since: t(13, 25)))
         XCTAssertNil(LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)), clock: .countUp(from: t(14, 48))))
         XCTAssertNotNil(LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: "Asleep", since: t(14, 48)), clock: .countDown(to: t(15, 45))))
 
         var breast = base(.feedBreast); breast.startedAt = sec(t(15)); breast.awakeSinceAt = sec(t(13))
-        XCTAssertNil(LullActivityPresentation(babyId: "b", state: breast, calendar: cal).elapsed, "nursing: none (LUL-53)")
+        XCTAssertNil(LullActivityPresentation(babyId: "b", style: .full, state: breast, calendar: cal).elapsed, "nursing: none (LUL-53)")
         var nightFeed = base(.feedDue)
         nightFeed.targetKind = LullActivityTargetKind.feedNow.rawValue; nightFeed.targetTimeAt = sec(t(23)); nightFeed.asleepSinceAt = sec(t(19))
         nightFeed.awakeSinceAt = sec(t(18, 30))
-        let night = LullActivityPresentation(babyId: "b", state: nightFeed, calendar: cal)
+        let night = LullActivityPresentation(babyId: "b", style: .full, state: nightFeed, calendar: cal)
         XCTAssertNil(night.elapsed, "a feed during a sleep keeps Asleep · <timer>")
         XCTAssertEqual(night.asleepSince, t(19))
 
         // the Smart Stack card: the elapsed time in place of the target, never over "Paused"
         XCTAssertEqual(LullWatchCard.elapsedLine(p), p.elapsed)
         var paused = base(.feedBreast); paused.localFeedPausedSec = 60
-        XCTAssertNil(LullWatchCard.elapsedLine(LullActivityPresentation(babyId: "b", state: paused, calendar: cal)))
+        XCTAssertNil(LullWatchCard.elapsedLine(LullActivityPresentation(babyId: "b", style: .full, state: paused, calendar: cal)))
     }
 
     func testTheFixtureDecodesAwakeSinceAt() throws {
@@ -1923,7 +1923,7 @@ import SwiftUI
         XCTAssertEqual(s.phaseKind, .putDownSoon)
         XCTAssertEqual(s.awakeSinceAt, 1_796_754_300)
         XCTAssertEqual(s.awakeSince, Date(timeIntervalSince1970: 1_796_754_300))
-        XCTAssertEqual(LullActivityPresentation(babyId: babyId, state: s, calendar: cal).elapsed,
+        XCTAssertEqual(LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: cal).elapsed,
                        LullActivityPresentation.Elapsed(word: "Awake", since: Date(timeIntervalSince1970: 1_796_754_300)))
         for (name, other) in states where name != "put_down_soon_awake_since" { XCTAssertNil(try decode(other).awakeSinceAt, name) }
         // optional on the wire: a payload with no key still decodes, and the phone keeps what the server sent
@@ -1937,8 +1937,8 @@ import SwiftUI
         let (babyId, states) = try fixture()
         let with = Self.shifted(try decode(XCTUnwrap(states["put_down_soon_awake_since"])), to: Date())
         var without = with; without.awakeSinceAt = nil
-        let a = LullActivityPresentation(babyId: babyId, state: with, calendar: cal)
-        let b = LullActivityPresentation(babyId: babyId, state: without, calendar: cal)
+        let a = LullActivityPresentation(babyId: babyId, style: .full, state: with, calendar: cal)
+        let b = LullActivityPresentation(babyId: babyId, style: .full, state: without, calendar: cal)
         XCTAssertNotNil(a.elapsed); XCTAssertNil(b.elapsed)
         XCTAssertEqual(a.islandTimer, b.islandTimer); XCTAssertEqual(a.islandTrack, b.islandTrack)
         XCTAssertEqual(a.clock, b.clock); XCTAssertEqual(a.track, b.track); XCTAssertEqual(a.symbol, b.symbol); XCTAssertEqual(a.tint, b.tint)
@@ -1971,7 +1971,7 @@ import SwiftUI
         for (name, raw) in all {
             // as if it were now: the timers and bars are live, so they are drawn at a moment inside the fixture's window
             let s = Self.shifted(raw, to: Date())
-            let p = LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+            let p = LullActivityPresentation(babyId: babyId, style: .full, state: s, calendar: .current)
             for (suffix, size) in [("", DynamicTypeSize.large), ("-ax3", DynamicTypeSize.accessibility3)] {
                 let card = LullLockScreenCard(p: p).frame(width: 370).background(LullPalette.bg).environment(\.dynamicTypeSize, size)
                 try await snapshot(card, in: window, width: 370, to: "\(dir)/lock-\(name)\(suffix).png")

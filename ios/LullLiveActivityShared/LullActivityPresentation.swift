@@ -90,7 +90,11 @@ nonisolated struct LullActivityPresentation: Equatable {
     /// What the card says once its stale date has passed with no update (offline, or a late push).
     var staleLine: String
 
-    init(babyId: String, state s: LullActivityAttributes.ContentState, now: Date = Date(), calendar: Calendar = .current) {
+    /// LUL-100 r3: how the times in the target line are written. Every caller chooses; there is no default.
+    /// `.full` ("3:00 PM"): the phone's Lock Screen, Live Activity and Dynamic Island. `.compact` ("3:00p"): the Watch's own style (Smart Stack).
+    enum TimeStyle: Equatable, Sendable { case full, compact }
+
+    init(babyId: String, style: TimeStyle, state s: LullActivityAttributes.ContentState, now: Date = Date(), calendar: Calendar = .current) {
         self.babyId = babyId
         let phase = s.phaseKind ?? .nap
         let name = s.babyName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,7 +112,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         clock = Self.clock(phase, s)
         // LUL-79: "… in" only beside a number; with nothing to count to, "… soon"
         if clock == .none { phaseLabel = Self.withoutNumber(phaseLabel) }
-        targetLabel = Self.targetLabel(phase, s, calendar: calendar)
+        targetLabel = Self.targetLabel(phase, s, style: style, calendar: calendar)
+        // VoiceOver always reads the full sentence ("3:00 PM"), never the compact "3:00p"
+        let spokenTarget = style == .full ? targetLabel : Self.targetLabel(phase, s, style: .full, calendar: calendar)
         elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
         undo = s.localUndo
@@ -118,7 +124,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         } else {
             pills = Self.pills(phase, s, babyId: babyId, tint: tint)
         }
-        accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: targetLabel, undo: s.localUndo,
+        accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: spokenTarget, undo: s.localUndo,
                                          phase: phase, state: s, now: now, calendar: calendar)
         // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
         if s.localUndo == nil, let e = elapsed {
@@ -232,8 +238,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         return .none
     }
 
-    static func targetLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, calendar: Calendar) -> String? {
-        let t = s.targetDate.map { Fmt.time($0, calendar: calendar) }
+    static func targetLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, style: TimeStyle, calendar: Calendar) -> String? {
+        func clock(_ d: Date) -> String { style == .full ? Fmt.time(d, calendar: calendar) : Fmt.compactTime(d, calendar: calendar) }
+        let t = s.targetDate.map(clock)
         switch s.target {
         case .wakeIn: return t.map { "Ideal wake \($0)" }
         case .wakeBy: return t.map { "Wake by \($0)" }
@@ -249,7 +256,7 @@ nonisolated struct LullActivityPresentation: Equatable {
             guard s.target == .feedNow else { return "\(what) · \(t)" }
             return p == .feedOverdue ? "\(what) · was due \(t)" : "\(what) · due \(t)"
         case nil:
-            if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(Fmt.time(started, calendar: calendar))" }
+            if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(clock(started))" }
             return nil
         }
     }

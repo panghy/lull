@@ -120,7 +120,7 @@ extension LiveActivitiesTests {
     // MARK: The Lock Screen target line
 
     func testTheLockScreenTargetLineIsTheFullStyle() {
-        func label(_ s: LullActivityAttributes.ContentState) -> String? { LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel }
+        func label(_ s: LullActivityAttributes.ContentState) -> String? { LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).targetLabel }
         var wake = base(.napShouldWake); wake.targetKind = "wake_by"; wake.targetTimeAt = sec(t(15))
         lul100Each("Wake by 3:00 PM", "Wake by 15:00") { label(wake) ?? "none" }
         var started = base(.feedBreast); started.startedAt = sec(t(14))
@@ -133,7 +133,7 @@ extension LiveActivitiesTests {
     func testTheLockScreenLineMatchesItsVoiceOver() {
         Fmt.use24hOverride = false
         var wake = base(.napShouldWake); wake.targetKind = "wake_by"; wake.targetTimeAt = sec(t(15))
-        let p = LullActivityPresentation(babyId: "b", state: wake, calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: wake, calendar: cal)
         XCTAssertTrue(p.accessibilityLabel.contains("wake by 3:00 PM"), p.accessibilityLabel)
         XCTAssertEqual(p.targetLabel?.lowercased(), "wake by 3:00 pm")
     }
@@ -142,7 +142,7 @@ extension LiveActivitiesTests {
     func testTheLongerLockScreenLineFitsOneLineOnTheSE() {
         Fmt.use24hOverride = false
         func height(_ s: LullActivityAttributes.ContentState) -> CGFloat {
-            let p = LullActivityPresentation(babyId: "b", state: s, now: t(15, 20), calendar: cal)
+            let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(15, 20), calendar: cal)
             let host = UIHostingController(rootView: LullLockScreenCard(p: p).frame(width: 343).environment(\.dynamicTypeSize, .large))
             return host.sizeThatFits(in: CGSize(width: 343, height: 2000)).height
         }

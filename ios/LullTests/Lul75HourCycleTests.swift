@@ -142,9 +142,9 @@ import XCTest
         var s = LullActivityAttributes.ContentState(babyName: "Theo", babyColorIndex: 2, showBabyName: false, phase: .feedBreast)
         s.openEventId = "f1"; s.startedAt = floor(t(16, 55).timeIntervalSince1970)
         Fmt.use24hOverride = false
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel, "Started 4:55 PM")
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).targetLabel, "Started 4:55 PM")
         Fmt.use24hOverride = true
-        let label = LullActivityPresentation(babyId: "b", state: s, calendar: cal).targetLabel
+        let label = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).targetLabel
         XCTAssertEqual(label, "Started 16:55")
         noAmPm(label ?? "")
     }

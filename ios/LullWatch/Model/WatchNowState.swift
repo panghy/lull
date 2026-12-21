@@ -347,9 +347,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 /// Times as the Watch writes them: "3:35p", or "15:35" on a 24-hour wrist.
 nonisolated enum WatchFmt {
     static func short(_ d: Date, calendar: Calendar = .current) -> String {
-        let z = Fmt.zoneClock(d, calendar: calendar)
-        guard let suffix = z.suffix else { return z.main }
-        return z.main + (suffix == "AM" ? "a" : "p")
+        Fmt.compactTime(d, calendar: calendar)
     }
 
     /// "38m", "1h 05m": the short duration of a log row.

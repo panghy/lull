@@ -40,24 +40,24 @@ import SwiftUI
 
     func testANursingCardHasNoBarAndItsStartedLineTakesTheBarsPlace() {
         var s = base(.feedBreast); s.openEventId = "f1"; s.feedSide = "left"; s.startedAt = sec(t(16, 40))
-        let p = LullActivityPresentation(babyId: "b", state: s, now: t(16, 41), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(16, 41), calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Feeding · Left")
         XCTAssertFalse(p.track.showsBar, "37 seconds into a feed a full bar read as done")
         XCTAssertEqual(p.islandTrack, .halo)
         XCTAssertEqual(p.targetLabel, "Started 4:40 PM")
         // paused: still no bar
         s.localFeedPausedSec = 120
-        XCTAssertFalse(LullActivityPresentation(babyId: "b", state: s, calendar: cal).track.showsBar)
+        XCTAssertFalse(LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal).track.showsBar)
     }
 
     func testEveryPhaseWithoutAWindowHasNoBarAndEveryPhaseWithOneKeepsIt() {
         for phase in [LullActivityPhase.feedBreast, .napMustWake, .putDownOverdue, .feedOverdue, .feedDue, .nap] {
-            let p = LullActivityPresentation(babyId: "b", state: base(phase), calendar: cal)
+            let p = LullActivityPresentation(babyId: "b", style: .full, state: base(phase), calendar: cal)
             XCTAssertFalse(p.track.showsBar, "\(phase)")
             XCTAssertEqual(p.islandTrack, .halo, "\(phase)")
         }
         var nap = base(.napWakeSoon); nap.windowStartAt = sec(t(14)); nap.windowEndAt = sec(t(14, 30))
-        let p = LullActivityPresentation(babyId: "b", state: nap, calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: nap, calendar: cal)
         XCTAssertEqual(p.track.bar, t(14)...t(14, 30))
         XCTAssertEqual(p.islandTrack, .progress(t(14)...t(14, 30), countsDown: false))
     }
@@ -111,10 +111,10 @@ import SwiftUI
     func testVoiceOverSaysNapInWithItsMinutes() {
         var s = base(.putDownSoon); s.inCueZone = true
         s.windowStartAt = sec(t(13)); s.windowEndAt = sec(t(14)); s.targetKind = "ideal_down"; s.targetTimeAt = sec(t(14))
-        let p = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, now: t(13, 8), calendar: cal)
         XCTAssertTrue(p.accessibilityLabel.contains("Nap in 52 minutes"), p.accessibilityLabel)
         var f = base(.feedUpcoming); f.targetKind = "feed_at"; f.targetTimeAt = sec(t(14))
-        let fp = LullActivityPresentation(babyId: "b", state: f, now: t(13, 40), calendar: cal)
+        let fp = LullActivityPresentation(babyId: "b", style: .full, state: f, now: t(13, 40), calendar: cal)
         XCTAssertEqual(fp.phaseLabel, "Feed in")
         XCTAssertTrue(fp.accessibilityLabel.contains("Feed in 20 minutes"), fp.accessibilityLabel)
         XCTAssertFalse(fp.accessibilityLabel.contains("in in"), fp.accessibilityLabel)
@@ -128,7 +128,7 @@ import SwiftUI
         XCTAssertEqual(LullActivityPresentation.withoutNumber("Nap now"), "Nap now")
         XCTAssertEqual(LullActivityPresentation.withoutNumber("Asleep"), "Asleep")
         // a card whose countdown has no time to count to says "soon", never a bare "Feed in"
-        let p = LullActivityPresentation(babyId: "b", state: base(.feedUpcoming), calendar: cal)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: base(.feedUpcoming), calendar: cal)
         XCTAssertEqual(p.clock, .none)
         XCTAssertEqual(p.phaseLabel, "Feed soon")
     }
@@ -179,7 +179,7 @@ import SwiftUI
         let now = Date()
         func s(_ phase: LullActivityPhase, _ edit: (inout State) -> Void) -> LullActivityPresentation {
             var st = base(phase); edit(&st)
-            return LullActivityPresentation(babyId: "b", state: st, now: now, calendar: .current)
+            return LullActivityPresentation(babyId: "b", style: .full, state: st, now: now, calendar: .current)
         }
         let feeding = s(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "left"; $0.startedAt = sec(now.addingTimeInterval(-37)) }
         let paused = s(.feedBreast) { $0.openEventId = "f1"; $0.feedSide = "right"; $0.startedAt = sec(now.addingTimeInterval(-900)); $0.localFeedPausedSec = 754 }

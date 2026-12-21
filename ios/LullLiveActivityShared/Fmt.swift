@@ -40,6 +40,12 @@ nonisolated enum Fmt {
     /// LUL-75: the one helper for a structured time in full (a card's `pointAt`, an invite's expiry): "4:55 PM", or "16:55" / "07:25"
     /// with no AM/PM when the device is set to 24-hour time.
     static func time(_ d: Date, calendar: Calendar = .current) -> String { zoneClock(d, calendar: calendar).text }
+    /// The Watch's compact style (LUL-100 r3): "3:35p", "7:25a", or "15:35" / "07:25" on a 24-hour setting. `WatchFmt.short` is this.
+    static func compactTime(_ d: Date, calendar: Calendar = .current) -> String {
+        let z = zoneClock(d, calendar: calendar)
+        guard let suffix = z.suffix else { return z.main }
+        return z.main + (suffix == "AM" ? "a" : "p")
+    }
     /// LUL-75: the device's setting as the server reads it (`X-Lull-Hour-Cycle`), so the times the model writes match the app's.
     static var hourCycle: String { phoneUses24h ? "h23" : "h12" }
     static let hourCycleHeader = "X-Lull-Hour-Cycle"

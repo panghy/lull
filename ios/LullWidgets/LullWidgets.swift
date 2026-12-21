@@ -20,7 +20,7 @@ struct LullLiveActivityWidget: Widget {
                 .activitySystemActionForegroundColor(LullPalette.text)
                 .widgetURL(LullDeepLink.baby(context.attributes.babyId).url)
         } dynamicIsland: { context in
-            let p = LullActivityPresentation(babyId: context.attributes.babyId, state: context.state)
+            let p = LullActivityPresentation(babyId: context.attributes.babyId, style: .full, state: context.state)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
@@ -82,7 +82,8 @@ struct LullActivityContent: View {
     @Environment(\.activityFamily) private var family
 
     var body: some View {
-        let p = LullActivityPresentation(babyId: context.attributes.babyId, state: context.state)
+        // the Smart Stack keeps the Watch's compact clock ("3:00p"); the Lock Screen card and every other family are the phone's full style
+        let p = LullActivityPresentation(babyId: context.attributes.babyId, style: family == .small ? .compact : .full, state: context.state)
         switch family {
         case .small: LullWatchCard(p: p)
         default: LullLockScreenCard(p: p, isStale: context.isStale)
