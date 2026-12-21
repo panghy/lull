@@ -2,7 +2,7 @@
  * Plan rows: reading and saving them, the prompt points for nudges, the stir ladder, and the
  * time-shift fallback.
  */
-import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { event, family, plan, type ReasoningLevel } from "../db/schema";
@@ -870,6 +870,17 @@ export async function latestPlanRow(db: Db | Tx, babyId: string): Promise<PlanDb
     .orderBy(desc(plan.seq))
     .limit(1);
   return row;
+}
+
+/** When the baby's first plan was made. Plans are never pruned, so this is the onboarding. */
+export async function firstPlanMadeAt(db: Db | Tx, babyId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ createdAt: plan.createdAt })
+    .from(plan)
+    .where(eq(plan.babyId, babyId))
+    .orderBy(asc(plan.seq))
+    .limit(1);
+  return row?.createdAt ?? null;
 }
 
 /** A stored plan with its prompt points as of `now`. */

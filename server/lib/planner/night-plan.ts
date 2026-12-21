@@ -25,6 +25,8 @@ import type { Gradient, PlanRow } from "./types";
 const HOUR = 3_600_000;
 /** The shortest usual night used when the baby's age is not known, in hours. */
 const DEFAULT_NIGHT_HOURS = 10;
+/** The latest morning the server guesses for a night, as a local hour. */
+const MORNING_GUESS_LATEST_HOUR = 6;
 /** What the parent reads on the row of a night the server tied or added. */
 export const NIGHT_ROW_WHY = "Down for the night.";
 
@@ -56,7 +58,11 @@ function firstMorning(start: Date, timeZone: string): number {
 /**
  * The server's own morning for a night that began at `start`, used only when the model gave
  * none: the earliest wake-up that is a morning, which is the shortest usual night of the age
- * counted from the start of the night, and never before 5:00 (the clock's end of the night).
+ * counted from the start of the night, never before 5:00 (the clock's end of the night) and
+ * never after 6:00 of that morning. The 6:00 limit is for a night that began late (23:00, or
+ * 1:00 after a long evening): the shortest usual night would put its morning at 9:00 or 11:00,
+ * and until then a wake-up would not end the night (night.ts) and a newborn's feeds would keep
+ * their night spacing (newborn-feeds.ts).
  *
  * Only `canWakeFrom`, on purpose. `shouldWakeBy` and `mustWakeBy` of a sleep in progress send
  * "wake him" prompts (plans.ts, `promptPoints`), and a guess of the server must not wake a
@@ -68,7 +74,11 @@ export function morningWakeOf(
   reference: Pick<AgeReferenceRow, "nightSleepHours"> | null,
 ): { canWakeFrom: string } {
   const shortest = reference?.nightSleepHours[0] ?? DEFAULT_NIGHT_HOURS;
-  const canWakeFrom = Math.max(firstMorning(start, timeZone), start.getTime() + shortest * HOUR);
+  const fiveOClock = firstMorning(start, timeZone);
+  const canWakeFrom = Math.min(
+    Math.max(fiveOClock, start.getTime() + shortest * HOUR),
+    fiveOClock + (MORNING_GUESS_LATEST_HOUR - NIGHT_CLOSES_AT_HOUR) * HOUR,
+  );
   return { canWakeFrom: new Date(canWakeFrom).toISOString() };
 }
 
@@ -183,7 +193,9 @@ export interface NightPlanRepair {
  *    Without one, a row is added.
  * 2. The night's row has no morning wake: the server's estimate of the earliest morning
  *    (`morningWakeOf`). A morning the model gave is kept as it is.
- * 3. A nap or a bedtime that has not started, before that morning wake: removed.
+ * 3. A nap or a bedtime that has not started, before that morning wake: removed. A morning
+ *    the server estimated here is no cut-off for that: then only what is planned before 5:00
+ *    is removed, so a guess never takes a real nap of the day out of the plan.
  */
 export function repairNightPlan(input: NightPlanInput): NightPlanRepair {
   const night = nightInProgress(input);
@@ -230,7 +242,9 @@ export function repairNightPlan(input: NightPlanInput): NightPlanRepair {
     }
   }
 
+  let estimatedMorning = false;
   if (!hasMorning(nightRow.gradient)) {
+    estimatedMorning = true;
     const estimated: PlanRow = {
       ...nightRow,
       gradient: {
@@ -244,7 +258,9 @@ export function repairNightPlan(input: NightPlanInput): NightPlanRepair {
   }
 
   const gradient = nightRow.gradient!;
-  const morning = Date.parse((gradient.shouldWakeBy ?? gradient.canWakeFrom ?? gradient.mustWakeBy)!);
+  const morning = estimatedMorning
+    ? firstMorning(night.startedAt, input.timeZone)
+    : Date.parse((gradient.shouldWakeBy ?? gradient.canWakeFrom ?? gradient.mustWakeBy)!);
   const early = beforeMorning(rows, { ...night, row: nightRow }, morning);
   if (early.length > 0) {
     rows = rows.filter((row) => !early.includes(row));

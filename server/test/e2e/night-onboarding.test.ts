@@ -1161,17 +1161,9 @@ describe("LUL-121 review: a night that is not the first plan's night is checked 
     const session = await ctx.signInReady();
     // Set up by day, the day before: the first plan is an ordinary day plan.
     const bedtime = row("bedtime", "bedtime", at("19:45", -1), at("20:00", -1), at("20:20", -1), "Bedtime.");
-    await backfill(
-      ctx,
-      session.token,
-      utc("17:30", -1),
-      [
-        event("sleep", at("09:30", -1), {}, at("11:00", -1)),
-        event("sleep", at("13:10", -1), {}, at("14:30", -1)),
-        event("sleep", at("16:00", -1), {}, at("16:45", -1)),
-      ],
-      [calls(plan([bedtime], "Bedtime around 8:00 PM."), reply("Bedtime around 8:00 PM."))],
-    );
+    await backfill(ctx, session.token, utc("19:00", -1), [], [
+      calls(plan([bedtime], "Bedtime around 8:00 PM."), reply("Bedtime around 8:00 PM.")),
+    ]);
     // Bedtime at 20:00, as planned.
     ctx.setNow(utc("20:00", -1));
     const sleep = event("sleep", at("20:00", -1), {}, null);

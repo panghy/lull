@@ -363,16 +363,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   const plannedNaps = sleeps.filter((row) => row.kind === "nap");
   // LUL-121: with less than the top of the age's wake window left before the planned bedtime,
   // no nap could fit: an evening plan of the bedtime alone is not a day without naps. Counted
-  // from now (where the plan starts) to the likely time of the first bedtime row. Only for a
-  // bedtime in the evening or the night (from 16:00, before 5:00): a "bedtime" at 9:10 in the
-  // morning is still a day without naps.
-  const firstBedtime = sleeps.find((row) => row.kind === "bedtime");
-  const bedtimeHour = firstBedtime ? localParts(new Date(firstBedtime.likely), zone).hour : null;
+  // from now (where the plan starts) to the likely time of the first bedtime that has not
+  // started. Only for a bedtime in the evening or the night (from 16:00, before 5:00): a
+  // "bedtime" at 9:10 in the morning is still a day without naps. A plan with no such bedtime
+  // (none at all, or only the night in progress) is judged as before.
+  const nextBedtime = sleeps.find((row) => row.kind === "bedtime" && !row.sleepEventId);
+  const bedtimeHour = nextBedtime ? localParts(new Date(nextBedtime.likely), zone).hour : null;
   const eveningBedtime = bedtimeHour !== null && (bedtimeHour >= 16 || bedtimeHour < 5);
   const napCouldFit =
-    firstBedtime !== undefined &&
-    (!eveningBedtime ||
-      minutesBetween(input.now, new Date(firstBedtime.likely)) >= input.reference.wakeWindowMin[1]);
+    nextBedtime === undefined ||
+    !eveningBedtime ||
+    minutesBetween(input.now, new Date(nextBedtime.likely)) >= input.reference.wakeWindowMin[1];
   if (
     input.ageDays < DAY_SLEEP_REQUIRED_UNTIL_DAYS &&
     plannedNaps.length === 0 &&

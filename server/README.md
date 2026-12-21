@@ -708,8 +708,11 @@ it as `night` in its context. While that night is open, the plan made is a plan 
    night's row, a missing row is added (`bedtime`, or `bedtime-night` when that id is taken),
    and the early rows are removed. A night's row without any morning marker gets the server's
    estimate as `canWakeFrom` only: the shortest usual night of the age counted from the start
-   of the night, never before 5:00. The server never guesses `shouldWakeBy` or `mustWakeBy`,
-   because those send wake prompts. The plan is not flagged.
+   of the night, never before 5:00 and never after 6:00 of that morning (a night that began at
+   23:00 or 1:00 would otherwise stay open until 9:00 or 11:00). The server never guesses
+   `shouldWakeBy` or `mustWakeBy`, because those send wake prompts. A morning the server
+   estimated is no cut-off for removing rows: then only what is planned before 5:00 is removed.
+   The plan is not flagged.
 4. `statusLine` of such a plan never names a bedtime, and a line written for rows the server
    removed or re-tied is not shown (`null`).
 
@@ -718,13 +721,16 @@ it as `night` in its context. While that night is open, the plan made is a plan 
    the first plan for this baby, and it is made in the night: …" (`ONBOARDING_NIGHT_TRIGGER`).
    At 21:00 with nobody in bed, and by day, the trigger is the day's.
 
-This holds for a plan made with no plan in force, and for a plan made again with
-`reason: "onboarding"` (the step was restarted). Later re-plans of a night are as before. Two
-bounds apply to every plan made while a night is open: a waking in the night does not start the
-wake window of a sleep planned for after the morning, and a plan with no nap is not "no day
-sleep". And for every plan, outside onboarding too: "no day sleep" is not raised when the first
-bedtime row lies in the evening or the night (from 16:00, before 5:00) and is less than the top
-of the age's wake window away from now, because no nap could fit.
+This holds for the night of the onboarding: for a plan made with no plan in force, for a plan
+made again with `reason: "onboarding"` (the step was restarted), and for every plan made while
+the night in which the baby's first plan was made is still open (the step may push its events
+twice, and the second push plans for reason "events"). Every other night is as before. Under
+the same condition two bounds are relaxed: a waking in the night does not start the wake window
+of a sleep planned for after the morning, and a plan with no nap is not "no day sleep".
+
+For every plan, outside onboarding too: "no day sleep" is not raised when the first bedtime row
+that has not started lies in the evening or the night (from 16:00, before 5:00) and is less
+than the top of the age's wake window away from now, because no nap could fit.
 
 Around 5:00 the clock rules decide, so the app offers "Awake in the night" only until 4:59.
 With no plan (no can-wake time), a wake-up at 5:10 closes the night and a sleep from 5:40 is a
