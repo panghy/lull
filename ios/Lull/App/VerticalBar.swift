@@ -22,6 +22,14 @@ enum VerticalBar {
         return edge != 0
     }
 
+    /// LUL-144: ignores transient `0` (`unspecified`) reports while detached from a window or not foreground-active, keeping the last known
+    /// edge so background snapshot transitions do not tear down `VerticalBarTabs`.
+    static func resolvedEdge(current: Int, reported: Int, hasWindow: Bool, isActive: Bool) -> Int {
+        if reported != 0 { return reported }
+        if current != 0 && (!hasWindow || !isActive) { return current }
+        return 0
+    }
+
     /// LULL_VERTICAL_BAR_EDGE=1|2 (debug builds on the mock server only): the edge the reader reports, so a simulator without the Duo's
     /// runtime can stand in for it (with LULL_WINDOW and LULL_SAFE_TRAILING).
     static var debugEdge: Int? {
@@ -42,19 +50,51 @@ extension EnvironmentValues {
 }
 
 /// An invisible view that reports the trait collection's `verticalBarEdge` (the system gives it no SwiftUI environment value).
+/// Receiving `scenePhase` guarantees SwiftUI calls `updateUIView` -> `report()` on `.inactive -> .active`, clearing a stale edge if the Duo
+/// unfolded to portrait while backgrounded.
 struct VerticalBarEdgeReader: UIViewRepresentable {
     @Binding var edge: Int
-    func makeUIView(context: Context) -> Probe { let v = Probe(); v.onChange = { e in DispatchQueue.main.async { if edge != e { edge = e } } }; return v }
-    func updateUIView(_ v: Probe, context: Context) { v.onChange = { e in DispatchQueue.main.async { if edge != e { edge = e } } }; v.report() }
+    var scenePhase: ScenePhase = .active
+
+    private func bind(_ v: Probe) {
+        let phase = scenePhase
+        v.onChange = { e, hasWindow, isActive in
+            DispatchQueue.main.async {
+                let next = VerticalBar.resolvedEdge(current: edge, reported: e, hasWindow: hasWindow, isActive: isActive)
+                guard edge != next else { return }
+                if phase == .active {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) { edge = next }
+                } else {
+                    edge = next
+                }
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let v = Probe()
+        bind(v)
+        return v
+    }
+    func updateUIView(_ v: Probe, context: Context) {
+        bind(v)
+        v.report()
+    }
 
     final class Probe: UIView {
-        /// 0 unspecified, 1 leading, 2 trailing (`UIVerticalBarEdge`)
-        var onChange: ((Int) -> Void)?
+        /// 0 unspecified, 1 leading, 2 trailing (`UIVerticalBarEdge`), plus window attachment and foreground-active state.
+        var onChange: ((Int, Bool, Bool) -> Void)?
         override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; isAccessibilityElement = false }
         required init?(coder: NSCoder) { fatalError() }
         func report() {
-            if let e = VerticalBar.debugEdge { onChange?(e); return }
-            if #available(iOS 27.1, *) { onChange?(Int(traitCollection.verticalBarEdge.rawValue)) } else { onChange?(0) }
+            if let e = VerticalBar.debugEdge { onChange?(e, true, true); return }
+            let reported: Int
+            if #available(iOS 27.1, *) { reported = Int(traitCollection.verticalBarEdge.rawValue) } else { reported = 0 }
+            let hasWindow = window != nil
+            let isActive = window?.windowScene?.activationState == .foregroundActive
+            onChange?(reported, hasWindow, isActive)
         }
         override func didMoveToWindow() { super.didMoveToWindow(); report() }
         override func layoutSubviews() { super.layoutSubviews(); report() }

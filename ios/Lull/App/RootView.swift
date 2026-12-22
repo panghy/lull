@@ -113,11 +113,13 @@ struct RootView: View {
     }
 
     /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
-    /// the first frame is shown, so a window never draws once in the wrong layout.
-    @State private var windowSize: CGSize = .zero
+    /// the first frame is shown, so a window never draws once in the wrong layout; LUL-144 freezes settled geometry while backgrounded so
+    /// iOS's snapshot resizes do not flip the layout or tear down Home's pager.
+    @State private var geometry = WindowGeometryFreeze()
+    private var windowSize: CGSize { geometry.activeSize }
     /// The window's safe area: the headers start a margin below its top (the status bar, the Dynamic Island; EdgeMargins), and the rail's
     /// pill and + are placed from it (NavRailMetrics).
-    @State private var windowSafeInsets = EdgeInsets()
+    private var windowSafeInsets: EdgeInsets { geometry.activeSafeInsets }
     private var railMetrics: NavRailMetrics { NavRailMetrics.of(safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
     /// LUL-42: the unfolded Duo in portrait: the rail and the page reclaim the top safe area the status cluster leaves empty on the left.
     /// LULL_PHONE_IDIOM=1 (debug builds on the mock server only): an iPad window standing in for the Duo counts as a phone.
@@ -161,11 +163,11 @@ struct RootView: View {
                     PhoneDockView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets)
                 }
             }
-            .background { VerticalBarEdgeReader(edge: $verticalBarEdge).allowsHitTesting(false) }
+            .background { VerticalBarEdgeReader(edge: $verticalBarEdge, scenePhase: scenePhase).allowsHitTesting(false) }
 
             .opacity(windowSize == .zero ? 0 : 1)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { windowSafeInsets = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { geometry.receiveSize($0) }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { geometry.receiveSafeInsets($0) }
         .environment(\.headerTop, EdgeMargins.top(safeTop: windowSafeInsets.top, mode: layoutMode, cornerFlow: cornerFlow))
         .environment(\.topRightStatusClearance, LayoutMode.topRightStatusClearance(cornerFlow: cornerFlow, safeTop: windowSafeInsets.top))
         .environment(\.windowSafeInsets, windowSafeInsets)
@@ -245,6 +247,13 @@ struct RootView: View {
         // initial: the first .active arms the rating prompt's crash marker (a launch never does, see `launched()`)
         .onChange(of: scenePhase, initial: true) { _, p in AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p) }
         .onChange(of: scenePhase) { _, p in
+            if p == .active {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { geometry.scenePhaseChanged(p) }
+            } else {
+                geometry.scenePhaseChanged(p)
+            }
             #if DEBUG
             if layoutProbe != nil { return }   // LullTests' layout harness: no launch or resume work (above)
             #endif

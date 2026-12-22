@@ -221,8 +221,6 @@ struct BackfillDraft: Equatable {
     var lastFeed: Date?
     /// The parent opened (or closed) the feed row by hand; nil follows the baby's age.
     private var feedRowTouched: Bool?
-    /// Any night picker or the feed was changed: the times count as entered (the one-line box then asks which to keep).
-    private var nightTouched = false
     private var downTouched = false
     private var wokeTouched = false
     private var nightLineKept = false
@@ -273,9 +271,9 @@ struct BackfillDraft: Equatable {
         backfill.includeNight = c == .upForDay
         error = nil
     }
-    func setDownAt(_ d: Date) { downAt = d; nightTouched = true; downTouched = true; if wokeAt <= d { wokeAt = max(d, min(now(), d.addingTimeInterval(300))) } }
-    func setWokeAt(_ d: Date) { wokeAt = d; nightTouched = true; wokeTouched = true }
-    func setLastFeed(_ d: Date) { lastFeed = d; feedRowTouched = true; nightTouched = true }
+    func setDownAt(_ d: Date) { downAt = d; downTouched = true; if wokeAt <= d { wokeAt = max(d, min(now(), d.addingTimeInterval(300))) } }
+    func setWokeAt(_ d: Date) { wokeAt = d; wokeTouched = true }
+    func setLastFeed(_ d: Date) { lastFeed = d; feedRowTouched = true }
     func feedNotSure() { lastFeed = nil }
     func feedingNow() { setLastFeed(now()) }
     /// The "Add last feed" chip of an older baby: opens the row with a starting time.
@@ -475,11 +473,11 @@ struct BackfillDraft: Equatable {
 
     // The today step changes the draft only through these, one source of truth for the time pickers and the buttons.
 
-    /// Times count as entered once a nap is added or the night's times differ from the defaults.
+    /// Times count as entered once a nap is added (at night, only naps count) or the daytime night's times differ from the defaults.
     var timesEntered: Bool {
-        !backfill.naps.isEmpty
+        if nightMode { return !backfill.naps.isEmpty }
+        return !backfill.naps.isEmpty
             || (backfill.includeNight && (backfill.bedtime != defaultBackfill.bedtime || backfill.wakeTime != defaultBackfill.wakeTime))
-            || (nightMode && nightTouched)
     }
     /// The parent wrote a line and entered no time: the night on screen is only the default, so it is not written.
     var lineOnly: Bool { !timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -489,6 +487,11 @@ struct BackfillDraft: Equatable {
     func chooseLine() async { keepLine(); askWhichToKeep = false; await writeBackfill() }
     /// The one-line box shows while no time was entered. With text in it and a time entered, `lineConflict` asks which to keep.
     var oneLineVisible: Bool { !timesEntered }
+    var oneLineDisabledHint: String {
+        nightMode
+            ? "You added naps, so the one-line box is off. Remove the naps to write a line instead."
+            : "You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead."
+    }
     var lineConflict: Bool { timesEntered && !nightLineKept && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private let defaultBackfill: BackfillDraft
     private var defaultDownAt: Date
@@ -503,12 +506,19 @@ struct BackfillDraft: Equatable {
         backfill = defaultBackfill
         backfill.includeNight = false
         backfill.freeText = line
-        downAt = defaultDownAt; wokeAt = now().addingTimeInterval(-5 * 60); lastFeed = nil; nightTouched = false
+        downAt = defaultDownAt; wokeAt = now().addingTimeInterval(-5 * 60); lastFeed = nil
     }
     func nap(_ id: UUID) -> NapDraft? { backfill.naps.first { $0.id == id } }
 
     /// "Add today's naps" before midnight, "Add yesterday's naps" after it.
     var napsHeading: String { calendar.component(.hour, from: now()) < 6 ? "Add yesterday's naps" : "Add today's naps" }
+    /// The calendar day named by `napsHeading` (yesterday before 6 AM, else today).
+    var napsHeadingDay: Date {
+        let t = now()
+        return calendar.component(.hour, from: t) < 6
+            ? (calendar.date(byAdding: .day, value: -1, to: t) ?? t.addingTimeInterval(-86_400))
+            : t
+    }
 
     func setBedtime(_ d: Date) { backfill.bedtime = d; }
     func setWakeTime(_ d: Date) { backfill.wakeTime = d; }
@@ -527,6 +537,7 @@ struct BackfillDraft: Equatable {
 
     /// A nap to start from: a plausible hour in the past, after he woke up.
     func addNap() {
+        nightLineKept = false
         let t = now()
         var start = t.addingTimeInterval(-90 * 60), end = t.addingTimeInterval(-30 * 60)
         if nightMode {

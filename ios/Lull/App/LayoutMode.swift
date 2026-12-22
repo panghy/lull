@@ -87,6 +87,50 @@ enum LayoutMode: Equatable {
     }
 }
 
+/// LUL-144: freezes settled window geometry while backgrounded so iOS's background app-switcher snapshot resizes
+/// (e.g. folded Duo `(382, 644) -> (867, 635) -> (382, 644)`) never flip `LayoutMode` or tear down Home's pager.
+/// Live `.active -> .inactive -> .active` transitions (such as iPad Split View drags, never entering `.background`) continue updating smoothly,
+/// and genuine folds, unfolds, or rotations that occurred while backgrounded sync immediately on returning to `.active`.
+struct WindowGeometryFreeze: Sendable, Equatable {
+    private(set) var activeSize: CGSize = .zero
+    private(set) var activeSafeInsets = EdgeInsets()
+    private(set) var latestSize: CGSize = .zero
+    private(set) var latestSafeInsets = EdgeInsets()
+    private(set) var inBackground = false
+
+    mutating func receiveSize(_ next: CGSize) {
+        guard next.width > 0, next.height > 0 else { return }
+        latestSize = next
+        if activeSize == .zero || !inBackground {
+            activeSize = next
+        }
+    }
+
+    mutating func receiveSafeInsets(_ next: EdgeInsets) {
+        latestSafeInsets = next
+        if activeSize == .zero || !inBackground {
+            activeSafeInsets = next
+        }
+    }
+
+    mutating func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            inBackground = true
+        case .active:
+            inBackground = false
+            if latestSize.width > 0 && latestSize.height > 0 {
+                activeSize = latestSize
+            }
+            activeSafeInsets = latestSafeInsets
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
+    }
+}
+
 private struct LayoutModeKey: EnvironmentKey { static let defaultValue = LayoutMode.compact }
 private struct ContentWidthKey: EnvironmentKey { static let defaultValue = 0.0 }
 private struct WindowSafeInsetsKey: EnvironmentKey { static let defaultValue = EdgeInsets() }

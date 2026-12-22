@@ -908,6 +908,36 @@ enum HomePages {
         let ps = pages(mode), p = page ?? initial
         return "Page \((ps.firstIndex(of: p) ?? 0) + 1) of \(ps.count), \(name(p))"
     }
+    /// LUL-144: the pager's initial scroll anchor for the current page so mounting opens directly on it without jumping from center.
+    static func initialAnchor(page: Int?, mode: LayoutMode) -> UnitPoint {
+        let p = page ?? initial
+        if pages(mode).count == 3 {
+            switch p {
+            case stats: return .leading
+            case feed: return .trailing
+            default: return .center
+            }
+        } else {
+            switch p {
+            case feed: return .trailing
+            default: return .leading
+            }
+        }
+    }
+    /// LUL-144: the expected horizontal scroll offset for `page` in `mode` at `pageWidth` (`nil` if `pageWidth` is non-positive/non-finite
+    /// or `page` is not in `pages(mode)`).
+    static func expectedOffsetX(page: Int?, mode: LayoutMode, pageWidth: CGFloat) -> CGFloat? {
+        guard pageWidth.isFinite, pageWidth > 0 else { return nil }
+        let target = page ?? initial
+        guard let index = pages(mode).firstIndex(of: target) else { return nil }
+        return CGFloat(index) * pageWidth
+    }
+    /// LUL-144: returns the expected horizontal offset when UIKit's paging scroll view drifted more than 1 pt away from `page`
+    /// (e.g. during a background window snapshot resize), or `nil` when already aligned.
+    static func resnapOffsetX(page: Int?, mode: LayoutMode, pageWidth: CGFloat, currentOffsetX: CGFloat) -> CGFloat? {
+        guard currentOffsetX.isFinite, let expected = expectedOffsetX(page: page, mode: mode, pageWidth: pageWidth) else { return nil }
+        return abs(currentOffsetX - expected) > 1 ? expected : nil
+    }
 }
 
 /// Stats left the rail for Home (a narrowing window, `TabState.statsHandoff`): the pager turns to its Stats page at once when it shows,

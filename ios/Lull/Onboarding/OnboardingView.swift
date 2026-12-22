@@ -432,8 +432,25 @@ struct BackfillStep: View {
             napRows
         }
         if model.oneLineVisible {
-            Field { TextField("Or tell me in one line", text: $model.backfill.freeText, axis: .vertical).focused($lineFocused)
-                .submitLabel(.done).onSubmit { lineFocused = false }.accessibilityIdentifier("backfillText") }
+            Field {
+                ZStack(alignment: .topLeading) {
+                    if model.backfill.freeText.isEmpty {
+                        Text("Or tell me in one line")
+                            .foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { lineFocused = true }
+                            .accessibilityHidden(true)
+                    }
+                    TextField("", text: $model.backfill.freeText, axis: .vertical)
+                        .focused($lineFocused)
+                        .submitLabel(.done).onSubmit { lineFocused = false }
+                        .accessibilityLabel("Or tell me in one line")
+                        .accessibilityIdentifier("backfillText")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if lineFocused {
                 // The multi-line box has no Done key: this button, a tap outside and scrolling all close the keyboard.
                 Button("Done") { lineFocused = false }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
@@ -441,7 +458,7 @@ struct BackfillStep: View {
             }
             Text(model.oneLineExample).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         } else {
-            Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            Text(model.oneLineDisabledHint).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("oneLineDisabledHint")
         }
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue", enabled: model.canContinueBackfill, disabledHint: "Choose one first") { Task { await model.writeBackfill() } }
@@ -464,11 +481,11 @@ struct BackfillStep: View {
                             .accessibilityLabel("Remove nap") }
                     // Every value is read from the model by id, never from the copy this row was drawn with.
                     TimeSelector(label: "Nap started", date: Binding(get: { model.nap(id)?.start ?? nap.start }, set: { model.setNapStart(id, $0) }),
-                                 now: model.now, id: "napStart.\(id)")
+                                 now: model.now, id: "napStart.\(id)", impliedDay: model.napsHeadingDay)
                     if !(model.nap(id)?.stillAsleep ?? nap.stillAsleep) {
                         TimeSelector(label: "Nap ended", date: Binding(get: { model.nap(id)?.end ?? model.nap(id)?.start.addingTimeInterval(3600) ?? nap.start },
                                                                          set: { model.setNapEnd(id, $0) }),
-                                     now: model.now, earliest: model.nap(id)?.start, id: "napEnd.\(id)")
+                                     now: model.now, earliest: model.nap(id)?.start, id: "napEnd.\(id)", impliedDay: model.napsHeadingDay)
                     }
                     Toggle("Still asleep", isOn: Binding(get: { model.nap(id)?.stillAsleep ?? nap.stillAsleep }, set: { model.setNapStillAsleep(id, $0) }))
                         .accessibilityIdentifier("stillAsleep.\(id)")

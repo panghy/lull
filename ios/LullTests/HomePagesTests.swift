@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Lull
 
@@ -56,5 +57,58 @@ import XCTest
         h.railShown()
         XCTAssertFalse(h.pending, "back to the rail before the pager showed: dropped")
         XCTAssertFalse(h.pagerAppeared())
+    }
+
+    /// LUL-144: the pager's initial scroll anchor maps Stats, Ring, and Feed directly for 3-page (`.compact`) and 2-page (`.rail`) modes.
+    func testInitialAnchorMapsPagesForThreePageAndTwoPageModes() {
+        // 3 pages: [.stats, .ring, .feed]
+        XCTAssertEqual(HomePages.initialAnchor(page: HomePages.stats, mode: .compact), .leading)
+        XCTAssertEqual(HomePages.initialAnchor(page: HomePages.ring, mode: .compact), .center)
+        XCTAssertEqual(HomePages.initialAnchor(page: HomePages.feed, mode: .compact), .trailing)
+        XCTAssertEqual(HomePages.initialAnchor(page: nil, mode: .compact), .center)
+        // 2 pages: [.ring, .feed]
+        XCTAssertEqual(HomePages.initialAnchor(page: HomePages.ring, mode: .rail), .leading)
+        XCTAssertEqual(HomePages.initialAnchor(page: HomePages.feed, mode: .rail), .trailing)
+        XCTAssertEqual(HomePages.initialAnchor(page: HomePages.stats, mode: .rail), .leading)
+        XCTAssertEqual(HomePages.initialAnchor(page: nil, mode: .rail), .leading)
+    }
+
+    /// LUL-144: expected pager offsets and resnap detection for 3-page (`.compact`) and 2-page (`.rail`) modes, including the exact
+    /// folded Duo drift (`466 -> 867 -> 466` snapping `contentOffset.x` to `932` while `homePage == .ring`).
+    func testExpectedAndResnapOffsetX() {
+        // 3 pages (.compact): Stats (0), Ring (466), Feed (932)
+        XCTAssertEqual(HomePages.expectedOffsetX(page: HomePages.stats, mode: .compact, pageWidth: 466), 0)
+        XCTAssertEqual(HomePages.expectedOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466), 466)
+        XCTAssertEqual(HomePages.expectedOffsetX(page: HomePages.feed, mode: .compact, pageWidth: 466), 932)
+        XCTAssertEqual(HomePages.expectedOffsetX(page: nil, mode: .compact, pageWidth: 466), 466)
+
+        // 2 pages (.rail): Ring (0), Feed (744); Stats is not in 2-page mode
+        XCTAssertEqual(HomePages.expectedOffsetX(page: HomePages.ring, mode: .rail, pageWidth: 744), 0)
+        XCTAssertEqual(HomePages.expectedOffsetX(page: HomePages.feed, mode: .rail, pageWidth: 744), 744)
+        XCTAssertNil(HomePages.expectedOffsetX(page: HomePages.stats, mode: .rail, pageWidth: 744))
+
+        // Invalid pageWidth -> nil
+        XCTAssertNil(HomePages.expectedOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 0))
+        XCTAssertNil(HomePages.expectedOffsetX(page: HomePages.ring, mode: .compact, pageWidth: -10))
+        XCTAssertNil(HomePages.expectedOffsetX(page: HomePages.ring, mode: .compact, pageWidth: .nan))
+        XCTAssertNil(HomePages.expectedOffsetX(page: HomePages.ring, mode: .compact, pageWidth: .infinity))
+
+        // Exact folded Duo failure: UIScrollView drifted to Feed (932) while Ring (466) is selected
+        XCTAssertEqual(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 932), 466)
+        XCTAssertEqual(HomePages.resnapOffsetX(page: HomePages.stats, mode: .compact, pageWidth: 466, currentOffsetX: 466), 0)
+        XCTAssertEqual(HomePages.resnapOffsetX(page: HomePages.feed, mode: .compact, pageWidth: 466, currentOffsetX: 466), 932)
+        XCTAssertEqual(HomePages.resnapOffsetX(page: HomePages.feed, mode: .rail, pageWidth: 744, currentOffsetX: 0), 744)
+
+        // Tolerance within 1 pt -> nil (no resnap)
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 466))
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 467))
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 465))
+        XCTAssertEqual(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 467.5), 466)
+
+        // Non-positive width or non-finite offset -> nil
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 0, currentOffsetX: 932))
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: -466, currentOffsetX: 932))
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: .nan))
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: .infinity))
     }
 }

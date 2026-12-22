@@ -137,6 +137,87 @@ final class VerticalBarUITests: XCTestCase {
         tab(app, "home").tap(); assertOnePlus(app, "Home again")
     }
 
+    /// LUL-144: switching away to another app (so iOS runs its background snapshot cycle) and returning to Lull keeps the Home ring's
+    /// settled frame and stays on whichever Home page was shown (Ring, Stats, or Feed).
+    @MainActor func testHomeRingAndPageSurviveAppSwitchOnPhone() throws {
+        let app = try launch()
+        func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+        func waitForLabel(_ e: XCUIElement, _ label: String, timeout: TimeInterval = 5) -> Bool {
+            let p = NSPredicate(format: "label == %@", label)
+            return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: p, object: e)], timeout: timeout) == .completed
+        }
+        // drag inside the content area (left of the folded Duo's right-edge vertical bar and clear of the left edge)
+        func swipePager(right: Bool) {
+            let win = app.windows.firstMatch
+            let left = win.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.45))
+            let midRight = win.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.45))
+            if right { left.press(forDuration: 0.05, thenDragTo: midRight) }
+            else { midRight.press(forDuration: 0.05, thenDragTo: left) }
+        }
+        let preferences = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        func switchToPreferencesAndBack(_ reason: String) {
+            preferences.activate()
+            XCTAssertTrue(preferences.wait(for: .runningForeground, timeout: 10), "\(reason): Preferences foregrounded")
+            Thread.sleep(forTimeInterval: 1.5)   // allow iOS to run the background snapshot resize cycle
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "\(reason): Lull foregrounded")
+            Thread.sleep(forTimeInterval: 0.5)   // let resume settle
+        }
+
+        let scroll = el("homeScroll"), ring = el("dayRing"), dots = el("pageDots")
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10), "homeScroll present on launch")
+        XCTAssertTrue(ring.waitForExistence(timeout: 10), "dayRing present on launch")
+        XCTAssertTrue(dots.waitForExistence(timeout: 5), "pageDots present on launch")
+        XCTAssertTrue(waitForLabel(dots, "Page 2 of 3, the ring"), "Home opens on the ring: \(dots.label)")
+
+        let initialRing = ring.frame
+        let initialScroll = scroll.frame
+        XCTAssertFalse(initialRing.isEmpty, "initial ring frame is non-empty")
+        XCTAssertFalse(initialScroll.isEmpty, "initial homeScroll frame is non-empty")
+
+        // 3x app-switch cycles on the Ring page
+        for cycle in 1...3 {
+            switchToPreferencesAndBack("ring cycle \(cycle)")
+            XCTAssertTrue(scroll.waitForExistence(timeout: 5), "cycle \(cycle): homeScroll present")
+            XCTAssertTrue(ring.waitForExistence(timeout: 5), "cycle \(cycle): dayRing present")
+            XCTAssertTrue(waitForLabel(dots, "Page 2 of 3, the ring"), "cycle \(cycle): stayed on the ring (\(dots.label))")
+            let resumedRing = ring.frame
+            let resumedScroll = scroll.frame
+            XCTAssertEqual(resumedRing.minX, initialRing.minX, accuracy: 2, "cycle \(cycle): ring minX")
+            XCTAssertEqual(resumedRing.minY, initialRing.minY, accuracy: 2, "cycle \(cycle): ring minY")
+            XCTAssertEqual(resumedRing.width, initialRing.width, accuracy: 2, "cycle \(cycle): ring width")
+            XCTAssertEqual(resumedRing.height, initialRing.height, accuracy: 2, "cycle \(cycle): ring height")
+            XCTAssertEqual(resumedScroll.minX, initialScroll.minX, accuracy: 2, "cycle \(cycle): homeScroll minX")
+            XCTAssertEqual(resumedScroll.minY, initialScroll.minY, accuracy: 2, "cycle \(cycle): homeScroll minY")
+            XCTAssertEqual(resumedScroll.width, initialScroll.width, accuracy: 2, "cycle \(cycle): homeScroll width")
+            XCTAssertEqual(resumedScroll.height, initialScroll.height, accuracy: 2, "cycle \(cycle): homeScroll height")
+        }
+
+        // Stats page: swipe right from Ring, switch to Preferences & back, confirm Stats stays shown
+        swipePager(right: true)
+        XCTAssertTrue(waitForLabel(dots, "Page 1 of 3, stats"), "swiped to Stats: \(dots.label)")
+        let statsWeek = app.buttons["stats.range.week"]
+        XCTAssertTrue(statsWeek.waitForExistence(timeout: 5) && statsWeek.isHittable, "Stats content visible before switch")
+        switchToPreferencesAndBack("stats page")
+        XCTAssertTrue(dots.waitForExistence(timeout: 5), "pageDots present after returning to Stats")
+        XCTAssertTrue(waitForLabel(dots, "Page 1 of 3, stats"), "stayed on Stats after app switch: \(dots.label)")
+        XCTAssertTrue(statsWeek.waitForExistence(timeout: 5) && statsWeek.isHittable, "Stats content still visible after switch")
+
+        // Feed page: swipe left twice from Stats, switch to Preferences & back, confirm Feed stays shown
+        swipePager(right: false)
+        XCTAssertTrue(waitForLabel(dots, "Page 2 of 3, the ring"), "swiped back to Ring: \(dots.label)")
+        swipePager(right: false)
+        XCTAssertTrue(waitForLabel(dots, "Page 3 of 3, today's feed"), "swiped to Feed: \(dots.label)")
+        let feed = el("feedScroll"), timeline = el("todayTimeline")
+        XCTAssertTrue(feed.waitForExistence(timeout: 5) && feed.isHittable, "Feed scroll visible before switch")
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5), "Today timeline visible before switch")
+        switchToPreferencesAndBack("feed page")
+        XCTAssertTrue(dots.waitForExistence(timeout: 5), "pageDots present after returning to Feed")
+        XCTAssertTrue(waitForLabel(dots, "Page 3 of 3, today's feed"), "stayed on Feed after app switch: \(dots.label)")
+        XCTAssertTrue(feed.waitForExistence(timeout: 5) && feed.isHittable, "Feed scroll still visible after switch")
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5), "Today timeline still visible after switch")
+    }
+
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
     @MainActor func testShots() throws {
         let env = ProcessInfo.processInfo.environment
