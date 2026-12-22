@@ -1,4 +1,9 @@
-import { babyPatchSchema, deleteBabyById, updateBabyById } from "@/lib/account";
+import {
+  babyPatchSchema,
+  deleteBabyById,
+  LULL_APP_VERSION_HEADER,
+  updateBabyById,
+} from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
 import { json, noContent, parse, readJson } from "@/lib/http";
@@ -16,12 +21,14 @@ type Params = { id: string };
 /** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or foreign. */
 export const PATCH = authedRoute<Params>(async (request, { db, session, now }, params) => {
   const patch = parse(babyPatchSchema, await readJson(request));
+  const appVersion = request.headers.get(LULL_APP_VERSION_HEADER);
   const { baby: updated, previousDreamFeed } = await updateBabyById(
     db,
     session,
     params.id,
     patch,
     now,
+    { appVersion },
   );
   let replanAt: string | undefined;
   if (patch.dreamFeed !== undefined) {

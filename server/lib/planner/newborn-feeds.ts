@@ -8,8 +8,9 @@
  *   29-56 days        2 h 30 to 3 h 30      3 h 30               4 h
  *   57 days and up    as before: the model plans feeds once a feed is logged
  *
- * By day, breast or mixed feeding plans at the lower end of the spacing and formula only at the
- * upper end. At night every baby is planned at the upper end: a sleeping newborn is not woken
+ * By day, breast milk (nursing or pumped) or mixed feeding plans at the lower end of the spacing
+ * and formula only at the upper end. At night every baby is planned at the upper end: a sleeping
+ * newborn is not woken
  * more often than the guidance needs, and the longest gap stays the cap. From three logged
  * feeds in the last 24 h the spacing is the baby's own median interval, held inside the band by
  * day and between the band's lower end and the night's longest gap at night. No gap is planned
@@ -143,7 +144,8 @@ export function medianFeedIntervalMs(events: EventRow[], now: Date): number | nu
 
 /**
  * What a newborn's feeds are planned from, or null for a baby of 57 days and older.
- * Formula only: the upper end of the band's spacing. Breast, mixed or not said: the lower end.
+ * Formula only: the upper end of the band's spacing. Breast milk (breast or pumped), mixed, or
+ * not said: the lower end.
  */
 export function newbornFeedPlan(input: {
   referenceAgeDays: number | null | undefined;
@@ -159,7 +161,9 @@ export function newbornFeedPlan(input: {
   const band = newbornFeedBand(input.referenceAgeDays);
   if (!band || !input.reference) return null;
   const [low, high] = band.spacingMin;
-  const formulaOnly = input.feedingTypes.includes("formula") && !input.feedingTypes.includes("breast");
+  const hasBreastMilk =
+    input.feedingTypes.includes("breast") || input.feedingTypes.includes("pumped");
+  const formulaOnly = input.feedingTypes.includes("formula") && !hasBreastMilk;
   const own = medianFeedIntervalMs(input.events, input.now);
   const spacingMin =
     own === null

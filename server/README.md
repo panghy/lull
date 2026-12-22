@@ -164,7 +164,7 @@ questions, chat thread and nudges.
 - `GET /api/babies` returns `{ "babies": [ … ], "maxBabies": 4 }` ordered by `createdAt ASC, id ASC`. Each baby carries a read-only `colorIndex` (`0`–`3` for new babies; `0`–`7` preserved for existing families), assigned at creation as the lowest slot not used by the family's other babies and never changed afterwards so removing a baby does not shift the remaining babies' colours.
 - `POST /api/babies` accepts an optional client-generated `id` (UUID) plus any of `name`,
   `pronoun` (`"he"`, `"she"`, `"they"` or `null`), `birthDate` (`YYYY-MM-DD`), `dueDate`
-  (`YYYY-MM-DD` or `null`), `feedingTypes` (`breast`, `formula`, `solids`) and `dreamFeed`
+  (`YYYY-MM-DD` or `null`), `feedingTypes` (`breast`, `pumped`, `formula`, `solids`) and `dreamFeed`
   (`"open"`, `"off"`, or `null`). Creating a new
   baby returns `201 { "baby": … }`. Retrying with the same `id` in the same family returns
   `200 { "baby": … }` with the stored baby unchanged without creating a duplicate (a foreign
