@@ -78,7 +78,7 @@ struct BreastSheet: View {
         return VStack(spacing: 6) {
             VStack(spacing: 0) {
                 Text(timerInterval: feed.startAt...feed.startAt.addingTimeInterval(18 * 3600), countsDown: false)
-                    .font(LullActivityFont.display(30, .bold, relativeTo: .title)).monospacedDigit().foregroundStyle(LullPalette.text)
+                    .font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(LullPalette.text)
                     .lineLimit(1).minimumScaleFactor(0.75)
                 // LUL-53: the Now screen's words, the side through the allowlist
                 Text(WatchNowState.validatedSide(side).map { "Feeding · \($0.capitalized)" } ?? "Feeding").font(LullActivityFont.ui(12, .medium)).foregroundStyle(LullPalette.dim)
