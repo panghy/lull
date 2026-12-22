@@ -13,25 +13,33 @@ final class WatchNowStateTests: XCTestCase {
 
     func testNowPaneFitsEveryWatchSizeWithoutScrolling() {
         XCTAssertFalse(NowLayout.usesScrollView)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 204.475, accuracy: 0.01)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 229.92, accuracy: 0.01)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 230.415, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 207, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 207, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 233, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 233, accuracy: 0.01)
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 215)
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 223)
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 248)
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 251)
     }
 
     func testNowLayoutSharesItsConstantsWithTheViews() {
-        XCTAssertEqual(NowLayout.spacing, 5)
+        XCTAssertEqual(NowLayout.sectionSpacing(compact: true), 4)
+        XCTAssertEqual(NowLayout.sectionSpacing(compact: false), 5)
         XCTAssertEqual(NowLayout.primaryHeight(compact: true), 38)
         XCTAssertEqual(NowLayout.primaryHeight(compact: false), 42)
         XCTAssertEqual(NowLayout.tileHeight(compact: true), 36)
         XCTAssertEqual(NowLayout.tileHeight(compact: false), 42)
         XCTAssertEqual(WatchHero.barSpacing, 4)
-        XCTAssertEqual(NowLayout.clockClearance(compact: true), 56)
-        XCTAssertEqual(NowLayout.clockClearance(compact: false), 64)
+        XCTAssertEqual(NowLayout.heroLeading, 8)
+        XCTAssertEqual(NowLayout.babyRowHeight, 16)
+        XCTAssertEqual(NowLayout.babyToHeroSpacing, 3)
+        XCTAssertEqual(NowLayout.babyRowTop(compact: true), 25)
+        XCTAssertEqual(NowLayout.babyRowTop(compact: false), 28)
+        XCTAssertEqual(NowLayout.heroTop(compact: true), 44)
+        XCTAssertEqual(NowLayout.heroTop(compact: false), 47)
         let hero = WatchHero.headerRowHeight(compact: false) + WatchHero.barSpacing + WatchHero.barHeight
-        let expected = NowLayout.topSpacer(screenHeight: 248) + hero + 42 + 84 + 5 + 15
+        let expected = NowLayout.heroTop(compact: false) + hero + 42 + 84 + 15
         XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), expected, accuracy: 0.001)
     }
 

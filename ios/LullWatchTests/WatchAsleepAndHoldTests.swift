@@ -285,8 +285,8 @@ final class WatchAsleepAndHoldTests: XCTestCase {
             XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: h, compact: compact), h, "screen height \(h)")
         }
         XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
-        XCTAssertEqual(NowLayout.headerLeading(compact: true), 16); XCTAssertEqual(NowLayout.headerLeading(compact: false), 18)
-        XCTAssertEqual(NowLayout.headerTop(compact: true), 8); XCTAssertEqual(NowLayout.headerTop(compact: false), 10)
+        XCTAssertEqual(NowLayout.headerLeading(compact: true), 8); XCTAssertEqual(NowLayout.headerLeading(compact: false), 8)
+        XCTAssertEqual(NowLayout.headerTop(compact: true), 25); XCTAssertEqual(NowLayout.headerTop(compact: false), 28)
         XCTAssertEqual(WatchHero.clockSize(compact: true), 22); XCTAssertEqual(WatchHero.clockWidth(compact: true), 76)
         XCTAssertEqual(WatchHero.clockSize(compact: false), 26); XCTAssertEqual(WatchHero.clockWidth(compact: false), 98)
     }
