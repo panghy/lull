@@ -251,7 +251,11 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
     });
     expect(chatOk.status).toBe(200);
     expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/standard-model");
-    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({ data_collection: "deny" });
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    });
 
     // Advance past 20s debounce; routine event re-plan (sleep start) uses Fast model on Standard
     await ctx.advance(30_000);
@@ -272,7 +276,11 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
       },
     });
     expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/fast-model");
-    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({ data_collection: "deny" });
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    });
 
     // Move clock past 20s debounce and log day_start -> morning batch uses Standard model
     await ctx.advance(30_000);
@@ -287,7 +295,11 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
       },
     });
     expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/standard-model");
-    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({ data_collection: "deny" });
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    });
 
     // GET /api/debug/calls redacts model, reasoning, costUsd for managed tier
     const debugRes = await request("GET", "/api/debug/calls", { token: session.token });
@@ -565,7 +577,81 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
     ).toBe(true);
   });
 
-  it("enforces provider.data_collection='deny' on managed chat and compaction calls, and omits it on BYOK", async () => {
+  it("enforces ZDR + ignore io-net provider preferences on managed turn/plan calls across Standard, Pro, and Fast slots, and omits provider on BYOK", async () => {
+    const expectedManagedProvider = {
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    };
+
+    // Managed Standard tier: chat -> Standard slot, plan -> Fast slot
+    const managedStd = await ctx.signInReady({ sub: "sub-zdr-turn-std", tier: "standard", key: false });
+    ctx.openrouter.script({ text: "Managed Standard reply." });
+    const stdChat = await request("POST", "/api/chat", {
+      token: managedStd.token,
+      body: { text: "How are naps looking?" },
+    });
+    expect(stdChat.status).toBe(200);
+    expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/standard-model");
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual(expectedManagedProvider);
+
+    ctx.openrouter.script({ text: "Managed Fast plan." });
+    const stdPlan = await request("POST", "/api/plan", {
+      token: managedStd.token,
+      body: { reason: "manual" },
+    });
+    expect(stdPlan.status).toBe(200);
+    expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/fast-model");
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual(expectedManagedProvider);
+
+    // Managed Pro tier: chat -> Pro slot, plan -> Standard slot
+    const managedPro = await ctx.signInReady({ sub: "sub-zdr-turn-pro", tier: "pro", key: false });
+    ctx.openrouter.script({ text: "Managed Pro reply." });
+    const proChat = await request("POST", "/api/chat", {
+      token: managedPro.token,
+      body: { text: "Any bedtime tips?" },
+    });
+    expect(proChat.status).toBe(200);
+    expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/pro-model");
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual(expectedManagedProvider);
+
+    ctx.openrouter.script({ text: "Managed Pro plan." });
+    const proPlan = await request("POST", "/api/plan", {
+      token: managedPro.token,
+      body: { reason: "manual" },
+    });
+    expect(proPlan.status).toBe(200);
+    expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/standard-model");
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual(expectedManagedProvider);
+
+    // BYOK tier: turn.ts (chat & plan) MUST omit provider completely
+    const byok = await ctx.signInReady({ sub: "sub-zdr-turn-byok", tier: "byok" });
+    ctx.openrouter.script({ text: "BYOK reply." });
+    const byokChat = await request("POST", "/api/chat", {
+      token: byok.token,
+      body: { text: "How are naps looking?" },
+    });
+    expect(byokChat.status).toBe(200);
+    expect("provider" in ctx.openrouter.chats.at(-1)!.body).toBe(false);
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toBeUndefined();
+
+    ctx.openrouter.script({ text: "BYOK plan." });
+    const byokPlan = await request("POST", "/api/plan", {
+      token: byok.token,
+      body: { reason: "manual" },
+    });
+    expect(byokPlan.status).toBe(200);
+    expect("provider" in ctx.openrouter.chats.at(-1)!.body).toBe(false);
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toBeUndefined();
+  });
+
+  it("enforces ZDR + ignore io-net provider preferences on managed compaction calls (Standard & Pro) and omits provider on BYOK", async () => {
+    const expectedManagedProvider = {
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    };
+
     const seedTurns = async (babyId: string) => {
       const rows = [];
       for (let i = 0; i <= VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1; i += 1) {
@@ -590,34 +676,25 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
       await ctx.db.insert(chatMessage).values(rows);
     };
 
-    // Managed tier: both turn.ts and compact.ts enforce data_collection: "deny"
-    const managed = await ctx.signInReady({ sub: "sub-zdr-managed", tier: "standard", key: false });
-    ctx.openrouter.script({ text: "Managed reply." });
-    const managedChat = await request("POST", "/api/chat", {
-      token: managed.token,
-      body: { text: "How are naps looking?" },
-    });
-    expect(managedChat.status).toBe(200);
-    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({ data_collection: "deny" });
+    const managedStd = await ctx.signInReady({ sub: "sub-zdr-compact-std", tier: "standard", key: false });
+    await seedTurns(managedStd.baby.id);
+    ctx.openrouter.script({ text: "Managed Standard compacted summary." });
+    expect(await compactIfNeeded(managedStd.family.id, managedStd.baby.id)).toBe(true);
+    expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/fast-model");
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual(expectedManagedProvider);
 
-    await seedTurns(managed.baby.id);
-    ctx.openrouter.script({ text: "Managed compacted summary." });
-    expect(await compactIfNeeded(managed.family.id, managed.baby.id)).toBe(true);
-    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual({ data_collection: "deny" });
+    const managedPro = await ctx.signInReady({ sub: "sub-zdr-compact-pro", tier: "pro", key: false });
+    await seedTurns(managedPro.baby.id);
+    ctx.openrouter.script({ text: "Managed Pro compacted summary." });
+    expect(await compactIfNeeded(managedPro.family.id, managedPro.baby.id)).toBe(true);
+    expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/fast-model");
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toEqual(expectedManagedProvider);
 
-    // BYOK tier: both turn.ts and compact.ts omit provider
-    const byok = await ctx.signInReady({ sub: "sub-zdr-byok", tier: "byok" });
-    ctx.openrouter.script({ text: "BYOK reply." });
-    const byokChat = await request("POST", "/api/chat", {
-      token: byok.token,
-      body: { text: "How are naps looking?" },
-    });
-    expect(byokChat.status).toBe(200);
-    expect("provider" in ctx.openrouter.chats.at(-1)!.body).toBe(false);
-
+    const byok = await ctx.signInReady({ sub: "sub-zdr-compact-byok", tier: "byok" });
     await seedTurns(byok.baby.id);
     ctx.openrouter.script({ text: "BYOK compacted summary." });
     expect(await compactIfNeeded(byok.family.id, byok.baby.id)).toBe(true);
     expect("provider" in ctx.openrouter.chats.at(-1)!.body).toBe(false);
+    expect(ctx.openrouter.chats.at(-1)!.body.provider).toBeUndefined();
   });
 });

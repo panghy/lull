@@ -62,14 +62,27 @@ export interface ToolDefinition {
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }
 
+export interface OpenRouterProviderPreferences {
+  data_collection?: "deny" | "allow";
+  zdr?: boolean;
+  ignore?: readonly string[];
+}
+
+/** Provider routing policy enforced on all managed OpenRouter calls (CISO-verified slug). */
+export const MANAGED_PROVIDER_PREFERENCES: Readonly<OpenRouterProviderPreferences> = Object.freeze({
+  data_collection: "deny",
+  zdr: true,
+  ignore: Object.freeze(["io-net"]),
+});
+
 export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
   tools?: ToolDefinition[];
   /** Absent: the model's own default. */
   reasoning?: { effort: "none" | "low" | "medium" | "high" };
-  /** OpenRouter provider routing preferences (e.g. `{ data_collection: "deny" }` for managed tiers). */
-  provider?: { data_collection?: "deny" | "allow" };
+  /** OpenRouter provider routing preferences (e.g. `MANAGED_PROVIDER_PREFERENCES` for managed tiers). */
+  provider?: OpenRouterProviderPreferences;
 }
 
 export interface ChatUsage {

@@ -72,6 +72,7 @@ import {
   failureOutcome,
   formatFailureDetail,
   isModelProblem,
+  MANAGED_PROVIDER_PREFERENCES,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
   transientRetryDelayMs,
@@ -531,7 +532,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       const setting = reasoningSetting(reasoning, cached?.reasoningMandatory === true);
       return setting ? { reasoning: setting } : {};
     })(),
-    ...(billingMode === "managed" ? { provider: { data_collection: "deny" } } : {}),
+    ...(billingMode === "managed" ? { provider: MANAGED_PROVIDER_PREFERENCES } : {}),
   };
 
   const stored =
