@@ -91,6 +91,7 @@ struct HomeView: View {
     @State private var railVisible: Double = 0
     @State private var railStatusHeight: Double = 0
     @State private var pinnedRestHeight: Double = 0
+    @State private var latestPinnedRestHeight: Double = 0
     /// The ring page's scroll (how much, how much shows, how far), for the ring's centring and the "more below" hint.
     @State private var homeScroll = HomeScroll.Signal()
     @State private var homeScrollPosition = ScrollPosition(edge: .top)
@@ -126,13 +127,58 @@ struct HomeView: View {
         // Home's tab tapped again: back to the ring (the pager's ring page, the top of the page), animated unless Reduce Motion is on
         .onChange(of: homeRetap) {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
-                homePage = HomePages.afterRetap(homePage)
+                let next = HomePages.afterRetap(homePage)
+                homePage = next
+                if let next { pagerPosition.scrollTo(id: next) }
                 homeScrollPosition.scrollTo(edge: .top)
                 railScrollPosition.scrollTo(edge: .top)
             }
         }
-        .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { Task { @MainActor in homePage = HomePages.stats } } }
+        .onChange(of: statsHandoff) {
+            if handoff.handoff(pagerShown: pagerShown) == .turnNow {
+                Task { @MainActor in
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) {
+                        homePage = HomePages.stats
+                        pagerPosition.scrollTo(id: HomePages.stats)
+                    }
+                }
+            }
+        }
         .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                inBackground = true
+            case .active:
+                inBackground = false
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    if latestPinnedRestHeight > 0, pinnedRestHeight != latestPinnedRestHeight {
+                        pinnedRestHeight = latestPinnedRestHeight
+                    }
+                    if hasPageInsets, pageInsets != latestPageInsets {
+                        pageInsets = latestPageInsets
+                    }
+                }
+                if HomePages.usesPages(mode) {
+                    if !resnapPagerIfNeeded(mode: mode, width: pagerGeo.width, offsetX: pagerGeo.offsetX),
+                       pagerPosition.viewID(type: Int.self) == nil {
+                        var restore = Transaction()
+                        restore.disablesAnimations = true
+                        withTransaction(restore) {
+                            pagerPosition.scrollTo(id: homePage ?? HomePages.initial)
+                        }
+                    }
+                }
+            case .inactive:
+                break
+            @unknown default:
+                break
+            }
+        }
         #if DEBUG
         .onAppear { if babyToast == nil, let t = layoutInitialBabyToast { babyToast = t } }
         #endif
@@ -487,7 +533,11 @@ struct HomeView: View {
                         statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, withStatus: !statusScrolls)
                     }
                     .padding(.bottom, 6)
-                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { pinnedRestHeight = $0 }
+                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { next in
+                        guard next > 0 else { return }
+                        latestPinnedRestHeight = next
+                        if pinnedRestHeight == 0 || !inBackground { pinnedRestHeight = next }
+                    }
                 }
                 // the one place the bar's height is measured: the full bar as pinned, hidden and taking no room, whether the bar shows, is
                 // kept as room, or scrolls under the ring (shorter there); two measurers that disagreed set the layout cycling
@@ -527,15 +577,73 @@ struct HomeView: View {
             }
             .ignoresSafeArea(.container, edges: .horizontal)
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
-            // opens on the ring: the middle of three pages (Stats, the ring, the feed), the first of two
-            .defaultScrollAnchor(HomePages.pages(mode).count == 3 ? .center : .leading, for: .initialOffset)
-            .onAppear { pagerShown = true; if handoff.pagerAppeared() { Task { @MainActor in homePage = HomePages.stats } } }
+            // opens directly on the current page (the ring by default): the middle of three pages (Stats, the ring, the feed), the first of two
+            .defaultScrollAnchor(HomePages.initialAnchor(page: homePage, mode: mode), for: .initialOffset)
+            .onAppear {
+                pagerShown = true
+                if handoff.pagerAppeared() {
+                    Task { @MainActor in
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            homePage = HomePages.stats
+                            pagerPosition.scrollTo(id: HomePages.stats)
+                        }
+                    }
+                }
+            }
             .onDisappear { pagerShown = false }
-            .scrollPosition(id: $homePage)
+            .scrollPosition($pagerPosition)
+            .onChange(of: pagerPosition.viewID(type: Int.self)) { _, id in
+                guard scenePhase == .active, let id else { return }
+                homePage = id
+            }
+            .onScrollGeometryChange(for: PagerGeometry.self) {
+                PagerGeometry(width: $0.containerSize.width.rounded(), offsetX: $0.contentOffset.x.rounded())
+            } action: { old, new in
+                pagerGeo = new
+                if scenePhase != .active || (old.width > 0 && new.width > 0 && abs(new.width - old.width) >= 1) {
+                    resnapPagerIfNeeded(mode: mode, width: new.width, offsetX: new.offsetX)
+                }
+            }
             HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
         }
         .frame(width: outerWidth)
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { pageInsets = $0 }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { next in
+            latestPageInsets = next
+            if !hasPageInsets || !inBackground {
+                pageInsets = next
+                hasPageInsets = true
+            }
+        }
+    }
+
+    private struct PagerGeometry: Equatable, Sendable {
+        var width: CGFloat
+        var offsetX: CGFloat
+    }
+
+    /// LUL-144: non-animated resnap if UIKit's paging `UIScrollView` drifted away from `homePage` during a background snapshot resize,
+    /// then restores `pagerPosition` back to view-ID mode on the next main-actor turn so repeated cycles cannot be deduplicated as no-ops.
+    @discardableResult
+    private func resnapPagerIfNeeded(mode: LayoutMode, width: CGFloat, offsetX: CGFloat) -> Bool {
+        guard let targetX = HomePages.resnapOffsetX(page: homePage, mode: mode, pageWidth: width, currentOffsetX: offsetX) else { return false }
+        let targetPage = homePage ?? HomePages.initial
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            pagerPosition.scrollTo(x: targetX)
+        }
+        Task { @MainActor in
+            guard (homePage ?? HomePages.initial) == targetPage,
+                  pagerPosition.viewID(type: Int.self) == nil else { return }
+            var restore = Transaction()
+            restore.disablesAnimations = true
+            withTransaction(restore) {
+                pagerPosition.scrollTo(id: targetPage)
+            }
+        }
+        return true
     }
 
     /// One page of the pager: the column, kept inside the safe area, in a page as wide as the scroll view.
@@ -543,13 +651,20 @@ struct HomeView: View {
         content.frame(width: columnWidth)
             .padding(.leading, pageInsets.leading).padding(.trailing, pageInsets.trailing)
             .containerRelativeFrame(.horizontal)
+            .animation(nil, value: pageInsets)
     }
     /// The side safe areas the pager runs under, measured on the page's column (which respects them).
     @State private var pageInsets = EdgeInsets()
+    @State private var latestPageInsets = EdgeInsets()
+    @State private var hasPageInsets = false
+    /// Freezes `pinnedRestHeight` and `pageInsets` across `.background` and trailing `.inactive` (matching `WindowGeometryFreeze`).
+    @State private var inBackground = false
 
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
     @State private var homePage: Int? = HomePages.initial
+    @State private var pagerPosition = ScrollPosition(id: HomePages.initial)
+    @State private var pagerGeo = PagerGeometry(width: 0, offsetX: 0)
     /// Stats left the rail for Home (a narrowing window): the pager, once it shows, turns to its Stats page.
     @State private var handoff = StatsHandoff()
     @State private var pagerShown = false

@@ -279,4 +279,188 @@ import SwiftUI
         XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .compact, idiom: .pad, isLandscape: true, usesVerticalBar: false, forced: true), "never in the phone layout")
         XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .pad, isLandscape: true, usesVerticalBar: true, forced: true), "never with the vertical bar")
     }
+
+    // MARK: LUL-144: WindowGeometryFreeze & VerticalBar.resolvedEdge
+
+    /// Exact folded Duo app-switch trace: `(382, 644)` -> `.inactive` -> `.background` -> snapshot `(867, 635)` -> `(382, 644)` -> `.inactive` -> `.active`.
+    /// The settled active size and layout mode remain locked at `(382, 644)` (`.compact`) throughout the entire background snapshot cycle.
+    func testWindowGeometryFreezeIgnoresDuoBackgroundSnapshotResize() {
+        var freeze = WindowGeometryFreeze()
+        let folded = CGSize(width: 382, height: 644)
+        let unfolded = CGSize(width: 867, height: 635)
+        let foldedInsets = EdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 84)
+        let unfoldedInsets = EdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 100)
+
+        freeze.receiveSize(folded)
+        freeze.receiveSafeInsets(foldedInsets)
+        XCTAssertEqual(freeze.activeSize, folded)
+        XCTAssertEqual(freeze.activeSafeInsets, foldedInsets)
+        XCTAssertEqual(LayoutMode.pick(size: freeze.activeSize), .compact)
+
+        freeze.scenePhaseChanged(.inactive)
+        XCTAssertFalse(freeze.inBackground)
+        freeze.scenePhaseChanged(.background)
+        XCTAssertTrue(freeze.inBackground)
+
+        // iOS takes an unfolded/landscape snapshot while backgrounded
+        freeze.receiveSize(unfolded)
+        freeze.receiveSafeInsets(unfoldedInsets)
+        XCTAssertEqual(freeze.latestSize, unfolded)
+        XCTAssertEqual(freeze.activeSize, folded, "activeSize stays frozen in background")
+        XCTAssertEqual(freeze.activeSafeInsets, foldedInsets, "activeSafeInsets stays frozen in background")
+        XCTAssertEqual(LayoutMode.pick(size: freeze.activeSize), .compact, "layoutMode never flips during snapshot")
+
+        // iOS restores folded geometry before foregrounding
+        freeze.receiveSize(folded)
+        freeze.receiveSafeInsets(foldedInsets)
+        XCTAssertEqual(freeze.activeSize, folded)
+
+        // Trailing .inactive stays frozen until .active
+        freeze.scenePhaseChanged(.inactive)
+        XCTAssertTrue(freeze.inBackground, ".inactive does not clear inBackground")
+        freeze.receiveSize(unfolded)
+        XCTAssertEqual(freeze.activeSize, folded, "spurious resize during trailing .inactive stays frozen")
+        freeze.receiveSize(folded)
+
+        freeze.scenePhaseChanged(.active)
+        XCTAssertFalse(freeze.inBackground)
+        XCTAssertEqual(freeze.activeSize, folded)
+        XCTAssertEqual(freeze.activeSafeInsets, foldedInsets)
+        XCTAssertEqual(LayoutMode.pick(size: freeze.activeSize), .compact)
+    }
+
+    /// P&D guard (a): fold -> background -> unfold -> return (`.active`) syncs to the unfolded/wide layout immediately on `.active`.
+    func testWindowGeometryFreezeSyncsFoldToUnfoldOnActive() {
+        let folded = CGSize(width: 382, height: 644)
+        let foldedInsets = EdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 84)
+
+        // Folded (.compact) -> unfolded Duo (.rail)
+        var railFreeze = WindowGeometryFreeze()
+        let duoUnfolded = CGSize(width: 867, height: 635)
+        let duoUnfoldedInsets = EdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 100)
+        railFreeze.receiveSize(folded)
+        railFreeze.receiveSafeInsets(foldedInsets)
+        railFreeze.scenePhaseChanged(.background)
+        railFreeze.receiveSize(duoUnfolded)
+        railFreeze.receiveSafeInsets(duoUnfoldedInsets)
+        railFreeze.scenePhaseChanged(.inactive)
+        XCTAssertEqual(railFreeze.activeSize, folded, "still frozen during trailing .inactive")
+        XCTAssertEqual(LayoutMode.pick(size: railFreeze.activeSize), .compact)
+        railFreeze.scenePhaseChanged(.active)
+        XCTAssertEqual(railFreeze.activeSize, duoUnfolded, "syncs cleanly on .active")
+        XCTAssertEqual(railFreeze.activeSafeInsets, duoUnfoldedInsets)
+        XCTAssertEqual(LayoutMode.pick(size: railFreeze.activeSize), .rail)
+
+        // Folded (.compact) -> wide landscape (.wide)
+        var wideFreeze = WindowGeometryFreeze()
+        let wide = CGSize(width: 1194, height: 834)
+        let wideInsets = EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)
+        wideFreeze.receiveSize(folded)
+        wideFreeze.receiveSafeInsets(foldedInsets)
+        wideFreeze.scenePhaseChanged(.background)
+        wideFreeze.receiveSize(wide)
+        wideFreeze.receiveSafeInsets(wideInsets)
+        wideFreeze.scenePhaseChanged(.inactive)
+        XCTAssertEqual(LayoutMode.pick(size: wideFreeze.activeSize), .compact, "still compact until .active")
+        wideFreeze.scenePhaseChanged(.active)
+        XCTAssertEqual(wideFreeze.activeSize, wide)
+        XCTAssertEqual(wideFreeze.activeSafeInsets, wideInsets)
+        XCTAssertEqual(LayoutMode.pick(size: wideFreeze.activeSize), .wide)
+    }
+
+    /// P&D guard (b): unfold -> background -> fold -> return (`.active`) syncs back to `.compact` immediately on `.active`.
+    func testWindowGeometryFreezeSyncsUnfoldToFoldOnActive() {
+        let folded = CGSize(width: 382, height: 644)
+        let foldedInsets = EdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 84)
+
+        // Unfolded Duo (.rail) -> folded (.compact)
+        var fromRail = WindowGeometryFreeze()
+        let duoUnfolded = CGSize(width: 867, height: 635)
+        let duoUnfoldedInsets = EdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 100)
+        fromRail.receiveSize(duoUnfolded)
+        fromRail.receiveSafeInsets(duoUnfoldedInsets)
+        XCTAssertEqual(LayoutMode.pick(size: fromRail.activeSize), .rail)
+        fromRail.scenePhaseChanged(.background)
+        fromRail.receiveSize(folded)
+        fromRail.receiveSafeInsets(foldedInsets)
+        fromRail.scenePhaseChanged(.inactive)
+        XCTAssertEqual(fromRail.activeSize, duoUnfolded, "stays unfolded until .active")
+        XCTAssertEqual(LayoutMode.pick(size: fromRail.activeSize), .rail)
+        fromRail.scenePhaseChanged(.active)
+        XCTAssertEqual(fromRail.activeSize, folded)
+        XCTAssertEqual(fromRail.activeSafeInsets, foldedInsets)
+        XCTAssertEqual(LayoutMode.pick(size: fromRail.activeSize), .compact)
+
+        // Wide (.wide) -> folded (.compact)
+        var fromWide = WindowGeometryFreeze()
+        let wide = CGSize(width: 1194, height: 834)
+        fromWide.receiveSize(wide)
+        XCTAssertEqual(LayoutMode.pick(size: fromWide.activeSize), .wide)
+        fromWide.scenePhaseChanged(.background)
+        fromWide.receiveSize(folded)
+        fromWide.scenePhaseChanged(.inactive)
+        XCTAssertEqual(LayoutMode.pick(size: fromWide.activeSize), .wide)
+        fromWide.scenePhaseChanged(.active)
+        XCTAssertEqual(fromWide.activeSize, folded)
+        XCTAssertEqual(LayoutMode.pick(size: fromWide.activeSize), .compact)
+    }
+
+    /// Live `.active -> .inactive -> .active` Split View drag (never entering `.background`) updates geometry immediately.
+    func testWindowGeometryFreezeUpdatesLiveDuringSplitViewDrag() {
+        var freeze = WindowGeometryFreeze()
+        let wide = CGSize(width: 1194, height: 834)
+        let mid = CGSize(width: 720, height: 834)
+        let narrow = CGSize(width: 480, height: 834)
+        let narrowInsets = EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)
+
+        freeze.receiveSize(wide)
+        freeze.scenePhaseChanged(.inactive)
+        freeze.receiveSize(mid)
+        XCTAssertEqual(freeze.activeSize, mid)
+        XCTAssertEqual(LayoutMode.pick(size: freeze.activeSize), .rail)
+
+        freeze.receiveSize(narrow)
+        freeze.receiveSafeInsets(narrowInsets)
+        XCTAssertEqual(freeze.activeSize, narrow)
+        XCTAssertEqual(freeze.activeSafeInsets, narrowInsets)
+        XCTAssertEqual(LayoutMode.pick(size: freeze.activeSize), .compact)
+
+        freeze.scenePhaseChanged(.active)
+        XCTAssertEqual(freeze.activeSize, narrow)
+    }
+
+    /// Zero and negative sizes are ignored after launch; the initial non-zero size always applies even if already backgrounded.
+    func testWindowGeometryFreezeIgnoresNonPositiveSizesAndAppliesInitialSize() {
+        var freeze = WindowGeometryFreeze()
+        let folded = CGSize(width: 382, height: 644)
+        freeze.scenePhaseChanged(.background)
+        freeze.receiveSize(folded)
+        XCTAssertEqual(freeze.activeSize, folded, "initial non-zero size applies even if backgrounded")
+
+        freeze.scenePhaseChanged(.active)
+        freeze.receiveSize(.zero)
+        freeze.receiveSize(CGSize(width: -10, height: 644))
+        freeze.receiveSize(CGSize(width: 382, height: 0))
+        freeze.receiveSize(CGSize(width: 0, height: -5))
+        XCTAssertEqual(freeze.activeSize, folded)
+        XCTAssertEqual(freeze.latestSize, folded)
+    }
+
+    /// `VerticalBar.resolvedEdge`: keeps the last non-zero edge while detached or not foreground-active; accepts `0` when attached and active;
+    /// always accepts non-zero edges.
+    func testVerticalBarResolvedEdgeKeepsLastEdgeWhenDetachedOrInactive() {
+        // Transient 0 while detached or not foreground-active: keep current edge
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 2, reported: 0, hasWindow: false, isActive: true), 2)
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 2, reported: 0, hasWindow: true, isActive: false), 2)
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 1, reported: 0, hasWindow: false, isActive: false), 1)
+        // Genuinely lost vertical bar while attached and foreground-active (e.g. unfolded to portrait)
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 2, reported: 0, hasWindow: true, isActive: true), 0)
+        // Already 0: stays 0
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 0, reported: 0, hasWindow: false, isActive: false), 0)
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 0, reported: 0, hasWindow: true, isActive: true), 0)
+        // Non-zero reported edge is always accepted
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 0, reported: 2, hasWindow: false, isActive: false), 2)
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 2, reported: 1, hasWindow: true, isActive: false), 1)
+        XCTAssertEqual(VerticalBar.resolvedEdge(current: 0, reported: 2, hasWindow: true, isActive: true), 2)
+    }
 }
