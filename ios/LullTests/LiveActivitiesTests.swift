@@ -147,6 +147,8 @@ import SwiftUI
         var must = base(.napMustWake); must.openEventId = "s1"; must.planRowId = "nap-2"; must.startedAt = sec(start)
         must.targetKind = "wake_now"; must.targetTimeAt = sec(t(15))
         p = LullActivityPresentation(babyId: "b", style: .full, state: must, calendar: cal)
+        XCTAssertEqual(p.phaseLabel, "Wake now")
+        XCTAssertEqual(p.targetLabel, "Was due 3:00 PM")
         XCTAssertEqual(p.tint, .overdue)
         XCTAssertEqual(p.pills.map(\.request.action), [.tenMore, .wakeNow])
         XCTAssertEqual(p.pills[0].request.point, "must_wake_by", "the server's prompt point (parsePromptId)")
@@ -1819,6 +1821,9 @@ import SwiftUI
         var asleep = base(.nap); asleep.startedAt = sec(t(13))
         XCTAssertEqual(LullActivityPresentation(babyId: babyId, style: .full, state: asleep, calendar: cal).islandTrack, .halo, "an open sleep with no window")
         let mustWake = try p("nap_must_wake")
+        XCTAssertEqual(mustWake.phaseLabel, "Wake now")
+        XCTAssertNotEqual(mustWake.targetLabel, "Wake now")
+        XCTAssertTrue(mustWake.targetLabel?.hasPrefix("Was due ") == true, mustWake.targetLabel ?? "nil")
         XCTAssertEqual(mustWake.track, .solid)
         XCTAssertEqual(mustWake.islandTrack, .halo)
     }

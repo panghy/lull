@@ -40,6 +40,7 @@ import XCTest
         row(state(.napShouldWake, .wakeBy, at: a), full12: "Wake by 7:25 AM", full24: "Wake by 07:25", compact12: "Wake by 7:25a", compact24: "Wake by 07:25")
         row(state(.napWakeOpen, .wakeOpen), full12: "Can wake anytime", full24: "Can wake anytime", compact12: "Can wake anytime", compact24: "Can wake anytime")
         row(state(.napShouldWake, .wakeNow), full12: "Wake now", full24: "Wake now", compact12: "Wake now", compact24: "Wake now")
+        row(state(.napMustWake, .wakeNow, at: p), full12: "Was due 3:00 PM", full24: "Was due 15:00", compact12: "Was due 3:00p", compact24: "Was due 15:00")
     }
 
     func testTheFeedLinesInBothStyles() {
@@ -71,6 +72,18 @@ import XCTest
         let compact = LullActivityPresentation(babyId: "b", style: .compact, state: s, calendar: cal)
         XCTAssertEqual(compact.targetLabel, "Started 2:00p")
         XCTAssertTrue(compact.accessibilityLabel.contains("Started 2:00 PM"), compact.accessibilityLabel)
+        XCTAssertEqual(compact.accessibilityLabel, full.accessibilityLabel)
+    }
+
+    /// LUL-132: wake_now with a target time speaks "was due at 3:00 PM" in both styles (never compact "Was due 3:00p").
+    func testTheSpokenWakeNowLineStaysFullInTheCompactStyle() {
+        Fmt.use24hOverride = false
+        let s = state(.napMustWake, .wakeNow, at: t(15))
+        let full = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
+        let compact = LullActivityPresentation(babyId: "b", style: .compact, state: s, calendar: cal)
+        XCTAssertEqual(full.targetLabel, "Was due 3:00 PM")
+        XCTAssertEqual(compact.targetLabel, "Was due 3:00p")
+        XCTAssertTrue(compact.accessibilityLabel.contains("was due at 3:00 PM"), compact.accessibilityLabel)
         XCTAssertEqual(compact.accessibilityLabel, full.accessibilityLabel)
     }
 }

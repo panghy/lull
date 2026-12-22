@@ -61,7 +61,7 @@ import XCTest
         let c = centre(napped(), now: t(15, 2))
         XCTAssertTrue(c.isCountdown)
         XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isDue)
-        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Left to put down", "LUL-70 #10: the number says what it counts")
+        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Put down within", "LUL-132 (LUL-70 #10): the number says what it counts")
         XCTAssertEqual(c.seconds, 8 * 60)
     }
 
@@ -83,17 +83,17 @@ import XCTest
         XCTAssertEqual(bed.label, "Bedtime in"); XCTAssertEqual(bed.seconds, 42 * 60); XCTAssertEqual(bed.chip, "☀ Awake 2h 13m")
     }
 
-    /// The fix: "Nap now" counting down to the down-by in the due (sand) accent. LUL-70 #10: under it "Left to put down" (the number is
+    /// The fix: "Nap now" counting down to the down-by in the due (sand) accent. LUL-132 (LUL-70 #10): under it "Put down within" (the number is
     /// not the awake time), and the pill is the awake time ("☀ Awake 2h 24m"); the down-by stays in the zone bar.
     func testLul50BetweenTheIdealTimeAndTheDownByANapCountsDownToTheDownBy() {
         let c = centre(napped(), now: t(15, 2))
         XCTAssertEqual(c.label, "Nap now")
         XCTAssertTrue(c.isCountdown); XCTAssertTrue(c.isDue); XCTAssertFalse(c.isOverdue)
-        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Left to put down")
+        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Put down within")
         XCTAssertEqual(c.tone, .due)
         XCTAssertEqual(c.seconds, 8 * 60, "to the down-by 3:10")
         XCTAssertEqual(c.chip, "☀ Awake 2h 24m"); XCTAssertTrue(c.chipIsElapsed); XCTAssertEqual(c.chipSpoken, "Awake for 2 hours 24 minutes")
-        XCTAssertEqual(c.spoken, "Nap now, 8 minutes left to put down, by 3:10. Awake for 2 hours 24 minutes.")
+        XCTAssertEqual(c.spoken, "Nap now. Put down within 8 minutes, by 3:10. Awake for 2 hours 24 minutes.")
         XCTAssertEqual(DayRingCenter.titleLabel(c, home: HomeModel.make(events: napped(), plan: plan(), now: t(15, 2), calendar: cal)), "Nap now")
         XCTAssertTrue(DayRingCenter.chipHiddenFromVoiceOver(c), "the countdown reads the chip")
     }
@@ -103,10 +103,10 @@ import XCTest
         let c = centre(ev, now: t(19, 5))
         XCTAssertEqual(c.label, "Bedtime now")
         XCTAssertTrue(c.isCountdown); XCTAssertTrue(c.isDue); XCTAssertTrue(c.showsElapsedWord); XCTAssertFalse(c.isOverdue)
-        XCTAssertEqual(c.elapsedLabel, "Left to put down")
+        XCTAssertEqual(c.elapsedLabel, "Put down within")
         XCTAssertEqual(c.seconds, 15 * 60, "to the down-by 7:20")
         XCTAssertEqual(c.chip, "☀ Awake 3h 00m", "awake since 4:05")
-        XCTAssertEqual(c.spoken, "Bedtime now, 15 minutes left to put down, by 7:20. Awake for 3 hours.")
+        XCTAssertEqual(c.spoken, "Bedtime now. Put down within 15 minutes, by 7:20. Awake for 3 hours.")
     }
 
     /// Whole minutes rounded up, as `countdown(to:now:)`: never "0 min" before the down-by.
@@ -126,7 +126,7 @@ import XCTest
         let c = centre(napped(), now: t(14, 55), plan: p)
         XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isCountdown); XCTAssertTrue(c.showsElapsedWord)
         XCTAssertEqual(c.seconds, 65 * 60)
-        XCTAssertEqual(c.spoken, "Nap now, 1 hour 5 minutes left to put down, by 4:00. Awake for 2 hours 17 minutes.")
+        XCTAssertEqual(c.spoken, "Nap now. Put down within 1 hour 5 minutes, by 4:00. Awake for 2 hours 17 minutes.")
     }
 
     /// No down-by in the plan: "Nap now" over the awake time until 15 minutes past the ideal time (no invented down-by).
@@ -376,14 +376,14 @@ extension RingCentreTests {
         XCTAssertEqual(c.spoken, "Must wake, 20 minutes late, was due 4:00, asleep for 1 hour 25 minutes")
     }
 
-    /// #10: "Nap now" before the down-by: "Left to put down" over the countdown, the awake time in the pill.
-    func testLul70NapNowBeforeTheDownBySaysLeftToPutDownAndThePillIsTheAwakeTime() {
+    /// #10 (LUL-132): "Nap now" before the down-by: "Put down within" over the countdown, the awake time in the pill.
+    func testLul70NapNowBeforeTheDownBySaysPutDownWithinAndThePillIsTheAwakeTime() {
         let c = centre(napped(), now: t(14, 58))
         XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isCountdown); XCTAssertTrue(c.isDue)
         XCTAssertEqual(c.seconds, 12 * 60, "to the down-by 3:10")
-        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Left to put down")
+        XCTAssertTrue(c.showsElapsedWord); XCTAssertEqual(c.elapsedLabel, "Put down within")
         XCTAssertEqual(c.chip, "☀ Awake 2h 20m"); XCTAssertEqual(c.chipShort, "☀ 2h 20m", "the shorter pill for the largest text")
-        XCTAssertEqual(c.spoken, "Nap now, 12 minutes left to put down, by 3:10. Awake for 2 hours 20 minutes.")
+        XCTAssertEqual(c.spoken, "Nap now. Put down within 12 minutes, by 3:10. Awake for 2 hours 20 minutes.")
         XCTAssertTrue(DayRingCenter.chipHiddenFromVoiceOver(c), "read with the countdown")
     }
 
