@@ -6,6 +6,32 @@ enum SheetFit {
     static func height(content: CGFloat, bottomInset: CGFloat) -> CGFloat { content + bottomInset }
 }
 
+/// Layout metrics and height-settling guard for `LogSheet.menu`.
+/// Keeps an unmeasured (`width == 0`) or mode-mismatched pass from overwriting a settled sheet height across remounts.
+enum LogMenuLayout: Sendable {
+    static let topPadding: CGFloat = 26
+    static let horizontalPadding: CGFloat = 16
+    static let bottomPadding: CGFloat = 4
+
+    static func panelWidth(containerWidth: CGFloat) -> CGFloat {
+        max(0, containerWidth - horizontalPadding * 2)
+    }
+
+    static func acceptedHeight(
+        current: CGFloat,
+        measuredHeight: CGFloat,
+        panelWidth: CGFloat,
+        renderedUsesRows: Bool,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> CGFloat? {
+        guard measuredHeight > 0, panelWidth > 0 else { return nil }
+        let expectedUsesRows = LogTiles.usesRows(dynamicTypeSize, width: panelWidth)
+        guard renderedUsesRows == expectedUsesRows else { return nil }
+        guard abs(measuredHeight - current) >= 1 else { return nil }
+        return measuredHeight
+    }
+}
+
 /// The + Log panel: three tiles, always Feed, Sleep, Diaper, each in the colour the ring marks it with, and a small line about the last
 /// entry (feed and diaper: how long ago, "2h 15m ago"; sleep: "Woke 12:38" or "Asleep 3:05"; "Timer · 12 min" while a feed runs). Rows from xxxLarge up.
 enum LogTiles {
@@ -104,15 +130,18 @@ private struct LogTilePress: ButtonStyle {
 /// The tiles (or rows), for the iPhone's sheet and the iPad's popover. `pick` opens that entry.
 struct LogTilesPanel: View {
     @Bindable var store: AppStore
+    var externalWidth: CGFloat? = nil
     let pick: (LogPrefs.Tile) -> Void
     @Environment(\.dynamicTypeSize) private var size
-    @State private var width: CGFloat = 0
+    @State private var localWidth: CGFloat = 0
+
+    private var effectiveWidth: CGFloat { externalWidth ?? localWidth }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             let night = store.home.isNight
             Group {
-                if LogTiles.usesRows(size, width: width) {
+                if LogTiles.usesRows(size, width: effectiveWidth) {
                     VStack(spacing: 10) { ForEach(LogTiles.order, id: \.self) { item($0, night: night, row: true) } }
                 } else {
                     // the three the same height (the tallest's)
@@ -120,7 +149,9 @@ struct LogTilesPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { if abs($0 - width) >= 1 { width = $0 } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { w in
+                if externalWidth == nil, w > 0, abs(w - localWidth) >= 1 { localWidth = w }
+            }
         }
     }
 
@@ -144,7 +175,11 @@ struct LogTilesPanel: View {
                         icon(t, night: night, size: 34).frame(width: 44, height: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(LogTiles.name(t)).font(Theme.ui(19, weight: .semibold)).foregroundStyle(Theme.text)
-                            if let text = line.text { Text(text).font(Theme.ui(14, weight: .medium)).foregroundStyle(line.isTimer ? Theme.sun : Theme.text.opacity(LogTiles.lineOpacity)) }
+                                .lineLimit(1).minimumScaleFactor(0.85)
+                            if let text = line.text {
+                                Text(text).font(Theme.ui(14, weight: .medium)).foregroundStyle(line.isTimer ? Theme.sun : Theme.text.opacity(LogTiles.lineOpacity))
+                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text.opacity(LogTiles.lineOpacity))

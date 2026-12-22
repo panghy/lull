@@ -69,26 +69,28 @@ struct LogSheet: View {
         switch route { case .tiles: "Log"; case .feed: "Feed"; case .sleep: "Sleep"; case .diaper: "Diaper" }
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var menuWidth: CGFloat = 0
     @State private var menuHeight: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
-    /// The sheet's side safe areas (the folded Duo's status strip is on one side): the other side gets the difference as padding, so the
-    /// margins match and the tiles stay clear of the strip.
-    @State private var sideInsets: (leading: CGFloat, trailing: CGFloat) = (0, 0)
 
     /// The + panel: three tiles in a compact glass sheet with a drag handle, no title and no Cancel (a swipe down or a tap outside closes
     /// it), as tall as the tiles plus the bottom safe area (SheetFit, as the cards).
     private var menu: some View {
-        LogTilesPanel(store: store) { open($0) }
-            .padding(.top, 26).padding(.horizontal, 16).padding(.bottom, 4)
-            .padding(.leading, max(0, sideInsets.trailing - sideInsets.leading))
-            .padding(.trailing, max(0, sideInsets.leading - sideInsets.trailing))
+        let renderedUsesRows = LogTiles.usesRows(dynamicTypeSize, width: menuWidth)
+        return LogTilesPanel(store: store, externalWidth: menuWidth) { open($0) }
+            .padding(.top, LogMenuLayout.topPadding).padding(.horizontal, LogMenuLayout.horizontalPadding).padding(.bottom, LogMenuLayout.bottomPadding)
             .fixedSize(horizontal: false, vertical: true)
             // settled values only: a fitted sheet and its own measurement must not feed each other
-            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - menuHeight) >= 1 { menuHeight = $0 } }
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: [CGFloat].self) { [$0.safeAreaInsets.leading.rounded(), $0.safeAreaInsets.trailing.rounded()] } action: { v in
-                if abs(v[0] - sideInsets.leading) >= 1 || abs(v[1] - sideInsets.trailing) >= 1 { sideInsets = (v[0], v[1]) }
+            .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width.rounded(), height: $0.size.height.rounded()) } action: { size in
+                let panelWidth = LogMenuLayout.panelWidth(containerWidth: size.width)
+                if panelWidth > 0 && abs(panelWidth - menuWidth) >= 1 { menuWidth = panelWidth }
+                if let next = LogMenuLayout.acceptedHeight(current: menuHeight, measuredHeight: size.height, panelWidth: panelWidth,
+                                                           renderedUsesRows: renderedUsesRows, dynamicTypeSize: dynamicTypeSize) {
+                    menuHeight = next
+                }
             }
+            .frame(maxWidth: .infinity)
             // the window's home indicator inset (not the sheet's: a clamped sheet's own inset grows with it, seen at 147 pt on the Duo)
             .onAppear { bottomInset = Self.windowBottomInset }
             .presentationDragIndicator(.visible)

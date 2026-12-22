@@ -112,4 +112,45 @@ import SwiftUI
         XCTAssertEqual(SheetFit.height(content: 190, bottomInset: 34), 224, "the tiles plus the home indicator's inset")
         XCTAssertEqual(SheetFit.height(content: 190, bottomInset: 0), 190, "a home button: none")
     }
+
+    func testLogMenuLayoutPanelWidthSubtractsPaddingAndFloorsAtZero() {
+        XCTAssertEqual(LogMenuLayout.topPadding, 26)
+        XCTAssertEqual(LogMenuLayout.horizontalPadding, 16)
+        XCTAssertEqual(LogMenuLayout.bottomPadding, 4)
+        XCTAssertEqual(LogMenuLayout.panelWidth(containerWidth: 382), 350)
+        XCTAssertEqual(LogMenuLayout.panelWidth(containerWidth: 298), 266)
+        XCTAssertEqual(LogMenuLayout.panelWidth(containerWidth: 32), 0)
+        XCTAssertEqual(LogMenuLayout.panelWidth(containerWidth: 20), 0)
+        XCTAssertEqual(LogMenuLayout.panelWidth(containerWidth: 0), 0)
+    }
+
+    func testLogMenuLayoutAcceptedHeightRejectsZeroWidthOrNonPositiveHeight() {
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: 138, panelWidth: 0, renderedUsesRows: false, dynamicTypeSize: .large))
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 242, measuredHeight: 138, panelWidth: 0, renderedUsesRows: false, dynamicTypeSize: .large))
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: 0, panelWidth: 350, renderedUsesRows: false, dynamicTypeSize: .large))
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: -10, panelWidth: 350, renderedUsesRows: false, dynamicTypeSize: .large))
+    }
+
+    func testLogMenuLayoutAcceptedHeightRejectsModeMismatchAndPreservesSettledHeight() {
+        // Duo width==0 HStack flash bug: rendered HStack (false) when 266 pt expects VStack rows (true)
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 242, measuredHeight: 138, panelWidth: 266, renderedUsesRows: false, dynamicTypeSize: .large),
+                     "must not overwrite settled VStack height with an HStack first-pass measurement")
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: 138, panelWidth: 266, renderedUsesRows: false, dynamicTypeSize: .large))
+        // Wide phone VStack mismatch: rendered rows (true) when 350 pt at .large expects horizontal tiles (false)
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 138, measuredHeight: 242, panelWidth: 350, renderedUsesRows: true, dynamicTypeSize: .large))
+        // AX5 HStack mismatch: rendered tiles (false) when AX5 expects rows (true)
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 300, measuredHeight: 150, panelWidth: 350, renderedUsesRows: false, dynamicTypeSize: .accessibility5))
+    }
+
+    func testLogMenuLayoutAcceptedHeightAcceptsSettledLayoutsAndIgnoresSubPointJitter() {
+        XCTAssertEqual(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: 242, panelWidth: 266, renderedUsesRows: true, dynamicTypeSize: .large), 242)
+        XCTAssertEqual(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: 138, panelWidth: 350, renderedUsesRows: false, dynamicTypeSize: .large), 138)
+        XCTAssertEqual(LogMenuLayout.acceptedHeight(current: 0, measuredHeight: 320, panelWidth: 350, renderedUsesRows: true, dynamicTypeSize: .accessibility5), 320)
+        // Sub-1pt jitter is ignored
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 242, measuredHeight: 242, panelWidth: 266, renderedUsesRows: true, dynamicTypeSize: .large))
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 242, measuredHeight: 242.9, panelWidth: 266, renderedUsesRows: true, dynamicTypeSize: .large))
+        XCTAssertNil(LogMenuLayout.acceptedHeight(current: 242, measuredHeight: 241.1, panelWidth: 266, renderedUsesRows: true, dynamicTypeSize: .large))
+        // Genuine >= 1pt update is accepted
+        XCTAssertEqual(LogMenuLayout.acceptedHeight(current: 242, measuredHeight: 243, panelWidth: 266, renderedUsesRows: true, dynamicTypeSize: .large), 243)
+    }
 }
