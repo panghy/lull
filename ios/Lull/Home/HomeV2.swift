@@ -340,8 +340,8 @@ struct RingCentre: Equatable {
         // LUL-70: the elapsed pill, read after the centre as its own sentence ("… Awake for 2 hours 5 minutes.")
         let pill = chipIsElapsed ? (chipSpoken.map { " \($0)." } ?? "") : ""
         let amount = HomeModel.spoken(HomeModel.durationText(seconds))
-        // "Nap now, 12 minutes left to put down, by 2:35. Awake for 2 hours 23 minutes."
-        if isDue, isCountdown, let by = downByClock { return "\(label), \(amount) left to put down, by \(by)." + pill }
+        // "Nap now. Put down within 12 minutes, by 2:35. Awake for 2 hours 23 minutes."
+        if isDue, isCountdown, let by = downByClock { return "\(label). Put down within \(amount), by \(by)." + pill }
         // "Feed now. 3 hours 10 minutes since last feed. Awake 35 minutes."
         if isDue, countsSinceLastFeed { return "\(label). \(amount) since last feed." + pill }
         // "Nap now" counting down to the down-by: "Nap now, 12 minutes until down by 3:10"
@@ -435,11 +435,11 @@ struct RingCentre: Equatable {
                 self = .overdue(over.label, since: over.ideal, home: h, now: now, calendar: calendar)
             } else if let downBy = over.downBy, downBy > now {
                 // LUL-50: the nap (or bedtime) is due: "Nap now" counting down to the down-by in the due accent, as the Watch, the widgets
-                // and the Live Activity; whole minutes rounded up (never "0 min" before it), no 60-minute cap. LUL-70 #10: named "Left to
-                // put down"; the pill is the awake time (the down-by stays in the zone bar)
+                // and the Live Activity; whole minutes rounded up (never "0 min" before it), no 60-minute cap. LUL-132 (was LUL-70 #10):
+                // named "Put down within"; the pill is the awake time (the down-by stays in the zone bar)
                 let by = Fmt.clock(downBy, calendar: calendar)
                 self.init(label: over.label, seconds: ceil(downBy.timeIntervalSince(now) / 60) * 60, isCountdown: true, chip: "down by \(by)",
-                          chipSpoken: "down by \(by)", isDue: true, elapsedLabel: "Left to put down", showsElapsedWord: true)
+                          chipSpoken: "down by \(by)", isDue: true, elapsedLabel: "Put down within", showsElapsedWord: true)
                 downByClock = by
                 showElapsedPill(home: h, now: now)
             } else {

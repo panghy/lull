@@ -609,8 +609,8 @@ struct DayRingCenter: View {
             .frame(maxWidth: Self.eyebrowMaxWidth(side: w))
             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
-            // the number is named when the title does not say what it counts: "Awake for" under "Nap now" (no down-by), "Left to put
-            // down" over its countdown, "Since last feed" under "Feed now" (LUL-70)
+            // the number is named when the title does not say what it counts: "Awake for" under "Nap now" (no down-by), "Put down within"
+            // over its countdown, "Since last feed" under "Feed now" (LUL-70, LUL-132)
             if centre.showsElapsedWord, let e = centre.elapsedLabel {
                 Text(e).font(Theme.ui(0.036 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).accessibilityHidden(true)
             }
