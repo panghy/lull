@@ -129,8 +129,16 @@ final class WatchNowStateTests: XCTestCase {
 
     func testOverdueCountsUpFromTheLatestTime() {
         let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: -40 * 60, latest: -8 * 60)), now: now)
-        XCTAssertEqual(s.phaseLabel, "Overdue"); XCTAssertTrue(s.isOverdue); XCTAssertEqual(s.tint, .overdue)
+        XCTAssertEqual(s.phaseLabel, "Nap overdue"); XCTAssertTrue(s.isOverdue); XCTAssertFalse(s.isBedtime); XCTAssertEqual(s.tint, .overdue)
         XCTAssertEqual(s.clock, .countUp(from: now.addingTimeInterval(-480)))
+        XCTAssertEqual(s.complication(now: now).phaseLabel, "Overdue", "short watch-face complication stays \"Overdue\"")
+    }
+
+    func testBedtimeOverdueSaysBedtimeOverdueAndSetsIsBedtime() {
+        let s = WatchNowState.compute(events: [], plan: plan(row("b", likely: -40 * 60, latest: -8 * 60, kind: PlanKind.bedtime)), now: now)
+        XCTAssertEqual(s.phaseLabel, "Bedtime overdue"); XCTAssertTrue(s.isOverdue); XCTAssertTrue(s.isBedtime); XCTAssertEqual(s.tint, .overdue)
+        XCTAssertEqual(s.clock, .countUp(from: now.addingTimeInterval(-480)))
+        XCTAssertEqual(s.complication(now: now).phaseLabel, "Overdue", "short watch-face complication stays \"Overdue\"")
     }
 
     func testAsleepCountsUpAndSaysWhenToWake() {

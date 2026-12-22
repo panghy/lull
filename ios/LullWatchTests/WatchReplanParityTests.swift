@@ -89,7 +89,8 @@ final class WatchReplanParityTests: XCTestCase {
         let longAgo = [Fixture.sleep(open: false, start: now.addingTimeInterval(-3 * 3600))]   // woke well before these rows' windows
         XCTAssertEqual(state(plan(row("n", likely: -2 * 60), feed), events: longAgo).phaseLabel, "Nap now")
         XCTAssertEqual(state(plan(row("b", kind: PlanKind.bedtime, likely: -2 * 60), feed), events: longAgo).phaseLabel, "Bedtime now")
-        XCTAssertEqual(state(plan(row("n", likely: -20 * 60, spread: 600), feed), events: longAgo).phaseLabel, "Overdue")
+        XCTAssertEqual(state(plan(row("n", likely: -20 * 60, spread: 600), feed), events: longAgo).phaseLabel, "Nap overdue")
+        XCTAssertEqual(state(plan(row("b", kind: PlanKind.bedtime, likely: -20 * 60, spread: 600), feed), events: longAgo).phaseLabel, "Bedtime overdue")
     }
 
     func testAFeedTheLogHasAlreadyAnsweredIsNotPredictedAgain() {

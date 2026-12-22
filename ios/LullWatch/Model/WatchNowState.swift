@@ -121,8 +121,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         if let row = sleepRow, let ideal {
             let downBy = row.gradient?.mustDownBy ?? row.latest
             if now >= downBy {
-                return WatchNowState(mode: .awake, phaseLabel: "Overdue", symbol: "clock.fill", tint: .overdue, clock: .countUp(from: downBy), track: .solid,
-                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: true, openSleepId: nil, openFeedId: nil)
+                return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime overdue" : "Nap overdue", symbol: "clock.fill", tint: .overdue,
+                                     clock: .countUp(from: downBy), track: .solid,
+                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed)
             }
             if now >= ideal {
                 return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime now" : "Nap now", symbol: "moon.stars.fill", tint: .sand,

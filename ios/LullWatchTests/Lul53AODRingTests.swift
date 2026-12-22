@@ -63,12 +63,18 @@ final class Lul53AODRingTests: XCTestCase {
     }
 
     func testOverdueIsAFullAmberArcWithThePip() {
-        let m = model(state(.awake, "Overdue", tint: .overdue, clock: .countUp(from: at(-12)), subline: "down by 2:48p", overdue: true))
-        XCTAssertEqual(m.arc, .progress(1))
-        XCTAssertTrue(m.overdue)
-        XCTAssertTrue(m.showsPip)
-        XCTAssertEqual(m.tint, .overdue)
-        XCTAssertEqual(m.timer, "12:\u{2014}")
+        for label in ["Nap overdue", "Bedtime overdue", "Overdue"] {
+            let m = model(state(.awake, label, tint: .overdue, clock: .countUp(from: at(-12)), subline: "down by 2:48p", overdue: true,
+                                bedtime: label == "Bedtime overdue"))
+            XCTAssertEqual(m.label, label)
+            XCTAssertEqual(m.arc, .progress(1), label)
+            XCTAssertTrue(m.overdue, label)
+            XCTAssertTrue(m.showsPip, label)
+            XCTAssertEqual(m.tint, .overdue, label)
+            XCTAssertEqual(m.timer, "12:\u{2014}", label)
+            XCTAssertTrue(WatchAODRing.allowedLabels.contains(m.label), label)
+            XCTAssertEqual(m.spoken, "\(label), 12 minutes, Down by 2:48p", label)
+        }
         let wakeNow = model(state(.asleep, "Wake now", tint: .overdue, clock: .countUp(from: at(-3)), overdue: true))
         XCTAssertEqual(wakeNow.label, "Wake now", "the same string as Watch Now")
         XCTAssertEqual(wakeNow.arc, .progress(1)); XCTAssertTrue(wakeNow.showsPip)
@@ -194,10 +200,17 @@ final class Lul53AODRingTests: XCTestCase {
 
         // overdue: counting up from the down-by, so the time awake is still news
         let overdue = model(WatchNowState.compute(events: [woke], plan: PlanDTO(rows: [row(likely: -40, latest: -12)]), now: now))
-        XCTAssertEqual(overdue.label, "Overdue"); XCTAssertTrue(overdue.overdue); XCTAssertEqual(overdue.timer, "12:\u{2014}")
+        XCTAssertEqual(overdue.label, "Nap overdue"); XCTAssertTrue(overdue.overdue); XCTAssertEqual(overdue.timer, "12:\u{2014}")
         XCTAssertEqual(overdue.subline, "Awake 1h 20m")
-        XCTAssertEqual(overdue.spoken, "Overdue, 12 minutes, Awake 1 hour 20 minutes")
-        for m in [nap, precue, bed, napNow, overdue] { XCTAssertTrue(WatchAODRing.isAllowedSubline(m.subline ?? ""), m.subline ?? "nil") }
+        XCTAssertEqual(overdue.spoken, "Nap overdue, 12 minutes, Awake 1 hour 20 minutes")
+        XCTAssertTrue(WatchAODRing.allowedLabels.contains(overdue.label))
+
+        let bedOverdue = model(WatchNowState.compute(events: [woke], plan: PlanDTO(rows: [row(PlanKind.bedtime, likely: -40, latest: -12)]), now: now))
+        XCTAssertEqual(bedOverdue.label, "Bedtime overdue"); XCTAssertTrue(bedOverdue.overdue); XCTAssertEqual(bedOverdue.timer, "12:\u{2014}")
+        XCTAssertEqual(bedOverdue.subline, "Awake 1h 20m")
+        XCTAssertEqual(bedOverdue.spoken, "Bedtime overdue, 12 minutes, Awake 1 hour 20 minutes")
+        XCTAssertTrue(WatchAODRing.allowedLabels.contains(bedOverdue.label))
+        for m in [nap, precue, bed, napNow, overdue, bedOverdue] { XCTAssertTrue(WatchAODRing.isAllowedSubline(m.subline ?? ""), m.subline ?? "nil") }
     }
 
     /// Review M1: the spoken elapsed line says the units in full; the shown one stays short.

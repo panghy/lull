@@ -245,7 +245,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .wakeIn: return t.map { "Ideal wake \($0)" }
         case .wakeBy: return t.map { "Wake by \($0)" }
         case .wakeOpen: return "Can wake anytime"
-        case .wakeNow: return "Wake now"
+        case .wakeNow: return t.map { "Was due \($0)" } ?? "Wake now"
         case .idealDown: return t.map { "Ideal \($0)" }
         case .downBy: return t.map { "Down by \($0)" }
         case .napOverdue: return t.map { "Was due \($0)" }
@@ -365,7 +365,7 @@ nonisolated struct LullActivityPresentation: Equatable {
             case .idealDown: parts.append("ideal at \(at)")
             case .downBy: parts.append("down by \(at)")
             case .wakeBy: parts.append("wake by \(at)")
-            case .napOverdue: parts.append("was due at \(at)")
+            case .napOverdue, .wakeNow: parts.append("was due at \(at)")
             case .snoozed: parts.append("snoozed until \(at)")
             default: if let target { parts.append(target) }
             }
