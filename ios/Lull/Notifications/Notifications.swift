@@ -195,6 +195,13 @@ final class DeviceRegistrar {
         return "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
     }
 
+    /// "1.1": the marketing version (`CFBundleShortVersionString`), or nil when absent or blank.
+    static func bundleShortVersion() -> String? {
+        guard let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return nil }
+        let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Tells the server which tools this build can run, before any push token exists. Once per account;
     /// call it again after a failure or when the app becomes active.
     func registerManifest() async {

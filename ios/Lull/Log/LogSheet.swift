@@ -167,17 +167,23 @@ struct FeedEntry: View {
     /// Opened from a predicted feed's Log it: its kind, amount, milk and time; what the card logs is recorded as that prediction.
     let prefill: FeedPrefill?
 
+    static func initialSelection(feedRunning: Bool, prefill: FeedPrefill?, prefs: LogPrefs, feedingTypes: [String]) -> (kind: LogPrefs.FeedKind, milk: String) {
+        let kind = feedRunning ? .breast : (prefill?.kind ?? LogPrefs.openingKind(feedRunning: false, last: prefs.feedKind, feedingTypes: feedingTypes))
+        let milk = prefill?.milk ?? LogPrefs.openingMilk(last: prefs.savedLastMilk, feedingTypes: feedingTypes)
+        return (kind, milk)
+    }
+
     init(store: AppStore, close: @escaping () -> Void, at: Date? = nil, back: (() -> Void)? = nil, prefill: FeedPrefill? = nil) {
         self.store = store; self.close = close; self.back = back; self.prefill = prefill
-        let running = store.feed != nil
-        _kind = State(initialValue: running ? .breast : (prefill?.kind ?? LogPrefs.openingKind(feedRunning: false, last: store.prefs.feedKind)))
+        let initial = Self.initialSelection(feedRunning: store.feed != nil, prefill: prefill, prefs: store.prefs, feedingTypes: store.baby?.feedingTypes ?? [])
+        _kind = State(initialValue: initial.kind)
         // on an earlier day a timer cannot run: the past feed's form, 15 minutes long; a prediction's bottle at its log time
         let begin = min(prefill?.start ?? at ?? store.now, store.now)
         _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
         _past = State(initialValue: prefill == nil && begin < store.now.addingTimeInterval(-60))
         // LUL-34: in ounces the sheet opens on the half-ounce grid (120 ml reads 4 oz, not 4.1)
         let ml = store.volumeUnit == .ml ? (prefill?.ml ?? store.prefs.lastMl) : store.volumeUnit.snapped(prefill?.ml ?? store.prefs.lastMl)
-        _ml = State(initialValue: ml); _milk = State(initialValue: prefill?.milk ?? store.prefs.lastMilk)
+        _ml = State(initialValue: ml); _milk = State(initialValue: initial.milk)
         _offered = State(initialValue: ml)
     }
 

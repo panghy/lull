@@ -10,7 +10,7 @@ struct BabyDraft: Equatable {
     var birthDateChosen = false
     var hasDueDate = false
     var dueDate: Date
-    /// `breast`, `formula`, `solids` (any mix; "both" is breast and formula).
+    /// `breast`, `pumped`, `formula`, `solids` (any mix).
     var feeding: Set<String> = []
     /// Required: he, she or they.
     var pronoun: Pronoun?
@@ -956,7 +956,13 @@ struct BackfillDraft: Equatable {
                 }
             case .notInBed, nil: break
             }
-            if showsFeedRow, let f = lastFeed, !already(EventKind.breast, f, f) { logPlain(EventKind.breast, f, f) }
+            if showsFeedRow, let f = lastFeed {
+                let seedFeeding: [String] = !baby.feeding.isEmpty
+                    ? Array(baby.feeding)
+                    : (adding ? (addedBaby?.feedingTypes ?? []) : (store.baby?.feedingTypes ?? []))
+                let seed = Self.seedFeedSpec(for: seedFeeding)
+                if !already(seed.type, f, f) { logPlain(seed.type, f, f, payload: seed.payload) }
+            }
         } else if day.includeNight, !lineOnly { write(day.bedtime, day.wakeTime) }
         for n in day.naps.sorted(by: { $0.start < $1.start }) { write(n.start, n.stillAsleep ? nil : n.end) }
         backfillWritten = true
@@ -970,9 +976,28 @@ struct BackfillDraft: Equatable {
         return true
     }
 
-    private func logPlain(_ type: String, _ start: Date, _ end: Date?) {
-        if adding, let id = addedBaby?.id { store.log(type, start: start, end: end, payload: [:], forBaby: id) }
-        else { store.log(type, start: start, end: end, payload: [:]) }
+    struct SeedFeedSpec: Equatable {
+        let type: String
+        let payload: [String: JSONValue]
+    }
+
+    /// Night-onboarding seed feed rule (LUL-135): nursing in any combo logs a plain `feed_breast`;
+    /// bottle-only logs a volumeless `feed_bottle` (`breast_milk` for pumped-only, `formula` for formula-only,
+    /// empty payload when both pumped and formula are selected so we never guess); solids-only or empty logs `feed_breast`.
+    static func seedFeedSpec(for feedingTypes: some Collection<String>) -> SeedFeedSpec {
+        let hasBreast = feedingTypes.contains("breast")
+        let hasPumped = feedingTypes.contains("pumped")
+        let hasFormula = feedingTypes.contains("formula")
+        if hasBreast { return SeedFeedSpec(type: EventKind.breast, payload: [:]) }
+        if hasPumped && !hasFormula { return SeedFeedSpec(type: EventKind.bottle, payload: ["milk": .string("breast_milk")]) }
+        if hasFormula && !hasPumped { return SeedFeedSpec(type: EventKind.bottle, payload: ["milk": .string("formula")]) }
+        if hasPumped && hasFormula { return SeedFeedSpec(type: EventKind.bottle, payload: [:]) }
+        return SeedFeedSpec(type: EventKind.breast, payload: [:])
+    }
+
+    private func logPlain(_ type: String, _ start: Date, _ end: Date?, payload: [String: JSONValue] = [:]) {
+        if adding, let id = addedBaby?.id { store.log(type, start: start, end: end, payload: payload, forBaby: id) }
+        else { store.log(type, start: start, end: end, payload: payload) }
     }
 
     private func already(_ type: String, _ start: Date, _ end: Date?) -> Bool {

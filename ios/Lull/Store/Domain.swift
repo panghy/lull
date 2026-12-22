@@ -371,7 +371,7 @@ enum EventText {
         switch e.type {
         case EventKind.bottle:
             let ml = (p["takenMl"] ?? p["offeredMl"])?.doubleValue.map { unit.format($0) }
-            return [ml, e.text("milk")?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · ")
+            return [ml, e.text("milk")?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         case EventKind.diaper: return (e.text("kind") ?? "").capitalized
         case EventKind.breast: return (p["sides"]?.arrayValue ?? []).compactMap(\.stringValue).map(\.capitalized).joined(separator: " + ")
         case EventKind.cue: return (e.text("kind") ?? "").replacingOccurrences(of: "_", with: " ").capitalized

@@ -201,7 +201,8 @@ struct HomeView: View {
         case .predicted(let p):
             RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: store.suggestedSide, calendar: store.calendar), onLog: {
                 // the Feeding card, prefilled: the bottle's amount and milk, or the breast feed's side; nothing is logged until it is saved
-                let f = FeedPrefill(prediction: p, now: store.now, lastMilk: store.prefs.lastMilk, suggestedSide: store.suggestedSide)
+                let milk = LogPrefs.openingMilk(last: store.prefs.savedLastMilk, feedingTypes: store.baby?.feedingTypes ?? [])
+                let f = FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: store.suggestedSide)
                 closeRingSheet { openPredictedFeed(f) }
             }), inPopover: inPopover)
         case .pastNap(let n):

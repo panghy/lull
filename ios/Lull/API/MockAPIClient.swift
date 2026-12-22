@@ -903,7 +903,7 @@ final class MockAPIClient: APIClient {
         let day = #"^\d{4}-\d{2}-\d{2}$"#
         guard f.birthDate.range(of: day, options: .regularExpression) != nil else { throw refuse("birthDate: must be a date as YYYY-MM-DD") }
         if let d = f.dueDate, d.range(of: day, options: .regularExpression) == nil { throw refuse("dueDate: must be a date as YYYY-MM-DD") }
-        guard Set(f.feedingTypes).isSubset(of: ["breast", "formula", "solids"]) else { throw refuse("feedingTypes: unknown type") }
+        guard Set(f.feedingTypes).isSubset(of: ["breast", "pumped", "formula", "solids"]) else { throw refuse("feedingTypes: unknown type") }
         let tomorrow = Self.ymd(clock().addingTimeInterval(86_400))
         if f.birthDate > tomorrow { throw refuse("birthDate: must not be after today") }
         baby.name = name; baby.birthDate = f.birthDate; baby.dueDate = f.dueDate; baby.feedingTypes = Array(Set(f.feedingTypes)).sorted()
