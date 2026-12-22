@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createOpenRouterClient, formatFailureDetail, OpenRouterError } from "./openrouter";
+import {
+  createOpenRouterClient,
+  formatFailureDetail,
+  MANAGED_PROVIDER_PREFERENCES,
+  OpenRouterError,
+} from "./openrouter";
 
 const KEY = "sk-or-v1-secret-key-0000000000000000000000";
 
@@ -127,25 +132,49 @@ describe("the OpenRouter client", () => {
     expect(result.message).toEqual({ role: "assistant", content: "ok" });
   });
 
-  it("forwards provider routing preferences when supplied and omits them otherwise", async () => {
+  it("forwards provider routing preferences (including ZDR + ignore) when supplied and omits them otherwise", async () => {
+    expect(MANAGED_PROVIDER_PREFERENCES).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    });
+    expect(Object.isFrozen(MANAGED_PROVIDER_PREFERENCES)).toBe(true);
+    expect(Object.isFrozen(MANAGED_PROVIDER_PREFERENCES.ignore)).toBe(true);
+
     const { openrouter, seen } = client(() =>
       json({ choices: [{ message: { role: "assistant", content: "ok" } }] }),
     );
 
     await openrouter.chat(KEY, {
-      model: "a/b",
+      model: "test/managed-model",
       messages: [{ role: "user", content: "hi" }],
-      provider: { data_collection: "deny" },
+      provider: MANAGED_PROVIDER_PREFERENCES,
     });
     await openrouter.chat(KEY, {
       model: "a/b",
       messages: [{ role: "user", content: "hi" }],
+      provider: { data_collection: "deny", zdr: true, ignore: ["io-net"] },
+    });
+    await openrouter.chat(KEY, {
+      model: "byok/custom-model",
+      messages: [{ role: "user", content: "hi" }],
     });
 
-    const withProvider = JSON.parse(String(seen[0]!.init.body)) as Record<string, unknown>;
-    const withoutProvider = JSON.parse(String(seen[1]!.init.body)) as Record<string, unknown>;
-    expect(withProvider.provider).toEqual({ data_collection: "deny" });
+    const withManagedConst = JSON.parse(String(seen[0]!.init.body)) as Record<string, unknown>;
+    const withInlineProvider = JSON.parse(String(seen[1]!.init.body)) as Record<string, unknown>;
+    const withoutProvider = JSON.parse(String(seen[2]!.init.body)) as Record<string, unknown>;
+    expect(withManagedConst.provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    });
+    expect(withInlineProvider.provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      ignore: ["io-net"],
+    });
     expect("provider" in withoutProvider).toBe(false);
+    expect(withoutProvider.provider).toBeUndefined();
   });
 
   it("parses cached_tokens and cache_write_tokens from JSON and SSE usage payloads", async () => {
