@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
 
+import { referenceRow } from "./age";
 import type { Night } from "./night";
 import { computePlanTotals } from "./totals";
 import type { PlanRow } from "./types";
@@ -904,5 +905,522 @@ describe("LUL-34 R1: ounce totals are summed per bottle", () => {
     expect(bottle.plannedOzRange).toEqual({ min: 4, max: 5 });
     expect(bottle.projectedOzRange).toEqual({ min: 28, max: 29 });
     expect(bottle.projectedVolume).toBe("28–29 oz");
+  });
+});
+
+describe("LUL-142: totals.wakeWindows", () => {
+  // 12–14 weeks: wakeWindowMin [75, 100]
+  const ref12w = referenceRow(90);
+  // 15–18 months: wakeWindowMin [240, 330]; 18–24 months: [300, 360]
+  const refToddler = { ...referenceRow(500), wakeWindowMin: [210, 300] as [number, number] };
+
+  it("measures exact 15:02 -> 17:00 (118 min) afternoon stretch after short naps and computes exceedsAgeMaxByMin", () => {
+    const now = new Date("2026-12-08T15:05:00-05:00");
+    const nap1 = ev("sleep", "2026-12-08T08:30:00-05:00", "2026-12-08T09:05:00-05:00");
+    const nap2 = ev("sleep", "2026-12-08T11:00:00-05:00", "2026-12-08T11:32:00-05:00");
+    const nap3 = ev("sleep", "2026-12-08T14:30:00-05:00", "2026-12-08T15:02:00-05:00");
+    const nap4 = planRow("nap-4", "nap", "2026-12-08T17:00:00-05:00", { durationMin: 30 });
+    const bedtime = planRow("bedtime", "bedtime", "2026-12-08T19:00:00-05:00", { durationMin: 660 });
+
+    const totals = computePlanTotals({
+      events: [nap1, nap2, nap3],
+      rows: [nap4, bedtime],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+
+    expect(totals.wakeWindows).toEqual({
+      stretches: [
+        { beforeRowId: "nap-4", from: "15:02", to: "17:00", minutes: 118 },
+        { beforeRowId: "bedtime", from: "17:30", to: "19:00", minutes: 90, estimated: true },
+      ],
+      longest: { beforeRowId: "nap-4", from: "15:02", to: "17:00", minutes: 118 },
+      ageRangeMin: [75, 100],
+      exceedsAgeMaxByMin: 18,
+    });
+  });
+
+  it("handles exact ageMax (exceedsAgeMaxByMin=0) vs ageMax + 1 (exceedsAgeMaxByMin=1)", () => {
+    const now = new Date("2026-12-08T15:05:00-05:00");
+    const nap3 = ev("sleep", "2026-12-08T14:30:00-05:00", "2026-12-08T15:00:00-05:00");
+
+    const atMax = computePlanTotals({
+      events: [nap3],
+      rows: [planRow("nap-4", "nap", "2026-12-08T16:40:00-05:00", { durationMin: 30 })],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+    expect(atMax.wakeWindows.longest?.minutes).toBe(100);
+    expect(atMax.wakeWindows.exceedsAgeMaxByMin).toBe(0);
+
+    const overByOne = computePlanTotals({
+      events: [nap3],
+      rows: [planRow("nap-4", "nap", "2026-12-08T16:41:00-05:00", { durationMin: 30 })],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+    expect(overByOne.wakeWindows.longest?.minutes).toBe(101);
+    expect(overByOne.wakeWindows.exceedsAgeMaxByMin).toBe(1);
+  });
+
+  it("measures consecutive planned naps -> bedtime (estimated=true), skips overnight bedtime -> next day and missing durations", () => {
+    const now = new Date("2026-12-08T08:00:00-05:00");
+    const dayStart = ev("day_start", "2026-12-08T07:00:00-05:00");
+    const rows: PlanRow[] = [
+      planRow("nap-1", "nap", "2026-12-08T08:30:00-05:00", { durationMin: 60 }), // ends 09:30
+      planRow("nap-2", "nap", "2026-12-08T11:30:00-05:00"), // missing duration -> skip stretch to nap-3
+      planRow("nap-3", "nap", "2026-12-08T15:00:00-05:00", { durationMin: 45 }), // ends 15:45
+      planRow("bedtime", "bedtime", "2026-12-08T19:00:00-05:00", { durationMin: 660 }), // ends 06:00 next day
+      planRow("nap-next-day", "nap", "2026-12-09T08:00:00-05:00", { durationMin: 60 }),
+    ];
+
+    const totals = computePlanTotals({
+      events: [dayStart],
+      rows,
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+
+    expect(totals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "nap-1", from: "7:00", to: "8:30", minutes: 90 },
+      { beforeRowId: "nap-2", from: "9:30", to: "11:30", minutes: 120, estimated: true },
+      { beforeRowId: "bedtime", from: "15:45", to: "19:00", minutes: 195, estimated: true },
+    ]);
+    expect(totals.wakeWindows.longest).toEqual({
+      beforeRowId: "bedtime",
+      from: "15:45",
+      to: "19:00",
+      minutes: 195,
+    });
+    expect(totals.wakeWindows.exceedsAgeMaxByMin).toBe(95);
+  });
+
+  it("measures from an open nap's expected end (estimated=true) and skips open overnight bedtime sleeps", () => {
+    const now = new Date("2026-12-08T13:30:00-05:00");
+    const openNap = ev("sleep", "2026-12-08T13:00:00-05:00", null);
+    const napRow = planRow("nap-2", "nap", "2026-12-08T13:00:00-05:00", {
+      sleepEventId: openNap.id,
+      gradient: {
+        shouldWakeBy: new Date("2026-12-08T14:15:00-05:00").toISOString(),
+        ladder: [],
+      },
+    });
+    const nap3 = planRow("nap-3", "nap", "2026-12-08T16:15:00-05:00", { durationMin: 45 });
+
+    const napTotals = computePlanTotals({
+      events: [openNap],
+      rows: [napRow, nap3],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+
+    expect(napTotals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "nap-3", from: "14:15", to: "16:15", minutes: 120, estimated: true },
+    ]);
+    expect(napTotals.wakeWindows.exceedsAgeMaxByMin).toBe(20);
+
+    // Open overnight bedtime sleep must NOT emit a wake window to tomorrow's nap.
+    const nightNow = new Date("2026-12-08T22:00:00-05:00");
+    const openNightSleep = ev("sleep", "2026-12-08T19:30:00-05:00", null);
+    const openNight: Night = {
+      sleepEventId: openNightSleep.id,
+      startedAt: openNightSleep.startAt.toISOString(),
+    };
+    const bedtimeRow = planRow("bedtime", "bedtime", "2026-12-08T19:30:00-05:00", {
+      sleepEventId: openNightSleep.id,
+      gradient: {
+        canWakeFrom: new Date("2026-12-09T06:00:00-05:00").toISOString(),
+        shouldWakeBy: new Date("2026-12-09T06:30:00-05:00").toISOString(),
+        ladder: [],
+      },
+    });
+    const tomorrowNap = planRow("nap-1", "nap", "2026-12-09T08:30:00-05:00", { durationMin: 60 });
+
+    const nightTotals = computePlanTotals({
+      events: [openNightSleep],
+      rows: [bedtimeRow, tomorrowNap],
+      now: nightNow,
+      timeZone: NY,
+      night: openNight,
+      reference: ref12w,
+    });
+    expect(nightTotals.wakeWindows.stretches).toEqual([]);
+    expect(nightTotals.wakeWindows.longest).toBeNull();
+    expect(nightTotals.wakeWindows.exceedsAgeMaxByMin).toBe(0);
+  });
+
+  it("honors nightMorningAt exclusion for night wakings while keeping pre-morning re-settle stretches", () => {
+    const now = new Date("2026-12-09T02:10:00-05:00");
+    const nightPart1 = ev("sleep", "2026-12-08T19:30:00-05:00", "2026-12-09T02:00:00-05:00");
+    const openNight: Night = {
+      sleepEventId: nightPart1.id,
+      startedAt: nightPart1.startAt.toISOString(),
+    };
+    const nightMorningAt = new Date("2026-12-09T06:30:00-05:00");
+    const morningNap = planRow("nap-1", "nap", "2026-12-09T08:30:00-05:00", { durationMin: 60 });
+    const nap2 = planRow("nap-2", "nap", "2026-12-09T11:30:00-05:00", { durationMin: 60 });
+
+    const totals = computePlanTotals({
+      events: [nightPart1],
+      rows: [morningNap, nap2],
+      now,
+      timeZone: NY,
+      night: openNight,
+      nightMorningAt,
+      reference: ref12w,
+    });
+
+    // 02:00 -> 08:30 is skipped because 08:30 >= nightMorningAt (06:30); planned nap-1 -> nap-2 still checked!
+    expect(totals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "nap-2", from: "9:30", to: "11:30", minutes: 120, estimated: true },
+    ]);
+  });
+
+  it("excludes likely unlogged sleeps (> 2x max, >= 24h) and stale wakes (> lookback cap) while still checking planned->planned stretches", () => {
+    const now = new Date("2026-12-08T15:00:00-05:00");
+    const nap1 = planRow("nap-1", "nap", "2026-12-08T16:00:00-05:00", { durationMin: 45 });
+    const bedtime = planRow("bedtime", "bedtime", "2026-12-08T19:00:00-05:00", { durationMin: 660 });
+
+    // > 2x ageMax (201 min ago for max=100)
+    const staleOver2x = ev("sleep", "2026-12-08T10:30:00-05:00", "2026-12-08T11:39:00-05:00");
+    const over2xTotals = computePlanTotals({
+      events: [staleOver2x],
+      rows: [nap1, bedtime],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+    expect(over2xTotals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "bedtime", from: "16:45", to: "19:00", minutes: 135, estimated: true },
+    ]);
+
+    // 8 hours ago / yesterday (no reference -> 5h lookback cap; also with reference)
+    const eightHoursAgo = ev("sleep", "2026-12-08T05:00:00-05:00", "2026-12-08T07:00:00-05:00");
+    const staleTotals = computePlanTotals({
+      events: [eightHoursAgo],
+      rows: [nap1, bedtime],
+      now,
+      timeZone: NY,
+    });
+    expect(staleTotals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "bedtime", from: "16:45", to: "19:00", minutes: 135, estimated: true },
+    ]);
+
+    // >= 24h ago
+    const yesterday = ev("sleep", "2026-12-07T10:00:00-05:00", "2026-12-07T15:00:00-05:00");
+    const dayOldTotals = computePlanTotals({
+      events: [yesterday],
+      rows: [nap1, bedtime],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+    expect(dayOldTotals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "bedtime", from: "16:45", to: "19:00", minutes: 135, estimated: true },
+    ]);
+  });
+
+  it("supports toddler / long-wake-window lookback (4 h 50 min ago with ageMax=300 -> lookback 360 min)", () => {
+    const now = new Date("2026-12-08T11:50:00-05:00");
+    // Woke 4 h 50 min ago (290 min <= 360 min lookback)
+    const morningNight = ev("sleep", "2026-12-07T19:30:00-05:00", "2026-12-08T07:00:00-05:00");
+    const nap1 = planRow("nap-1", "nap", "2026-12-08T12:30:00-05:00", { durationMin: 90 });
+
+    const totals = computePlanTotals({
+      events: [morningNight],
+      rows: [nap1],
+      now,
+      timeZone: NY,
+      reference: refToddler,
+    });
+
+    expect(totals.wakeWindows.stretches).toEqual([
+      { beforeRowId: "nap-1", from: "7:00", to: "12:30", minutes: 330 },
+    ]);
+    expect(totals.wakeWindows.exceedsAgeMaxByMin).toBe(30);
+  });
+
+  it("records alreadyAwakeMin and minutesFromNow when already at or past ageMax", () => {
+    const now = new Date("2026-12-08T15:00:00-05:00");
+    // Awake 110 min already (ageMax = 100)
+    const nap2 = ev("sleep", "2026-12-08T12:10:00-05:00", "2026-12-08T13:10:00-05:00");
+    const napSoon = planRow("nap-3", "nap", "2026-12-08T15:10:00-05:00", { durationMin: 45 });
+
+    const totals = computePlanTotals({
+      events: [nap2],
+      rows: [napSoon],
+      now,
+      timeZone: NY,
+      reference: ref12w,
+    });
+
+    expect(totals.wakeWindows.stretches).toEqual([
+      {
+        beforeRowId: "nap-3",
+        from: "13:10",
+        to: "15:10",
+        minutes: 120,
+        alreadyAwakeMin: 110,
+        minutesFromNow: 10,
+      },
+    ]);
+  });
+});
+
+describe("LUL-142: totals.feedGaps", () => {
+  it("catches Clement's exact case: 90 ml bottle at 14:49 -> planned regular bottle at 15:50 (61 min)", () => {
+    const now = new Date("2026-12-08T15:05:00-05:00");
+    const bottle = ev("feed_bottle", "2026-12-08T14:49:00-05:00", null, { takenMl: 90 });
+    const plannedFeed = planRow("feed-4", "feed", "2026-12-08T15:50:00-05:00", {
+      method: "bottle",
+      volumeMl: { min: 90, max: 120 },
+    });
+
+    const totals = computePlanTotals({
+      events: [bottle],
+      rows: [plannedFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+
+    expect(totals.feedGaps).toEqual({
+      gaps: [
+        {
+          beforeRowId: "feed-4",
+          from: "14:49",
+          to: "15:50",
+          minutes: 61,
+          afterVolumeMl: 90,
+        },
+      ],
+      shortest: {
+        beforeRowId: "feed-4",
+        from: "14:49",
+        to: "15:50",
+        minutes: 61,
+        afterVolumeMl: 90,
+      },
+      longest: {
+        beforeRowId: "feed-4",
+        from: "14:49",
+        to: "15:50",
+        minutes: 61,
+        afterVolumeMl: 90,
+      },
+      minGapMin: 120,
+      underMinByMin: 59,
+    });
+  });
+
+  it("enforces exact minGapMin boundaries: >= 28 d (119 vs 120) and < 28 d (89 vs 90) and null age (120)", () => {
+    const now = new Date("2026-12-08T14:30:00-05:00");
+    const bottle = ev("feed_bottle", "2026-12-08T14:00:00-05:00", null, { takenMl: 100 });
+
+    // >= 28 d: 119 min -> underMinByMin 1; 120 min -> 0
+    const under120 = computePlanTotals({
+      events: [bottle],
+      rows: [planRow("feed-2", "feed", "2026-12-08T15:59:00-05:00")],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 28,
+    });
+    expect(under120.feedGaps.minGapMin).toBe(120);
+    expect(under120.feedGaps.underMinByMin).toBe(1);
+
+    const exact120 = computePlanTotals({
+      events: [bottle],
+      rows: [planRow("feed-2", "feed", "2026-12-08T16:00:00-05:00")],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 28,
+    });
+    expect(exact120.feedGaps.minGapMin).toBe(120);
+    expect(exact120.feedGaps.underMinByMin).toBe(0);
+
+    // null age defaults to 120
+    const unknownAge = computePlanTotals({
+      events: [bottle],
+      rows: [planRow("feed-2", "feed", "2026-12-08T15:59:00-05:00")],
+      now,
+      timeZone: NY,
+    });
+    expect(unknownAge.feedGaps.minGapMin).toBe(120);
+    expect(unknownAge.feedGaps.underMinByMin).toBe(1);
+
+    // < 28 d (27 days): 89 min -> underMinByMin 1; 90 min -> 0
+    const under90 = computePlanTotals({
+      events: [bottle],
+      rows: [planRow("feed-2", "feed", "2026-12-08T15:29:00-05:00")],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 27,
+    });
+    expect(under90.feedGaps.minGapMin).toBe(90);
+    expect(under90.feedGaps.underMinByMin).toBe(1);
+
+    const exact90 = computePlanTotals({
+      events: [bottle],
+      rows: [planRow("feed-2", "feed", "2026-12-08T15:30:00-05:00")],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 27,
+    });
+    expect(exact90.feedGaps.minGapMin).toBe(90);
+    expect(exact90.feedGaps.underMinByMin).toBe(0);
+  });
+
+  it("ignores tiny < 60 ml bottle snacks: neither triggers a gap nor resets the clock from prior full feed", () => {
+    const now = new Date("2026-12-08T15:00:00-05:00");
+    const fullBottle = ev("feed_bottle", "2026-12-08T12:30:00-05:00", null, { takenMl: 120 });
+    const tinySnack = ev("feed_bottle", "2026-12-08T14:30:00-05:00", null, { takenMl: 40 });
+    const nextFeed = planRow("feed-3", "feed", "2026-12-08T15:30:00-05:00");
+
+    // With prior full feed: measures from 12:30 (180 min), NOT from 14:30 (60 min)
+    const withPrior = computePlanTotals({
+      events: [fullBottle, tinySnack],
+      rows: [nextFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+    expect(withPrior.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-3", from: "12:30", to: "15:30", minutes: 180, afterVolumeMl: 120 },
+    ]);
+    expect(withPrior.feedGaps.underMinByMin).toBe(0);
+
+    // Without prior full feed: NO gap measured from the 40 ml snack!
+    const snackOnly = computePlanTotals({
+      events: [tinySnack],
+      rows: [nextFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+    expect(snackOnly.feedGaps.gaps).toEqual([]);
+    expect(snackOnly.feedGaps.shortest).toBeNull();
+    expect(snackOnly.feedGaps.underMinByMin).toBe(0);
+  });
+
+  it("counts volumeless bottles, offeredMl >= 60 bottles, and feed_breast as full feeds while ignoring non-milk events", () => {
+    const now = new Date("2026-12-08T15:00:00-05:00");
+    const nextFeed = planRow("feed-2", "feed", "2026-12-08T15:45:00-05:00");
+
+    const volumeless = computePlanTotals({
+      events: [ev("feed_bottle", "2026-12-08T14:30:00-05:00", null, { milk: "breast_milk" })],
+      rows: [nextFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+    expect(volumeless.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75 },
+    ]);
+    expect(volumeless.feedGaps.underMinByMin).toBe(45);
+
+    const emptyPayloadBottle = computePlanTotals({
+      events: [ev("feed_bottle", "2026-12-08T14:30:00-05:00", null, {})],
+      rows: [nextFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+    expect(emptyPayloadBottle.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75 },
+    ]);
+
+    const offeredOnly = computePlanTotals({
+      events: [ev("feed_bottle", "2026-12-08T14:30:00-05:00", null, { offeredMl: 110 })],
+      rows: [nextFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+    expect(offeredOnly.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75, afterVolumeMl: 110 },
+    ]);
+
+    const breast = computePlanTotals({
+      events: [
+        ev("feed_breast", "2026-12-08T14:30:00-05:00", "2026-12-08T14:50:00-05:00"),
+        ev("note", "2026-12-08T14:55:00-05:00", null, { text: "had puree solids" }),
+      ],
+      rows: [nextFeed],
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+    expect(breast.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75 },
+    ]);
+  });
+
+  it("excludes dream_feed, dueNow, and LUL-117 post-bedtime night-window feeds while checking consecutive planned feeds", () => {
+    const now = new Date("2026-12-08T18:45:00-05:00");
+    const dinnerBottle = ev("feed_bottle", "2026-12-08T18:30:00-05:00", null, { takenMl: 120 });
+    const rows: PlanRow[] = [
+      // dueNow -> excluded
+      planRow("feed-due", "feed", "2026-12-08T18:50:00-05:00", { dueNow: true }),
+      // bedtime at 19:15
+      planRow("bedtime", "bedtime", "2026-12-08T19:15:00-05:00", { durationMin: 660 }),
+      // LUL-117 post-bedtime window (19:30 < 20:15 < 21:15 / dream feed) -> excluded!
+      planRow("feed-post-bed", "feed", "2026-12-08T20:15:00-05:00"),
+      // dream_feed -> excluded!
+      planRow("dream-feed", "dream_feed", "2026-12-08T22:30:00-05:00", {
+        volumeMl: { min: 90, max: 120 },
+      }),
+      // Consecutive planned regular feeds -> checked with estimated: true!
+      planRow("feed-n1", "feed", "2026-12-09T03:00:00-05:00"),
+      planRow("feed-n2", "feed", "2026-12-09T04:30:00-05:00"),
+    ];
+
+    const totals = computePlanTotals({
+      events: [dinnerBottle],
+      rows,
+      now,
+      timeZone: NY,
+      referenceAgeDays: 119, // 17 weeks (past newborn bands -> LUL-117 active)
+    });
+
+    expect(totals.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-n1", from: "18:30", to: "3:00", minutes: 510, afterVolumeMl: 120 },
+      { beforeRowId: "feed-n2", from: "3:00", to: "4:30", minutes: 90, estimated: true },
+    ]);
+    expect(totals.feedGaps.shortest).toEqual({
+      beforeRowId: "feed-n2",
+      from: "3:00",
+      to: "4:30",
+      minutes: 90,
+      estimated: true,
+    });
+    expect(totals.feedGaps.underMinByMin).toBe(30);
+  });
+
+  it("ignores stale logged feeds older than 5h lookback while still checking consecutive planned regular feeds", () => {
+    const now = new Date("2026-12-08T15:00:00-05:00");
+    // 8 hours ago -> ignored by 5h lookback cap
+    const morningBottle = ev("feed_bottle", "2026-12-08T07:00:00-05:00", null, { takenMl: 120 });
+    const rows: PlanRow[] = [
+      planRow("feed-1", "feed", "2026-12-08T15:30:00-05:00"),
+      planRow("feed-2", "feed", "2026-12-08T17:00:00-05:00"),
+    ];
+
+    const totals = computePlanTotals({
+      events: [morningBottle],
+      rows,
+      now,
+      timeZone: NY,
+      referenceAgeDays: 90,
+    });
+
+    expect(totals.feedGaps.gaps).toEqual([
+      { beforeRowId: "feed-2", from: "15:30", to: "17:00", minutes: 90, estimated: true },
+    ]);
+    expect(totals.feedGaps.underMinByMin).toBe(30);
   });
 });

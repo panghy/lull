@@ -31,7 +31,7 @@ import {
   stirSummary,
 } from "../planner/guards";
 import { cardTimes, deadlineLimit, pointTimeOf, rowBasis } from "../planner/decision-card";
-import { decideNight, storedNightState } from "../planner/night";
+import { decideNight, nightCloseTime, storedNightState } from "../planner/night";
 import {
   carryFeedDueAt,
   carryGradients,
@@ -286,17 +286,22 @@ function planTotalsFor(draft: TurnDraft): PlanTotals {
   const events = eventsOf(draft);
   const rows = draft.rows ?? [];
   const { now, timeZone, plan } = draft.context;
+  const rowsBefore = (plan?.rows as PlanRow[] | undefined) ?? null;
   const decidedNight = decideNight({
     before: storedNightState(plan?.night, plan?.nightRuledOut),
     sleeps: events.filter((ev) => ev.type === "sleep"),
     dayStarts: events.filter((ev) => ev.type === "day_start"),
-    rowsBefore: (plan?.rows as PlanRow[] | undefined) ?? null,
+    rowsBefore,
     rows,
     modelTies: draft.modelTies,
     modelCanWake: draft.modelCanWake,
     now,
     timeZone,
   });
+  const nightMorningAt =
+    decidedNight.night && decidedNight.night.endedAt === undefined
+      ? nightCloseTime(decidedNight.night, rows, rowsBefore, timeZone, draft.modelCanWake)
+      : null;
   return computePlanTotals({
     events,
     rows,
@@ -306,7 +311,56 @@ function planTotalsFor(draft: TurnDraft): PlanTotals {
     night: decidedNight.night,
     nightRuledOut: decidedNight.ruledOut,
     modelTies: draft.modelTies,
+    reference: draft.context.reference?.row ?? null,
+    referenceAgeDays: draft.context.age?.referenceAgeDays ?? null,
+    nightMorningAt,
   });
+}
+
+function planFeedbackNotes(totals: PlanTotals): string[] {
+  const notes: string[] = [];
+  const { wakeWindows, feedGaps } = totals;
+  if (wakeWindows.ageRangeMin) {
+    const [min, max] = wakeWindows.ageRangeMin;
+    let target: (typeof wakeWindows.stretches)[number] | null = null;
+    for (const stretch of wakeWindows.stretches) {
+      if (stretch.minutes <= max) continue;
+      const alreadyPastMax =
+        !stretch.estimated &&
+        stretch.alreadyAwakeMin !== undefined &&
+        stretch.alreadyAwakeMin >= max;
+      if (alreadyPastMax && (stretch.minutesFromNow ?? 0) <= 15) continue;
+      if (!target || stretch.minutes > target.minutes) target = stretch;
+    }
+    if (target) {
+      const alreadyPastMax =
+        !target.estimated &&
+        target.alreadyAwakeMin !== undefined &&
+        target.alreadyAwakeMin >= max;
+      if (alreadyPastMax) {
+        notes.push(
+          `Already awake ${target.alreadyAwakeMin} min, past the usual ${max}-min max for this age. ` +
+            `Put ${target.beforeRowId} within 15 min of now with edit_plan_rows unless the parent asked for that time.`,
+        );
+      } else {
+        const exceeds = target.minutes - max;
+        notes.push(
+          `Awake stretch before ${target.beforeRowId} (${target.from}–${target.to}) is ${target.minutes} min, ` +
+            `${exceeds} min above the usual ${min}–${max} min range for this age. Short naps shorten the next ` +
+            "wake window; tighten with edit_plan_rows unless the parent asked for that time or an anchor sets it.",
+        );
+      }
+    }
+  }
+  if (feedGaps.underMinByMin > 0 && feedGaps.shortest) {
+    const { shortest, minGapMin, underMinByMin } = feedGaps;
+    notes.push(
+      `Feed gap before ${shortest.beforeRowId} (${shortest.from}–${shortest.to}) is ${shortest.minutes} min, ` +
+        `${underMinByMin} min under the usual ${minGapMin}-min minimum for this age after a full feed. ` +
+        "Move it later with edit_plan_rows unless the parent asked for that time.",
+    );
+  }
+  return notes;
 }
 
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
@@ -397,11 +451,14 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
         ? `kept as planned (${local(row.earliest)}, ${local(row.likely)}, ${local(row.latest)}).`
         : `the time the sleep started (${local(row.likely)}).`);
   }
-  const notes = [note, shownTimeNote(draft)].filter(Boolean).join(" ");
+  const totals = planTotalsFor(draft);
+  const notes = [note, shownTimeNote(draft), ...planFeedbackNotes(totals)]
+    .filter(Boolean)
+    .join(" ");
   return done({
     saved: true,
     rows: draft.rows.map((row) => row.id),
-    totals: planTotalsFor(draft),
+    totals,
     ...(notes ? { note: notes } : {}),
   });
 }
@@ -538,6 +595,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
   );
   const carried = movedSleeps.filter((row) => row.gradient !== undefined).map((row) => row.id);
   const dropped = movedSleeps.filter((row) => row.gradient === undefined).map((row) => row.id);
+  const totals = planTotalsFor(draft);
   const notes = [
     carried.length > 0
       ? `The zones of ${carried.join(", ")} moved with the times: send set_sleep_gradient if they change.`
@@ -550,6 +608,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
       ? `${notDueNow.join(", ")} moved more than 30 min past now, so ${notDueNow.length === 1 ? "it is" : "they are"} not marked dueNow any more.`
       : undefined,
     movedSleeps.length > 0 ? shownTimeNote(draft) : undefined,
+    ...planFeedbackNotes(totals),
   ]
     .filter(Boolean)
     .join(" ");
@@ -558,7 +617,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
     rows: draft.rows.map((row) => row.id),
     changed: [...replaced.keys()],
     removed: [...removed],
-    totals: planTotalsFor(draft),
+    totals,
     ...(notes ? { note: notes } : {}),
   });
 }
@@ -649,22 +708,24 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
       : candidate,
   );
   draft.planChanged = true;
-  const notes = [
-    notTaken.length > 0
-      ? `${row.id} has started: its put-down zone is over (${notTaken.join(", ")} not saved).`
-      : undefined,
-    shownTimeNote(draft, row.id),
-  ]
-    .filter(Boolean)
-    .join(" ");
   const wakeOrLinkUpdated =
     args.canWakeFrom !== undefined ||
     args.shouldWakeBy !== undefined ||
     args.mustWakeBy !== undefined ||
     args.sleepEventId !== undefined;
+  const totals = wakeOrLinkUpdated ? planTotalsFor(draft) : undefined;
+  const notes = [
+    notTaken.length > 0
+      ? `${row.id} has started: its put-down zone is over (${notTaken.join(", ")} not saved).`
+      : undefined,
+    shownTimeNote(draft, row.id),
+    ...(totals ? planFeedbackNotes(totals) : []),
+  ]
+    .filter(Boolean)
+    .join(" ");
   return done({
     saved: true,
-    ...(wakeOrLinkUpdated ? { totals: planTotalsFor(draft) } : {}),
+    ...(totals ? { totals } : {}),
     ...(notes ? { note: notes } : {}),
   });
 }
