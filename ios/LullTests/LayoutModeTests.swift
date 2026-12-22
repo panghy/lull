@@ -463,4 +463,108 @@ import SwiftUI
         XCTAssertEqual(VerticalBar.resolvedEdge(current: 2, reported: 1, hasWindow: true, isActive: false), 1)
         XCTAssertEqual(VerticalBar.resolvedEdge(current: 0, reported: 2, hasWindow: true, isActive: true), 2)
     }
+
+    // MARK: LUL-148: RootLaunchGate & VerticalBar.initialEdge
+
+    /// `RootLaunchGate` stays closed until both a positive window size and a resolved vertical-bar edge arrive.
+    /// A detached `reported == 0` callback never prematurely opens the gate; a non-zero edge or window-attached report resolves immediately.
+    func testRootLaunchGateDefersUntilWindowAndEdgeResolve() {
+        var duo = RootLaunchGate(initialEdge: 0, hasDebugEdge: false, platformSupportsVerticalBar: true, isLayoutHarness: false)
+        XCTAssertFalse(duo.hasWindowSize)
+        XCTAssertFalse(duo.edgeResolved)
+        XCTAssertFalse(duo.isReady)
+        XCTAssertTrue(duo.needsFallbackTimer)
+
+        // Zero / negative sizes do not satisfy window geometry
+        duo.receiveWindowSize(.zero)
+        duo.receiveWindowSize(CGSize(width: -10, height: 644))
+        duo.receiveWindowSize(CGSize(width: 382, height: 0))
+        XCTAssertFalse(duo.hasWindowSize)
+        XCTAssertFalse(duo.isReady)
+
+        // Valid folded Duo size arrives before edge resolves: stays gated on Backdrop()
+        duo.receiveWindowSize(CGSize(width: 382, height: 644))
+        XCTAssertTrue(duo.hasWindowSize)
+        XCTAssertFalse(duo.isReady)
+
+        // Detached zero report from pre-window updateUIView must not open the gate
+        duo.receiveEdgeReport(reported: 0, hasWindow: false)
+        XCTAssertFalse(duo.edgeResolved)
+        XCTAssertFalse(duo.isReady)
+
+        // Non-zero edge (e.g. Duo trailing bar = 2) opens immediately even before isActive
+        duo.receiveEdgeReport(reported: 2, hasWindow: false)
+        XCTAssertTrue(duo.edgeResolved)
+        XCTAssertTrue(duo.isReady)
+        XCTAssertFalse(duo.needsFallbackTimer)
+
+        // Ordinary iPhone on iOS 27.1+: first window-attached report with edge 0 opens immediately (no 300 ms wait)
+        var phone = RootLaunchGate(initialEdge: 0, hasDebugEdge: false, platformSupportsVerticalBar: true)
+        phone.receiveWindowSize(CGSize(width: 402, height: 874))
+        XCTAssertFalse(phone.isReady)
+        phone.receiveEdgeReport(reported: 0, hasWindow: true)
+        XCTAssertTrue(phone.edgeResolved)
+        XCTAssertTrue(phone.isReady)
+        XCTAssertFalse(phone.needsFallbackTimer)
+    }
+
+    /// Synchronous `initialEdge != 0`, `debugEdge`, older OS (`< iOS 27.1`), and the layout harness resolve the edge immediately at init.
+    func testRootLaunchGateResolvesImmediatelyForInitialEdgeDebugOlderOSAndHarness() {
+        var fromInitial = RootLaunchGate(initialEdge: 2, hasDebugEdge: false, platformSupportsVerticalBar: true)
+        XCTAssertTrue(fromInitial.edgeResolved)
+        XCTAssertFalse(fromInitial.needsFallbackTimer)
+        XCTAssertFalse(fromInitial.isReady, "still waits for non-zero window size")
+        fromInitial.receiveWindowSize(CGSize(width: 382, height: 644))
+        XCTAssertTrue(fromInitial.isReady)
+
+        let fromDebug = RootLaunchGate(initialEdge: 0, hasDebugEdge: true, platformSupportsVerticalBar: true, hasWindowSize: true)
+        XCTAssertTrue(fromDebug.edgeResolved)
+        XCTAssertTrue(fromDebug.isReady)
+        XCTAssertFalse(fromDebug.needsFallbackTimer)
+
+        let olderOS = RootLaunchGate(initialEdge: 0, hasDebugEdge: false, platformSupportsVerticalBar: false, hasWindowSize: true)
+        XCTAssertTrue(olderOS.edgeResolved)
+        XCTAssertTrue(olderOS.isReady)
+        XCTAssertFalse(olderOS.needsFallbackTimer)
+
+        let harness = RootLaunchGate(initialEdge: 0, hasDebugEdge: false, platformSupportsVerticalBar: true, isLayoutHarness: true, hasWindowSize: true)
+        XCTAssertTrue(harness.edgeResolved)
+        XCTAssertTrue(harness.isReady)
+        XCTAssertFalse(harness.needsFallbackTimer)
+
+        var manual = RootLaunchGate(initialEdge: 0, hasDebugEdge: false, platformSupportsVerticalBar: true, hasWindowSize: true)
+        XCTAssertFalse(manual.isReady)
+        manual.markEdgeResolved()
+        XCTAssertTrue(manual.isReady)
+    }
+
+    /// Bounded 300 ms fallback deadline unblocks launch once window size is known, without revealing at `.zero`.
+    func testRootLaunchGate300msTimeoutFallbackUnblocksLaunch() {
+        XCTAssertEqual(RootLaunchGate.fallbackTimeout, .milliseconds(300))
+
+        var gate = RootLaunchGate(initialEdge: 0, hasDebugEdge: false, platformSupportsVerticalBar: true)
+        XCTAssertTrue(gate.needsFallbackTimer)
+        XCTAssertFalse(gate.timedOut)
+
+        gate.markTimedOut()
+        XCTAssertTrue(gate.timedOut)
+        XCTAssertFalse(gate.needsFallbackTimer)
+        XCTAssertFalse(gate.isReady, "never reveals before windowSize is non-zero")
+
+        gate.receiveWindowSize(CGSize(width: 382, height: 644))
+        XCTAssertTrue(gate.isReady, "timeout fallback opens once window size is known")
+    }
+
+    /// `VerticalBar.initialEdge()` runs synchronously on `@MainActor` and returns a valid non-negative edge value.
+    func testVerticalBarInitialEdgeReadsSynchronouslyOnMainActor() {
+        let edge = VerticalBar.initialEdge()
+        XCTAssertGreaterThanOrEqual(edge, 0)
+        XCTAssertLessThanOrEqual(edge, 2)
+        if #available(iOS 27.1, *) {
+            XCTAssertTrue(VerticalBar.platformSupportsVerticalBar)
+        } else {
+            XCTAssertFalse(VerticalBar.platformSupportsVerticalBar)
+            XCTAssertEqual(edge, 0)
+        }
+    }
 }

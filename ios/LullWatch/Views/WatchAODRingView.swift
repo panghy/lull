@@ -130,8 +130,9 @@ struct ShrinkableLine: Layout {
     }
 }
 
-/// LUL-53: Now and the Breast card wrist down: pure #000, the baby top-left (its name still private, no hit target), the system clock
-/// top-right, and the ring. The tiles, the pill and the undo pill are not in this hierarchy at all: nothing to tap, nothing for VoiceOver.
+/// LUL-53 / LUL-149: Now and the Breast card wrist down: pure #000, the baby aligned directly above the hero/ring slot at the exact same
+/// `(x, y)` as `NowView.wristUp` (dimmed, its name still private, no hit target), the system clock top-right, and the ring. The tiles, the
+/// pill and the undo pill are not in this hierarchy at all: nothing to tap, nothing for VoiceOver.
 struct WatchAODScreen: View {
     let store: WatchStore
     /// The minute the screen is drawn for (`TimelineView(.everyMinute)`).
@@ -139,21 +140,30 @@ struct WatchAODScreen: View {
 
     var body: some View {
         let state = store.nowState(at: date)
-        let screen = WKInterfaceDevice.current().screenBounds
-        let compact = screen.height <= 225
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-            WatchAODRingView(model: .from(state: state, now: date), compact: compact)
-                .padding(.top, screen.height * 0.165)
-                .padding(.horizontal, 4).padding(.bottom, 2)
-            HStack(spacing: 5) {
-                BabyHeader(store: store, interactive: false)
-                Spacer(minLength: 0)
+        let compact = WKInterfaceDevice.current().screenBounds.height <= 225
+        GeometryReader { _ in
+            ZStack(alignment: .top) {
+                Color.black.ignoresSafeArea()
+                WatchAODRingView(model: .from(state: state, now: date), compact: compact)
+                    .padding(.top, NowLayout.heroTop(compact: compact))
+                    .padding(.horizontal, NowLayout.horizontalPadding)
+                    .padding(.bottom, NowLayout.aodRingBottomPadding(compact: compact))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .bottom, spacing: 5) {
+                        BabyHeader(store: store, interactive: false)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.bottom, NowLayout.babyToHeroSpacing)
+                    .frame(height: NowLayout.heroTop(compact: compact), alignment: .bottomLeading)
+                    .padding(.leading, NowLayout.heroInnerLeading)
+                    .padding(.trailing, NowLayout.heroInnerTrailing)
+                }
+                .padding(.horizontal, NowLayout.horizontalPadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea(edges: .top)
+                .opacity(0.6)
             }
-            .padding(.leading, NowLayout.headerLeading(compact: compact))
-            .padding(.trailing, NowLayout.clockClearance(compact: compact))
-            .padding(.top, NowLayout.headerTop(compact: compact))
         }
-        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea(edges: compact ? [.top, .bottom] : .top)
     }
 }

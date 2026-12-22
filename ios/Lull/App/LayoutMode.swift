@@ -131,6 +131,61 @@ struct WindowGeometryFreeze: Sendable, Equatable {
     }
 }
 
+/// LUL-148: gates mounting `RootView`'s navigation chrome and pages until both the window's geometry and the system vertical bar's
+/// edge have resolved (or a bounded fallback deadline elapses), preventing folded iPhone Duo cold launches from briefly mounting the
+/// non-bar `TabBarView` branch and tearing down `HomeView`.
+struct RootLaunchGate: Sendable, Equatable {
+    static let fallbackTimeout: Duration = .milliseconds(300)
+
+    private(set) var hasWindowSize: Bool
+    private(set) var edgeResolved: Bool
+    private(set) var timedOut: Bool = false
+
+    init(
+        initialEdge: Int = 0,
+        hasDebugEdge: Bool = false,
+        platformSupportsVerticalBar: Bool = true,
+        isLayoutHarness: Bool = false,
+        hasWindowSize: Bool = false
+    ) {
+        self.hasWindowSize = hasWindowSize
+        self.edgeResolved = initialEdge != 0 || hasDebugEdge || !platformSupportsVerticalBar || isLayoutHarness
+    }
+
+    /// True once geometry is non-zero and either the vertical-bar edge has resolved or the launch fallback deadline elapsed.
+    var isReady: Bool {
+        hasWindowSize && (edgeResolved || timedOut)
+    }
+
+    /// Whether `RootView` still needs the bounded fallback timer to guard against a missing probe callback.
+    var needsFallbackTimer: Bool {
+        !edgeResolved && !timedOut
+    }
+
+    mutating func receiveWindowSize(_ size: CGSize) {
+        if size.width > 0 && size.height > 0 {
+            hasWindowSize = true
+        }
+    }
+
+    /// Marks the vertical-bar edge resolved once the probe reports a non-zero edge or has attached to a window.
+    mutating func receiveEdgeReport(reported: Int, hasWindow: Bool) {
+        if reported != 0 || hasWindow {
+            edgeResolved = true
+        }
+    }
+
+    /// Marks the edge resolved immediately when an override (such as the layout harness) bypasses waiting.
+    mutating func markEdgeResolved() {
+        edgeResolved = true
+    }
+
+    /// Bounded 300 ms fallback so launch can never stall on `Backdrop()` if a platform probe never fires.
+    mutating func markTimedOut() {
+        timedOut = true
+    }
+}
+
 private struct LayoutModeKey: EnvironmentKey { static let defaultValue = LayoutMode.compact }
 private struct ContentWidthKey: EnvironmentKey { static let defaultValue = 0.0 }
 private struct WindowSafeInsetsKey: EnvironmentKey { static let defaultValue = EdgeInsets() }

@@ -218,6 +218,15 @@ struct HomeView: View {
         }
         // a card or sheet opened from Home: not the calm moment the rating prompt waits for (LUL-8)
         .onChange(of: homePresentationOpen) { _, open in if open { store.ratingPrompt?.cancel() } }
+        // LUL-148: bounded 300 ms fallback so compact Home never stays hidden if any measurement callback is skipped.
+        .task(id: mode == .compact && launchReadiness.needsFallbackTimer) {
+            guard mode == .compact && launchReadiness.needsFallbackTimer else { return }
+            try? await Task.sleep(for: HomeLaunchReadiness.fallbackTimeout)
+            guard !Task.isCancelled, !launchReadiness.hasSettled else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { launchReadiness.markTimedOut() }
+        }
     }
 
     private var homePresentationOpen: Bool {
@@ -478,8 +487,8 @@ struct HomeView: View {
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
                         // LUL-108: with the hint under it the ring keeps the place it has centred: the same gap above it, never half the hint
                         .padding(.top, hintShown && barPinned && !statusScrolls ? hintTopGap : 0)
-                        // shown once the pinned section is measured, and resized without animation: no visible jump in size
-                        .opacity(!pinned || fit.measured ? 1 : 0)
+                        // shown once the pinned section is measured (or launch fallback fires), and resized without animation: no visible jump in size
+                        .opacity(!pinned || fit.measured || launchReadiness.timedOut ? 1 : 0)
                         .animation(nil, value: metrics.side)
                     // the reminders hint, directly under the ring: only when nothing else is in the notice stack (it yields to every card)
                     if hintShown {
@@ -545,14 +554,22 @@ struct HomeView: View {
                     if let w = window {
                         ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
                             .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
-                            .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
+                            .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { if $0 > 0 { zoneBarHeight = $0 } }
                     }
                 }
                 .padding(.horizontal, Self.pageMargin)
-                // the bar comes and goes (on the hour before its event) in its own place, with a short ease; nothing else moves
-                .animation(.easeInOut(duration: 0.25), value: hasBar)
+                // the bar comes and goes (on the hour before its event) in its own place, with a short ease after initial launch settles (never with Reduce Motion)
+                .animation(launchReadiness.allowsZoneBarAnimation(reduceMotion: reduceMotion) ? .easeInOut(duration: 0.25) : nil, value: hasBar)
             }
         }
+        let homeLaunchReady = launchReadiness.isReady(
+            pinned: pinned,
+            fitMeasured: fit.measured,
+            hasPageInsets: hasPageInsets,
+            scrollVisible: homeScroll.visible,
+            hasZoneBar: hasBar,
+            zoneBarHeight: zoneBarHeight
+        )
         let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
         let outerWidth: CGFloat? = pinned ? nil : CGFloat(container ?? width)
         // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
@@ -599,16 +616,34 @@ struct HomeView: View {
                 homePage = id
             }
             .onScrollGeometryChange(for: PagerGeometry.self) {
-                PagerGeometry(width: $0.containerSize.width.rounded(), offsetX: $0.contentOffset.x.rounded())
+                PagerGeometry(
+                    width: $0.containerSize.width.rounded(),
+                    contentWidth: $0.contentSize.width.rounded(),
+                    offsetX: $0.contentOffset.x.rounded()
+                )
             } action: { old, new in
                 pagerGeo = new
-                if scenePhase != .active || (old.width > 0 && new.width > 0 && abs(new.width - old.width) >= 1) {
-                    resnapPagerIfNeeded(mode: mode, width: new.width, offsetX: new.offsetX)
+                guard HomePages.shouldResnap(pagerAligned: launchReadiness.pagerAligned, isActive: scenePhase == .active, oldWidth: old.width, newWidth: new.width) else { return }
+                let snapped = resnapPagerIfNeeded(mode: mode, width: new.width, offsetX: new.offsetX)
+                if !launchReadiness.pagerAligned && !snapped,
+                   HomePages.isPagerGeometryAligned(page: homePage, mode: mode, pageWidth: new.width, contentWidth: new.contentWidth, offsetX: new.offsetX) {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) { launchReadiness.markPagerAligned() }
                 }
             }
             HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
         }
         .frame(width: outerWidth)
+        .opacity(homeLaunchReady ? 1 : 0)
+        .accessibilityHidden(!homeLaunchReady)
+        .animation(nil, value: homeLaunchReady)
+        .onChange(of: homeLaunchReady, initial: true) { _, ready in
+            guard ready, !launchReadiness.hasSettled else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { launchReadiness.markSettled() }
+        }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { next in
             latestPageInsets = next
             if !hasPageInsets || !inBackground {
@@ -620,6 +655,7 @@ struct HomeView: View {
 
     private struct PagerGeometry: Equatable, Sendable {
         var width: CGFloat
+        var contentWidth: CGFloat
         var offsetX: CGFloat
     }
 
@@ -659,12 +695,14 @@ struct HomeView: View {
     @State private var hasPageInsets = false
     /// Freezes `pinnedRestHeight` and `pageInsets` across `.background` and trailing `.inactive` (matching `WindowGeometryFreeze`).
     @State private var inBackground = false
+    /// LUL-148: holds compact Home at opacity 0 (mounted for measurements) until frame-1 geometry and pager alignment settle.
+    @State private var launchReadiness = HomeLaunchReadiness()
 
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
     @State private var homePage: Int? = HomePages.initial
     @State private var pagerPosition = ScrollPosition(id: HomePages.initial)
-    @State private var pagerGeo = PagerGeometry(width: 0, offsetX: 0)
+    @State private var pagerGeo = PagerGeometry(width: 0, contentWidth: 0, offsetX: 0)
     /// Stats left the rail for Home (a narrowing window): the pager, once it shows, turns to its Stats page.
     @State private var handoff = StatsHandoff()
     @State private var pagerShown = false

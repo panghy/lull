@@ -35,7 +35,7 @@ struct BottleSheet: View {
             HStack(spacing: 6) {
                 stepButton("minus", steps: -1, label: "Less")
                 Text(unit.number(amount))
-                    .font(LullActivityFont.display(34, .bold, relativeTo: .title))
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                     .foregroundStyle(LullPalette.text)
                     .overlay(alignment: .bottom) { Text(unit.symbol).font(LullActivityFont.ui(10, .medium)).foregroundStyle(LullPalette.dim).offset(y: 12) }
