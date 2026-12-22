@@ -692,4 +692,104 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
     expect(foreignRes.body).toEqual(unknownRes.body);
     expect(await ctx.db.select().from(baby).where(eq(baby.id, familyB.baby.id))).toHaveLength(1);
   });
+
+  it("accepts and deduplicates 'pumped' on POST /api/babies, GET /api/babies, and invite accept, and rejects unknown feedingTypes", async () => {
+    const owner = await ctx.signIn("sub-pumped-owner", { displayName: "Sam" });
+
+    const created = await request("POST", "/api/babies", {
+      token: owner.token,
+      body: { name: "Mia", feedingTypes: ["pumped", "breast", "pumped"] },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.baby.feedingTypes).toEqual(["pumped", "breast"]);
+    const miaId = created.body.baby.id as string;
+
+    const listed = await request("GET", "/api/babies", { token: owner.token });
+    expect(listed.status).toBe(200);
+    expect(
+      listed.body.babies.find((b: { id: string }) => b.id === miaId)?.feedingTypes,
+    ).toEqual(["pumped", "breast"]);
+
+    // Caregiver accepting an invite receives the baby's "pumped" feeding type intact.
+    const inv = (await request("POST", "/api/invites", { token: owner.token })).body.invite;
+    const caregiver = await ctx.signIn("sub-pumped-caregiver", { displayName: "Alex" });
+    const accepted = await request("POST", `/api/invites/${inv.token}/accept`, {
+      token: caregiver.token,
+    });
+    expect(accepted.status).toBe(200);
+    expect(
+      accepted.body.babies.find((b: { id: string }) => b.id === miaId)?.feedingTypes,
+    ).toEqual(["pumped", "breast"]);
+
+    // Unknown feeding types are still rejected with 400 on POST and PATCH.
+    const badCreate = await request("POST", "/api/babies", {
+      token: owner.token,
+      body: { name: "Leo", feedingTypes: ["pumped", "air"] },
+    });
+    expect(badCreate.status).toBe(400);
+    expect(badCreate.body.error.code).toBe("invalid_request");
+
+    const badPatch = await request("PATCH", `/api/babies/${miaId}`, {
+      token: owner.token,
+      body: { feedingTypes: ["air"] },
+    });
+    expect(badPatch.status).toBe(400);
+    expect(badPatch.body.error.code).toBe("invalid_request");
+  });
+
+  it.each([
+    ["no X-Lull-App-Version header", {}],
+    ["X-Lull-App-Version: 1.0.2", { "X-Lull-App-Version": "1.0.2" }],
+    ["malformed X-Lull-App-Version header", { "X-Lull-App-Version": "v1.1-bad" }],
+  ])(
+    "preserves stored 'pumped' when legacy PATCH /api/babies/:id omits it (%s)",
+    async (_label, headers) => {
+      const session = await ctx.signIn();
+      const created = await request("POST", "/api/babies", {
+        token: session.token,
+        body: { name: "Mia", feedingTypes: ["breast", "pumped"] },
+      });
+      expect(created.status).toBe(201);
+      const miaId = created.body.baby.id as string;
+
+      const patched = await request("PATCH", `/api/babies/${miaId}`, {
+        token: session.token,
+        headers,
+        body: { feedingTypes: ["breast", "formula"] },
+      });
+      expect(patched.status).toBe(200);
+      expect(patched.body.baby.feedingTypes).toEqual(["breast", "formula", "pumped"]);
+
+      const listed = await request("GET", "/api/babies", { token: session.token });
+      expect(
+        listed.body.babies.find((b: { id: string }) => b.id === miaId)?.feedingTypes,
+      ).toEqual(["breast", "formula", "pumped"]);
+    },
+  );
+
+  it.each(["1.1", "1.1 (2612220900)"])(
+    "allows X-Lull-App-Version %s on PATCH /api/babies/:id to remove 'pumped'",
+    async (version) => {
+      const session = await ctx.signIn();
+      const created = await request("POST", "/api/babies", {
+        token: session.token,
+        body: { name: "Mia", feedingTypes: ["breast", "pumped"] },
+      });
+      expect(created.status).toBe(201);
+      const miaId = created.body.baby.id as string;
+
+      const patched = await request("PATCH", `/api/babies/${miaId}`, {
+        token: session.token,
+        headers: { "X-Lull-App-Version": version },
+        body: { feedingTypes: ["formula"] },
+      });
+      expect(patched.status).toBe(200);
+      expect(patched.body.baby.feedingTypes).toEqual(["formula"]);
+
+      const listed = await request("GET", "/api/babies", { token: session.token });
+      expect(
+        listed.body.babies.find((b: { id: string }) => b.id === miaId)?.feedingTypes,
+      ).toEqual(["formula"]);
+    },
+  );
 });
