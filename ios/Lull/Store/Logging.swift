@@ -7,8 +7,27 @@ import Foundation
     enum FeedKind: String { case breast, bottle }
     enum Tile: String, CaseIterable { case feed, sleep, diaper }
 
-    /// The kind the Feed entry opens on, from Feeding or from the Feed tile: the kind used last, but a running timer always shows.
-    static func openingKind(feedRunning: Bool, last: FeedKind) -> FeedKind { feedRunning ? .breast : last }
+    /// The kind the Feed entry opens on: a running timer always shows; nursing-only opens on Breast; bottle-only
+    /// (`pumped` and/or `formula`, without `breast`) opens on Bottle; mixed, solids-only, or empty uses `last`.
+    static func openingKind(feedRunning: Bool, last: FeedKind, feedingTypes: [String] = []) -> FeedKind {
+        if feedRunning { return .breast }
+        let hasBreast = feedingTypes.contains("breast")
+        let hasBottle = feedingTypes.contains("pumped") || feedingTypes.contains("formula")
+        if hasBreast && !hasBottle { return .breast }
+        if !hasBreast && hasBottle { return .bottle }
+        return last
+    }
+
+    /// The milk the Bottle tab opens with: pumped-only defaults to `"breast milk"`, formula-only to `"formula"`,
+    /// both pumped and formula use the saved `last` if previously logged else `"breast milk"`, and neither uses `last ?? "formula"`.
+    static func openingMilk(last: String?, feedingTypes: [String] = []) -> String {
+        let hasPumped = feedingTypes.contains("pumped")
+        let hasFormula = feedingTypes.contains("formula")
+        if hasPumped && !hasFormula { return "breast milk" }
+        if hasFormula && !hasPumped { return "formula" }
+        if hasPumped && hasFormula { return last ?? "breast milk" }
+        return last ?? "formula"
+    }
 
     @ObservationIgnored let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -21,8 +40,10 @@ import Foundation
         get { let v = defaults.integer(forKey: "log.lastMl"); return v > 0 ? v : 120 }
         set { defaults.set(newValue, forKey: "log.lastMl") }
     }
+    /// The milk previously saved by logging a bottle, or nil when never saved yet.
+    var savedLastMilk: String? { defaults.string(forKey: "log.lastMilk") }
     var lastMilk: String {
-        get { defaults.string(forKey: "log.lastMilk") ?? "formula" }
+        get { savedLastMilk ?? "formula" }
         set { defaults.set(newValue, forKey: "log.lastMilk") }
     }
     /// Settings → Notifications → "Remind me to prepare bottles": off until turned on.

@@ -246,12 +246,19 @@ final class HTTPAPIClient: APIClient {
     /// `X-Lull-Device`: the APNs token, so the server does not send this device the silent push for its own write.
     let deviceProvider: () -> String?
 
+    static let appVersionHeader = "X-Lull-App-Version"
+
     /// "1.0 (42)": goes in the device block of the sign-in.
     let appBuild: String
+    /// "1.1": marketing version (`CFBundleShortVersionString`), sent as `X-Lull-App-Version` when non-empty.
+    let appVersion: String?
 
     init(base: URL = URL(string: "https://lull.family/api")!, session: URLSession = .shared, tokenProvider: @escaping () -> String?,
-         deviceProvider: @escaping () -> String? = { nil }, appBuild: String = DeviceRegistrar.bundleBuild()) {
+         deviceProvider: @escaping () -> String? = { nil }, appBuild: String = DeviceRegistrar.bundleBuild(),
+         appVersion: String? = DeviceRegistrar.bundleShortVersion()) {
         self.base = base; self.session = session; self.tokenProvider = tokenProvider; self.deviceProvider = deviceProvider; self.appBuild = appBuild
+        let trimmed = appVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.appVersion = trimmed.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// A call that waits for a model (the first plan, the onboarding questions) can take a minute.
@@ -280,8 +287,8 @@ final class HTTPAPIClient: APIClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
-        // A caller's headers first: the ones below (Authorization, X-Lull-Device, X-Lull-Baby, X-Lull-Widget-Action, and LUL-75's
-        // X-Lull-Hour-Cycle, so the times the server writes follow the device's 12/24-hour setting) are set after,
+        // A caller's headers first: the ones below (Authorization, X-Lull-Device, X-Lull-Baby, X-Lull-Widget-Action, LUL-75's
+        // X-Lull-Hour-Cycle so the times the server writes follow the device's 12/24-hour setting, and X-Lull-App-Version) are set after,
         // so a caller can never override them.
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
@@ -289,6 +296,7 @@ final class HTTPAPIClient: APIClient {
         if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
         if let w = WidgetActionScope.current { req.setValue(w, forHTTPHeaderField: WidgetActionScope.header) }
         req.setValue(Fmt.hourCycle, forHTTPHeaderField: Fmt.hourCycleHeader)
+        if let v = appVersion { req.setValue(v, forHTTPHeaderField: Self.appVersionHeader) }
         // LUL-112: this build asks about an open sleep. A Lock Screen or widget write does not: the server closes the old sleep for it.
         if WidgetActionScope.current == nil { req.setValue(LullCaps.openSleepAsk, forHTTPHeaderField: LullCaps.header) }
         if let body {
@@ -429,6 +437,7 @@ final class HTTPAPIClient: APIClient {
                     if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
                     if let baby { req.setValue(baby, forHTTPHeaderField: BabyScope.header) }
                     req.setValue(Fmt.hourCycle, forHTTPHeaderField: Fmt.hourCycleHeader)
+                    if let v = appVersion { req.setValue(v, forHTTPHeaderField: Self.appVersionHeader) }
                     req.setValue(LullCaps.openSleepAsk, forHTTPHeaderField: LullCaps.header)
                     req.httpBody = try LullJSON.encoder.encode(["text": text])
                     let bytes: URLSession.AsyncBytes, resp: URLResponse

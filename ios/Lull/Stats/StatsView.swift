@@ -447,42 +447,73 @@ struct StatsSelectionLegendView: View {
 
 /// Its subviews left to right, wrapping to a new line when the next one doesn't fit.
 struct StatsFlow: Layout {
+    /// Tolerance for floating-point summation differences (e.g. 3x Retina fractional widths).
+    static let epsilon: CGFloat = 0.001
+
     var spacing: CGFloat = 14
     var lineSpacing: CGFloat = 6
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = rows(width: proposal.width ?? .infinity, subviews: subviews)
-        var width: CGFloat = 0
-        for r in rows {
-            let keys: CGFloat = r.map { subviews[$0].sizeThatFits(.unspecified).width }.reduce(0, +)
-            let gaps: CGFloat = spacing * CGFloat(max(0, r.count - 1))
-            width = max(width, keys + gaps)
+
+    /// Splits item widths into wrapped row index lists for a given `maxWidth` and horizontal `spacing`.
+    static func layoutRows(widths: [CGFloat], maxWidth: CGFloat, spacing: CGFloat) -> [[Int]] {
+        var rows: [[Int]] = [], x: CGFloat = 0
+        for i in widths.indices {
+            let w = widths[i]
+            if rows.isEmpty || (x > 0 && x + spacing + w > maxWidth + epsilon) { rows.append([i]); x = w }
+            else { rows[rows.count - 1].append(i); x += spacing + w }
         }
-        return CGSize(width: min(width, proposal.width ?? width), height: height(rows, subviews))
+        return rows
     }
+
+    private static func rowWidth(_ row: [Int], sizes: [CGSize], spacing: CGFloat) -> CGFloat {
+        var x: CGFloat = 0
+        for (offset, i) in row.enumerated() {
+            let w = sizes[i].width
+            x = offset == 0 ? w : x + spacing + w
+        }
+        return x
+    }
+
+    private func itemLayout(_ subview: Subviews.Element, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard maxWidth.isFinite, maxWidth > 0, ideal.width > maxWidth + Self.epsilon else { return ideal }
+        let wrapped = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(wrapped.width, maxWidth), height: wrapped.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let sizes = subviews.map { itemLayout($0, maxWidth: maxWidth) }
+        let rows = Self.layoutRows(widths: sizes.map(\.width), maxWidth: maxWidth, spacing: spacing)
+        let totalHeight = height(rows, sizes)
+        if let proposed = proposal.width, proposed.isFinite, proposed > 0 {
+            return CGSize(width: proposed, height: totalHeight)
+        }
+        let width = rows.map { Self.rowWidth($0, sizes: sizes, spacing: spacing) }.max() ?? 0
+        return CGSize(width: width, height: totalHeight)
+    }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { itemLayout($0, maxWidth: bounds.width) }
         var y = bounds.minY
-        for r in rows(width: bounds.width, subviews: subviews) {
+        for r in Self.layoutRows(widths: sizes.map(\.width), maxWidth: bounds.width, spacing: spacing) {
             var x = bounds.minX
-            let h = r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
+            let h = r.map { sizes[$0].height }.max() ?? 0
             for i in r {
-                let size = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y + (h - size.height) / 2), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+                let size = sizes[i]
+                let placedWidth = min(size.width, max(0, bounds.maxX - x))
+                subviews[i].place(
+                    at: CGPoint(x: x, y: y + (h - size.height) / 2),
+                    proposal: ProposedViewSize(width: placedWidth, height: size.height)
+                )
                 x += size.width + spacing
             }
             y += h + lineSpacing
         }
     }
-    private func rows(width: CGFloat, subviews: Subviews) -> [[Int]] {
-        var rows: [[Int]] = [], x: CGFloat = 0
-        for i in subviews.indices {
-            let w = subviews[i].sizeThatFits(.unspecified).width
-            if rows.isEmpty || (x > 0 && x + spacing + w > width) { rows.append([i]); x = w } else { rows[rows.count - 1].append(i); x += spacing + w }
-        }
-        return rows
-    }
-    private func height(_ rows: [[Int]], _ subviews: Subviews) -> CGFloat {
+
+    private func height(_ rows: [[Int]], _ sizes: [CGSize]) -> CGFloat {
         var total: CGFloat = lineSpacing * CGFloat(max(0, rows.count - 1))
-        for r in rows { total += r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0 }
+        for r in rows { total += r.map { sizes[$0].height }.max() ?? 0 }
         return total
     }
 }

@@ -191,12 +191,24 @@ private struct PlanPickerStep: View {
 /// A baby's facts: the name, he / she / they, the birth date, born early with the due date, and how the baby is fed.
 /// Onboarding's first step, a baby's card in Settings and Add baby use it; the questions follow the chosen pronoun.
 struct BabyCardFields: View {
-    @Environment(\.dynamicTypeSize) private var textSize
+    struct FeedingOption: Equatable {
+        let id: String
+        let label: String
+        let spokenLabel: String
+    }
+
+    static let feedingOptions: [FeedingOption] = [
+        FeedingOption(id: "breast", label: "Nursing", spokenLabel: "Nursing"),
+        FeedingOption(id: "pumped", label: "Pumped milk", spokenLabel: "Pumped milk, by bottle"),
+        FeedingOption(id: "formula", label: "Formula", spokenLabel: "Formula"),
+        FeedingOption(id: "solids", label: "Solids", spokenLabel: "Solids"),
+    ]
+    static let feedingHint = "Pick all that apply."
+
     @Binding var draft: BabyDraft
     /// The dream feed switch: on a baby's card and in Add baby (first-run onboarding does not show it: the setup chat asks).
     var showsDreamFeed = true
     @State private var showDreamInfo = false
-    private let feeding = [("breast", "Breast"), ("formula", "Formula"), ("solids", "Solids")]
     @FocusState private var nameFocused: Bool
     private var ref: BabyRef { BabyRef(name: draft.name, pronoun: draft.pronoun ?? .they) }
     var body: some View {
@@ -223,22 +235,33 @@ struct BabyCardFields: View {
                 }
             }
         }
-        Text(OnboardingText.howFed(ref)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-        // from the accessibility sizes up the chips sit one above the other, so no word is broken
-        let chips = Theme.stacksRows(textSize) ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        chips {
-            ForEach(feeding, id: \.0) { id, label in
-                let on = draft.feeding.contains(id)
-                Button {
-                    if on { draft.feeding.remove(id) } else { draft.feeding.insert(id) }
-                } label: {
-                    Text(label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
-                        .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
+        VStack(alignment: .leading, spacing: 10) {
+            Text(OnboardingText.howFed(ref)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+            StatsFlow(spacing: 10, lineSpacing: 10) {
+                ForEach(Self.feedingOptions, id: \.id) { option in
+                    let on = draft.feeding.contains(option.id)
+                    Button {
+                        if on { draft.feeding.remove(option.id) } else { draft.feeding.insert(option.id) }
+                    } label: {
+                        Text(option.label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44)
+                            .glassButton(on ? .selected(Theme.lavender) : .plain, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.spokenLabel)
+                    .accessibilityIdentifier("feeding.\(option.id)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
-                .accessibilityIdentifier("feeding.\(id)").accessibilityAddTraits(on ? .isSelected : [])
             }
-        }.glassGroup(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassGroup(10)
+            Text(Self.feedingHint)
+                .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("feeding.hint")
+        }
         if showsDreamFeed {
             // the same row as "born early": "a can, not a must" (on: Lull may plan a dream feed if it helps), with a hint behind the icon
             Field {

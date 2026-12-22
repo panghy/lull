@@ -124,7 +124,7 @@ extension AppStore {
     }
 
     /// Log on a predicted bottle, as `logPredicted` does: at its predicted time (or now, when that is still ahead), offered and taken both
-    /// the amount, in the milk used last; the prediction is remembered as logged (`loggedPredictions`), so its ghost goes.
+    /// the amount, in the baby's default or last-used milk; the prediction is remembered as logged (`loggedPredictions`), so its ghost goes.
     @discardableResult
     func logPredictedBottle(rowId: String, amountMl: Int?, forBaby baby: String, source: String = "widget", widgetAction: String? = nil) -> EventDTO? {
         if isCurrentBaby(baby), let p = feedPredictions.first(where: { $0.id == rowId }), p.amountMl != nil || amountMl == nil {
@@ -133,8 +133,10 @@ extension AppStore {
         let row = plan(ofBaby: baby)?.rows.first { $0.id == rowId }
         guard let ml = amountMl ?? row?.volumeMl.flatMap({ volumeUnit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) }) else { return nil }
         let at = row.map { $0.likely <= now ? $0.likely : now } ?? now
+        let targetBaby = isCurrentBaby(baby) ? self.baby : babies.first { $0.id.lowercased() == baby.lowercased() }
+        let milk = LogPrefs.openingMilk(last: prefs.savedLastMilk, feedingTypes: targetBaby?.feedingTypes ?? [])
         prefs.feedKind = .bottle; prefs.lastMl = ml
-        let e = log(EventKind.bottle, start: at, end: at, payload: Self.bottlePayload(ml: ml, milk: prefs.lastMilk, offered: ml), source: source,
+        let e = log(EventKind.bottle, start: at, end: at, payload: Self.bottlePayload(ml: ml, milk: milk, offered: ml), source: source,
                     forBaby: baby, widgetAction: widgetAction)
         if isCurrentBaby(baby), let row { loggedPredictions[FeedPrediction.loggedKey(row)] = e.id }
         return e
