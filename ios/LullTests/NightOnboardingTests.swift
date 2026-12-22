@@ -40,6 +40,7 @@ import SwiftData
     }
 
     func sleeps(_ store: AppStore) -> [EventDTO] { store.events.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start } }
+    func onboardingSleeps(_ store: AppStore) -> [EventDTO] { sleeps(store).filter { $0.source != "chat" } }
     func feeds(_ store: AppStore) -> [EventDTO] { store.events.filter { $0.type == EventKind.breast } }
 
     // MARK: Which options show, by hour
@@ -605,5 +606,137 @@ import SwiftData
         clockNow = at(9, 6, 0)
         XCTAssertFalse(d.nightMode)
         XCTAssertTrue(d.canContinueBackfill)
+    }
+
+    // MARK: LUL-145 — One-line box stays available after touching night pickers
+
+    func testTouchingNightPickersKeepsOneLineBoxAvailableWithoutConflict() async throws {
+        // Asleep: touching Down at + Last feed keeps the one-line box open and writes night + feed + line.
+        let (asleep, asleepStore, _) = try await make(now: at(9, 3, 15))
+        asleep.chooseNight(.asleep)
+        asleep.setDownAt(at(8, 20, 0))
+        XCTAssertFalse(asleep.timesEntered)
+        XCTAssertTrue(asleep.oneLineVisible)
+        asleep.setLastFeed(at(9, 2, 50))
+        XCTAssertFalse(asleep.timesEntered)
+        XCTAssertTrue(asleep.oneLineVisible)
+        asleep.backfill.freeText = "a 40-minute nap around 3"
+        XCTAssertFalse(asleep.lineConflict)
+        let okAsleep = await asleep.writeBackfill()
+        XCTAssertTrue(okAsleep)
+        XCTAssertFalse(asleep.askWhichToKeep)
+        XCTAssertEqual(asleep.step, .plan)
+        let loggedAsleep = onboardingSleeps(asleepStore)
+        XCTAssertEqual(loggedAsleep.count, 1)
+        XCTAssertEqual(loggedAsleep.first?.start, at(8, 20, 0))
+        XCTAssertNil(loggedAsleep.first?.end)
+        XCTAssertEqual(feeds(asleepStore).first?.start, at(9, 2, 50))
+        XCTAssertTrue(asleepStore.chat.contains { $0.kind == "parent" && $0.text == "a 40-minute nap around 3" })
+
+        // Awake in the night: touching Down at + Woke at + Last feed keeps the one-line box open.
+        let (awake, awakeStore, _) = try await make(now: at(9, 3, 15))
+        awake.chooseNight(.awake)
+        awake.setDownAt(at(8, 20, 0))
+        awake.setWokeAt(at(9, 3, 5))
+        awake.setLastFeed(at(9, 3, 10))
+        awake.backfill.freeText = "woke crying after a short afternoon nap"
+        XCTAssertFalse(awake.timesEntered)
+        XCTAssertTrue(awake.oneLineVisible)
+        XCTAssertFalse(awake.lineConflict)
+        let okAwake = await awake.writeBackfill()
+        XCTAssertTrue(okAwake)
+        XCTAssertFalse(awake.askWhichToKeep)
+        let loggedAwake = onboardingSleeps(awakeStore)
+        XCTAssertEqual(loggedAwake.count, 1)
+        XCTAssertEqual(loggedAwake.first?.start, at(8, 20, 0))
+        XCTAssertEqual(loggedAwake.first?.end, at(9, 3, 5))
+        XCTAssertEqual(feeds(awakeStore).first?.start, at(9, 3, 10))
+        XCTAssertTrue(awakeStore.chat.contains { $0.kind == "parent" && $0.text == "woke crying after a short afternoon nap" })
+
+        // Up for the day: touching bedtime + wakeTime + Last feed keeps the one-line box open.
+        let (up, upStore, _) = try await make(now: at(9, 4, 30))
+        up.chooseNight(.upForDay)
+        up.setBedtime(at(8, 19, 45))
+        up.setWakeTime(at(9, 4, 15))
+        up.setLastFeed(at(9, 4, 20))
+        up.backfill.freeText = "rough evening, short naps yesterday"
+        XCTAssertFalse(up.timesEntered)
+        XCTAssertTrue(up.oneLineVisible)
+        XCTAssertFalse(up.lineConflict)
+        let okUp = await up.writeBackfill()
+        XCTAssertTrue(okUp)
+        XCTAssertFalse(up.askWhichToKeep)
+        let loggedUp = onboardingSleeps(upStore)
+        XCTAssertEqual(loggedUp.count, 1)
+        XCTAssertEqual(loggedUp.first?.start, at(8, 19, 45))
+        XCTAssertEqual(loggedUp.first?.end, at(9, 4, 15))
+        XCTAssertEqual(upStore.events.filter { $0.type == EventKind.dayStart }.count, 1)
+        XCTAssertEqual(feeds(upStore).first?.start, at(9, 4, 20))
+        XCTAssertTrue(upStore.chat.contains { $0.kind == "parent" && $0.text == "rough evening, short naps yesterday" })
+    }
+
+    func testAddingAndRemovingANapAtNightTogglesOneLineVisibility() async throws {
+        let (m, _, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.asleep)
+        m.setDownAt(at(8, 20, 0))
+        m.setLastFeed(at(9, 2, 50))
+        XCTAssertFalse(m.timesEntered)
+        XCTAssertTrue(m.oneLineVisible)
+
+        m.addNap()
+        XCTAssertTrue(m.timesEntered)
+        XCTAssertFalse(m.oneLineVisible)
+
+        let napID = try XCTUnwrap(m.backfill.naps.first?.id)
+        m.removeNap(napID)
+        XCTAssertFalse(m.timesEntered)
+        XCTAssertTrue(m.oneLineVisible)
+    }
+
+    func testTypingALineAndAddingANapAtNightConflictsAndChooseLineWritesNightAndLine() async throws {
+        let (m, store, _) = try await make(now: at(9, 3, 15))
+        m.chooseNight(.awake)
+        m.setDownAt(at(8, 20, 15))
+        m.setWokeAt(at(9, 3, 5))
+        m.setLastFeed(at(9, 3, 10))
+        m.backfill.freeText = "one 45-minute nap at 2"
+        XCTAssertFalse(m.lineConflict)
+
+        m.addNap()
+        XCTAssertTrue(m.timesEntered)
+        XCTAssertFalse(m.oneLineVisible)
+        XCTAssertTrue(m.lineConflict)
+
+        let blocked = await m.writeBackfill()
+        XCTAssertFalse(blocked)
+        XCTAssertTrue(m.askWhichToKeep)
+
+        await m.chooseLine()
+        XCTAssertEqual(m.step, .plan)
+        XCTAssertFalse(m.askWhichToKeep)
+        XCTAssertTrue(m.backfill.naps.isEmpty)
+        let logged = onboardingSleeps(store)
+        XCTAssertEqual(logged.count, 1)
+        XCTAssertEqual(logged.first?.start, at(8, 20, 15))
+        XCTAssertEqual(logged.first?.end, at(9, 3, 5))
+        XCTAssertEqual(feeds(store).first?.start, at(9, 3, 10))
+        XCTAssertTrue(store.chat.contains { $0.kind == "parent" && $0.text == "one 45-minute nap at 2" })
+
+        // Re-adding a nap after keepLine() re-arms lineConflict.
+        let (rearm, _, _) = try await make(now: at(9, 3, 15))
+        rearm.chooseNight(.asleep)
+        rearm.setDownAt(at(8, 20, 0))
+        rearm.backfill.freeText = "short afternoon nap"
+        rearm.addNap()
+        XCTAssertTrue(rearm.lineConflict)
+        rearm.keepLine()
+        XCTAssertTrue(rearm.backfill.naps.isEmpty)
+        XCTAssertFalse(rearm.timesEntered)
+        XCTAssertTrue(rearm.oneLineVisible)
+        XCTAssertFalse(rearm.lineConflict)
+        rearm.addNap()
+        XCTAssertTrue(rearm.timesEntered)
+        XCTAssertFalse(rearm.oneLineVisible)
+        XCTAssertTrue(rearm.lineConflict, "adding a nap again re-arms the conflict")
     }
 }
