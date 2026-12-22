@@ -22,6 +22,14 @@ final class VerticalBarUITests: XCTestCase {
     }
     /// Whether this simulator has the strip: the clock and the bar at the right edge (the folded Duo's outer display is narrow and tall).
     @MainActor func hasStrip(_ app: XCUIApplication) -> Bool { tab(app, "home").frame.minX > app.frame.width * 0.8 }
+    /// Whether the custom floating bottom tab bar (`TabBarView`) is showing at the bottom of the screen.
+    /// `VerticalBarTabs` reuses `"tab.home"` in the right-edge strip (`minX > 0.8 * width`), so presence alone cannot distinguish them.
+    @MainActor func hasBottomTabBar(_ app: XCUIApplication) -> Bool {
+        let win = app.frame
+        return app.buttons.matching(identifier: "tab.home").allElementsBoundByIndex.contains {
+            $0.exists && !$0.frame.isEmpty && $0.frame.minX < win.width * 0.8 && $0.frame.maxY > win.height * 0.85
+        }
+    }
 
     @MainActor func testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere() throws {
         let app = try launch()
@@ -216,6 +224,55 @@ final class VerticalBarUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(dots, "Page 3 of 3, today's feed"), "stayed on Feed after app switch: \(dots.label)")
         XCTAssertTrue(feed.waitForExistence(timeout: 5) && feed.isHittable, "Feed scroll still visible after switch")
         XCTAssertTrue(timeline.waitForExistence(timeout: 5), "Today timeline still visible after switch")
+    }
+
+    /// LUL-148: cold launch on the folded iPhone Duo (with animations ON) must reveal Home once in its settled vertical-bar layout
+    /// with no bottom tab bar flash, no horizontal pager wipe, and no dayRing frame shift from first appearance to 1 s later.
+    @MainActor func testColdLaunchOnDuoPreservesRingFrameFromFirstAppearance() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
+        let env = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:40"]
+
+        // Warm up once (under LULL_MOCK=1 SwiftData is in-memory; this warms simulator/dyld caches and detects whether this simulator
+        // hosts the folded Duo vertical bar strip).
+        let warm = XCUIApplication()
+        warm.launchEnvironment = env
+        warm.launch()
+        XCTAssertTrue(warm.buttons["btn.asleep"].waitForExistence(timeout: 20), "warm-up launch reached Home")
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "warm-up vertical bar settle")], timeout: 1.5)
+        let isDuoStrip = hasStrip(warm)
+        warm.terminate()
+
+        // Cold relaunch with animations ON: capture dayRing's frame at its very first appearance.
+        let app = XCUIApplication()
+        app.launchEnvironment = env
+        app.launch()
+
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 20), "dayRing appeared on cold launch")
+        let firstRing = ring.frame
+        XCTAssertFalse(firstRing.isEmpty, "first dayRing frame is non-empty: \(firstRing)")
+
+        if isDuoStrip {
+            XCTAssertFalse(hasBottomTabBar(app), "no bottom tab bar at first appearance on folded Duo")
+            let stripHome = tab(app, "home")
+            XCTAssertTrue(stripHome.waitForExistence(timeout: 2), "vertical bar Home tab active at first appearance")
+            XCTAssertGreaterThan(stripHome.frame.minX, app.frame.width * 0.8, "Home tab sits in the right-edge vertical bar at first appearance")
+        }
+
+        // Wait 1.0 s for any delayed vertical-bar swap, horizontal pager wipe, or ring-fit shift to finish, then compare frames.
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "post-launch settle")], timeout: 1.0)
+
+        XCTAssertTrue(ring.exists, "dayRing stayed mounted after cold launch")
+        let settledRing = ring.frame
+        XCTAssertEqual(firstRing.minX, settledRing.minX, accuracy: 1.5, "cold-launch dayRing minX shifted: \(firstRing) -> \(settledRing)")
+        XCTAssertEqual(firstRing.minY, settledRing.minY, accuracy: 1.5, "cold-launch dayRing minY shifted: \(firstRing) -> \(settledRing)")
+        XCTAssertEqual(firstRing.width, settledRing.width, accuracy: 1.5, "cold-launch dayRing width shifted: \(firstRing) -> \(settledRing)")
+        XCTAssertEqual(firstRing.height, settledRing.height, accuracy: 1.5, "cold-launch dayRing height shifted: \(firstRing) -> \(settledRing)")
+
+        if isDuoStrip {
+            XCTAssertFalse(hasBottomTabBar(app), "no bottom tab bar after settle on folded Duo")
+            XCTAssertTrue(hasStrip(app), "vertical bar active after settle on folded Duo")
+        }
     }
 
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
