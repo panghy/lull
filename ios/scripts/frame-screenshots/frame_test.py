@@ -86,6 +86,32 @@ class FrameTests(unittest.TestCase):
                 self.assertIn(frame.CAPTIONS[fam][shot][0], doc)
         self.assertTrue((frame.FONTS / "Fraunces.ttf").is_file() and (frame.FONTS / "Inter.ttf").is_file())
 
+    def test_captions_contain_no_free_word(self):
+        for fam, shots in frame.CAPTIONS.items():
+            for shot, parts in shots.items():
+                for text in parts:
+                    self.assertIsNone(
+                        re.search(r"\bfree\b", text, re.IGNORECASE),
+                        f"{fam} shot {shot} contains forbidden word 'free': {text!r}",
+                    )
+
+    def test_empty_qualifier_omits_q_div_and_non_empty_renders_it(self):
+        raw = os.path.join(self.tmp, "raw.png")
+        saw_empty = False
+        saw_non_empty = False
+        for kind, (_, _, fam) in frame.KINDS.items():
+            for shot in range(1, 6):
+                _, _, q = frame.CAPTIONS[fam][shot]
+                _, _, doc = frame.html(kind, shot, raw)
+                if q == "":
+                    saw_empty = True
+                    self.assertNotIn('<div class="q">', doc, f"{kind} shot {shot} should omit empty .q div")
+                else:
+                    saw_non_empty = True
+                    self.assertIn(f'<div class="q">{q}</div>', doc, f"{kind} shot {shot} should render .q div")
+        self.assertTrue(saw_empty, "expected at least one caption with an empty qualifier")
+        self.assertTrue(saw_non_empty, "expected at least one caption with a non-empty qualifier")
+
     def test_png_info_and_pixel_read_a_png(self):
         p = os.path.join(self.tmp, "raw.png"); write_png(p, 12, 34)
         self.assertEqual(frame.png_info(p), (12, 34, 8, 2))

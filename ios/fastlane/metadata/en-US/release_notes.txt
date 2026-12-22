@@ -1,2 +1,29 @@
-What's new in Lull 1.0.2:
-• Fixed a rare freeze in Ask Lull right after you send a message.
+Lull is now on Apple Watch. Check how long your baby has been awake or asleep, see your next nap or wake-time countdown, and log sleep, feeds, or diapers right from your wrist — with Watch face complications and an Always-On ring built for dim rooms.
+
+APPLE WATCH
+- Glanceable status & Always-On ring: see how long your baby has been awake or asleep, plus countdowns to wake time or the next nap or bedtime. Lower your wrist and the Always-On display keeps a large, easy-to-read ring on black — even during a nursing feed.
+- Watch face complications & Smart Stack: add Circular, Corner, or Rectangular Lull complications (your baby's name stays off the watch face, and you can pin a complication to one baby), and your Live Activity shows up in the Smart Stack.
+- Quick wrist logging: press and hold to log Asleep or Woke up without accidental sleeve taps, or tap for Bottle (turn the Digital Crown to set the amount), Breast (Left/Right timer), Diaper (Wet, Dirty, Both), or a quick Stir note while they sleep, with 10-second Undo and recent history.
+- Syncs automatically & works offline: connects through your paired iPhone, switches between multiple babies, and queues logs offline until you're back online.
+
+HOW TO GET LULL ON APPLE WATCH
+Included with Lull 1.1 (requires watchOS 26 or later). If Automatic App Install is on in the iPhone Watch app, Lull installs automatically. Otherwise, open the Watch app on your iPhone, scroll to Available Apps, and tap Install next to Lull. Open Lull on your Watch with your iPhone nearby to sign in automatically, then add a Lull complication to your watch face.
+
+ALSO NEW IN LULL 1.1
+- See how long your baby has been awake or asleep on Home, the Timeline, the Lock Screen, widgets, and Live Activities.
+- Starting a sleep while one is still going? Lull asks whether your baby is still asleep or woke earlier, instead of logging two sleeps at once.
+- After a bottle, a quick card asks how it went. If your baby didn't take it, Lull updates the plan for the next feed.
+- Tell Lull how your baby is fed (Nursing, Pumped milk, Formula, Solids), and logging a feed opens on the right tab and milk automatically.
+- For babies under 8 weeks, plans now include feeds every 2–3 hours, day and night. They're a guide: always feed when your baby shows hunger cues.
+- Setting up Lull at night? Setup now asks how tonight is going, so your first plan starts from right now.
+- If no sleep has been logged for a while, Home says so plainly ("No sleep logged since 8:40 AM") and one tap opens the sleep log.
+- Reminders turned off? Home now offers an easy way to turn them on.
+- Every number on the Home ring says what it counts, and "Feed now" shows the time since the last feed.
+- The Lock Screen counts down to wake time, just like Home.
+- A tidier Dynamic Island with a small progress ring.
+- Feed reminders clear themselves an hour after they're due.
+- Editing a sleep uses the same simple card as logging one.
+- Times look the same everywhere, like "2:35 PM".
+- Fixes: the Home ring keeps everything you log after bedtime, ring labels no longer overlap at large text sizes, the Live Activity no longer shows a misleading progress bar during a breast feed, the Timeline summary fits on iPhone Pro Max, the Ask Lull box clears as soon as you send, and a night waking no longer moves the dream feed earlier.
+
+Thank you for all your feedback. It shapes every update.

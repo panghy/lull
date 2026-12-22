@@ -22,19 +22,19 @@ AI = "AI planning requires a paid plan."
 CAPTIONS = {
     "iphone": {1: ("Know what comes next", "A flexible plan for naps and bedtime.", AI),
                2: ("Short nap? Adjust the day.", "Log what happened. Lull updates the plan.", AI),
-               3: ("Free logs. One shared day.", "Track sleep, feeds and diapers with up to 6 caregivers.", "Manual logging and caregiver sync are free."),
-               4: ("See the patterns", "Sleep, feeds and diapers by day, week and month.", "Stats are free."),
-               5: ("Every day, kept", "Look back at any day and see who logged what.", "Full history is free.")},
+               3: ("Shared logs. One calm day.", "Track sleep, feeds and diapers with up to 6 caregivers.", "Syncs across iPhone, iPad and Apple Watch."),
+               4: ("See the patterns", "Sleep, feeds and diapers by day, week and month.", ""),
+               5: ("Every day, kept", "Look back at any day and see who logged what.", "")},
     "ipad":   {1: ("Know what comes next", "A flexible plan for naps and bedtime.", AI),
                2: ("Log it in seconds", "Sleep, feeds and diapers in under 10 seconds.", AI),
                3: ("Ask about today", "Questions about naps, feeds and bedtime, answered in plain words.", "Ask Lull requires a paid plan."),
-               4: ("See the patterns", "Sleep, feeds and diapers by day, week and month.", "Stats are free."),
-               5: ("Every day, kept", "Look back at any day and see who logged what.", "Full history is free.")},
+               4: ("See the patterns", "Sleep, feeds and diapers by day, week and month.", ""),
+               5: ("Every day, kept", "Look back at any day and see who logged what.", "")},
     "duo":    {1: ("Know what comes next", "A flexible plan for naps and bedtime.", AI),
                2: ("Short nap? Adjust the day.", "Log what happened. Lull updates the plan.", AI),
                3: ("Ask about today", "Questions about naps, feeds and bedtime, answered in plain words.", "Ask Lull requires a paid plan."),
-               4: ("See the patterns", "Sleep, feeds and diapers by day, week and month.", "Stats are free."),
-               5: ("Every day, kept", "Look back at any day and see who logged what.", "Full history is free.")},
+               4: ("See the patterns", "Sleep, feeds and diapers by day, week and month.", ""),
+               5: ("Every day, kept", "Look back at any day and see who logged what.", "")},
 }
 KINDS = {"iphone-6.3": (1206, 2622, "iphone"), "iphone-6.9": (1320, 2868, "iphone"),
          "ipad-13": (2752, 2064, "ipad"), "duo-outer": (1398, 2034, "duo")}
@@ -83,8 +83,9 @@ h1{{font-size:96px;line-height:1.04;letter-spacing:-1.5px}}
 .zoom{{position:absolute;left:149px;top:1540px;width:1100px;height:300px;border-radius:44px;overflow:hidden;background-repeat:no-repeat;
  box-shadow:0 0 0 4px rgba(252,212,102,.55),0 30px 90px rgba(0,0,0,.7);background-image:url({img});background-size:1398px auto;background-position:-14px -1388px}}"""
         zoomdiv = '<div class="zoom"></div>' if shot == 2 else ""
+    qdiv = f'<div class="q">{q}</div>' if q else ""
     return (W, H, f'<html><head><meta charset="utf-8"><style>{css}</style></head><body><div class="c"><div class="t"><h1>{h}</h1>'
-                  f'<div class="cap">{c}</div><div class="q">{q}</div></div><div class="s"><img src="{img}"></div>{zoomdiv}</div></body></html>')
+                  f'<div class="cap">{c}</div>{qdiv}</div><div class="s"><img src="{img}"></div>{zoomdiv}</div></body></html>')
 
 def png_info(p):
     with open(p, "rb") as f: b = f.read(26)
