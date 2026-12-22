@@ -172,6 +172,17 @@ describe("the invariant system prompt", () => {
     expect(SYSTEM_PROMPT).toContain("totals.dayAndNight");
     expect(SYSTEM_PROMPT).toMatch(/call update_plan again only if a total looks off/i);
   });
+
+  it("LUL-142: instructs the model to check totals.wakeWindows and totals.feedGaps and never tells parents to withhold feeds", () => {
+    const lines = SYSTEM_PROMPT.split("\n");
+    const totalsIdx = lines.findIndex((l) => l.includes("totals.calendarDay"));
+    expect(totalsIdx).toBeGreaterThan(-1);
+    expect(lines[totalsIdx + 1]).toBe(
+      "- Check totals.wakeWindows and totals.feedGaps after each plan update. If an awake stretch runs past the age's usual max (especially after a short nap) or a feed is planned too soon after the last full feed, fix the plan with edit_plan_rows before replying, unless the parent asked for that time.",
+    );
+    expect(SYSTEM_PROMPT).not.toMatch(/don['’]?t feed/i);
+    expect(SYSTEM_PROMPT).not.toMatch(/wait to feed/i);
+  });
 });
 
 describe("babyNamingPrompt (per-baby naming and pronoun guidance in dynamic context)", () => {
