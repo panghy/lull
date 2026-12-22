@@ -1,4 +1,9 @@
-import { babyPatchSchema, resolveBaby, updateBaby } from "@/lib/account";
+import {
+  babyPatchSchema,
+  LULL_APP_VERSION_HEADER,
+  resolveBaby,
+  updateBaby,
+} from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { json, parse, readJson } from "@/lib/http";
 import { syncNudges } from "@/lib/nudges/sync";
@@ -19,7 +24,10 @@ export const GET = authedRoute(async (_request, { db, session }) => {
 /** Fills in or changes the baby's profile. Sign-in created the baby with an empty one. */
 export const PATCH = authedRoute(async (request, { db, session, now }) => {
   const patch = parse(babyPatchSchema, await readJson(request));
-  const { baby: updated, previousDreamFeed } = await updateBaby(db, session, patch, now);
+  const appVersion = request.headers.get(LULL_APP_VERSION_HEADER);
+  const { baby: updated, previousDreamFeed } = await updateBaby(db, session, patch, now, {
+    appVersion,
+  });
   let replanAt: string | undefined;
   if (patch.dreamFeed !== undefined) {
     if (updated.dreamFeed !== "open") {

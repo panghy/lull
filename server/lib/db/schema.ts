@@ -45,7 +45,7 @@ export type PaidTier = "byok" | "standard" | "pro";
 export type SubscriptionStatus = "active" | "trial" | "grace_period" | "expired" | "revoked";
 export type BillingEnvironment = "production" | "sandbox";
 export type OverrideReason = "founder" | "friends_family" | "beta_tester" | "support";
-export type FeedingType = "breast" | "formula" | "solids";
+export type FeedingType = "breast" | "pumped" | "formula" | "solids";
 export type DreamFeedPreference = "open" | "off";
 export type EventType =
   | "sleep"

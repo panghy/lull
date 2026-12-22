@@ -111,11 +111,60 @@ export type SignInInput = z.output<typeof signInSchema>;
 /** What sign-in stores: the request without the parts that only prove who the user is. */
 export type SignInDetails = Omit<SignInInput, "identityToken" | "nonce" | "authorizationCode">;
 
-const FEEDING_TYPES = ["breast", "formula", "solids"] as const satisfies readonly FeedingType[];
+export const FEEDING_TYPES = [
+  "breast",
+  "pumped",
+  "formula",
+  "solids",
+] as const satisfies readonly FeedingType[];
 export const DREAM_FEED_PREFERENCES = [
   "open",
   "off",
 ] as const satisfies readonly DreamFeedPreference[];
+
+/** Optional header identifying the client marketing version (e.g. `1.1` or `1.1 (2612220900)`). */
+export const LULL_APP_VERSION_HEADER = "x-lull-app-version";
+
+const MAX_APP_VERSION_HEADER_LEN = 40;
+/** Strict bounded match for `major.minor[.patch]` with an optional parenthesised build number. */
+const APP_VERSION_PATTERN = /^(\d{1,4})\.(\d{1,4})(?:\.\d{1,4})?(?: \(\d{1,16}\))?$/;
+
+/**
+ * Returns true when `X-Lull-App-Version` is a valid version `>= 1.1`, meaning the client knows
+ * about `"pumped"` in `feedingTypes` and can intentionally remove it. Missing, `< 1.1`,
+ * oversized, or malformed headers fail closed (`false`, legacy client).
+ */
+export function clientKnowsPumped(appVersionHeader: string | null | undefined): boolean {
+  if (typeof appVersionHeader !== "string" || appVersionHeader.length > MAX_APP_VERSION_HEADER_LEN) {
+    return false;
+  }
+  const match = APP_VERSION_PATTERN.exec(appVersionHeader.trim());
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major > 1 || (major === 1 && minor >= 1);
+}
+
+/**
+ * Computes the deduplicated `feedingTypes` to persist on PATCH, preserving `"pumped"` when a
+ * legacy client (`< 1.1` or missing/malformed `X-Lull-App-Version`) saves feeding types without
+ * knowing about `"pumped"`.
+ */
+export function resolvePatchedFeedingTypes(
+  before: readonly FeedingType[],
+  incoming: readonly FeedingType[],
+  appVersionHeader: string | null | undefined,
+): FeedingType[] {
+  const deduped = [...new Set(incoming)];
+  if (
+    before.includes("pumped") &&
+    !deduped.includes("pumped") &&
+    !clientKnowsPumped(appVersionHeader)
+  ) {
+    return [...deduped, "pumped"];
+  }
+  return deduped;
+}
 
 /** A calendar date as YYYY-MM-DD. */
 const calendarDate = z
@@ -607,6 +656,11 @@ export interface BabyUpdateResult {
   previousDreamFeed: DreamFeedPreference | null;
 }
 
+export interface BabyUpdateOptions {
+  /** Value of `X-Lull-App-Version`, when present. */
+  appVersion?: string | null;
+}
+
 /** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or in another family. */
 export async function updateBabyById(
   db: Db,
@@ -614,6 +668,7 @@ export async function updateBabyById(
   babyId: string,
   patch: BabyPatch,
   now: Date,
+  options: BabyUpdateOptions = {},
 ): Promise<BabyUpdateResult> {
   validateBabyDates(patch, now);
   const id = parseEventId(babyId);
@@ -621,11 +676,16 @@ export async function updateBabyById(
 
   const result = await db.transaction(async (tx) => {
     const [before] = await tx
-      .select({ dreamFeed: baby.dreamFeed })
+      .select({ dreamFeed: baby.dreamFeed, feedingTypes: baby.feedingTypes })
       .from(baby)
       .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
       .for("no key update");
     if (!before) throw babyNotFound();
+
+    const nextFeedingTypes =
+      patch.feedingTypes !== undefined
+        ? resolvePatchedFeedingTypes(before.feedingTypes, patch.feedingTypes, options.appVersion)
+        : undefined;
 
     const [row] = await tx
       .update(baby)
@@ -634,7 +694,7 @@ export async function updateBabyById(
         ...(patch.pronoun !== undefined && { pronoun: patch.pronoun }),
         ...(patch.birthDate !== undefined && { birthDate: patch.birthDate }),
         ...(patch.dueDate !== undefined && { dueDate: patch.dueDate }),
-        ...(patch.feedingTypes !== undefined && { feedingTypes: patch.feedingTypes }),
+        ...(nextFeedingTypes !== undefined && { feedingTypes: nextFeedingTypes }),
         ...(patch.dreamFeed !== undefined && { dreamFeed: patch.dreamFeed }),
       })
       .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
@@ -659,13 +719,14 @@ export async function updateBaby(
   session: Session,
   patch: BabyPatch,
   now: Date,
+  options: BabyUpdateOptions = {},
 ): Promise<BabyUpdateResult> {
   validateBabyDates(patch, now);
   const current = await resolveBaby(db, session.familyId, {
     babyHeader: session.babyHeader,
     write: true,
   });
-  return updateBabyById(db, session, current.id, patch, now);
+  return updateBabyById(db, session, current.id, patch, now, options);
 }
 
 /**

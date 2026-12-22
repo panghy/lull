@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { FeedingType } from "../db/schema";
 import type { EventRow } from "../serialize";
 import { MAX_PLAN_ROWS } from "../tools/schemas";
 
@@ -45,7 +46,7 @@ const bottles = (...minutes: number[]) => minutes.map((at) => logged("feed_bottl
 /** The plan for a baby of `days`, with these feeds logged, at NOW or `nowMin` later. */
 const planFor = (
   days: number,
-  options: { types?: ("breast" | "formula" | "solids")[]; events?: EventRow[]; nowMin?: number } = {},
+  options: { types?: FeedingType[]; events?: EventRow[]; nowMin?: number } = {},
 ): NewbornFeedPlan =>
   newbornFeedPlan({
     referenceAgeDays: days,
@@ -99,17 +100,25 @@ describe("newbornFeedBand", () => {
 });
 
 describe("newbornFeedPlan: the spacing", () => {
-  it("is the lower end for breast, mixed and a feeding type not given", () => {
+  it("is the lower end for breast, pumped, mixed and a feeding type not given", () => {
     expect(planFor(5, { types: ["breast"] }).spacingMs).toBe(120 * MIN);
+    expect(planFor(5, { types: ["pumped"] }).spacingMs).toBe(120 * MIN);
+    expect(planFor(5, { types: ["breast", "pumped"] }).spacingMs).toBe(120 * MIN);
     expect(planFor(5, { types: ["breast", "formula"] }).spacingMs).toBe(120 * MIN);
+    expect(planFor(5, { types: ["pumped", "formula"] }).spacingMs).toBe(120 * MIN);
     expect(planFor(5, { types: [] }).spacingMs).toBe(120 * MIN);
     expect(planFor(40, { types: ["breast"] }).spacingMs).toBe(150 * MIN);
+    expect(planFor(40, { types: ["pumped"] }).spacingMs).toBe(150 * MIN);
+    expect(planFor(40, { types: ["pumped", "formula"] }).spacingMs).toBe(150 * MIN);
+    expect(planFor(40, { types: ["breast", "pumped"] }).spacingMs).toBe(150 * MIN);
   });
 
   it("is the upper end for formula only", () => {
     expect(planFor(5, { types: ["formula"] }).spacingMs).toBe(180 * MIN);
+    expect(planFor(5, { types: ["formula", "solids"] }).spacingMs).toBe(180 * MIN);
     expect(planFor(20, { types: ["formula"] }).spacingMs).toBe(180 * MIN);
     expect(planFor(40, { types: ["formula"] }).spacingMs).toBe(210 * MIN);
+    expect(planFor(40, { types: ["formula", "solids"] }).spacingMs).toBe(210 * MIN);
     expect(planFor(5, { types: ["formula"] }).basis).toBe("feeding_type");
   });
 
@@ -157,7 +166,16 @@ describe("newbornFeedsForModel: what the model's context says", () => {
 
 describe("newbornFeedPlan: the night's spacing", () => {
   it("is the upper end of the band for every feeding type", () => {
-    for (const types of [["breast"], ["breast", "formula"], ["formula"], []] as const) {
+    for (const types of [
+      ["breast"],
+      ["pumped"],
+      ["breast", "pumped"],
+      ["breast", "formula"],
+      ["pumped", "formula"],
+      ["formula"],
+      ["formula", "solids"],
+      [],
+    ] as const) {
       expect(planFor(5, { types: [...types] }).nightSpacingMs).toBe(180 * MIN);
       expect(planFor(20, { types: [...types] }).nightSpacingMs).toBe(180 * MIN);
       expect(planFor(40, { types: [...types] }).nightSpacingMs).toBe(210 * MIN);
