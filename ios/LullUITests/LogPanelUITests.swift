@@ -37,7 +37,12 @@ final class LogPanelUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tile.feed"].label.hasPrefix("Feed, "), app.buttons["tile.feed"].label)
         XCTAssertTrue(app.buttons["tile.sleep"].label.hasPrefix("Sleep, woke at "), app.buttons["tile.sleep"].label)
         let window = app.windows.firstMatch.frame
-        XCTAssertEqual(f[0].minX - window.minX, window.maxX - f[2].maxX, accuracy: 2, "the same margin on both sides")
+        if window.maxX - f.last!.maxX > 50 {
+            XCTAssertLessThanOrEqual(f[0].minX - window.minX, 40, "real leading safe area inside the inset sheet, not mirrored side-strip padding")
+            XCTAssertLessThan(f.last!.maxX, window.maxX - 50, "the tiles clear the side strip")
+        } else {
+            XCTAssertEqual(f[0].minX - window.minX, window.maxX - f[2].maxX, accuracy: 2, "the same margin on both sides")
+        }
         let inset: CGFloat = window.height > 800 ? 34 : 0   // a Face ID iPhone's home indicator
         XCTAssertLessThanOrEqual(f.map(\.maxY).max()!, window.maxY - inset, "the tiles clear the home indicator")
         let rows = abs(f[0].minX - f[1].minX) < 1
@@ -47,6 +52,50 @@ final class LogPanelUITests: XCTestCase {
         let back = app.buttons["card.back"]   // the Sleep entry is the shared card: its round Back
         XCTAssertTrue(back.waitForExistence(timeout: 5)); back.tap()
         XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 5), "back on the tiles")
+    }
+
+    @MainActor func testLogMenuPreservesFrameAfterBackFromAllEntries() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's sheet") }
+        let app = launch()
+        let panel = openPanel(app)
+        let window = app.windows.firstMatch.frame
+        let initialMenu = panel.frame
+        let initialTiles = tiles.map { app.buttons[$0].frame }
+        XCTAssertFalse(initialMenu.isEmpty, "logMenu has a settled frame")
+        if window.maxX - initialTiles.last!.maxX > 50 {
+            XCTAssertLessThanOrEqual(initialTiles[0].minX - window.minX, 40, "real leading safe area inside the inset sheet, not mirrored side-strip padding")
+        }
+
+        let entries: [(tile: String, back: String)] = [
+            ("tile.feed", "card.back"),
+            ("tile.sleep", "card.back"),
+            ("tile.diaper", "logBack"),
+        ]
+        func assertFrame(_ actual: CGRect, matches expected: CGRect, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(actual.minX, expected.minX, accuracy: 1.5, "\(label) minX", file: file, line: line)
+            XCTAssertEqual(actual.minY, expected.minY, accuracy: 1.5, "\(label) minY", file: file, line: line)
+            XCTAssertEqual(actual.width, expected.width, accuracy: 1.5, "\(label) width", file: file, line: line)
+            XCTAssertEqual(actual.height, expected.height, accuracy: 1.5, "\(label) height", file: file, line: line)
+        }
+
+        for round in 1...3 {
+            for entry in entries {
+                let tileButton = app.buttons[entry.tile].firstMatch
+                XCTAssertTrue(tileButton.waitForExistence(timeout: 5), "round \(round): \(entry.tile) exists")
+                tileButton.tap()
+                let backButton = app.buttons[entry.back].firstMatch
+                XCTAssertTrue(backButton.waitForExistence(timeout: 5), "round \(round): \(entry.back) after \(entry.tile)")
+                backButton.tap()
+                XCTAssertTrue(app.buttons["tile.feed"].firstMatch.waitForExistence(timeout: 5), "round \(round): returned to log menu after \(entry.tile)")
+                usleep(600_000)   // settled
+                let currentMenu = app.descendants(matching: .any)["logMenu"].firstMatch.frame
+                assertFrame(currentMenu, matches: initialMenu, "round \(round) after \(entry.tile): logMenu")
+                for (index, id) in tiles.enumerated() {
+                    let currentTile = app.buttons[id].firstMatch.frame
+                    assertFrame(currentTile, matches: initialTiles[index], "round \(round) after \(entry.tile): \(id)")
+                }
+            }
+        }
     }
 
     @MainActor func testRowsAtTheLargeTextSizes() throws {
