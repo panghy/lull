@@ -928,9 +928,9 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
+    });
 
-    expect((totals as any).wakeWindows).toEqual({
+    expect(totals.wakeWindows).toEqual({
       stretches: [
         { beforeRowId: "nap-4", from: "15:02", to: "17:00", minutes: 118 },
         { beforeRowId: "bedtime", from: "17:30", to: "19:00", minutes: 90, estimated: true },
@@ -951,9 +951,9 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
-    expect((atMax as any).wakeWindows.longest?.minutes).toBe(100);
-    expect((atMax as any).wakeWindows.exceedsAgeMaxByMin).toBe(0);
+    });
+    expect(atMax.wakeWindows.longest?.minutes).toBe(100);
+    expect(atMax.wakeWindows.exceedsAgeMaxByMin).toBe(0);
 
     const overByOne = computePlanTotals({
       events: [nap3],
@@ -961,9 +961,9 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
-    expect((overByOne as any).wakeWindows.longest?.minutes).toBe(101);
-    expect((overByOne as any).wakeWindows.exceedsAgeMaxByMin).toBe(1);
+    });
+    expect(overByOne.wakeWindows.longest?.minutes).toBe(101);
+    expect(overByOne.wakeWindows.exceedsAgeMaxByMin).toBe(1);
   });
 
   it("measures consecutive planned naps -> bedtime (estimated=true), skips overnight bedtime -> next day and missing durations", () => {
@@ -983,20 +983,20 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
+    });
 
-    expect((totals as any).wakeWindows.stretches).toEqual([
+    expect(totals.wakeWindows.stretches).toEqual([
       { beforeRowId: "nap-1", from: "7:00", to: "8:30", minutes: 90 },
       { beforeRowId: "nap-2", from: "9:30", to: "11:30", minutes: 120, estimated: true },
       { beforeRowId: "bedtime", from: "15:45", to: "19:00", minutes: 195, estimated: true },
     ]);
-    expect((totals as any).wakeWindows.longest).toEqual({
+    expect(totals.wakeWindows.longest).toEqual({
       beforeRowId: "bedtime",
       from: "15:45",
       to: "19:00",
       minutes: 195,
     });
-    expect((totals as any).wakeWindows.exceedsAgeMaxByMin).toBe(95);
+    expect(totals.wakeWindows.exceedsAgeMaxByMin).toBe(95);
   });
 
   it("measures from an open nap's expected end (estimated=true) and skips open overnight bedtime sleeps", () => {
@@ -1017,12 +1017,12 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
+    });
 
-    expect((napTotals as any).wakeWindows.stretches).toEqual([
+    expect(napTotals.wakeWindows.stretches).toEqual([
       { beforeRowId: "nap-3", from: "14:15", to: "16:15", minutes: 120, estimated: true },
     ]);
-    expect((napTotals as any).wakeWindows.exceedsAgeMaxByMin).toBe(20);
+    expect(napTotals.wakeWindows.exceedsAgeMaxByMin).toBe(20);
 
     // Open overnight bedtime sleep must NOT emit a wake window to tomorrow's nap.
     const nightNow = new Date("2026-12-08T22:00:00-05:00");
@@ -1048,10 +1048,10 @@ describe("LUL-142: totals.wakeWindows", () => {
       timeZone: NY,
       night: openNight,
       reference: ref12w,
-    } as any);
-    expect((nightTotals as any).wakeWindows.stretches).toEqual([]);
-    expect((nightTotals as any).wakeWindows.longest).toBeNull();
-    expect((nightTotals as any).wakeWindows.exceedsAgeMaxByMin).toBe(0);
+    });
+    expect(nightTotals.wakeWindows.stretches).toEqual([]);
+    expect(nightTotals.wakeWindows.longest).toBeNull();
+    expect(nightTotals.wakeWindows.exceedsAgeMaxByMin).toBe(0);
   });
 
   it("honors nightMorningAt exclusion for night wakings while keeping pre-morning re-settle stretches", () => {
@@ -1073,10 +1073,10 @@ describe("LUL-142: totals.wakeWindows", () => {
       night: openNight,
       nightMorningAt,
       reference: ref12w,
-    } as any);
+    });
 
     // 02:00 -> 08:30 is skipped because 08:30 >= nightMorningAt (06:30); planned nap-1 -> nap-2 still checked!
-    expect((totals as any).wakeWindows.stretches).toEqual([
+    expect(totals.wakeWindows.stretches).toEqual([
       { beforeRowId: "nap-2", from: "9:30", to: "11:30", minutes: 120, estimated: true },
     ]);
   });
@@ -1094,8 +1094,8 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
-    expect((over2xTotals as any).wakeWindows.stretches).toEqual([
+    });
+    expect(over2xTotals.wakeWindows.stretches).toEqual([
       { beforeRowId: "bedtime", from: "16:45", to: "19:00", minutes: 135, estimated: true },
     ]);
 
@@ -1106,8 +1106,8 @@ describe("LUL-142: totals.wakeWindows", () => {
       rows: [nap1, bedtime],
       now,
       timeZone: NY,
-    } as any);
-    expect((staleTotals as any).wakeWindows.stretches).toEqual([
+    });
+    expect(staleTotals.wakeWindows.stretches).toEqual([
       { beforeRowId: "bedtime", from: "16:45", to: "19:00", minutes: 135, estimated: true },
     ]);
 
@@ -1119,8 +1119,8 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
-    expect((dayOldTotals as any).wakeWindows.stretches).toEqual([
+    });
+    expect(dayOldTotals.wakeWindows.stretches).toEqual([
       { beforeRowId: "bedtime", from: "16:45", to: "19:00", minutes: 135, estimated: true },
     ]);
   });
@@ -1137,12 +1137,12 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: refToddler,
-    } as any);
+    });
 
-    expect((totals as any).wakeWindows.stretches).toEqual([
+    expect(totals.wakeWindows.stretches).toEqual([
       { beforeRowId: "nap-1", from: "7:00", to: "12:30", minutes: 330 },
     ]);
-    expect((totals as any).wakeWindows.exceedsAgeMaxByMin).toBe(30);
+    expect(totals.wakeWindows.exceedsAgeMaxByMin).toBe(30);
   });
 
   it("records alreadyAwakeMin and minutesFromNow when already at or past ageMax", () => {
@@ -1157,9 +1157,9 @@ describe("LUL-142: totals.wakeWindows", () => {
       now,
       timeZone: NY,
       reference: ref12w,
-    } as any);
+    });
 
-    expect((totals as any).wakeWindows.stretches).toEqual([
+    expect(totals.wakeWindows.stretches).toEqual([
       {
         beforeRowId: "nap-3",
         from: "13:10",
@@ -1187,9 +1187,9 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
+    });
 
-    expect((totals as any).feedGaps).toEqual({
+    expect(totals.feedGaps).toEqual({
       gaps: [
         {
           beforeRowId: "feed-4",
@@ -1229,9 +1229,9 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 28,
-    } as any);
-    expect((under120 as any).feedGaps.minGapMin).toBe(120);
-    expect((under120 as any).feedGaps.underMinByMin).toBe(1);
+    });
+    expect(under120.feedGaps.minGapMin).toBe(120);
+    expect(under120.feedGaps.underMinByMin).toBe(1);
 
     const exact120 = computePlanTotals({
       events: [bottle],
@@ -1239,9 +1239,9 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 28,
-    } as any);
-    expect((exact120 as any).feedGaps.minGapMin).toBe(120);
-    expect((exact120 as any).feedGaps.underMinByMin).toBe(0);
+    });
+    expect(exact120.feedGaps.minGapMin).toBe(120);
+    expect(exact120.feedGaps.underMinByMin).toBe(0);
 
     // null age defaults to 120
     const unknownAge = computePlanTotals({
@@ -1249,9 +1249,9 @@ describe("LUL-142: totals.feedGaps", () => {
       rows: [planRow("feed-2", "feed", "2026-12-08T15:59:00-05:00")],
       now,
       timeZone: NY,
-    } as any);
-    expect((unknownAge as any).feedGaps.minGapMin).toBe(120);
-    expect((unknownAge as any).feedGaps.underMinByMin).toBe(1);
+    });
+    expect(unknownAge.feedGaps.minGapMin).toBe(120);
+    expect(unknownAge.feedGaps.underMinByMin).toBe(1);
 
     // < 28 d (27 days): 89 min -> underMinByMin 1; 90 min -> 0
     const under90 = computePlanTotals({
@@ -1260,9 +1260,9 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 27,
-    } as any);
-    expect((under90 as any).feedGaps.minGapMin).toBe(90);
-    expect((under90 as any).feedGaps.underMinByMin).toBe(1);
+    });
+    expect(under90.feedGaps.minGapMin).toBe(90);
+    expect(under90.feedGaps.underMinByMin).toBe(1);
 
     const exact90 = computePlanTotals({
       events: [bottle],
@@ -1270,9 +1270,9 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 27,
-    } as any);
-    expect((exact90 as any).feedGaps.minGapMin).toBe(90);
-    expect((exact90 as any).feedGaps.underMinByMin).toBe(0);
+    });
+    expect(exact90.feedGaps.minGapMin).toBe(90);
+    expect(exact90.feedGaps.underMinByMin).toBe(0);
   });
 
   it("ignores tiny < 60 ml bottle snacks: neither triggers a gap nor resets the clock from prior full feed", () => {
@@ -1288,11 +1288,11 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
-    expect((withPrior as any).feedGaps.gaps).toEqual([
+    });
+    expect(withPrior.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-3", from: "12:30", to: "15:30", minutes: 180, afterVolumeMl: 120 },
     ]);
-    expect((withPrior as any).feedGaps.underMinByMin).toBe(0);
+    expect(withPrior.feedGaps.underMinByMin).toBe(0);
 
     // Without prior full feed: NO gap measured from the 40 ml snack!
     const snackOnly = computePlanTotals({
@@ -1301,10 +1301,10 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
-    expect((snackOnly as any).feedGaps.gaps).toEqual([]);
-    expect((snackOnly as any).feedGaps.shortest).toBeNull();
-    expect((snackOnly as any).feedGaps.underMinByMin).toBe(0);
+    });
+    expect(snackOnly.feedGaps.gaps).toEqual([]);
+    expect(snackOnly.feedGaps.shortest).toBeNull();
+    expect(snackOnly.feedGaps.underMinByMin).toBe(0);
   });
 
   it("counts volumeless bottles, offeredMl >= 60 bottles, and feed_breast as full feeds while ignoring non-milk events", () => {
@@ -1317,11 +1317,11 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
-    expect((volumeless as any).feedGaps.gaps).toEqual([
+    });
+    expect(volumeless.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75 },
     ]);
-    expect((volumeless as any).feedGaps.underMinByMin).toBe(45);
+    expect(volumeless.feedGaps.underMinByMin).toBe(45);
 
     const emptyPayloadBottle = computePlanTotals({
       events: [ev("feed_bottle", "2026-12-08T14:30:00-05:00", null, {})],
@@ -1329,8 +1329,8 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
-    expect((emptyPayloadBottle as any).feedGaps.gaps).toEqual([
+    });
+    expect(emptyPayloadBottle.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75 },
     ]);
 
@@ -1340,8 +1340,8 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
-    expect((offeredOnly as any).feedGaps.gaps).toEqual([
+    });
+    expect(offeredOnly.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75, afterVolumeMl: 110 },
     ]);
 
@@ -1354,8 +1354,8 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
-    expect((breast as any).feedGaps.gaps).toEqual([
+    });
+    expect(breast.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-2", from: "14:30", to: "15:45", minutes: 75 },
     ]);
   });
@@ -1385,20 +1385,20 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 119, // 17 weeks (past newborn bands -> LUL-117 active)
-    } as any);
+    });
 
-    expect((totals as any).feedGaps.gaps).toEqual([
+    expect(totals.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-n1", from: "18:30", to: "3:00", minutes: 510, afterVolumeMl: 120 },
       { beforeRowId: "feed-n2", from: "3:00", to: "4:30", minutes: 90, estimated: true },
     ]);
-    expect((totals as any).feedGaps.shortest).toEqual({
+    expect(totals.feedGaps.shortest).toEqual({
       beforeRowId: "feed-n2",
       from: "3:00",
       to: "4:30",
       minutes: 90,
       estimated: true,
     });
-    expect((totals as any).feedGaps.underMinByMin).toBe(30);
+    expect(totals.feedGaps.underMinByMin).toBe(30);
   });
 
   it("ignores stale logged feeds older than 5h lookback while still checking consecutive planned regular feeds", () => {
@@ -1416,11 +1416,11 @@ describe("LUL-142: totals.feedGaps", () => {
       now,
       timeZone: NY,
       referenceAgeDays: 90,
-    } as any);
+    });
 
-    expect((totals as any).feedGaps.gaps).toEqual([
+    expect(totals.feedGaps.gaps).toEqual([
       { beforeRowId: "feed-2", from: "15:30", to: "17:00", minutes: 90, estimated: true },
     ]);
-    expect((totals as any).feedGaps.underMinByMin).toBe(30);
+    expect(totals.feedGaps.underMinByMin).toBe(30);
   });
 });

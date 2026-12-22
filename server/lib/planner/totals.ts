@@ -11,8 +11,10 @@
 import type { VolumeUnit } from "../db/schema";
 import { coveredFeedRowIds, hasFeedFromWindowLead, type PlanRowTimes } from "../nudges/points";
 import type { EventRow } from "../serialize";
-import { addDays, instantOfLocal, localDate, localParts, minutesBetween, toLocalIso } from "../time";
+import { addDays, clock, instantOfLocal, localDate, localParts, minutesBetween, toLocalIso } from "../time";
 
+import type { AgeReferenceRow } from "./age";
+import { dropPostBedtimeFeeds, likelyUnloggedSleep } from "./guards";
 import type { Night } from "./night";
 import { dayState, isNightSleep, MIN_SLEEP_MS } from "./summaries";
 import type { PlanRow } from "./types";
@@ -22,6 +24,14 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const OPEN_SLEEP_MATCH_SLACK_MS = 90 * MINUTE;
 const OPEN_NIGHT_BEDTIME_SLACK_MS = 6 * HOUR;
+const UNLOGGED_SLEEP_MAX_AGE_MS = 24 * HOUR;
+const WAKE_LOOKBACK_MIN_MINUTES = 5 * 60;
+const WAKE_LOOKBACK_EXTRA_MINUTES = 60;
+const FEED_LOOKBACK_MS = 5 * HOUR;
+const FULL_FEED_MIN_ML = 60;
+const FEED_GAP_MIN_NEWBORN = 90;
+const FEED_GAP_MIN_DEFAULT = 120;
+const NEWBORN_FEED_GAP_UNTIL_DAYS = 28;
 
 export interface PlanTotalsInput {
   events: EventRow[];
@@ -32,6 +42,12 @@ export interface PlanTotalsInput {
   night?: Night | null;
   nightRuledOut?: ReadonlySet<string> | readonly string[];
   modelTies?: ReadonlyMap<string, PlanRow["kind"]>;
+  /** Baby's age reference row, for wake-window range and unlogged-sleep checks. */
+  reference?: AgeReferenceRow | null;
+  /** Baby's reference age in days (corrected age when preemie), for feed-gap threshold and LUL-117. */
+  referenceAgeDays?: number | null;
+  /** When an open night ends (`nightCloseTime`), so night wakings do not measure to morning naps. */
+  nightMorningAt?: Date | null;
 }
 
 export interface LoggedPlannedProjected {
@@ -102,9 +118,47 @@ export interface DayAndNightTotals {
   feeds: FeedTotals;
 }
 
+export interface WakeWindowStretch {
+  beforeRowId: string;
+  from: string;
+  to: string;
+  minutes: number;
+  estimated?: boolean;
+  /** Present on a logged-wake stretch when already awake at or past `ageRangeMin[1]` at `now`. */
+  alreadyAwakeMin?: number;
+  /** Present alongside `alreadyAwakeMin`: minutes from `now` until this planned sleep's `likely`. */
+  minutesFromNow?: number;
+}
+
+export interface PlanWakeWindows {
+  stretches: WakeWindowStretch[];
+  longest: { beforeRowId: string; from: string; to: string; minutes: number } | null;
+  ageRangeMin: [number, number] | null;
+  exceedsAgeMaxByMin: number;
+}
+
+export interface FeedGapItem {
+  beforeRowId: string;
+  from: string;
+  to: string;
+  minutes: number;
+  afterVolumeMl?: number;
+  estimated?: boolean;
+}
+
+export interface PlanFeedGaps {
+  gaps: FeedGapItem[];
+  shortest: FeedGapItem | null;
+  longest: FeedGapItem | null;
+  minGapMin: number;
+  underMinByMin: number;
+}
+
 export interface PlanTotals {
   calendarDay: CalendarDayTotals;
   dayAndNight: DayAndNightTotals;
+  wakeWindows: PlanWakeWindows;
+  feedGaps: PlanFeedGaps;
   estimated: boolean;
   unknownDurationCount: number;
   rowsMissingDuration: string[];
@@ -255,6 +309,23 @@ interface ActiveSleepRow {
   expectedEnd: Date | null;
 }
 
+function bottleVolumeMl(ev: EventRow): number | undefined {
+  if (typeof ev.payload.takenMl === "number" && Number.isFinite(ev.payload.takenMl)) {
+    return ev.payload.takenMl;
+  }
+  if (typeof ev.payload.offeredMl === "number" && Number.isFinite(ev.payload.offeredMl)) {
+    return ev.payload.offeredMl;
+  }
+  return undefined;
+}
+
+function isFullLoggedFeed(ev: EventRow): boolean {
+  if (ev.type === "feed_breast") return true;
+  if (ev.type !== "feed_bottle") return false;
+  const vol = bottleVolumeMl(ev);
+  return vol === undefined || vol >= FULL_FEED_MIN_ML;
+}
+
 export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
   const {
     events,
@@ -265,6 +336,9 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
     night = null,
     nightRuledOut,
     modelTies,
+    reference = null,
+    referenceAgeDays = null,
+    nightMorningAt = null,
   } = input;
   const ruledOutSet =
     nightRuledOut === undefined
@@ -695,10 +769,203 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
     feeds: summarizeFeeds(dnLoggedFeeds, activePlannedFeeds, now, volumeUnit),
   };
 
+  /* -------------------- View C: wakeWindows (upcoming awake stretches) -------------------- */
+  const ageRangeMin: [number, number] | null = reference
+    ? [reference.wakeWindowMin[0], reference.wakeWindowMin[1]]
+    : null;
+  const sortedActiveSleeps = [...activeSleepRows].sort(
+    (a, b) => a.start.getTime() - b.start.getTime(),
+  );
+  const upcomingSleeps = sortedActiveSleeps.filter(
+    (entry) => entry.status === "planned" && !entry.row.sleepEventId,
+  );
+
+  const stretches: WakeWindowStretch[] = [];
+  if (!openSleep && upcomingSleeps.length > 0) {
+    const first = upcomingSleeps[0]!;
+    const lastFinishedEnd =
+      day.lastWakeAt && day.lastWakeAt.getTime() <= nowMs ? day.lastWakeAt : null;
+    const latestDayStart =
+      liveEvents
+        .filter((ev) => ev.type === "day_start")
+        .sort((a, b) => a.startAt.getTime() - b.startAt.getTime())
+        .at(-1)?.startAt ?? null;
+    const lastWakeAt =
+      lastFinishedEnd && latestDayStart
+        ? lastFinishedEnd.getTime() >= latestDayStart.getTime()
+          ? lastFinishedEnd
+          : latestDayStart
+        : (lastFinishedEnd ?? latestDayStart);
+
+    if (lastWakeAt) {
+      const afterNight =
+        nightMorningAt !== null && first.start.getTime() >= nightMorningAt.getTime();
+      const awakeMs = nowMs - lastWakeAt.getTime();
+      const wakeLookbackMs =
+        Math.max(
+          WAKE_LOOKBACK_MIN_MINUTES,
+          (ageRangeMin?.[1] ?? 0) + WAKE_LOOKBACK_EXTRA_MINUTES,
+        ) * MINUTE;
+      const unlogged =
+        awakeMs >= UNLOGGED_SLEEP_MAX_AGE_MS ||
+        (reference !== null && likelyUnloggedSleep({ now, lastWakeAt, reference }) !== null);
+
+      if (!afterNight && !unlogged && awakeMs >= 0 && awakeMs <= wakeLookbackMs) {
+        const minutes = minutesBetween(lastWakeAt, first.start);
+        if (minutes >= 0) {
+          const alreadyAwakeMin = minutesBetween(lastWakeAt, now);
+          const alreadyPastMax = ageRangeMin !== null && alreadyAwakeMin >= ageRangeMin[1];
+          stretches.push({
+            beforeRowId: first.row.id,
+            from: clock(lastWakeAt, timeZone),
+            to: clock(first.start, timeZone),
+            minutes,
+            ...(alreadyPastMax
+              ? {
+                  alreadyAwakeMin,
+                  minutesFromNow: minutesBetween(now, first.start),
+                }
+              : {}),
+          });
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i + 1 < sortedActiveSleeps.length; i += 1) {
+    const prev = sortedActiveSleeps[i]!;
+    const next = sortedActiveSleeps[i + 1]!;
+    if (prev.row.kind !== "nap") continue;
+    if (prev.status === "in_progress" && openSleep && isSleepNight(openSleep)) continue;
+    if (prev.expectedEnd === null) continue;
+    if (next.status !== "planned" || next.row.sleepEventId) continue;
+    const minutes = minutesBetween(prev.expectedEnd, next.start);
+    if (minutes < 0) continue;
+    stretches.push({
+      beforeRowId: next.row.id,
+      from: clock(prev.expectedEnd, timeZone),
+      to: clock(next.start, timeZone),
+      minutes,
+      estimated: true,
+    });
+  }
+
+  let longestStretch: WakeWindowStretch | null = null;
+  for (const stretch of stretches) {
+    if (!longestStretch || stretch.minutes > longestStretch.minutes) {
+      longestStretch = stretch;
+    }
+  }
+  const longestWake = longestStretch
+    ? {
+        beforeRowId: longestStretch.beforeRowId,
+        from: longestStretch.from,
+        to: longestStretch.to,
+        minutes: longestStretch.minutes,
+      }
+    : null;
+  const wakeWindows: PlanWakeWindows = {
+    stretches,
+    longest: longestWake,
+    ageRangeMin,
+    exceedsAgeMaxByMin:
+      ageRangeMin && longestWake ? Math.max(0, longestWake.minutes - ageRangeMin[1]) : 0,
+  };
+
+  /* -------------------- View D: feedGaps (start-to-start full milk feeds) -------------------- */
+  const minGapMin =
+    referenceAgeDays !== null && referenceAgeDays < NEWBORN_FEED_GAP_UNTIL_DAYS
+      ? FEED_GAP_MIN_NEWBORN
+      : FEED_GAP_MIN_DEFAULT;
+  const lastFullLoggedFeed =
+    liveEvents
+      .filter(isFullLoggedFeed)
+      .sort((a, b) => a.startAt.getTime() - b.startAt.getTime())
+      .at(-1) ?? null;
+  const recentFullLoggedFeed =
+    lastFullLoggedFeed && nowMs - lastFullLoggedFeed.startAt.getTime() <= FEED_LOOKBACK_MS
+      ? lastFullLoggedFeed
+      : null;
+
+  const sleepStarts = new Map<string, Date>();
+  const sleepEnds = new Map<string, Date>();
+  for (const ev of liveEvents) {
+    if (ev.type !== "sleep") continue;
+    sleepStarts.set(ev.id, ev.startAt);
+    if (ev.endAt) sleepEnds.set(ev.id, ev.endAt);
+  }
+  const lul117DroppedIds = new Set(
+    dropPostBedtimeFeeds(rows, referenceAgeDays, {
+      now,
+      timeZone,
+      sleepStarts,
+      sleepEnds,
+    }).dropped.map((entry) => entry.rowId),
+  );
+
+  const upcomingRegularFeeds = rows
+    .filter(
+      (row) =>
+        row.kind === "feed" &&
+        row.dueNow !== true &&
+        !lul117DroppedIds.has(row.id) &&
+        Number.isFinite(Date.parse(row.likely)) &&
+        Date.parse(row.latest) >= nowMs,
+    )
+    .sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+
+  type FeedAnchor = { at: Date; isPlanned: boolean; volumeMl?: number };
+  let prevFeed: FeedAnchor | null = recentFullLoggedFeed
+    ? {
+        at: recentFullLoggedFeed.startAt,
+        isPlanned: false,
+        ...(recentFullLoggedFeed.type === "feed_bottle"
+          ? (() => {
+              const vol = bottleVolumeMl(recentFullLoggedFeed);
+              return vol !== undefined ? { volumeMl: vol } : {};
+            })()
+          : {}),
+      }
+    : null;
+
+  const gaps: FeedGapItem[] = [];
+  for (const row of upcomingRegularFeeds) {
+    const to = new Date(row.likely);
+    if (prevFeed) {
+      const minutes = minutesBetween(prevFeed.at, to);
+      if (minutes < 0) continue;
+      gaps.push({
+        beforeRowId: row.id,
+        from: clock(prevFeed.at, timeZone),
+        to: clock(to, timeZone),
+        minutes,
+        ...(prevFeed.volumeMl !== undefined ? { afterVolumeMl: prevFeed.volumeMl } : {}),
+        ...(prevFeed.isPlanned ? { estimated: true } : {}),
+      });
+    }
+    prevFeed = { at: to, isPlanned: true };
+  }
+
+  let shortestGap: FeedGapItem | null = null;
+  let longestGap: FeedGapItem | null = null;
+  for (const gap of gaps) {
+    if (!shortestGap || gap.minutes < shortestGap.minutes) shortestGap = gap;
+    if (!longestGap || gap.minutes > longestGap.minutes) longestGap = gap;
+  }
+  const feedGaps: PlanFeedGaps = {
+    gaps,
+    shortest: shortestGap,
+    longest: longestGap,
+    minGapMin,
+    underMinByMin: shortestGap ? Math.max(0, minGapMin - shortestGap.minutes) : 0,
+  };
+
   const rowsMissingDuration = [...missingDurationIds];
   return {
     calendarDay,
     dayAndNight,
+    wakeWindows,
+    feedGaps,
     estimated: rowsMissingDuration.length > 0,
     unknownDurationCount: rowsMissingDuration.length,
     rowsMissingDuration,

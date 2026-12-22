@@ -55,8 +55,8 @@ describe("the invariant system prompt", () => {
     // No example of a card or a line for the parent has a bare time left.
     expect(SYSTEM_PROMPT).not.toContain("by 4:00 to");
     expect(babyNamingPrompt({ name: "Milo", pronoun: "he" })).toContain('"Wake <name> by 4:00 PM"');
-    // Short: it adds under 300 characters to the cached prompt (14,164 before LUL-99).
-    expect(SYSTEM_PROMPT.length).toBeLessThan(14_164 + 300);
+    // Short: LUL-99 added under 300 chars (14,164 before LUL-99), LUL-142 added 1 bullet (~297 chars).
+    expect(SYSTEM_PROMPT.length).toBeLessThan(14_164 + 650);
   });
 
   it("tells the model to say the put-down time the app shows", () => {
