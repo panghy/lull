@@ -6,7 +6,13 @@
  * from the request (a small scripted "model"). Every request is recorded.
  */
 import { messageText } from "@/lib/llm/cache";
-import type { ChatMessage, ChatRole, ToolCall, ToolDefinition } from "@/lib/llm/openrouter";
+import type {
+  ChatMessage,
+  ChatRole,
+  OpenRouterProviderPreferences,
+  ToolCall,
+  ToolDefinition,
+} from "@/lib/llm/openrouter";
 
 export interface MockToolCall {
   name: string;
@@ -65,7 +71,7 @@ export interface ChatCall {
     messages: ChatMessage[];
     tools?: ToolDefinition[];
     reasoning?: { effort: string };
-    provider?: { data_collection?: "deny" | "allow"; zdr?: boolean; ignore?: readonly string[] };
+    provider?: OpenRouterProviderPreferences;
     stream?: boolean;
   };
   /** The names of the tools offered in this request. */

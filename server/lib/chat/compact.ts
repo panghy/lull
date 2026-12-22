@@ -15,6 +15,7 @@ import {
   COMPACT_TIMEOUT_MS,
   failureOutcome,
   formatFailureDetail,
+  MANAGED_PROVIDER_PREFERENCES,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
   type ChatRequest,
@@ -123,7 +124,7 @@ export async function compactIfNeeded(
       {
         model,
         reasoning,
-        ...(billingMode === "managed" ? { provider: { data_collection: "deny" } } : {}),
+        ...(billingMode === "managed" ? { provider: MANAGED_PROVIDER_PREFERENCES } : {}),
         messages: applyCacheBreakpoints(
           [
             { role: "system", content: COMPACT_PROMPT },
