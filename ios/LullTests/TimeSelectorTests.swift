@@ -289,4 +289,45 @@ import SwiftData
         XCTAssertFalse(TimeSelector.stacksTime(.xxxLarge))
         XCTAssertTrue(TimeSelector.stacksTime(.accessibility1))
     }
+
+    // MARK: Implied day (LUL-146)
+
+    func testImpliedDayNilLeavesDayLabelAndWarningUnchanged() {
+        let today = TimeSelection(value: t(9, 40), now: now, calendar: cal, locale: en, impliedDay: nil)
+        XCTAssertNil(today.dayLabel)
+        XCTAssertFalse(today.hintWarns)
+
+        let yesterday = TimeSelection(value: t(21, 40, day: 10), now: now, calendar: cal, locale: en, impliedDay: nil)
+        XCTAssertEqual(yesterday.dayLabel, "Yesterday")
+        XCTAssertTrue(yesterday.hintWarns)
+    }
+
+    func testImpliedDayYesterdaySuppressesYesterdayAndFlagsTodayAndEarlierDays() {
+        let nightNow = t(3, 15, day: 11)
+        let impliedYesterday = t(12, 0, day: 10)
+
+        let yesterdayNap = TimeSelection(value: t(17, 10, day: 10), now: nightNow, calendar: cal, locale: en, impliedDay: impliedYesterday)
+        XCTAssertNil(yesterdayNap.dayLabel, "heading already says Add yesterday's naps")
+        XCTAssertFalse(yesterdayNap.hintWarns)
+
+        let midnightNap = TimeSelection(value: t(0, 15, day: 11), now: nightNow, calendar: cal, locale: en, impliedDay: impliedYesterday)
+        XCTAssertEqual(midnightNap.dayLabel, "Today", "crossing midnight under yesterday's heading flags Today")
+        XCTAssertTrue(midnightNap.hintWarns)
+
+        let twoDaysAgo = TimeSelection(value: t(17, 10, day: 9), now: nightNow, calendar: cal, locale: en, impliedDay: impliedYesterday)
+        XCTAssertEqual(twoDaysAgo.dayLabel, "Wed")
+        XCTAssertTrue(twoDaysAgo.hintWarns)
+    }
+
+    func testImpliedDayTodaySuppressesTodayAndFlagsYesterday() {
+        for clock in [t(14, 0, day: 11), t(21, 0, day: 11)] {
+            let todayNap = TimeSelection(value: t(13, 0, day: 11), now: clock, calendar: cal, locale: en, impliedDay: clock)
+            XCTAssertNil(todayNap.dayLabel)
+            XCTAssertFalse(todayNap.hintWarns)
+
+            let yesterdayNap = TimeSelection(value: t(13, 0, day: 10), now: clock, calendar: cal, locale: en, impliedDay: clock)
+            XCTAssertEqual(yesterdayNap.dayLabel, "Yesterday")
+            XCTAssertTrue(yesterdayNap.hintWarns)
+        }
+    }
 }

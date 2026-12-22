@@ -11,11 +11,13 @@ struct TimeSelection: Equatable {
     /// The date the day label and the "ago" line count from, when that is not the cap. nil: the cap (`now`), as everywhere else.
     /// The forgotten-sleep picker (LUL-112) is capped at the new sleep's start but counts from the real now.
     var reference: Date?
+    /// The calendar day the surrounding section heading already names (e.g. "Add yesterday's naps"), so repeating that day word beside the time is suppressed.
+    var impliedDay: Date?
     /// Set when a + press or a wheel pick would have passed now and stopped there. Cleared by the next change.
     private(set) var limitHit = false
 
-    init(value: Date, now: Date, earliest: Date? = nil, calendar: Calendar = .current, locale: Locale = .current, reference: Date? = nil, limitHit: Bool = false) {
-        self.reference = reference; self.limitHit = limitHit; self.value = value; self.now = now; self.earliest = earliest; self.calendar = calendar; self.locale = locale
+    init(value: Date, now: Date, earliest: Date? = nil, calendar: Calendar = .current, locale: Locale = .current, reference: Date? = nil, impliedDay: Date? = nil, limitHit: Bool = false) {
+        self.reference = reference; self.impliedDay = impliedDay; self.limitHit = limitHit; self.value = value; self.now = now; self.earliest = earliest; self.calendar = calendar; self.locale = locale
     }
 
     private var shown: Date { min(value, now) }
@@ -28,9 +30,14 @@ struct TimeSelection: Equatable {
     /// What the day label and the "ago" line count from: the reference when there is one, else the cap.
     private var clock: Date { reference ?? now }
 
-    /// nil for today, else the shared ladder (`Fmt.dayWord`) with a capital: "Yesterday", the weekday for 2-6 days, "Dec 14" for 7 or more.
+    /// nil for today (or for `impliedDay` when set), "Today" if `shown` is today when `impliedDay` is another day,
+    /// else the shared ladder (`Fmt.dayWord`) with a capital: "Yesterday", the weekday for 2-6 days, "Dec 14" for 7 or more.
     var dayLabel: String? {
-        Fmt.dayWord(shown, now: clock, calendar: calendar, locale: locale).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        if let impliedDay {
+            if calendar.isDate(shown, inSameDayAs: impliedDay) { return nil }
+            if calendar.isDate(shown, inSameDayAs: clock) { return "Today" }
+        }
+        return Fmt.dayWord(shown, now: clock, calendar: calendar, locale: locale).map { $0.prefix(1).uppercased() + $0.dropFirst() }
     }
 
     /// "now", "12 min ago", "1 h 50 min ago", "2 h ago", "2 days ago"; "now · can't be later" right after the cap stopped a change.
@@ -109,6 +116,8 @@ struct TimeSelector: View {
     var accent: Color = Theme.lavender
     /// The label and "7 h 45 min ago" on one line, the big time below it (the night card, whose labels are long).
     var timeBelow = false
+    /// The calendar day the surrounding section heading already names, so repeating that day word beside the time is suppressed.
+    var impliedDay: Date? = nil
 
     @State private var limitAt: Date?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -134,7 +143,7 @@ struct TimeSelector: View {
     }
 
     private func selection(at t: Date) -> TimeSelection {
-        TimeSelection(value: date, now: t, earliest: earliest, reference: reference?(), limitHit: TimeSelection.limitNoteVisible(hitAt: limitAt, now: t))
+        TimeSelection(value: date, now: t, earliest: earliest, reference: reference?(), impliedDay: impliedDay, limitHit: TimeSelection.limitNoteVisible(hitAt: limitAt, now: t))
     }
 
     var body: some View {
@@ -192,21 +201,39 @@ struct TimeSelector: View {
         } else if Self.stacksTime(typeSize) {
             VStack(alignment: .leading, spacing: 4) { labels; timeButton(s) }.frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s) }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 0) {
+                    labels.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
+                    timeButton(s, fixedReadout: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    labels
+                    timeButton(s)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
-    private func timeButton(_ s: TimeSelection) -> some View {
+    private func timeButton(_ s: TimeSelection, fixedReadout: Bool = false) -> some View {
         Button { wheelValue = min(date, now()); wheelOpen = true } label: {
-            // at the accessibility sizes of the night card the day sits above the time ("Yester / day" would wrap beside it)
-            let dayAbove = timeBelow && Self.stacksTime(typeSize)
-            let dayText = s.dayLabel.map { Text($0).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun) }
+            // at the accessibility sizes the day sits above the time ("Yester / day" would wrap beside it)
+            let dayAbove = Self.stacksTime(typeSize)
+            let dayText = s.dayLabel.map {
+                Text($0).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 if dayAbove, let dayText { dayText }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !dayAbove, let dayText { dayText }
-                    Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
-                        .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                    if fixedReadout {
+                        Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false).accessibilityIdentifier("\(id).readout")
+                    } else {
+                        Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                    }
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sheetDim)
                 }
             }

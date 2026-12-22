@@ -512,6 +512,13 @@ struct BackfillDraft: Equatable {
 
     /// "Add today's naps" before midnight, "Add yesterday's naps" after it.
     var napsHeading: String { calendar.component(.hour, from: now()) < 6 ? "Add yesterday's naps" : "Add today's naps" }
+    /// The calendar day named by `napsHeading` (yesterday before 6 AM, else today).
+    var napsHeadingDay: Date {
+        let t = now()
+        return calendar.component(.hour, from: t) < 6
+            ? (calendar.date(byAdding: .day, value: -1, to: t) ?? t.addingTimeInterval(-86_400))
+            : t
+    }
 
     func setBedtime(_ d: Date) { backfill.bedtime = d; }
     func setWakeTime(_ d: Date) { backfill.wakeTime = d; }

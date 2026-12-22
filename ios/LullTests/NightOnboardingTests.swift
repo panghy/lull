@@ -760,4 +760,35 @@ import SwiftData
             "You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead."
         )
     }
+
+    // MARK: LUL-146 naps heading day
+
+    func testNapsHeadingDayMatchesNapsHeadingBeforeAndAfterSix() async throws {
+        let (at0315, _, _) = try await make(now: at(9, 3, 15))
+        XCTAssertEqual(at0315.napsHeading, "Add yesterday's naps")
+        let headingDay0315 = at0315.napsHeadingDay
+        XCTAssertTrue(cal.isDate(headingDay0315, inSameDayAs: at(8, 12)))
+
+        // Paired with TimeSelection at 03:15: a nap from yesterday drops "Yesterday", one after midnight shows "Today".
+        let en = Locale(identifier: "en_US")
+        let yesterdayNap = TimeSelection(value: at(8, 17, 10), now: at(9, 3, 15), calendar: cal, locale: en, impliedDay: headingDay0315)
+        XCTAssertNil(yesterdayNap.dayLabel)
+        XCTAssertFalse(yesterdayNap.hintWarns)
+
+        let afterMidnightNap = TimeSelection(value: at(9, 0, 15), now: at(9, 3, 15), calendar: cal, locale: en, impliedDay: headingDay0315)
+        XCTAssertEqual(afterMidnightNap.dayLabel, "Today")
+        XCTAssertTrue(afterMidnightNap.hintWarns)
+
+        let (at0559, _, _) = try await make(now: at(9, 5, 59))
+        XCTAssertEqual(at0559.napsHeading, "Add yesterday's naps")
+        XCTAssertTrue(cal.isDate(at0559.napsHeadingDay, inSameDayAs: at(8, 12)))
+
+        let (at0600, _, _) = try await make(now: at(9, 6, 0))
+        XCTAssertEqual(at0600.napsHeading, "Add today's naps")
+        XCTAssertTrue(cal.isDate(at0600.napsHeadingDay, inSameDayAs: at(9, 12)))
+
+        let (at2100, _, _) = try await make(now: at(8, 21, 0))
+        XCTAssertEqual(at2100.napsHeading, "Add today's naps")
+        XCTAssertTrue(cal.isDate(at2100.napsHeadingDay, inSameDayAs: at(8, 12)))
+    }
 }
