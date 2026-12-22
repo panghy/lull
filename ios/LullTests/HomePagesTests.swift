@@ -111,4 +111,128 @@ import XCTest
         XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: .nan))
         XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: .infinity))
     }
+
+    // MARK: LUL-148: HomeLaunchReadiness, cold-launch pager resnap, and non-negative RingMetrics / HomeFit
+
+    /// Compact pinned Home stays hidden until all five frame-1 measurements settle: `fit.measured`, `hasPageInsets`, `homeScroll.visible > 0`,
+    /// `(!hasZoneBar || zoneBarHeight > 0)`, and `pagerAligned`. Non-pinned layouts are immediately ready.
+    func testHomeLaunchReadinessRequiresAllFiveConditionsBeforeReveal() {
+        var r = HomeLaunchReadiness()
+        XCTAssertFalse(r.pagerAligned)
+        XCTAssertFalse(r.hasSettled)
+        XCTAssertFalse(r.timedOut)
+        XCTAssertTrue(r.needsFallbackTimer)
+
+        // Non-pinned layouts (rail/wide) never block on phone-only measurements
+        XCTAssertTrue(r.isReady(pinned: false, fitMeasured: false, hasPageInsets: false, scrollVisible: 0, hasZoneBar: true, zoneBarHeight: 0))
+
+        // Missing pagerAligned
+        XCTAssertFalse(r.isReady(pinned: true, fitMeasured: true, hasPageInsets: true, scrollVisible: 420, hasZoneBar: false, zoneBarHeight: 0))
+
+        r.markPagerAligned()
+        XCTAssertTrue(r.pagerAligned)
+
+        // Missing each individual condition blocks readiness
+        XCTAssertFalse(r.isReady(pinned: true, fitMeasured: false, hasPageInsets: true, scrollVisible: 420, hasZoneBar: false, zoneBarHeight: 0), "requires fit.measured")
+        XCTAssertFalse(r.isReady(pinned: true, fitMeasured: true, hasPageInsets: false, scrollVisible: 420, hasZoneBar: false, zoneBarHeight: 0), "requires hasPageInsets")
+        XCTAssertFalse(r.isReady(pinned: true, fitMeasured: true, hasPageInsets: true, scrollVisible: 0, hasZoneBar: false, zoneBarHeight: 0), "requires homeScroll.visible > 0")
+        XCTAssertFalse(r.isReady(pinned: true, fitMeasured: true, hasPageInsets: true, scrollVisible: 420, hasZoneBar: true, zoneBarHeight: 0), "requires zoneBarHeight > 0 when hasBar")
+
+        // All conditions met without zone bar
+        XCTAssertTrue(r.isReady(pinned: true, fitMeasured: true, hasPageInsets: true, scrollVisible: 420, hasZoneBar: false, zoneBarHeight: 0))
+        // All conditions met with zone bar measured
+        XCTAssertTrue(r.isReady(pinned: true, fitMeasured: true, hasPageInsets: true, scrollVisible: 420, hasZoneBar: true, zoneBarHeight: 68))
+    }
+
+    /// Once settled or timed out (300 ms), Home never re-hides; zone-bar animations stay off during launch and whenever Reduce Motion is on.
+    func testHomeLaunchReadinessLatchesSettledTimeoutFallbackAndZoneBarAnimation() {
+        XCTAssertEqual(HomeLaunchReadiness.fallbackTimeout, .milliseconds(300))
+
+        var r = HomeLaunchReadiness()
+        XCTAssertFalse(r.allowsZoneBarAnimation(reduceMotion: false), "no zone-bar animation during launch")
+        XCTAssertFalse(r.allowsZoneBarAnimation(reduceMotion: true), "no zone-bar animation with Reduce Motion")
+
+        r.markSettled()
+        XCTAssertTrue(r.hasSettled)
+        XCTAssertFalse(r.needsFallbackTimer)
+        XCTAssertTrue(r.allowsZoneBarAnimation(reduceMotion: false), "normal post-launch animation resumes")
+        XCTAssertFalse(r.allowsZoneBarAnimation(reduceMotion: true), "Reduce Motion always suppresses animation")
+        XCTAssertTrue(r.isReady(pinned: true, fitMeasured: false, hasPageInsets: false, scrollVisible: 0, hasZoneBar: true, zoneBarHeight: 0),
+                      "latched settled state never re-hides Home on live updates")
+
+        var timed = HomeLaunchReadiness()
+        timed.markTimedOut()
+        XCTAssertTrue(timed.timedOut)
+        XCTAssertTrue(timed.hasSettled)
+        XCTAssertFalse(timed.needsFallbackTimer)
+        XCTAssertTrue(timed.isReady(pinned: true, fitMeasured: false, hasPageInsets: false, scrollVisible: 0, hasZoneBar: true, zoneBarHeight: 0),
+                      "300 ms fallback guarantees Home reveals")
+    }
+
+    /// LUL-148 cold-launch `old.width == 0` pager resnap catches folded Duo `x: 340 -> 466` on mount while preserving LUL-144 resume guards.
+    func testShouldResnapCoversColdLaunchOldWidthZeroAndPreservesLul144() {
+        // Cold launch (`pagerAligned == false`): runs even when `oldWidth == 0` so Duo `x: 340 -> 466` snaps immediately before reveal
+        XCTAssertTrue(HomePages.shouldResnap(pagerAligned: false, isActive: true, oldWidth: 0, newWidth: 466))
+        XCTAssertEqual(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 340), 466,
+                       "exact folded Duo initial wipe: (3*382 - 466)/2 = 340 snaps to 466")
+        XCTAssertNil(HomePages.resnapOffsetX(page: HomePages.ring, mode: .compact, pageWidth: 466, currentOffsetX: 466),
+                     "once at 466, resnapOffsetX returns nil so pagerAligned latches true")
+
+        // Non-positive or non-finite container widths never trigger resnap
+        XCTAssertFalse(HomePages.shouldResnap(pagerAligned: false, isActive: true, oldWidth: 0, newWidth: 0))
+        XCTAssertFalse(HomePages.shouldResnap(pagerAligned: false, isActive: true, oldWidth: 0, newWidth: -10))
+        XCTAssertFalse(HomePages.shouldResnap(pagerAligned: false, isActive: true, oldWidth: 0, newWidth: .nan))
+        XCTAssertFalse(HomePages.shouldResnap(pagerAligned: false, isActive: true, oldWidth: 0, newWidth: .infinity))
+
+        // Post-launch (`pagerAligned == true`): normal user swipe at steady width does NOT resnap
+        XCTAssertFalse(HomePages.shouldResnap(pagerAligned: true, isActive: true, oldWidth: 466, newWidth: 466))
+        XCTAssertFalse(HomePages.shouldResnap(pagerAligned: true, isActive: true, oldWidth: 0, newWidth: 466))
+
+        // Post-launch LUL-144: inactive/background or width change still triggers resnap
+        XCTAssertTrue(HomePages.shouldResnap(pagerAligned: true, isActive: false, oldWidth: 466, newWidth: 466))
+        XCTAssertTrue(HomePages.shouldResnap(pagerAligned: true, isActive: true, oldWidth: 466, newWidth: 867))
+        XCTAssertTrue(HomePages.shouldResnap(pagerAligned: true, isActive: true, oldWidth: 867, newWidth: 466))
+    }
+
+    /// LUL-148 SHOULD 1: `isPagerGeometryAligned` refuses to latch `pagerAligned` while folded Duo pages are still measured at safe width
+    /// (`contentWidth = 3 * 382 = 1146`), and passes only once `.containerRelativeFrame(.horizontal)` widens them to `1398` (`3 * 466`).
+    func testIsPagerGeometryAlignedRequiresFullMultiPageContentWidth() {
+        // Folded Duo: 3 pages still at safe width 382 (contentWidth = 1146) -> NOT aligned even if offsetX is already 466
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: 1146, offsetX: 466))
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: 1146, offsetX: 340))
+
+        // Folded Duo: 3 pages widened to full 466 each (contentWidth = 1398), offsetX still drifted at 340 -> NOT aligned
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: 1398, offsetX: 340))
+
+        // Folded Duo: full contentWidth (1398, or within 1 pt tolerance) AND offsetX aligned at 466 -> aligned
+        XCTAssertTrue(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: 1398, offsetX: 466))
+        XCTAssertTrue(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: 1397, offsetX: 466))
+
+        // Ordinary iPhone (402 pt wide, 3 pages = 1206)
+        XCTAssertTrue(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 402, contentWidth: 1206, offsetX: 402))
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 402, contentWidth: 0, offsetX: 402))
+
+        // Invalid / non-finite values never latch aligned
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 0, contentWidth: 1398, offsetX: 0))
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: .nan, offsetX: 466))
+        XCTAssertFalse(HomePages.isPagerGeometryAligned(page: HomePages.ring, mode: .compact, pageWidth: 466, contentWidth: 1398, offsetX: .nan))
+    }
+
+    /// LUL-148: `RingMetrics` and `HomeFit.fit` guard against zero/negative widths so `side` never reports `-40`.
+    func testRingMetricsAndHomeFitNeverProduceNegativeSide() {
+        XCTAssertEqual(RingMetrics(width: 0).side, 0)
+        XCTAssertEqual(RingMetrics(width: -10).side, 0)
+        XCTAssertEqual(RingMetrics(width: 20).side, 0, "narrower than 40 pt side margins clamps to 0")
+        XCTAssertEqual(RingMetrics.side(mode: .compact, columnWidth: 0, availableHeight: 644), 0)
+        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 0, availableHeight: 644), 0)
+        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 600, availableHeight: 0), 0)
+
+        let zeroFit = HomeFit.fit(widthSide: 0, pageHeight: 644, zoneBarHeight: 0, restHeight: 150)
+        XCTAssertEqual(zeroFit.side, 0)
+        XCTAssertFalse(zeroFit.measured)
+
+        let negFit = HomeFit.fit(widthSide: -40, pageHeight: 644, zoneBarHeight: 0, restHeight: 150)
+        XCTAssertEqual(negFit.side, 0)
+        XCTAssertFalse(negFit.measured)
+    }
 }

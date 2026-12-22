@@ -136,8 +136,10 @@ struct RingMetrics: Equatable {
     /// The largest ring box on the iPad (the 13 inch in landscape).
     static let padMaxSide = 760.0
     static func side(mode: LayoutMode, columnWidth: Double, availableHeight: Double) -> Double {
-        if mode == .compact { return min(columnWidth - 40, 380) }
-        return min(columnWidth, availableHeight * DayRingLayout.aspectRatio, padMaxSide)
+        guard columnWidth > 0 else { return 0 }
+        if mode == .compact { return max(0, min(columnWidth - 40, 380)) }
+        guard availableHeight > 0 else { return 0 }
+        return max(0, min(columnWidth, availableHeight * DayRingLayout.aspectRatio, padMaxSide))
     }
 
     var layout: DayRingLayout { DayRingLayout(boxWidth: CGFloat(side)) }
@@ -176,13 +178,69 @@ struct HomeFit: Equatable {
     static func zoneBarHeight(shown: Bool, measured: Double) -> Double { shown ? measured : 0 }
 
     static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
+        let clampedWidth = max(0, widthSide)
+        guard clampedWidth > 0 else { return HomeFit(side: 0, zoneBarPinned: true, measured: false) }
         func side(pinned: Double) -> Double { (pageHeight - pinned - overhead - externalChipHeight) * DayRingLayout.aspectRatio }
-        let floor = min(widthSide, minSide)
+        let floor = min(clampedWidth, minSide)
         let withBar = side(pinned: zoneBarHeight + (zoneBarHeight > 0 ? pinnedSpacing : 0) + restHeight)
         let measured = restHeight > 0
-        if withBar >= widthSide { return HomeFit(side: widthSide, zoneBarPinned: true, measured: measured) }
+        if withBar >= clampedWidth { return HomeFit(side: clampedWidth, zoneBarPinned: true, measured: measured) }
         if withBar >= floor { return HomeFit(side: withBar, zoneBarPinned: true, measured: measured) }
-        return HomeFit(side: min(widthSide, max(floor, side(pinned: restHeight))), zoneBarPinned: false, measured: measured)
+        return HomeFit(side: min(clampedWidth, max(floor, side(pinned: restHeight))), zoneBarPinned: false, measured: measured)
+    }
+}
+
+/// LUL-148: decides when the phone's Home view has finished its initial frame-1 layout measurements and pager alignment so the ring,
+/// pinned chrome, and page dots reveal once in their final positions with zero left-to-right pager wipe or vertical ring shift.
+struct HomeLaunchReadiness: Sendable, Equatable {
+    static let fallbackTimeout: Duration = .milliseconds(300)
+
+    /// Whether the horizontal pager has settled onto `homePage` on initial mount (including when `old.width == 0`).
+    private(set) var pagerAligned: Bool = false
+    /// Bounded fallback so zero-height or unusual harness environments never keep Home hidden indefinitely.
+    private(set) var timedOut: Bool = false
+    /// Latches true once Home has revealed, so subsequent live updates (e.g. zone bar appearing on the hour) never re-hide Home
+    /// and can resume normal post-launch animations.
+    private(set) var hasSettled: Bool = false
+
+    /// Evaluates whether all frame-1 measurements for the pinned phone layout are complete.
+    func isReady(
+        pinned: Bool,
+        fitMeasured: Bool,
+        hasPageInsets: Bool,
+        scrollVisible: Double,
+        hasZoneBar: Bool,
+        zoneBarHeight: Double
+    ) -> Bool {
+        if !pinned || hasSettled || timedOut { return true }
+        return fitMeasured
+            && hasPageInsets
+            && scrollVisible > 0
+            && (!hasZoneBar || zoneBarHeight > 0)
+            && pagerAligned
+    }
+
+    /// Whether the 300 ms fallback timer still needs to run.
+    var needsFallbackTimer: Bool {
+        !hasSettled && !timedOut
+    }
+
+    /// Whether the zone bar's `.easeInOut(duration: 0.25)` animation is allowed (never during initial launch, never with Reduce Motion).
+    func allowsZoneBarAnimation(reduceMotion: Bool) -> Bool {
+        hasSettled && !reduceMotion
+    }
+
+    mutating func markPagerAligned() {
+        pagerAligned = true
+    }
+
+    mutating func markSettled() {
+        hasSettled = true
+    }
+
+    mutating func markTimedOut() {
+        timedOut = true
+        hasSettled = true
     }
 }
 
@@ -937,6 +995,23 @@ enum HomePages {
     static func resnapOffsetX(page: Int?, mode: LayoutMode, pageWidth: CGFloat, currentOffsetX: CGFloat) -> CGFloat? {
         guard currentOffsetX.isFinite, let expected = expectedOffsetX(page: page, mode: mode, pageWidth: pageWidth) else { return nil }
         return abs(currentOffsetX - expected) > 1 ? expected : nil
+    }
+    /// LUL-148: whether a horizontal pager geometry update should run `resnapPagerIfNeeded` and/or mark initial alignment complete.
+    /// Runs on initial unaligned frames (including `oldWidth == 0` when UIKit initially lays out pages at safe width inside the
+    /// wider scroll container), and preserves LUL-144's inactive/resize resnap guards after launch.
+    static func shouldResnap(pagerAligned: Bool, isActive: Bool, oldWidth: CGFloat, newWidth: CGFloat) -> Bool {
+        guard newWidth.isFinite, newWidth > 0 else { return false }
+        if !pagerAligned { return true }
+        return !isActive || (oldWidth > 0 && abs(newWidth - oldWidth) >= 1)
+    }
+    /// LUL-148: true only once the horizontal pager's content has reached full multi-page width (`pages(mode).count * pageWidth`)
+    /// AND `offsetX` sits on `page`. Prevents latching `pagerAligned` while folded Duo pages are still measured at safe width
+    /// (e.g. `3 * 382 = 1146`) before `.containerRelativeFrame(.horizontal)` widens them to `3 * 466 = 1398`.
+    static func isPagerGeometryAligned(page: Int?, mode: LayoutMode, pageWidth: CGFloat, contentWidth: CGFloat, offsetX: CGFloat) -> Bool {
+        guard pageWidth.isFinite, pageWidth > 0, contentWidth.isFinite, offsetX.isFinite else { return false }
+        let expectedContentWidth = CGFloat(pages(mode).count) * pageWidth
+        guard contentWidth >= expectedContentWidth - 1 else { return false }
+        return resnapOffsetX(page: page, mode: mode, pageWidth: pageWidth, currentOffsetX: offsetX) == nil
     }
 }
 

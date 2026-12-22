@@ -30,6 +30,39 @@ enum VerticalBar {
         return 0
     }
 
+    /// Whether this OS version can host a system vertical bar (`UIVerticalBarEdge`, iOS 27.1+).
+    static var platformSupportsVerticalBar: Bool {
+        if #available(iOS 27.1, *) { return true }
+        return false
+    }
+
+    /// LUL-148: synchronously reads the vertical bar's edge before `RootView`'s first paint so folded iPhone Duo cold launches never
+    /// briefly mount the non-bar `TabBarView` branch before `VerticalBarEdgeReader` fires.
+    @MainActor
+    static func initialEdge() -> Int {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LULL_VERTICAL_BAR"] == "0" { return 0 }
+        if let e = debugEdge { return e }
+        #endif
+        if #available(iOS 27.1, *) {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                if let keyEdge = windowScene.windows.first(where: \.isKeyWindow)?.traitCollection.verticalBarEdge.rawValue,
+                   keyEdge != 0 {
+                    return Int(keyEdge)
+                }
+                let sceneEdge = Int(windowScene.traitCollection.verticalBarEdge.rawValue)
+                if sceneEdge != 0 { return sceneEdge }
+                if let anyWindowEdge = windowScene.windows.lazy.map({ Int($0.traitCollection.verticalBarEdge.rawValue) }).first(where: { $0 != 0 }) {
+                    return anyWindowEdge
+                }
+            }
+            let currentEdge = Int(UITraitCollection.current.verticalBarEdge.rawValue)
+            if currentEdge != 0 { return currentEdge }
+        }
+        return 0
+    }
+
     /// LULL_VERTICAL_BAR_EDGE=1|2 (debug builds on the mock server only): the edge the reader reports, so a simulator without the Duo's
     /// runtime can stand in for it (with LULL_WINDOW and LULL_SAFE_TRAILING).
     static var debugEdge: Int? {
@@ -55,31 +88,52 @@ extension EnvironmentValues {
 struct VerticalBarEdgeReader: UIViewRepresentable {
     @Binding var edge: Int
     var scenePhase: ScenePhase = .active
+    /// LUL-148: notified on each probe report `(reported, hasWindow, isActive)` so `RootLaunchGate` can mark the edge resolved even
+    /// when the resolved edge is `0` (ordinary iPhones on iOS 27.1+).
+    var onReport: (@MainActor (_ reported: Int, _ hasWindow: Bool, _ isActive: Bool) -> Void)? = nil
 
-    private func bind(_ v: Probe) {
-        let phase = scenePhase
-        v.onChange = { e, hasWindow, isActive in
-            DispatchQueue.main.async {
-                let next = VerticalBar.resolvedEdge(current: edge, reported: e, hasWindow: hasWindow, isActive: isActive)
-                guard edge != next else { return }
-                if phase == .active {
-                    var t = Transaction()
-                    t.disablesAnimations = true
-                    withTransaction(t) { edge = next }
-                } else {
-                    edge = next
+    @MainActor final class Coordinator {
+        var edge: Binding<Int>
+        var onReport: (@MainActor (Int, Bool, Bool) -> Void)?
+
+        init(edge: Binding<Int>, onReport: (@MainActor (Int, Bool, Bool) -> Void)?) {
+            self.edge = edge
+            self.onReport = onReport
+        }
+
+        func handleReport(reported: Int, hasWindow: Bool, isActive: Bool) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let current = self.edge.wrappedValue
+                let next = VerticalBar.resolvedEdge(current: current, reported: reported, hasWindow: hasWindow, isActive: isActive)
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    if current != next {
+                        self.edge.wrappedValue = next
+                    }
+                    self.onReport?(reported, hasWindow, isActive)
                 }
             }
         }
     }
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator(edge: $edge, onReport: onReport)
+    }
+
     func makeUIView(context: Context) -> Probe {
         let v = Probe()
-        bind(v)
+        let coordinator = context.coordinator
+        v.onChange = { [weak coordinator] reported, hasWindow, isActive in
+            coordinator?.handleReport(reported: reported, hasWindow: hasWindow, isActive: isActive)
+        }
         return v
     }
+
     func updateUIView(_ v: Probe, context: Context) {
-        bind(v)
+        context.coordinator.edge = $edge
+        context.coordinator.onReport = onReport
         v.report()
     }
 
@@ -89,9 +143,25 @@ struct VerticalBarEdgeReader: UIViewRepresentable {
         override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; isAccessibilityElement = false }
         required init?(coder: NSCoder) { fatalError() }
         func report() {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["LULL_VERTICAL_BAR"] == "0" { onChange?(0, true, true); return }
+            #endif
             if let e = VerticalBar.debugEdge { onChange?(e, true, true); return }
             let reported: Int
-            if #available(iOS 27.1, *) { reported = Int(traitCollection.verticalBarEdge.rawValue) } else { reported = 0 }
+            if #available(iOS 27.1, *) {
+                let viewEdge = Int(traitCollection.verticalBarEdge.rawValue)
+                if viewEdge != 0 {
+                    reported = viewEdge
+                } else if let winEdge = window.map({ Int($0.traitCollection.verticalBarEdge.rawValue) }), winEdge != 0 {
+                    reported = winEdge
+                } else if let sceneEdge = window?.windowScene.map({ Int($0.traitCollection.verticalBarEdge.rawValue) }), sceneEdge != 0 {
+                    reported = sceneEdge
+                } else {
+                    reported = 0
+                }
+            } else {
+                reported = 0
+            }
             let hasWindow = window != nil
             let isActive = window?.windowScene?.activationState == .foregroundActive
             onChange?(reported, hasWindow, isActive)

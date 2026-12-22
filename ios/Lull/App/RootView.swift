@@ -23,9 +23,17 @@ struct RootView: View {
     #endif
     @State private var sheet: Sheet?
 
-    /// The tint is set before the first frame, so launch does not flash the wrong colour.
+    /// The tint is set before the first frame, so launch does not flash the wrong colour; LUL-148 also seeds the vertical bar's edge
+    /// synchronously so folded iPhone Duo cold launches never briefly mount the non-bar `TabBarView` branch.
     init(store: AppStore, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         self.store = store; self.onSignOut = onSignOut
+        let seedEdge = VerticalBar.initialEdge()
+        _verticalBarEdge = State(initialValue: seedEdge)
+        _launchGate = State(initialValue: RootLaunchGate(
+            initialEdge: seedEdge,
+            hasDebugEdge: VerticalBar.debugEdge != nil,
+            platformSupportsVerticalBar: VerticalBar.platformSupportsVerticalBar
+        ))
         TintState.shared.set(StateTint(home: store.home), animated: false)
     }
 
@@ -79,7 +87,15 @@ struct RootView: View {
     @State private var tabs = TabState()
     @State private var keyboardUp = false
     /// The system vertical bar's edge for this window (the folded iPhone Duo); unspecified on every other device.
-    @State private var verticalBarEdge = 0
+    @State private var verticalBarEdge: Int
+    /// LUL-148: defers mounting navigation chrome and pages until both window geometry and `verticalBarEdge` resolve (or 300 ms fallback).
+    @State private var launchGate: RootLaunchGate
+    private var launchReady: Bool {
+        #if DEBUG
+        if layoutProbe != nil { return windowSize != .zero }
+        #endif
+        return launchGate.isReady
+    }
     private var usesVerticalBar: Bool { VerticalBar.isAvailable(layout: layoutMode, edge: verticalBarEdge) }
     /// A phone in a rail layout in landscape with no vertical bar: the tabs dock at the bottom right (`LayoutMode.usesBottomRightPhoneDock`).
     private var usesDock: Bool {
@@ -141,33 +157,67 @@ struct RootView: View {
     var body: some View {
         // The page is one view in one place whatever the layout: only the navigation around it changes (the rail on the left in wide
         // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
+        // LUL-148: defer mounting navigation chrome and pages until both window size and verticalBarEdge resolve, showing only the outer
+        // Backdrop() while the geometry and edge probes run.
         ZStack {
-            if usesVerticalBar {
-                // the iPhone Duo folded, or unfolded in landscape: the system's tab bar in the vertical bar, each tab's page its own content
-                VerticalBarTabs(selection: selection, mode: layoutMode, openLog: openLog, logPopover: $logPopover, logPanel: logPanel,
-                                sky: { sky(for: $0) }, content: { pageView($0) })
+            if launchReady {
+                ZStack {
+                    if usesVerticalBar {
+                        // the iPhone Duo folded, or unfolded in landscape: the system's tab bar in the vertical bar, each tab's page its own content
+                        VerticalBarTabs(selection: selection, mode: layoutMode, openLog: openLog, logPopover: $logPopover, logPanel: logPanel,
+                                        sky: { sky(for: $0) }, content: { pageView($0) })
+                    } else {
+                        sky(for: tabs.current)
+                        page.ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
+                    }
+                }
+                .background { shortcuts }
+                .safeAreaInset(edge: .leading, spacing: 0) {
+                    if showsLeftRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
+                    if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
+                        TabBarView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel)
+                    } else if usesDock && !keyboardUp {
+                        PhoneDockView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets)
+                    }
+                }
             } else {
-                sky(for: tabs.current)
-                page.ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
+                Color.clear
             }
         }
-            .background { shortcuts }
-            .safeAreaInset(edge: .leading, spacing: 0) {
-                if showsLeftRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
+        .animation(nil, value: launchReady)
+        .background {
+            VerticalBarEdgeReader(edge: $verticalBarEdge, scenePhase: scenePhase) { reported, hasWindow, _ in
+                var updated = launchGate
+                updated.receiveEdgeReport(reported: reported, hasWindow: hasWindow)
+                if updated != launchGate { launchGate = updated }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
-                if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
-                    TabBarView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel)
-                } else if usesDock && !keyboardUp {
-                    PhoneDockView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets)
-                }
+            .allowsHitTesting(false)
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { next in
+            geometry.receiveSize(next)
+            var updated = launchGate
+            updated.receiveWindowSize(geometry.activeSize)
+            if updated != launchGate {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { launchGate = updated }
             }
-            .background { VerticalBarEdgeReader(edge: $verticalBarEdge, scenePhase: scenePhase).allowsHitTesting(false) }
-
-            .opacity(windowSize == .zero ? 0 : 1)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { geometry.receiveSize($0) }
+        }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { geometry.receiveSafeInsets($0) }
+        .task(id: launchGate.needsFallbackTimer) {
+            #if DEBUG
+            if layoutProbe != nil { return }
+            #endif
+            guard launchGate.needsFallbackTimer else { return }
+            try? await Task.sleep(for: RootLaunchGate.fallbackTimeout)
+            guard !Task.isCancelled, !launchGate.edgeResolved else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { launchGate.markTimedOut() }
+        }
         .environment(\.headerTop, EdgeMargins.top(safeTop: windowSafeInsets.top, mode: layoutMode, cornerFlow: cornerFlow))
         .environment(\.topRightStatusClearance, LayoutMode.topRightStatusClearance(cornerFlow: cornerFlow, safeTop: windowSafeInsets.top))
         .environment(\.windowSafeInsets, windowSafeInsets)
