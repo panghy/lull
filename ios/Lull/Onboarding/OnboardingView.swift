@@ -441,7 +441,7 @@ struct BackfillStep: View {
             }
             Text(model.oneLineExample).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         } else {
-            Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            Text(model.oneLineDisabledHint).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("oneLineDisabledHint")
         }
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue", enabled: model.canContinueBackfill, disabledHint: "Choose one first") { Task { await model.writeBackfill() } }

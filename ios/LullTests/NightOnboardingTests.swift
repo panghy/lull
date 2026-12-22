@@ -739,4 +739,25 @@ import SwiftData
         XCTAssertFalse(rearm.oneLineVisible)
         XCTAssertTrue(rearm.lineConflict, "adding a nap again re-arms the conflict")
     }
+
+    func testOneLineDisabledHintUsesNightCopyAtNightAndDayCopyDuringTheDay() async throws {
+        let (night, _, _) = try await make(now: at(9, 3, 15))
+        night.chooseNight(.asleep)
+        night.addNap()
+        XCTAssertTrue(night.nightMode)
+        XCTAssertFalse(night.oneLineVisible)
+        XCTAssertEqual(
+            night.oneLineDisabledHint,
+            "You added naps, so the one-line box is off. Remove the naps to write a line instead."
+        )
+
+        let (day, _, _) = try await make(now: at(9, 7, 0))
+        day.addNap()
+        XCTAssertFalse(day.nightMode)
+        XCTAssertFalse(day.oneLineVisible)
+        XCTAssertEqual(
+            day.oneLineDisabledHint,
+            "You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead."
+        )
+    }
 }
