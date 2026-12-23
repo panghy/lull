@@ -1424,3 +1424,59 @@ describe("LUL-142: totals.feedGaps", () => {
     expect(totals.feedGaps.underMinByMin).toBe(30);
   });
 });
+
+describe("LUL-124: post-pre-5:00-waking night sleep in computePlanTotals", () => {
+  const now = new Date("2026-12-08T09:00:00-05:00");
+
+  it("counts 04:50 -> 05:05 (15 min) and 04:50 -> 05:20 (30 min) as nightMin rather than naps", () => {
+    const s1 = ev("sleep", "2026-12-07T20:00:00-05:00", "2026-12-08T04:50:00-05:00");
+    const s2_15m = ev("sleep", "2026-12-08T05:05:00-05:00", "2026-12-08T07:00:00-05:00");
+    const t15 = computePlanTotals({ events: [s1, s2_15m], rows: [], now, timeZone: NY });
+    // 00:00-04:50 (290 min) + 05:05-07:00 (115 min) = 405 min night; 0 naps
+    expect(t15.calendarDay.sleep.nightMin.logged).toBe(290 + 115);
+    expect(t15.calendarDay.sleep.naps.loggedCount).toBe(0);
+    expect(t15.calendarDay.sleep.naps.loggedMin).toBe(0);
+    expect(t15.dayAndNight.naps.loggedCount).toBe(0);
+
+    const s2_30m = ev("sleep", "2026-12-08T05:20:00-05:00", "2026-12-08T06:45:00-05:00");
+    const t30 = computePlanTotals({ events: [s1, s2_30m], rows: [], now, timeZone: NY });
+    expect(t30.calendarDay.sleep.nightMin.logged).toBe(290 + 85);
+    expect(t30.calendarDay.sleep.naps.loggedCount).toBe(0);
+    expect(t30.dayAndNight.naps.loggedCount).toBe(0);
+  });
+
+  it("counts 04:50 -> 05:25 (35 min), 05:10 -> 05:15, deleted waking, and day_start-broken sleep as naps", () => {
+    const s1 = ev("sleep", "2026-12-07T20:00:00-05:00", "2026-12-08T04:50:00-05:00");
+    const s2_35m = ev("sleep", "2026-12-08T05:25:00-05:00", "2026-12-08T06:45:00-05:00");
+    const t35 = computePlanTotals({ events: [s1, s2_35m], rows: [], now, timeZone: NY });
+    expect(t35.calendarDay.sleep.nightMin.logged).toBe(290);
+    expect(t35.calendarDay.sleep.naps.loggedCount).toBe(1);
+    expect(t35.calendarDay.sleep.naps.loggedMin).toBe(80);
+
+    const s1Late = ev("sleep", "2026-12-07T20:00:00-05:00", "2026-12-08T05:10:00-05:00");
+    const s2AfterLate = ev("sleep", "2026-12-08T05:15:00-05:00", "2026-12-08T06:30:00-05:00");
+    const tLate = computePlanTotals({ events: [s1Late, s2AfterLate], rows: [], now, timeZone: NY });
+    expect(tLate.calendarDay.sleep.nightMin.logged).toBe(310);
+    expect(tLate.calendarDay.sleep.naps.loggedCount).toBe(1);
+    expect(tLate.calendarDay.sleep.naps.loggedMin).toBe(75);
+
+    const s1Deleted = ev(
+      "sleep",
+      "2026-12-07T20:00:00-05:00",
+      "2026-12-08T04:50:00-05:00",
+      {},
+      { deletedAt: new Date("2026-12-08T04:52:00-05:00") },
+    );
+    const s2 = ev("sleep", "2026-12-08T05:05:00-05:00", "2026-12-08T07:00:00-05:00");
+    const tDel = computePlanTotals({ events: [s1Deleted, s2], rows: [], now, timeZone: NY });
+    expect(tDel.calendarDay.sleep.nightMin.logged).toBe(0);
+    expect(tDel.calendarDay.sleep.naps.loggedCount).toBe(1);
+    expect(tDel.calendarDay.sleep.naps.loggedMin).toBe(115);
+
+    const ds = ev("day_start", "2026-12-08T04:55:00-05:00");
+    const tDs = computePlanTotals({ events: [s1, ds, s2], rows: [], now, timeZone: NY });
+    expect(tDs.calendarDay.sleep.nightMin.logged).toBe(290);
+    expect(tDs.calendarDay.sleep.naps.loggedCount).toBe(1);
+    expect(tDs.calendarDay.sleep.naps.loggedMin).toBe(115);
+  });
+});

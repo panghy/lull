@@ -1210,18 +1210,18 @@ describe("LUL-121: a waking around 5:00 (why Awake in the night is offered only 
     expect(down.body.update.plan.night).toEqual(open);
     const call = ctx.openrouter.chats.at(-1)!;
     expect(call.context.night).toMatchObject({ open: true, sleepEventId: first.id });
-    // But what goes by the start of a sleep calls it a nap: the day state the model reads...
-    expect(call.context.today.napsSoFar).toBe(1);
+    // LUL-124: 05:05 is within 30 min of the 04:50 pre-5:00 night waking, so day state does NOT call it a nap...
+    expect(call.context.today.napsSoFar).toBe(0);
 
-    // ...and, after the 7:00 wake that ends the night, the daily summary.
+    // ...and, after the 7:00 wake that ends the night, the daily summary counts 05:05-07:00 as night sleep.
     ctx.setNow(utc("07:00"));
     ctx.openrouter.script(calls(plan(NEXT_DAY, "Good morning."), reply("Good morning.")));
     const woke = await push(session.token, [{ ...back, endAt: at("07:00") }]);
     expect(woke.body.update.plan.night).toEqual({ ...open, endedAt: utc("07:00") });
     const context = await loadContext(ctx.db, session.family.id, ctx.now(), session.baby.id);
     expect(context.day.dayStart?.toISOString()).toBe(utc("07:00"));
-    expect(context.yesterday).toMatchObject({ nightSleepMin: 530, nightWakings: 0 });
-    expect(context.today).toMatchObject({ napCount: 1, daySleepMin: 115 });
+    expect(context.yesterday).toMatchObject({ nightSleepMin: 530 + 115, nightWakings: 1 });
+    expect(context.today).toMatchObject({ napCount: 0, daySleepMin: 0 });
   });
 });
 
