@@ -63,6 +63,7 @@ struct LogListView: View {
     private var selected: EventDTO? { selectedID.flatMap { id in store.events.first { $0.id == id && !$0.deleted } } }
     @Environment(\.layoutMode) private var mode
     @Environment(\.contentWidth) private var contentWidth
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
     @State private var selection: HistorySelection
@@ -132,6 +133,16 @@ struct LogListView: View {
             ? CGFloat(LayoutMode.secondaryPaneWidth) - LogDetail.splitDividerGutter : CGFloat(contentWidth)
     }
 
+    /// LUL-141: in the narrow iPad History split sidebar at AX sizes, place the baby picker above the week row instead of
+    /// squeezing it beside the centred "History" title (where 100 pt truncated even "Baby" to "B…").
+    static func showsBabyChipInHeader(mode: LayoutMode, contentWidth: Double, dynamicTypeSize: DynamicTypeSize) -> Bool {
+        LogDetail.usesSplit(mode, contentWidth: contentWidth) && dynamicTypeSize.isAccessibilitySize
+    }
+
+    private var showsBabyChipInHeader: Bool {
+        Self.showsBabyChipInHeader(mode: mode, contentWidth: contentWidth, dynamicTypeSize: dynamicTypeSize)
+    }
+
     private var listPane: some View {
         NavigationStack {
             List {
@@ -190,9 +201,15 @@ struct LogListView: View {
             })
             // the week row stays under the title; the list fades out under it
             .safeAreaBar(edge: .top) {
-                HistoryWeekRow(selection: selection, today: store.now, calendar: store.calendar, marked: marked,
-                               showCalendar: $showCalendar, calendarIsPopover: calendarIsPopover) { calendarView }
-                    .padding(.horizontal, 16).padding(.bottom, 6)
+                VStack(alignment: .leading, spacing: 8) {
+                    if showsBabyChipInHeader {
+                        BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings,
+                                 probe: "historyChip", allowsAccessibilityWrap: true)
+                    }
+                    HistoryWeekRow(selection: selection, today: store.now, calendar: store.calendar, marked: marked,
+                                   showCalendar: $showCalendar, calendarIsPopover: calendarIsPopover) { calendarView }
+                }
+                .padding(.horizontal, 16).padding(.bottom, 6)
             }
             .sheet(isPresented: Binding(get: { showCalendar && !calendarIsPopover }, set: { showCalendar = $0 })) {
                 calendarView.presentationDetents([.medium, .large]).presentationBackground(.regularMaterial)
@@ -202,13 +219,15 @@ struct LogListView: View {
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // whose log this is: the same chip and switcher as Home
-                ToolbarItem(placement: .topBarLeading) {
-                    // its ideal width, capped to stay clear of the title: a long name truncates as on Home (LUL-98); the bar's own
-                    // offer would squeeze the name away
-                    BabyChipBarWidth(max: BabyChipBarWidth.max(paneWidth: listPaneWidth)) {
-                        BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings, probe: "historyChip")
-                    }
-                }.sharedBackgroundVisibility(.hidden)
+                if !showsBabyChipInHeader {
+                    ToolbarItem(placement: .topBarLeading) {
+                        // its ideal width, capped to stay clear of the title: a long name truncates as on Home (LUL-98); the bar's own
+                        // offer would squeeze the name away
+                        BabyChipBarWidth(max: BabyChipBarWidth.max(paneWidth: listPaneWidth)) {
+                            BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings, probe: "historyChip")
+                        }
+                    }.sharedBackgroundVisibility(.hidden)
+                }
                 if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } }
             }
             .sheet(item: $editing) { e in EventEditor(store: store, event: e).formSheet() }

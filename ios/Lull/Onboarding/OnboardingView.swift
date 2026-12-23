@@ -222,8 +222,20 @@ struct BabyCardFields: View {
             Field { DatePicker("Birth date", selection: $draft.birthDate, in: ...Date(), displayedComponents: .date).accessibilityIdentifier("birthDate") }
         } else {
             // The plan depends on the age: the date is chosen, not left at a default.
+            // LUL-141: stack label above value at AX sizes so "Choose" never splits mid-word on SE / 17 Pro at AX5.
             Button { draft.birthDateChosen = true } label: {
-                Field { HStack { Text("Birth date"); Spacer(); Text("Choose").foregroundStyle(Theme.lavender) } }
+                Field {
+                    LabelValueRow(
+                        label: Text("Birth date")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutProbe("birthDateChoose.label"),
+                        value: Text("Choose")
+                            .foregroundStyle(Theme.lavender)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutProbe("birthDateChoose.value")
+                    )
+                    .multilineTextAlignment(.leading)
+                }
             }.buttonStyle(.plain).accessibilityIdentifier("birthDateChoose")
         }
         Field {

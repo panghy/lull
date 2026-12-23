@@ -103,7 +103,7 @@ final class Lul49DreamFeedNightOnlyTests: XCTestCase {
         let feed = PlanRow(id: "f1", kind: PlanKind.feed, earliest: d(9, 45), likely: d(10), latest: d(10, 30), hardLimit: nil, why: nil,
                            gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
         let s = WatchNowState.compute(events: events, plan: PlanDTO(rows: [feed, dreamRow()]), now: d(9, 30))
-        XCTAssertEqual(s.phaseLabel, "Feed in"); XCTAssertEqual(s.subline, "feed " + WatchFmt.short(d(10)))
+        XCTAssertEqual(s.phaseLabel, "Feed in"); XCTAssertEqual(s.subline, WatchFmt.short(d(10)))
     }
 
     // MARK: 4. Night sleep regression

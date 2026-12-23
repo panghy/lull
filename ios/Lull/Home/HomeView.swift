@@ -254,10 +254,10 @@ struct HomeView: View {
                 }
             }
         case .predicted(let p):
-            RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: store.suggestedSide, calendar: store.calendar), onLog: {
+            RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: p.suggestedSide, calendar: store.calendar), onLog: {
                 // the Feeding card, prefilled: the bottle's amount and milk, or the breast feed's side; nothing is logged until it is saved
                 let milk = LogPrefs.openingMilk(last: store.prefs.savedLastMilk, feedingTypes: store.baby?.feedingTypes ?? [])
-                let f = FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: store.suggestedSide)
+                let f = FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: p.suggestedSide)
                 closeRingSheet { openPredictedFeed(f) }
             }), inPopover: inPopover)
         case .pastNap(let n):
@@ -383,7 +383,7 @@ struct HomeView: View {
     /// The ring with its centre and its tap areas.
     @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn, unit: store.volumeUnit)
+                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn, unit: store.volumeUnit, feedingTypes: store.baby?.feedingTypes ?? [])
         let palette: RingPalette = h.isNight ? .night : .day
         // the dome, with the context pill inside it (part of the centre)
         ZStack {
@@ -1017,7 +1017,7 @@ struct HomeView: View {
             let detail = HomeModel.statusDetail(statusLine: store.visibleStatusLine, headline: headline, home: h, plan: store.plan, now: now)
             VStack(alignment: .leading, spacing: 4) {
                 // two lines each; cut, the words open in full
-                StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail) { statusFull = StatusFull(headline: headline, detail: detail) }
+                StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail, compactHeadline: line.compactText) { statusFull = StatusFull(headline: headline, detail: detail) }
                 nightLine(h, now: now).padding(.top, 6)
             }
             .padding(Self.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)

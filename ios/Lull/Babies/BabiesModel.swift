@@ -88,10 +88,12 @@ enum BabiesModel {
 
 extension BabyDraft {
     /// The card of a baby the server has: its facts, with the dates chosen.
+    /// A legacy baby with no stored pronoun defaults to `.they`, matching what Lull uses (`BabyRef.pronoun`) so the `They` chip
+    /// is highlighted on open without marking `BabyCardModel.changed` dirty.
     init(baby b: BabyDTO, now: Date, calendar: Calendar) {
         self.init(now: now, calendar: calendar)
         name = b.name ?? ""
-        pronoun = Pronoun(raw: b.pronoun)
+        pronoun = Pronoun(raw: b.pronoun) ?? .they
         if let d = b.birthDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { birthDate = d; birthDateChosen = true }
         if let d = b.dueDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { hasDueDate = true; dueDate = d }
         feeding = Set(b.feedingTypes)
@@ -132,7 +134,7 @@ extension BabyDraft {
         "\(ref.Possessive) plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone."
             + (nextBaby.map { " Lull then shows \(BabyLook.name($0.name) ?? "your other baby")." } ?? "")
     }
-    var currentNote: String { "Lull says \(ref.subject) about \(name) in its lines and alerts." }
+    var currentNote: String { "Lull calls \(name) \"\(ref.subject)\" in its lines and alerts." }
 
     /// "6 months · current baby"
     var subtitle: String {

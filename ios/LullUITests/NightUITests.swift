@@ -126,7 +126,8 @@ final class NightUITests: LullUITestCase {
     /// At 2:50 AM, asleep since 7:45 PM: the plan's dream feed (about 120 ml around 3:30) is a ghost with a moon on the night ring. Its card
     /// says Dream feed, the time and the amount; Log it opens the Feeding card prefilled; saved, the ghost goes. Coming up lists it.
     @MainActor func testTheDreamFeedIsAGhostOnTheNightRingWithItsCardAndComingUpRow() {
-        let app = launch(now: "2026-12-08T02:50", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        // LUL-137: predicted bottle/dream-feed volumes require >= 3 live bottles in the last 7 days
+        let app = launch(now: "2026-12-08T02:50", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1", "LULL_BOTTLE_HISTORY": "3"])
         let ghost = app.descendants(matching: .any).matching(identifier: "ring.predicted").firstMatch
         XCTAssertTrue(ghost.waitForExistence(timeout: 8), "the dream feed's ghost")
         XCTAssertEqual(ghost.label, "Predicted dream feed, about 120 millilitres, most likely 3:30 AM")
@@ -153,7 +154,8 @@ final class NightUITests: LullUITestCase {
     }
 
     @MainActor func testComingUpListsTheDreamFeed() {
-        let app = launch(now: "2026-12-08T02:50", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        // LUL-137: predicted bottle/dream-feed volumes require >= 3 live bottles in the last 7 days
+        let app = launch(now: "2026-12-08T02:50", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1", "LULL_BOTTLE_HISTORY": "3"])
         XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
         app.swipeLeft()
         let row = app.descendants(matching: .any)["timeline.predicted-p-df"].firstMatch

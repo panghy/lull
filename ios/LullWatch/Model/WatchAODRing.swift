@@ -55,7 +55,7 @@ nonisolated enum WatchAODRing {
                 spokenSubline = WatchAODRing.spokenElapsed(word: word, seconds: elapsed)
             } else {
                 subline = s.subline.map(WatchAODRing.sentenceCase)
-                spokenSubline = subline
+                spokenSubline = s.spokenSubline ?? subline
             }
             let arc: Arc
             if s.isOverdue { arc = .progress(1) }
@@ -119,10 +119,10 @@ nonisolated enum WatchAODRing {
         "Feed in", "Dream feed in", "Feed now", "Feed overdue", "Dream feed now", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right",
     ]
 
-    /// A subline is one fixed prefix and a time ("Wake by 3:00p", "Ideal 15:35", "Started 4:40p"), or the elapsed word and a duration
-    /// ("Awake 1h 20m", "Asleep 42m").
+    /// A subline is a formatted time with an optional fixed prefix ("Wake by 3:00p", "Ideal 15:35", "10:49a") and optional fixed feed suffix
+    /// (" · start R", " · ~115 ml", " · ~4 oz"), or the elapsed word and a duration ("Awake 1h 20m", "Asleep 42m").
     static func isAllowedSubline(_ s: String) -> Bool {
-        let at = #"^(Wake by|Ideal|Down by|Due|Feed|Dream feed|Nap|Bed|Started) \d{1,2}:\d{2}[ap]?$"#
+        let at = #"^((Wake by|Ideal|Down by|Due|Feed|Dream feed|Nap|Bed|Started) )?\d{1,2}:\d{2}[ap]?( · (start [LR]|~\d+(?:\.\d)? (?:ml|oz)))?$"#
         let elapsed = #"^(Awake|Asleep) (\d+h \d{2}m|\d+m)$"#
         return s.range(of: at, options: .regularExpression) != nil || s.range(of: elapsed, options: .regularExpression) != nil
     }

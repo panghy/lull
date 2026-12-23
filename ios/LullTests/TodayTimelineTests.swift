@@ -323,7 +323,12 @@ import SwiftUI
         f.method = "bottle"; f.volumeMl = VolumeRange(min: 110, max: 130)
         let p = PlanDTO(rows: plan().rows + [f], dayStart: t(7, 5), createdAt: t(7))
         func row(_ now: Date) throws -> TodayTimeline.Entry {
-            let ev = [sleep("s", t(11, 4), t(12, 38))]
+            let ev = [
+                EventDTO(id: "hb1", type: EventKind.bottle, start: now.addingTimeInterval(-3 * 86_400), end: now.addingTimeInterval(-3 * 86_400), payload: ["takenMl": 120], updatedAt: now.addingTimeInterval(-3 * 86_400)),
+                EventDTO(id: "hb2", type: EventKind.bottle, start: now.addingTimeInterval(-2 * 86_400), end: now.addingTimeInterval(-2 * 86_400), payload: ["takenMl": 120], updatedAt: now.addingTimeInterval(-2 * 86_400)),
+                EventDTO(id: "hb3", type: EventKind.bottle, start: now.addingTimeInterval(-86_400), end: now.addingTimeInterval(-86_400), payload: ["takenMl": 120], updatedAt: now.addingTimeInterval(-86_400)),
+                sleep("s", t(11, 4), t(12, 38)),
+            ]
             let feeds = FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now)
             let s = TodayTimeline.sections(events: ev, plan: p, now: now, calendar: cal, baby: baby, feeds: feeds)
             return try XCTUnwrap(s.flatMap(\.entries).first { $0.id == "predicted-pf" })

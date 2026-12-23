@@ -308,11 +308,11 @@ extension AppStore {
 
     /// The side the last finished feed ended on.
     var lastSide: String? {
-        events.filter { $0.type == EventKind.breast && $0.end != nil }.max(by: { ($0.end ?? $0.start) < ($1.end ?? $1.start) })
+        events.filter { $0.type == EventKind.breast && !$0.deleted && $0.end != nil }.max(by: { ($0.end ?? $0.start) < ($1.end ?? $1.start) })
             .flatMap { ($0.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue).last }
     }
-    /// The side not used last. Nil before the first feed.
-    var suggestedSide: String? { lastSide.map { $0 == "left" ? "right" : "left" } }
+    /// LUL-136: the side the last finished breast feed (within 24 h) did NOT start on. Nil when none in the last 24 h.
+    var suggestedSide: String? { WatchNowState.suggestedStartSide(events: events, now: now) }
 
     // MARK: Quick entries
 

@@ -30,7 +30,12 @@ import SwiftData
         return PlanDTO(rows: [nap, bed] + f, dayStart: t(7, 5), createdAt: t(7))
     }
     func stir(_ at: Date) -> EventDTO { EventDTO(id: "st", type: EventKind.stir, start: at, end: nil, payload: ["level": "stirring"], updatedAt: at) }
-    func napped() -> [EventDTO] { [sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), t(12, 38)), bottle("b0", t(11, 40))] }
+    func napped() -> [EventDTO] {
+        // 3 live bottles in the last 7 days (2 prior days + today's 11:40) so bottle volume predictions are enabled (LUL-137)
+        [bottle("b-2", t(11, 40).addingTimeInterval(-2 * 86_400)),
+         bottle("b-1", t(11, 40).addingTimeInterval(-86_400)),
+         sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), t(12, 38)), bottle("b0", t(11, 40))]
+    }
     func predictions(_ ev: [EventDTO], now: Date, plan p: PlanDTO? = nil) -> [FeedPrediction] {
         let p = p ?? plan()
         return FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now)
@@ -340,7 +345,7 @@ import SwiftData
     /// Nap 3 at 4:55 (cue 4:35, down by 5:10), one feed at `feedAt`: the centre, the headline and the chip at `now`.
     func scene(feedAt: Date, now: Date, events: [EventDTO]? = nil, night: Bool = false) -> (centre: RingCentre, headline: String?, chip: String?) {
         let ev = events ?? napped()
-        let p = plan(feeds: [feedRow("f", feedAt.addingTimeInterval(-15 * 60), feedAt, feedAt.addingTimeInterval(15 * 60), method: "bottle")])
+        let p = plan(feeds: [feedRow("f", feedAt.addingTimeInterval(-15 * 60), feedAt, feedAt.addingTimeInterval(15 * 60), method: "bottle", ml: VolumeRange(min: 110, max: 130))])
         var h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
         if night { h.isNight = true }
         let feeds = FeedPrediction.list(plan: p, events: ev, home: h, now: now)
@@ -351,7 +356,7 @@ import SwiftData
     func testAFeedSoonerThanTheNapIsTheCountdownAndTheHeadline() {
         let s = scene(feedAt: t(16, 25), now: t(16, 10))   // feed in 15, nap in 45
         XCTAssertEqual(s.centre.label, "Feed in"); XCTAssertEqual(s.centre.seconds, 15 * 60); XCTAssertTrue(s.centre.isCountdown)
-        XCTAssertEqual(s.headline, "Feed in 15 min · 4:25\u{00A0}PM", "the headline agrees with the centre")
+        XCTAssertEqual(s.headline, "Bottle ~4:25\u{00A0}PM · ~120 ml", "the headline agrees with the centre")
         XCTAssertEqual(s.chip, "next nap about 4:55", "the chip under it keeps the nap in view")
     }
 
@@ -369,7 +374,7 @@ import SwiftData
     func testAFeedDueNowBeatsANapCountdown() {
         let s = scene(feedAt: t(16, 15), now: t(16, 20))   // the feed was due at 4:15, the nap is 35 min away
         XCTAssertEqual(s.centre.label, "Feed now"); XCTAssertTrue(s.centre.isDue)
-        XCTAssertEqual(s.headline, "Feed now · was due 4:15\u{00A0}PM")
+        XCTAssertEqual(s.headline, "Feed now · was due 4:15\u{00A0}PM · ~120 ml")
     }
 
     func testAnOverdueNapStillWins() {
@@ -461,14 +466,14 @@ import SwiftData
             let p = plan(), h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
             return h.headline(now: now, calendar: cal, plan: p, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now))
         }
-        XCTAssertEqual(headline(napped(), t(14, 15)), "Feed in 25 min · 2:40\u{00A0}PM")
-        XCTAssertEqual(headline(napped(), t(14, 16)), "Feed in 24 min · 2:40\u{00A0}PM", "it ticks with the minute")
-        XCTAssertEqual(headline(napped(), t(14, 50)), "Feed now · was due 2:40\u{00A0}PM")
+        XCTAssertEqual(headline(napped(), t(14, 15)), "Bottle ~2:40\u{00A0}PM · ~120 ml")
+        XCTAssertEqual(headline(napped(), t(14, 16)), "Bottle ~2:40\u{00A0}PM · ~120 ml")
+        XCTAssertEqual(headline(napped(), t(14, 50)), "Feed now · was due 2:40\u{00A0}PM · ~120 ml")
         XCTAssertEqual(headline(napped(), t(13, 30)), "Next nap around 4:55\u{00A0}PM for ~45 minutes.", "more than an hour from anything: as before")
-        XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45))], t(16, 0)), "Feed in 15 min · 4:15\u{00A0}PM", "the feed at 4:15 is sooner than the nap at 4:55")
+        XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45))], t(16, 0)), "Feed ~4:15\u{00A0}PM", "the feed at 4:15 is sooner than the nap at 4:55")
         XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45)), bottle("b2", t(16, 5))], t(16, 6)), "Nap in 49 min · 4:55\u{00A0}PM · ~45 min",
                        "no feed ahead: the nap within the hour")
-        XCTAssertEqual(headline(napped() + [sleep("s3", t(14, 0), nil)], t(14, 50)), "Feed now · was due 2:40\u{00A0}PM", "a night feed while asleep")
+        XCTAssertEqual(headline(napped() + [sleep("s3", t(14, 0), nil)], t(14, 50)), "Feed now · was due 2:40\u{00A0}PM · ~120 ml", "a night feed while asleep")
     }
 
     func testTheFeedHeadlinesAreShortAndVoiceOverReadsTheSentence() throws {
@@ -476,10 +481,10 @@ import SwiftData
             let ev = napped(), p = plan(), h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
             return try XCTUnwrap(h.headlineLine(now: now, calendar: cal, plan: p, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now)))
         }
-        XCTAssertEqual(try line(t(14, 15)).text, "Feed in 25 min · 2:40\u{00A0}PM")
-        XCTAssertEqual(try line(t(14, 15)).spoken, "Feed in 25 minutes, around 2:40 PM.")
-        XCTAssertEqual(try line(t(14, 50)).text, "Feed now · was due 2:40\u{00A0}PM")
-        XCTAssertEqual(try line(t(14, 50)).spoken, "Feed now. It was due at 2:40 PM.")
+        XCTAssertEqual(try line(t(14, 15)).text, "Bottle ~2:40\u{00A0}PM · ~120 ml")
+        XCTAssertEqual(try line(t(14, 15)).spoken, "Bottle, around 2:40 PM, about 120 millilitres.")
+        XCTAssertEqual(try line(t(14, 50)).text, "Feed now · was due 2:40\u{00A0}PM · ~120 ml")
+        XCTAssertEqual(try line(t(14, 50)).spoken, "Feed now. It was due at 2:40 PM, about 120 millilitres.")
     }
 
     // MARK: The day feed
@@ -494,9 +499,9 @@ import SwiftData
         let up = s[0].entries, earlier = s[1].entries
         XCTAssertEqual(up.map(\.kind), [.predicted, .predicted, .planned, .planned])
         XCTAssertEqual(earlier.map(\.kind), [.sleep, .feed, .sleep, .wake], "the 11:04 nap ended after the 11:40 feed: it sits where it ended")
-        XCTAssertEqual(up[0].title, "Bottle"); XCTAssertEqual(up[0].detail, "~2:40 PM for ~120 ml")
+        XCTAssertEqual(up[0].title, "Bottle"); XCTAssertEqual(up[0].detail, "~2:40 PM · ~120 ml")
         XCTAssertEqual(up[0].spoken, "Bottle, around 2:40 PM, about 120 ml")
-        XCTAssertEqual(up[1].title, "Breast feed"); XCTAssertEqual(up[1].detail, "~" + Fmt.clockAmPm(up[1].time, calendar: cal))
+        XCTAssertEqual(up[1].title, "Feed"); XCTAssertEqual(up[1].detail, "~" + Fmt.clockAmPm(up[1].time, calendar: cal))
         XCTAssertEqual(up.map(\.time), [t(14, 40), t(16, 15), t(16, 55), t(19)], "coming up: soonest first")
         XCTAssertEqual(earlier.map(\.time), [t(11, 4), t(11, 40), t(8, 56), t(7, 5)], "then the day, newest first")
         XCTAssertTrue(up[0].isFuture)
@@ -573,7 +578,7 @@ import SwiftData
         XCTAssertEqual(card.summary, "Was due 2:40 PM · ~120 ml")
         XCTAssertEqual(card.voiceOver, "Feed overdue: bottle, about 120 millilitres, was due 2:40 PM")
         let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
-        XCTAssertEqual(h.headline(now: now, calendar: cal, plan: p, feeds: predictions(ev, now: now)), "Feed overdue · was due 2:40\u{00A0}PM")
+        XCTAssertEqual(h.headline(now: now, calendar: cal, plan: p, feeds: predictions(ev, now: now)), "Feed overdue · was due 2:40\u{00A0}PM · ~120 ml")
         let up = try XCTUnwrap(TodayTimeline.sections(events: ev, plan: p, now: now, calendar: cal, baby: .they, feeds: predictions(ev, now: now))
             .first { $0.id == .comingUp }).entries
         let row = try XCTUnwrap(up.first { $0.id == "predicted-feed-1" })

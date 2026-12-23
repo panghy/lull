@@ -94,8 +94,9 @@ final class WatchStore {
 
     func nowState(for babyId: String?, at date: Date) -> WatchNowState {
         guard let babyId else { return WatchNowState.compute(events: [], plan: nil, now: date) }
+        let baby = snapshot.babies.first { $0.id == babyId }
         return WatchNowState.compute(events: snapshot.events[babyId] ?? [], plan: snapshot.plans[babyId]?.plan, now: date,
-                                    dreamFeedOn: snapshot.babies.first { $0.id == babyId }?.dreamFeed == .open)
+                                    dreamFeedOn: baby?.dreamFeed == .open, unit: snapshot.unit, feedingTypes: baby?.feedingTypes ?? [])
     }
     func nowState(at date: Date) -> WatchNowState { nowState(for: activeBabyId, at: date) }
 

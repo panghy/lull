@@ -54,6 +54,7 @@ struct StatusText: View {
     let headline: String
     let spokenHeadline: String
     let detail: String?
+    var compactHeadline: String? = nil
     let open: () -> Void
     @State private var headlineCut = false
     @State private var detailCut = false
@@ -63,14 +64,29 @@ struct StatusText: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 4) {
             // LUL-79: "~1 h 45 min" never wraps inside itself; VoiceOver reads the plain text
-            CappedText(text: Fmt.keepingAmountsTogether(headline), style: .headline, cut: $headlineCut).foregroundStyle(Theme.text)
+            // LUL-136/137: when `compactHeadline` is set, drop volume/side rather than wrapping or truncating the time on tight widths.
+            if let compactHeadline {
+                ViewThatFits(in: .horizontal) {
+                    Text(Fmt.keepingAmountsTogether(headline)).font(StatusTruncation.Style.headline.font).lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onAppear { headlineCut = false }
+                    CappedText(text: Fmt.keepingAmountsTogether(compactHeadline), style: .headline, cut: $headlineCut)
+                }
+                .foregroundStyle(Theme.text)
                 .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline").layoutProbe("headline")
+            } else {
+                CappedText(text: Fmt.keepingAmountsTogether(headline), style: .headline, cut: $headlineCut).foregroundStyle(Theme.text)
+                    .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline").layoutProbe("headline")
+            }
             if let detail {
                 CappedText(text: Fmt.keepingAmountsTogether(detail), style: .detail, cut: $detailCut).foregroundStyle(Theme.textDim)
                     .accessibilityLabel(detail).accessibilityIdentifier("statusCard")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: headline) { headlineCut = false }
+        .onChange(of: compactHeadline) { headlineCut = false }
     }
 
     var body: some View {

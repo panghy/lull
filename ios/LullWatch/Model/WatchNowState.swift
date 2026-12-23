@@ -11,8 +11,12 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var tint: LullActivityPresentation.Tint
     var clock: LullActivityPresentation.Clock
     var track: LullActivityPresentation.Track
-    /// "ideal 3:35p", "wake by 4:45p", "down by 8:00p".
+    /// "ideal 3:35p", "wake by 4:45p", "down by 8:00p", "feed 10:30a · start R", "feed 10:30a · ~115 ml".
     var subline: String?
+    /// Shorter time-only subline when a feed subline's side or volume does not fit (LUL-136/137: drop side/volume, never truncate time).
+    var sublineFallback: String? = nil
+    /// VoiceOver wording for `subline` when it expands abbreviations ("Start on the right side.", "about 115 millilitres").
+    var spokenSubline: String? = nil
     var isOverdue: Bool
     var openSleepId: String?
     var openFeedId: String?
@@ -65,8 +69,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     }
 
     /// The state from the cached log and plan.
-    static func compute(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool = true) -> WatchNowState {
-        var s = computePhase(events: events, plan: plan, now: now, dreamFeedOn: dreamFeedOn)
+    static func compute(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool = true,
+                        unit: VolumeUnit = .ml, feedingTypes: [String] = []) -> WatchNowState {
+        var s = computePhase(events: events, plan: plan, now: now, dreamFeedOn: dreamFeedOn, unit: unit, feedingTypes: feedingTypes)
         let live = events.filter { !$0.deleted }
         switch s.mode {
         case .asleep:
@@ -89,7 +94,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     }
 
     /// The phase, the clock, the bar and the subline (everything but the LUL-70 elapsed time).
-    private static func computePhase(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool) -> WatchNowState {
+    private static func computePhase(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool,
+                                     unit: VolumeUnit, feedingTypes: [String]) -> WatchNowState {
         let live = events.filter { !$0.deleted }
         let openSleep = live.filter { $0.type == EventKind.sleep && $0.endAt == nil && $0.startAt <= now.addingTimeInterval(120) }
             .max { $0.startAt < $1.startAt }
@@ -99,7 +105,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
 
         if let s = openSleep {
-            return asleepState(s, plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn, openFeedId: openFeed?.id)
+            return asleepState(s, plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn,
+                               openFeedId: openFeed?.id, unit: unit, feedingTypes: feedingTypes)
         }
         if let f = openFeed {
             // LUL-53 (P&D: one word across surfaces, as the Lock Screen): "Feeding · Left" / "Feeding · Right", else "Feeding"; the side only
@@ -134,24 +141,27 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 
         // awake, a dream feed shows only while the night is open (up in the night), never by day; left out before the planner's one-due rule,
         // so a stale dream feed never takes the place of a regular feed that is due
-        let feeds = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNightOpen(plan, at: now))
+        let feeds = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake,
+                                   dreamFeedOn: dreamFeedOn && isNightOpen(plan, at: now), unit: unit, feedingTypes: feedingTypes)
         // 2. A feed that is due now ("Feed now"), or 15 minutes late ("Feed overdue", counting up from its likely time)
         if let due = feeds.last(where: \.isDueNow) {
+            let sub = feedSublines(due, unit: unit, due: true)
             if due.isOverdue {
                 return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .overdue, clock: .countUp(from: due.likely), track: .solid,
-                                     subline: "due " + WatchFmt.short(due.likely), isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                                     subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed)
             }
             return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .sand, clock: elapsed, track: .solid,
-                                 subline: "due " + WatchFmt.short(due.likely), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                                 subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
         }
 
         // 3. Within the hour, the soonest countdown; a tie goes to the sleep
         let upcoming = feeds.filter { !$0.isDueNow }.sorted { $0.likely < $1.likely }
         let feedSoon = upcoming.first { $0.likely > now && $0.likely.timeIntervalSince(now) <= 3600 }
         if let f = feedSoon, ideal.map({ f.likely < $0 }) ?? true {
+            let sub = feedSublines(f, unit: unit, due: false, omitFeedPrefix: true)
             return WatchNowState(mode: .awake, phaseLabel: f.isDreamFeed ? "Dream feed in" : "Feed in", symbol: "drop.fill", tint: .sun,
                                  clock: .countDown(to: f.likely), track: progress(to: f.likely),
-                                 subline: (f.isDreamFeed ? "dream feed " : "feed ") + WatchFmt.short(f.likely), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                                 subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
         }
         if let row = sleepRow, let ideal, ideal.timeIntervalSince(now) <= 3600 {
             // LUL-79: "Nap in" / "Bedtime in" beside the countdown either side of cueFrom; the cue window (the same boundary as the Live
@@ -166,16 +176,23 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         // 4. Nothing within the hour: how long the baby has been awake (0:00 right after "Woke up"), and what is planned next
         let nextFeed = upcoming.first { $0.likely > now }
         let subline: String?
-        if let f = nextFeed, ideal.map({ f.likely < $0 }) ?? true { subline = (f.isDreamFeed ? "dream feed " : "feed ") + WatchFmt.short(f.likely) }
+        var sublineFallback: String? = nil
+        var spokenSubline: String? = nil
+        if let f = nextFeed, ideal.map({ f.likely < $0 }) ?? true {
+            let sub = feedSublines(f, unit: unit, due: false)
+            subline = sub.full; sublineFallback = sub.fallback; spokenSubline = sub.spoken
+        }
         else if let ideal { subline = (bed ? "bed " : "nap ") + WatchFmt.short(ideal) }
         else { subline = nil }
         return WatchNowState(mode: .awake, phaseLabel: "Awake", symbol: "sun.max.fill", tint: .sun, clock: elapsed,
-                             track: ideal.map(progress(to:)) ?? .solid, subline: subline, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                             track: ideal.map(progress(to:)) ?? .solid, subline: subline, sublineFallback: sublineFallback,
+                             spokenSubline: spokenSubline, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
     }
 
     /// The open sleep, as `HomeV2.RingCentre` reads it while asleep: the wake only from a real `shouldWakeBy` / `mustWakeBy` after the sleep
     /// began (never the put-down limits `latest` / `hardLimit`), and the dream feed alongside it.
-    private static func asleepState(_ s: EventDTO, plan: PlanDTO?, live: [EventDTO], now: Date, lastWake: Date?, dreamFeedOn: Bool, openFeedId: String?) -> WatchNowState {
+    private static func asleepState(_ s: EventDTO, plan: PlanDTO?, live: [EventDTO], now: Date, lastWake: Date?, dreamFeedOn: Bool,
+                                    openFeedId: String?, unit: VolumeUnit, feedingTypes: [String]) -> WatchNowState {
         let row = plan?.rows.first { $0.sleepEventId == s.id } ?? s.plannedRow
         func real(_ g: Gradient?) -> Gradient? { g.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil } }
         func after(_ d: Date?) -> Date? { d.flatMap { $0 > s.startAt ? $0 : nil } }
@@ -191,8 +208,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         if let anchor = mustWake ?? wakeBy, now >= anchor.addingTimeInterval(Self.morningOverrun) { wakeBy = nil; mustWake = nil }
         let wakeTarget = wakeBy ?? mustWake
         func make(_ label: String, _ symbol: String, _ tint: LullActivityPresentation.Tint, overdue: Bool = false, clock: LullActivityPresentation.Clock,
-                  track: LullActivityPresentation.Track = .solid, subline: String?) -> WatchNowState {
-            WatchNowState(mode: .asleep, phaseLabel: label, symbol: symbol, tint: tint, clock: clock, track: track, subline: subline,
+                  track: LullActivityPresentation.Track = .solid, subline: String?, sublineFallback: String? = nil, spokenSubline: String? = nil) -> WatchNowState {
+            WatchNowState(mode: .asleep, phaseLabel: label, symbol: symbol, tint: tint, clock: clock, track: track,
+                          subline: subline, sublineFallback: sublineFallback, spokenSubline: spokenSubline,
                           isOverdue: overdue, openSleepId: s.id, openFeedId: openFeedId)
         }
         func wakeBySubline(_ d: Date) -> String { "wake by " + WatchFmt.short(d) }
@@ -209,28 +227,36 @@ nonisolated struct WatchNowState: Equatable, Sendable {
                         track: timeToWakeTrack(idealWake: wakeBy, mustWake: must), subline: (mustWake ?? wakeBy).map(wakeBySubline))
         }
         // 3. A dream feed that is due: only in the night's sleep (a 9 AM nap never says "dream feed 10:30p")
-        let dreams = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNight).filter(\.isDreamFeed)
+        let dreams = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNight,
+                                    unit: unit, feedingTypes: feedingTypes).filter(\.isDreamFeed)
         if let due = dreams.last(where: \.isDueNow) {
+            let sub = feedSublines(due, unit: unit, due: true)
             if due.isOverdue {
-                return make("Dream feed overdue", "drop.fill", .overdue, overdue: true, clock: .countUp(from: due.likely), subline: "due " + WatchFmt.short(due.likely))
+                return make("Dream feed overdue", "drop.fill", .overdue, overdue: true, clock: .countUp(from: due.likely),
+                            subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
             }
-            return make("Dream feed now", "drop.fill", .sand, clock: .countUp(from: s.startAt), subline: "due " + WatchFmt.short(due.likely))
+            return make("Dream feed now", "drop.fill", .sand, clock: .countUp(from: s.startAt),
+                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
         }
         // 4. Within the hour, the soonest countdown; a tie goes to the wake
         let nextDream = dreams.filter { !$0.isDueNow && $0.likely > now }.min { $0.likely < $1.likely }
         let dreamSoon = nextDream.flatMap { $0.likely.timeIntervalSince(now) <= 3600 ? $0 : nil }
         let wakeSoon = wakeTarget.flatMap { $0 > now && $0.timeIntervalSince(now) <= 3600 ? $0 : nil }
         if let f = dreamSoon, wakeSoon.map({ f.likely < $0 }) ?? true {
+            let sub = feedSublines(f, unit: unit, due: false)
             return make("Dream feed in", "drop.fill", .mint, clock: .countDown(to: f.likely),
-                        track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid, subline: "dream feed " + WatchFmt.short(f.likely))
+                        track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid,
+                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
         }
         if let wakeTarget, let w = wakeSoon {
             return make("Wake in", "sun.horizon.fill", .lavender, clock: .countDown(to: w), track: .progress(s.startAt...w), subline: wakeBySubline(wakeTarget))
         }
         // 5. Otherwise how long, and the soonest thing ahead
         if let f = nextDream, wakeTarget.map({ f.likely < $0 }) ?? true {
+            let sub = feedSublines(f, unit: unit, due: false)
             return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
-                        track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid, subline: "dream feed " + WatchFmt.short(f.likely))
+                        track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid,
+                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
         }
         return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
                     track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline))
@@ -241,6 +267,69 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     static func validatedSide(_ raw: String?) -> String? {
         guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), s == "left" || s == "right" else { return nil }
         return s
+    }
+
+    /// LUL-136: how recent the last finished breast feed must be for start-side alternation (24 hours).
+    static let suggestedStartSideWindow: TimeInterval = 24 * 3600
+    /// LUL-137: how many live bottles in the last 7 days are required before showing a predicted bottle volume.
+    static let bottleHistoryWindow: TimeInterval = 7 * 24 * 3600
+    static let minBottleCountForVolume = 3
+
+    /// LUL-136: the side to start the next breast feed on — the opposite of the side the newest finished breast feed STARTED on (`sides.first`),
+    /// only when that feed finished within 24 hours of `now` (with 120 s future clock-skew tolerance). Open, deleted, stale, or invalid-side feeds return nil.
+    static func suggestedStartSide(events: [EventDTO], now: Date) -> String? {
+        guard let last = events
+            .filter({ $0.type == EventKind.breast && !$0.deleted && ($0.end.map { $0 <= now.addingTimeInterval(120) } ?? false) })
+            .max(by: { ($0.end ?? $0.start) < ($1.end ?? $1.start) }),
+              let finish = last.end,
+              now.timeIntervalSince(finish) <= suggestedStartSideWindow
+        else { return nil }
+        let rawStart = (last.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue).first ?? last.text("side")
+        guard let startSide = validatedSide(rawStart) else { return nil }
+        return startSide == "left" ? "right" : "left"
+    }
+
+    /// LUL-137: true when at least 3 live `feed_bottle` events exist in `[now - 7d, now]`.
+    static func hasBottleVolumeHistory(events: [EventDTO], now: Date) -> Bool {
+        let cutoff = now.addingTimeInterval(-bottleHistoryWindow)
+        var count = 0
+        for e in events where e.type == EventKind.bottle && !e.deleted && e.start >= cutoff && e.start <= now {
+            count += 1
+            if count >= minBottleCountForVolume { return true }
+        }
+        return false
+    }
+
+    /// LUL-136 + LUL-137: whether a predicted feed row may show a breast start side.
+    /// Never on bottles; never for formula-only or pumped-only babies; allowed on breast rows, and on pre-LUL-137 unknown-method rows only
+    /// when `feedingTypes` includes `"breast"` and the row has no volume.
+    static func allowsStartSide(method: String?, hasVolume: Bool, feedingTypes: [String]) -> Bool {
+        if method == "bottle" { return false }
+        if !feedingTypes.isEmpty && !feedingTypes.contains("breast") { return false }
+        if method == "breast" { return true }
+        return feedingTypes.contains("breast") && !hasVolume
+    }
+
+    /// VoiceOver sentence appended whenever a breast start side is shown.
+    static func spokenStartSide(_ side: String) -> String {
+        "Start on the \(side) side."
+    }
+
+    private static func sentenceCase(_ s: String) -> String {
+        s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    private static func feedSublines(_ f: PredictedFeed, unit: VolumeUnit, due: Bool, omitFeedPrefix: Bool = false) -> (full: String, fallback: String?, spoken: String) {
+        let prefix = due ? "due " : (f.isDreamFeed ? "dream feed " : (omitFeedPrefix ? "" : "feed "))
+        let base = prefix + WatchFmt.short(f.likely)
+        if let side = f.suggestedSide {
+            let short = side == "left" ? "L" : "R"
+            return ("\(base) · start \(short)", base, "\(sentenceCase(base)). \(spokenStartSide(side))")
+        }
+        if let ml = f.amountMl {
+            return ("\(base) · ~\(unit.format(ml))", base, "\(sentenceCase(base)), about \(unit.spoken(ml))")
+        }
+        return (base, nil, sentenceCase(base))
     }
 
     /// LUL-54 (P&D option B): the "Time to wake" bar, as the Lock Screen card's for this phase: the ideal (should) wake → the must-wake. No
@@ -288,6 +377,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         var isDreamFeed: Bool
         var isDueNow: Bool
         var isOverdue: Bool
+        var method: String? = nil
+        var amountMl: Int? = nil
+        var suggestedSide: String? = nil
         var dueLabel: String { (isDreamFeed ? "Dream feed" : "Feed") + (isOverdue ? " overdue" : " now") }
     }
 
@@ -302,7 +394,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     /// - A feed the plan did not see (written after it was made) covers the nearest row it can be (from an hour before the window).
     /// - A row whose likely time passed (or the server's `dueNow`) is due, unless a feed since an hour before its window superseded it.
     /// - A skipped dream feed, one past its latest time after the baby woke for the day, and every dream feed while the switch is off, are gone.
-    static func predictedFeeds(plan: PlanDTO?, live: [EventDTO], now: Date, lastWake: Date?, dreamFeedOn: Bool) -> [PredictedFeed] {
+    static func predictedFeeds(plan: PlanDTO?, live: [EventDTO], now: Date, lastWake: Date?, dreamFeedOn: Bool,
+                               unit: VolumeUnit = .ml, feedingTypes: [String] = []) -> [PredictedFeed] {
         guard let plan else { return [] }
         let rows = plan.rows.filter { $0.kind == PlanKind.feed || ($0.kind == PlanKind.dreamFeed && dreamFeedOn) }.sorted { $0.likely < $1.likely }
         // only what the plan did not see: a feed it knew is already in its rows
@@ -312,6 +405,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             let canBe = rows.filter { f.start >= $0.earliest.addingTimeInterval(-feedEarlyLead) }
             if let nearest = canBe.min(by: { abs($0.likely.timeIntervalSince(f.start)) < abs($1.likely.timeIntervalSince(f.start)) }) { taken.insert(nearest.id) }
         }
+        let bottleHistoryOK = hasBottleVolumeHistory(events: live, now: now)
+        let startSide = suggestedStartSide(events: live, now: now)
         var out: [PredictedFeed] = []
         for r in rows where !taken.contains(r.id) {
             let dream = r.kind == PlanKind.dreamFeed
@@ -326,8 +421,15 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             }
             let due = dream ? r.likely <= now : (r.dueNow == true || r.likely <= now)
             if due, unseen.contains(where: { $0.start >= r.earliest.addingTimeInterval(-feedEarlyLead) }) { continue }
+            let amountMl: Int? = if r.method != "breast", bottleHistoryOK, let v = r.volumeMl {
+                unit.plannedAmountMl(min: v.min, max: v.max)
+            } else {
+                nil
+            }
+            let side = allowsStartSide(method: r.method, hasVolume: amountMl != nil, feedingTypes: feedingTypes) ? startSide : nil
             out.append(PredictedFeed(id: r.id, likely: r.likely, isDreamFeed: dream, isDueNow: due,
-                                     isOverdue: due && now >= max(r.likely, r.feedDue.addingTimeInterval(feedOverdueAfter))))
+                                     isOverdue: due && now >= max(r.likely, r.feedDue.addingTimeInterval(feedOverdueAfter)),
+                                     method: r.method, amountMl: amountMl, suggestedSide: side))
         }
         let dueOnes = out.filter(\.isDueNow)
         if dueOnes.count > 1 { out.removeAll { $0.isDueNow && $0.id != dueOnes.last!.id } }

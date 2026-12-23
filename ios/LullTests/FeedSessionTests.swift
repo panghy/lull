@@ -315,7 +315,7 @@ import SwiftData
         store.switchFeedSide(to: "left")
         store.finishFeed(at: clockNow.addingTimeInterval(-minutes(20)))
         XCTAssertEqual(store.lastSide, "left", "the side the feed ended on")
-        XCTAssertEqual(store.suggestedSide, "right")
+        XCTAssertEqual(store.suggestedSide, "left", "LUL-136: alternates by the side the last finished feed STARTED on (right -> left)")
     }
 
     func testTheSheetOpensOnTheKindUsedLast() throws {

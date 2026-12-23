@@ -45,11 +45,11 @@ import XCTest
 
     func testTheFeedLinesInBothStyles() {
         var due = state(.feedDue, .feedAt, at: t(15)); due.feedMethod = "bottle"; due.feedAmountMl = 120
-        row(due, full12: "Bottle ~120 ml · 3:00 PM", full24: "Bottle ~120 ml · 15:00", compact12: "Bottle ~120 ml · 3:00p", compact24: "Bottle ~120 ml · 15:00")
+        row(due, full12: "Bottle ~3:00 PM · ~120 ml", full24: "Bottle ~15:00 · ~120 ml", compact12: "Bottle ~3:00p · ~120 ml", compact24: "Bottle ~15:00 · ~120 ml")
         var now = state(.feedDue, .feedNow, at: t(15)); now.feedMethod = "bottle"; now.feedAmountMl = 120
-        row(now, full12: "Bottle ~120 ml · due 3:00 PM", full24: "Bottle ~120 ml · due 15:00", compact12: "Bottle ~120 ml · due 3:00p", compact24: "Bottle ~120 ml · due 15:00")
+        row(now, full12: "Bottle · due 3:00 PM · ~120 ml", full24: "Bottle · due 15:00 · ~120 ml", compact12: "Bottle · due 3:00p · ~120 ml", compact24: "Bottle · due 15:00 · ~120 ml")
         var over = state(.feedOverdue, .feedNow, at: t(15)); over.feedMethod = "bottle"; over.feedAmountMl = 120
-        row(over, full12: "Bottle ~120 ml · was due 3:00 PM", full24: "Bottle ~120 ml · was due 15:00", compact12: "Bottle ~120 ml · was due 3:00p", compact24: "Bottle ~120 ml · was due 15:00")
+        row(over, full12: "Bottle · was due 3:00 PM · ~120 ml", full24: "Bottle · was due 15:00 · ~120 ml", compact12: "Bottle · was due 3:00p · ~120 ml", compact24: "Bottle · was due 15:00 · ~120 ml")
         var started = state(.feedBreast, nil); started.startedAt = sec(t(14))
         row(started, full12: "Started 2:00 PM", full24: "Started 14:00", compact12: "Started 2:00p", compact24: "Started 14:00")
     }

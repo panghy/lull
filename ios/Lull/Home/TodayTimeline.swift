@@ -79,20 +79,42 @@ enum TodayTimeline {
                                 role: .bedtime))
             }
         }
-        // predicted feeds and the dream feed: "~2:40 PM for ~120 ml" (the window and the reason are on the ring's card)
+        // predicted feeds and the dream feed (LUL-136 / LUL-137):
+        // nursing: "Feed ~10:30 AM · start right" / "Feed now · start right"; bottle: "Bottle ~10:30 AM · ~115 ml" / "~4 oz"
         for f in feeds {
-            let name = f.name
-            let amount = f.method != .breast ? f.amountMl : nil
-            let when = f.isDueNow ? "now" : "~" + clock(f.likely)
+            let isBottle = f.method == .bottle || (f.method == .unknown && f.amountMl != nil)
+            let rowName = f.isDreamFeed ? "Dream feed" : (isBottle ? "Bottle" : "Feed")
+            let amount = isBottle ? f.amountMl : nil
+            let side = isBottle ? nil : f.suggestedSide
+            let sideSuffix = side.map { " · start \($0)" } ?? ""
+            let spokenSide = side.map { ". " + WatchNowState.spokenStartSide($0) } ?? ""
             let spokenWhen = f.isOverdue ? "overdue, was due " + clock(f.likely) : f.isDueNow ? "now" : "around " + clock(f.likely)
-            // a due dream feed, or any overdue feed: "Dream feed now", "~120 ml · was due 10:30 PM"
-            let detail = f.isDueNow && (f.isDreamFeed || f.isOverdue) ? (amount.map { "~\(f.unit.format($0)) · " } ?? "") + "was due " + clock(f.likely)
-                                                                      : when + (amount.map { " for ~\(f.unit.format($0))" } ?? "")
-            let dueTitle = f.isDreamFeed ? f.dueLabel : "\(name) · \(f.dueLabel.lowercased())"
-            up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? dueTitle : name,
+            let title: String
+            let detail: String
+            if f.isDueNow {
+                if f.isDreamFeed {
+                    title = f.dueLabel
+                    detail = (amount.map { "~\(f.unit.format($0)) · " } ?? "") + "was due " + clock(f.likely) + sideSuffix
+                } else if isBottle {
+                    title = "\(rowName) · \(f.dueLabel.lowercased())"
+                    detail = f.isOverdue
+                        ? (amount.map { "~\(f.unit.format($0)) · " } ?? "") + "was due " + clock(f.likely)
+                        : "now" + (amount.map { " · ~\(f.unit.format($0))" } ?? "")
+                } else {
+                    title = f.isOverdue ? f.dueLabel : f.dueLabel + sideSuffix
+                    detail = "was due " + clock(f.likely) + (f.isOverdue ? sideSuffix : "")
+                }
+            } else {
+                title = rowName
+                detail = "~" + clock(f.likely) + (amount.map { " · ~\(f.unit.format($0))" } ?? "") + sideSuffix
+            }
+            let spoken = "\(rowName), \(spokenWhen)"
+                + (amount.map { ", about \(f.unit == .oz ? f.unit.spoken($0) : f.unit.format($0))" } ?? "")
+                + spokenSide
+            up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: title,
                             detail: detail,
-                            symbol: .glyph(f.method == .breast ? .breast(sides: [], minutes: nil) : .bottle(ml: nil, milk: nil)), isFuture: true,
-                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \(f.unit == .oz ? f.unit.spoken($0) : f.unit.format($0))" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed,
+                            symbol: .glyph(isBottle ? .bottle(ml: nil, milk: nil) : .breast(sides: [], minutes: nil)), isFuture: true,
+                            spoken: spoken, role: f.isDreamFeed ? .dreamFeed : .feed,
                             skipDreamFeedRowID: f.isDreamFeed && now > f.latest ? f.id : nil))
         }
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day

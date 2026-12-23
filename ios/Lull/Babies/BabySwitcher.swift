@@ -44,26 +44,51 @@ struct BabyChip: View {
     var openSettings: () -> Void
     /// The name its probes report under (LUL-98: History's chip is "historyChip", as Home's stays alive behind the other tabs).
     var probe = "babyChip"
+    /// LUL-141: in narrow iPad sidebars (History), allow the baby name to wrap up to 2 lines at AX sizes before truncating.
+    var allowsAccessibilityWrap = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var open = false
+
+    static func nameLineLimit(for size: DynamicTypeSize, allowsAccessibilityWrap: Bool) -> Int {
+        allowsAccessibilityWrap && size.isAccessibilitySize ? 2 : 1
+    }
 
     var body: some View {
         if let b = store.babies.first(where: { $0.id == store.currentBabyID }) {
+            let lineLimit = Self.nameLineLimit(for: dynamicTypeSize, allowsAccessibilityWrap: allowsAccessibilityWrap)
             Button { open = true } label: {
                 HStack(spacing: 6) {
                     // the initial shrinks to stay inside its circle (BabyAvatar's own rule, LUL-98)
                     BabyAvatar(baby: b, babies: store.babies, size: 24, probe: "\(probe).initial")
                         .fixedSize()
                         .layoutProbe("\(probe).avatar")   // LUL-98: LullTests' layout harness (debug only)
-                    // one line, cut at its tail: the name takes what is left of the row, never the avatar's room
+                    // one line by default (up to 2 lines in the iPad History sidebar at AX sizes), cut at its tail
                     Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
-                        .lineLimit(1).truncationMode(.tail)
+                        .lineLimit(lineLimit).truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: lineLimit > 1)
                         .layoutProbe("\(probe).name")
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
                         .fixedSize()
                 }
-                .padding(.leading, 4).padding(.trailing, 10).frame(minHeight: 32)
+                .padding(.leading, 4).padding(.trailing, 10)
+                .padding(.vertical, lineLimit > 1 ? 6 : 0)
+                .frame(minHeight: 32)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the chip stops growing at AX1
-                .background(Capsule().fill(Theme.card.opacity(0.85))).overlay(Capsule().stroke(Theme.line))
+                .background {
+                    if lineLimit > 1 {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.card.opacity(0.85))
+                    } else {
+                        Capsule().fill(Theme.card.opacity(0.85))
+                    }
+                }
+                .overlay {
+                    if lineLimit > 1 {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.line)
+                    } else {
+                        Capsule().stroke(Theme.line)
+                    }
+                }
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)

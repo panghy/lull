@@ -20,7 +20,8 @@ struct LullLiveActivityWidget: Widget {
                 .activitySystemActionForegroundColor(LullPalette.text)
                 .widgetURL(LullDeepLink.baby(context.attributes.babyId).url)
         } dynamicIsland: { context in
-            let p = LullActivityPresentation(babyId: context.attributes.babyId, style: .full, state: context.state)
+            // LUL-136: Dynamic Island (expanded, compact, minimal & VoiceOver) never includes breast start side
+            let p = LullActivityPresentation(babyId: context.attributes.babyId, style: .full, state: context.state, includeSide: false)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
@@ -53,7 +54,7 @@ struct LullLiveActivityWidget: Widget {
                     VStack(alignment: .leading, spacing: 8) {
                         if p.undo == nil {
                             HStack(spacing: 8) {
-                                Text(context.isStale ? p.staleLine : (p.targetLabel ?? ""))
+                                Text(context.isStale ? p.staleLine : (p.islandTargetLabel ?? ""))
                                     .font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
                                     .layoutPriority(1)   // the bar gives way, so "… · was due 4:50" is not cut short
                                 if p.track.showsBar { LullZoneBar(track: p.track, tint: p.tint.color, height: 4) }

@@ -741,8 +741,39 @@ extension HomeModel {
     struct HeadlineLine: Equatable {
         var text: String
         var spoken: String
+        /// Shorter form with volume or start side dropped (time kept) when width is tight (LUL-136/137).
+        var compactText: String? = nil
         init(_ text: String) { self.text = text; spoken = HomeModel.spoken(text) }
-        init(_ text: String, sentence: String) { self.text = text; spoken = HomeModel.spoken(sentence) }
+        init(_ text: String, sentence: String, compactText: String? = nil) { self.text = text; spoken = HomeModel.spoken(sentence); self.compactText = compactText }
+    }
+
+    /// LUL-136 / LUL-137: Home's next-feed line — nursing `"Feed ~10:30 AM"` (+ `· start right` if side shown);
+    /// bottle `"Bottle ~10:30 AM · ~115 ml"` / `"· ~4 oz"` (`compactText` drops volume/side, keeping time, if tight).
+    static func feedHeadlineLine(_ f: FeedPrediction, calendar: Calendar) -> HeadlineLine {
+        let at = Fmt.headlineClock(f.likely, calendar: calendar)
+        let isBottle = f.method == .bottle || (f.method == .unknown && f.amountMl != nil)
+        let amount = isBottle ? f.amountMl : nil
+        let side = isBottle ? nil : f.suggestedSide
+        if f.isDueNow {
+            let what = f.dueLabel
+            let base = "\(what) · was due \(at)"
+            if let ml = amount {
+                return HeadlineLine("\(base) · ~\(f.unit.format(ml))", sentence: "\(what). It was due at \(at), about \(f.unit.spoken(ml)).", compactText: base)
+            }
+            if let side {
+                return HeadlineLine("\(base) · start \(side)", sentence: "\(what). It was due at \(at). \(WatchNowState.spokenStartSide(side))", compactText: base)
+            }
+            return HeadlineLine(base, sentence: "\(what). It was due at \(at).")
+        }
+        let prefix = f.isDreamFeed ? "Dream feed" : (isBottle ? "Bottle" : "Feed")
+        let base = "\(prefix) ~\(at)"
+        if let ml = amount {
+            return HeadlineLine("\(base) · ~\(f.unit.format(ml))", sentence: "\(prefix), around \(at), about \(f.unit.spoken(ml)).", compactText: base)
+        }
+        if let side {
+            return HeadlineLine("\(base) · start \(side)", sentence: "\(prefix), around \(at). \(WatchNowState.spokenStartSide(side))", compactText: base)
+        }
+        return HeadlineLine(base, sentence: "\(prefix), around \(at).")
     }
 
     func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> String? {
@@ -758,12 +789,11 @@ extension HomeModel {
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
             if c.isDue, let f = feeds.first(where: \.isDueNow), c.label == f.dueLabel {
-                let what = f.dueLabel
-                return HeadlineLine("\(what) · was due \(clock(f.likely))", sentence: "\(what). It was due at \(clock(f.likely)).")
+                return Self.feedHeadlineLine(f, calendar: calendar)
             }
-            if c.isCountdown, c.label == "Feed in" || c.label == "Dream feed in", let left = c.seconds,
+            if c.isCountdown, c.label == "Feed in" || c.label == "Dream feed in", c.seconds != nil,
                let f = feeds.filter({ !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }).min(by: { $0.likely < $1.likely }) {
-                return HeadlineLine("\(c.label) \(dur(left)) · \(clock(f.likely))", sentence: "\(c.label) \(dur(left)), around \(clock(f.likely)).")
+                return Self.feedHeadlineLine(f, calendar: calendar)
             }
         }
         if isNight, let close = nightCloseAt, now < close { return HeadlineLine("Before \(clock(close)) it's still night.") }
