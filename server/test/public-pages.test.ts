@@ -62,13 +62,13 @@ function render(Component: () => React.ReactElement): string {
 }
 
 describe("public lull.family pages & repo hygiene", () => {
-  it("renders the night landing page at / with real iOS screenshots, Monthly default pricing, 7 App Store CTAs, and spec fixes", () => {
+  it("renders the night landing page at / with real iOS screenshots, Monthly default pricing, 8 App Store CTAs, and spec fixes", () => {
     delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
     expect(isAppStoreLive()).toBe(true);
 
     const html = render(HomePage);
     expect(html).toContain("Lull");
-    expect(html).toContain("iPhone &amp; iPad · iOS 26");
+    expect(html).toContain("iPhone, iPad &amp; Apple Watch · iOS/iPadOS 26 · watchOS 26 or later");
     expect(html).toContain("Restful nights, calmer days.");
     expect(html).toContain(
       "Log naps, feeds, and stirs in seconds. Lull quietly adapts the rest of the day.",
@@ -98,11 +98,11 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toMatch(/src="\/screenshots\/plans\.webp"[^>]*loading="lazy"|loading="lazy"[^>]*src="\/screenshots\/plans\.webp"/);
     expect(html).not.toContain("Sample screens show Milo");
 
-    // All 7 CTAs link directly to the App Store when live.
+    // All 8 CTAs link directly to the App Store when live.
     const appStoreMatches = html.match(
       new RegExp(`href="${APP_STORE_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"),
     );
-    expect(appStoreMatches?.length).toBe(7);
+    expect(appStoreMatches?.length).toBe(8);
 
     // Internal relative links & footer requirements.
     expect(html).toContain('href="/privacy"');
@@ -130,11 +130,11 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("manual logging");
     expect(html).toContain("not medical advice");
 
-    // All 7 FAQ items use native collapsed <details>/<summary> accordions (100% SSR-indexed).
+    // All 9 FAQ items use native collapsed <details>/<summary> accordions (100% SSR-indexed).
     const detailsMatches = html.match(/<details[\s>]/g) ?? [];
     const summaryMatches = html.match(/<summary[\s>]/g) ?? [];
-    expect(detailsMatches.length).toBe(7);
-    expect(summaryMatches.length).toBe(7);
+    expect(detailsMatches.length).toBe(9);
+    expect(summaryMatches.length).toBe(9);
     expect(html).not.toMatch(/<details[^>]*\sopen(?:=|\s|>)/);
 
     // US English normalization.
@@ -166,20 +166,20 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(layoutHtml).toContain("--font-inter");
   });
 
-  it("gates all 7 CTAs and Smart App Banner cleanly when NEXT_PUBLIC_APP_STORE_LIVE is false", () => {
+  it("gates all 8 CTAs and Smart App Banner cleanly when NEXT_PUBLIC_APP_STORE_LIVE is false", () => {
     process.env.NEXT_PUBLIC_APP_STORE_LIVE = "false";
     expect(isAppStoreLive()).toBe(false);
 
     const html = render(HomePage);
     expect(html).not.toContain(APP_STORE_URL);
-    // Pre-launch mode: all 7 CTAs plus hero eyebrow, footer, and FAQ stay consistent.
+    // Pre-launch mode: all 8 CTAs plus hero eyebrow, footer, and FAQ stay consistent.
     const comingSoonCtaMatches =
       html.match(/href="#pricing"[^>]*>Coming soon on the App Store<\/a>/g) ?? [];
-    expect(comingSoonCtaMatches.length).toBe(7);
-    expect(html).toContain("Coming soon · iPhone &amp; iPad (iOS 26)");
-    expect(html).toContain("Coming soon for iPhone &amp; iPad (iOS 26)");
+    expect(comingSoonCtaMatches.length).toBe(8);
+    expect(html).toContain("Coming soon · iPhone, iPad &amp; Apple Watch");
+    expect(html).toContain("Coming soon for iPhone, iPad &amp; Apple Watch (iOS 26, watchOS 26)");
     expect(html).toContain(
-      "Not yet. Lull is coming soon to iPhone and iPad (iOS 26) on the App Store.",
+      "Not yet. Lull runs on iPhone and iPad (iOS/iPadOS 26), with an Apple Watch companion (watchOS 26 or later, paired with an iPhone).",
     );
     expect(html).not.toContain("On the App Store");
     expect(html).not.toContain("Available on the App Store");

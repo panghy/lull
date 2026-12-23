@@ -4,8 +4,10 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { APP_STORE_URL } from "./_components/appStore";
-import HomePage from "./page";
+import { getPost } from "@/lib/blog/posts";
+
+import { APP_STORE_PRELAUNCH_LABEL, APP_STORE_URL } from "./_components/appStore";
+import HomePage, { metadata as homeMetadata } from "./page";
 
 const ORIGINAL_APP_STORE_LIVE = process.env.NEXT_PUBLIC_APP_STORE_LIVE;
 
@@ -318,5 +320,239 @@ describe("lull.family homepage crawlability & JSON-LD (LUL-158)", () => {
       },
     });
     expect(app).not.toHaveProperty("downloadUrl");
+  });
+});
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function stripTags(html: string): string {
+  return decodeEntities(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+}
+
+describe("lull.family Apple Watch homepage updates (LUL-161)", () => {
+  it("updates Hero eyebrow, Footer line, and <160 char LANDING_DESCRIPTION for Apple Watch while keeping Hero clean", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const liveHtml = renderHome();
+    const liveMains = extractElements(liveHtml, "main");
+    const liveFooters = extractElements(liveHtml, "footer");
+    expect(liveMains).toHaveLength(1);
+    expect(liveFooters).toHaveLength(1);
+
+    const liveHero = extractElements(liveMains[0]!, "section")[0]!;
+    expect(decodeEntities(liveHero)).toContain(
+      "iPhone, iPad & Apple Watch · iOS/iPadOS 26 · watchOS 26 or later",
+    );
+    // Keep hero clean — no "New in Lull 1.1" or changelog banner in hero.
+    expect(liveHero).not.toMatch(/New in Lull|Lull 1\.1|changelog/i);
+    expect(decodeEntities(liveFooters[0]!)).toContain(
+      "iPhone, iPad & Apple Watch (iOS 26, watchOS 26)",
+    );
+
+    // Pre-launch branch.
+    process.env.NEXT_PUBLIC_APP_STORE_LIVE = "false";
+    const preHtml = renderHome();
+    const preHero = extractElements(extractElements(preHtml, "main")[0]!, "section")[0]!;
+    const preFooter = extractElements(preHtml, "footer")[0]!;
+    expect(decodeEntities(preHero)).toContain("Coming soon · iPhone, iPad & Apple Watch");
+    expect(preHero).not.toMatch(/New in Lull|Lull 1\.1|changelog/i);
+    expect(decodeEntities(preFooter)).toContain(
+      "Coming soon for iPhone, iPad & Apple Watch (iOS 26, watchOS 26)",
+    );
+
+    // LANDING_DESCRIPTION includes Apple Watch and is strictly under 160 characters.
+    const metaDesc = String(homeMetadata.description ?? "");
+    const ogDesc = String((homeMetadata.openGraph as Record<string, unknown> | undefined)?.description ?? "");
+    const twitterDesc = String((homeMetadata.twitter as Record<string, unknown> | undefined)?.description ?? "");
+    expect(metaDesc).toContain("Apple Watch");
+    expect(metaDesc.length).toBeGreaterThan(0);
+    expect(metaDesc.length).toBeLessThan(160);
+    expect(ogDesc).toBe(metaDesc);
+    expect(twitterDesc).toBe(metaDesc);
+    expect(metaDesc).not.toMatch(/claude|anthropic|openai|gpt-|gemini|haiku|sonnet|opus/i);
+  });
+
+  it("renders #apple-watch directly before #families with word-for-word copy, gated CTA, #watch-setup link, and decorative aria-hidden Watch illustration", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const html = renderHome();
+    const mainHtml = extractElements(html, "main")[0]!;
+    const sections = extractElements(mainHtml, "section");
+    const sectionIds = sections.map((sec) => {
+      const m = /\bid="([^"]+)"/.exec(extractOpeningTag(sec));
+      return m?.[1] ?? "";
+    });
+
+    const watchIdx = sectionIds.indexOf("apple-watch");
+    const familiesIdx = sectionIds.indexOf("families");
+    expect(watchIdx).toBeGreaterThan(0);
+    expect(familiesIdx).toBe(watchIdx + 1);
+
+    const watchSection = sections[watchIdx]!;
+    const watchText = decodeEntities(watchSection);
+
+    // Exact h2 heading (no extra h1).
+    expect(watchSection).not.toContain("<h1");
+    const h2s = extractElements(watchSection, "h2");
+    expect(h2s).toHaveLength(1);
+    expect(stripTags(h2s[0]!)).toBe("Baby logging, right from your wrist.");
+
+    // Exact body copy.
+    expect(watchText).toContain(
+      "Check how long your baby has been awake or asleep. Press and hold Asleep or Woke up to log sleep, or record bottles, breastfeeding and diaper changes on Apple Watch.",
+    );
+
+    // Exact 3 feature lines (title + one-sentence body each).
+    expect(watchText).toContain("Glance, then get back to your day.");
+    expect(watchText).toContain("Watch face complications show awake or asleep time at a glance.");
+    expect(watchText).toContain("A little room to undo.");
+    expect(watchText).toContain("Every log from your wrist can be undone for 10 seconds.");
+    expect(watchText).toContain("One shared family log.");
+    expect(watchText).toContain(
+      "Logs sync through your paired iPhone, and queue offline until it's back in reach.",
+    );
+
+    // Visible free/paid line.
+    expect(watchText).toContain(
+      "Manual logging, history and sync for up to 6 caregivers stay free. Adaptive AI planning and Ask Lull chat require a paid plan.",
+    );
+
+    // Primary CTA (live) via getAppStoreCta.
+    const liveCtaRe = new RegExp(
+      `<a\\b[^>]*href="${APP_STORE_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*rel="noopener noreferrer"[^>]*>\\s*Get Lull on the App Store\\s*<\\/a>`,
+    );
+    expect(watchSection).toMatch(liveCtaRe);
+
+    // Secondary link to #watch-setup.
+    expect(watchSection).toMatch(
+      /<a\b[^>]*href="#watch-setup"[^>]*>\s*Already have Lull\? Set up Apple Watch\s*<\/a>/,
+    );
+
+    // Small note.
+    expect(watchText).toContain(
+      "Included with Lull 1.1. Requires a paired iPhone and Apple Watch running watchOS 26 or later; the iPhone app requires iOS 26.",
+    );
+
+    // Decorative Watch visual is aria-hidden="true" with zero focusable descendants and zero headings.
+    const watchVisuals = extractDivsMatching(
+      watchSection,
+      (tag) => /\bclass="[^"]*\blull-watch-visual\b/.test(tag),
+    );
+    expect(watchVisuals).toHaveLength(1);
+    expect(extractOpeningTag(watchVisuals[0]!)).toContain('aria-hidden="true"');
+    assertNoFocusableDescendants(watchVisuals[0]!, "lull-watch-visual");
+    expect(watchVisuals[0]!).not.toMatch(/<h[1-6]\b/i);
+
+    // Pre-launch gating on #apple-watch CTA.
+    process.env.NEXT_PUBLIC_APP_STORE_LIVE = "false";
+    const preHtml = renderHome();
+    const preWatchSection = extractElements(extractElements(preHtml, "main")[0]!, "section")[watchIdx]!;
+    expect(preWatchSection).not.toContain(APP_STORE_URL);
+    expect(preWatchSection).not.toContain("Get Lull on the App Store");
+    expect(preWatchSection).toMatch(
+      new RegExp(`<a\\b[^>]*href="#pricing"[^>]*>\\s*${APP_STORE_PRELAUNCH_LABEL}\\s*<\\/a>`),
+    );
+  });
+
+  it("adds Apple Watch FAQs (with id=\"watch-setup\") and updates Android FAQ without adding FAQPage JSON-LD", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const html = renderHome();
+    const mainHtml = extractElements(html, "main")[0]!;
+    const faqSection = extractElements(mainHtml, "section").find((sec) =>
+      /\bid="faq"/.test(extractOpeningTag(sec)),
+    );
+    expect(faqSection).toBeDefined();
+
+    const details = extractElements(faqSection!, "details");
+    expect(details).toHaveLength(9);
+    for (const item of details) {
+      expect(extractOpeningTag(item)).not.toMatch(/\sopen(?:=|\s|>)/);
+    }
+
+    const byQuestion = new Map<string, { openTag: string; answer: string }>();
+    for (const item of details) {
+      const summary = extractElements(item, "summary")[0] ?? "";
+      const answerP = extractElements(item, "p")[0] ?? "";
+      byQuestion.set(stripTags(summary), {
+        openTag: extractOpeningTag(item),
+        answer: stripTags(answerP),
+      });
+    }
+
+    const watchSetup = byQuestion.get("How do I get Lull on Apple Watch?");
+    expect(watchSetup).toBeDefined();
+    expect(watchSetup?.openTag).toContain('id="watch-setup"');
+    expect(watchSetup?.answer).toBe(
+      "Lull for Apple Watch comes with the iPhone app and needs watchOS 26 or later. If Automatic App Install is on, it appears on your watch by itself. Otherwise open the Watch app on your iPhone, go to Available Apps and tap Install. With your iPhone nearby, the watch signs in on its own. Then add a Lull complication to your watch face.",
+    );
+
+    const autoDetect = byQuestion.get("Does Lull detect sleep automatically on Apple Watch?");
+    expect(autoDetect?.answer).toBe(
+      "No. You log sleep yourself with a press and hold on Asleep or Woke up. Apple Watch is not a baby sleep sensor or a medical monitor.",
+    );
+
+    const androidFaq = byQuestion.get("Is there an Android version?");
+    expect(androidFaq?.answer).toBe(
+      "Not yet. Lull runs on iPhone and iPad (iOS/iPadOS 26), with an Apple Watch companion (watchOS 26 or later, paired with an iPhone).",
+    );
+
+    // Schema rule: NO FAQPage JSON-LD added; existing 2-node @graph unchanged.
+    const scripts = extractJsonLdScripts(html);
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]).not.toContain("FAQPage");
+    const parsed = JSON.parse(scripts[0]!) as { "@graph": Array<Record<string, unknown>> };
+    expect(parsed["@graph"]).toHaveLength(2);
+  });
+
+  it("renders \"Comparing baby trackers?\" block inside <main> after #faq and directly above <footer> with exact live post metadata", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const html = renderHome();
+    const mainHtml = extractElements(html, "main")[0]!;
+    const sections = extractElements(mainHtml, "section");
+    const faqIdx = sections.findIndex((sec) => /\bid="faq"/.test(extractOpeningTag(sec)));
+    expect(faqIdx).toBeGreaterThan(0);
+    // Directly after #faq and last section inside <main> (right above <footer>).
+    expect(sections.length).toBe(faqIdx + 2);
+
+    const compareSection = sections[faqIdx + 1]!;
+    expect(mainHtml.indexOf(compareSection)).toBeGreaterThan(mainHtml.indexOf(sections[faqIdx]!));
+    expect(html.indexOf(compareSection)).toBeLessThan(html.indexOf("<footer"));
+    expect(compareSection).not.toContain("<h1");
+
+    const h2s = extractElements(compareSection, "h2");
+    expect(h2s).toHaveLength(1);
+    expect(stripTags(h2s[0]!)).toBe("Comparing baby trackers?");
+
+    // Zero claim that these posts review Apple Watch.
+    expect(decodeEntities(compareSection)).not.toMatch(/apple watch|watchos/i);
+
+    const slug1 = "best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice";
+    const slug2 = "best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter";
+    const post1 = getPost(slug1);
+    const post2 = getPost(slug2);
+    expect(post1).toBeDefined();
+    expect(post2).toBeDefined();
+
+    // Strictly relative links ONLY to the two live posts (zero unpublished or other blog links).
+    const hrefs = [...compareSection.matchAll(/<a\b[^>]*\bhref="([^"]+)"/gi)].map((m) => m[1]);
+    expect(hrefs).toEqual([`/blog/${slug1}`, `/blog/${slug2}`]);
+
+    const compareText = decodeEntities(compareSection);
+    expect(compareText).toContain(post1!.title);
+    expect(compareText).toContain(post1!.description);
+    expect(compareText).toContain(post2!.title);
+    expect(compareText).toContain(post2!.description);
+  });
+
+  it("styles the Apple Watch visual and comparison grid responsively without horizontal overflow", () => {
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, "./globals.css"), "utf8");
+    expect(css).toMatch(/\.lull-watch-visual\b/);
+    expect(css).toMatch(/\.lull-compare-grid\b/);
+    expect(css).toMatch(/\.lull-watch-case\b[\s\S]*max-width:\s*100%/);
   });
 });
