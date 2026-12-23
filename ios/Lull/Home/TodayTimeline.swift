@@ -7,8 +7,8 @@ import SwiftUI
 ///   ("600 ml taken · breast 35 min · 2 diapers").
 /// At night, after "Earlier tonight" (from when the night began), the day the night belongs to, from its midnight until the night began:
 /// "Earlier today" before midnight, "Yesterday" after, with its own summary.
-/// When the view asks (`nowRow`), a Now row pinned first in Coming up: "Awake now · since 1:25 PM · 2h 05m" (LUL-70). An empty section is
-/// left out. Plain words only.
+/// When the view asks (`nowRow`), a separate "Now" section sits above Coming up: "Awake now · since 1:25 PM · 2h 05m" (LUL-70, LUL-159).
+/// An empty section is left out. Plain words only.
 enum TodayTimeline {
     struct Entry: Identifiable, Equatable {
         enum Kind: Equatable { case wake, feed, diaper, sleep, decision, planned, predicted, now }
@@ -41,10 +41,10 @@ enum TodayTimeline {
     }
 
     struct Section: Identifiable, Equatable {
-        enum ID: String { case comingUp, earlier, day }
+        enum ID: String { case now, comingUp, earlier, day }
         var id: ID
         var title: String
-        /// "600 ml taken · breast 35 min · 2 diapers" (not on Coming up), nil when there is nothing to add up.
+        /// "600 ml taken · breast 35 min · 2 diapers" (not on Now or Coming up), nil when there is nothing to add up.
         var summary: String?
         var entries: [Entry]
     }
@@ -120,12 +120,9 @@ enum TodayTimeline {
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
         up.sort { $0.time < $1.time }
-        // LUL-70: how long awake or asleep, pinned first
-        var pinnedOpenSleepID: String? = nil
-        if nowRow, let n = nowEntry(home: h, now: now, calendar: calendar, account: account) {
-            up.insert(n, at: 0)
-            pinnedOpenSleepID = n.eventIDs.first
-        }
+        // LUL-70, LUL-159: how long awake or asleep, in its own "Now" section above Coming up
+        let pinnedNow = nowRow ? nowEntry(home: h, now: now, calendar: calendar, account: account) : nil
+        let pinnedOpenSleepID = pinnedNow?.eventIDs.first
 
         // MARK: Earlier
         /// What happened from `start` until (not including) `end`, newest first, with its summary. `nightOnly`: every sleep in it is
@@ -186,6 +183,7 @@ enum TodayTimeline {
         }
 
         var out: [Section] = []
+        if let n = pinnedNow { out.append(Section(id: .now, title: "Now", summary: nil, entries: [n])) }
         if !up.isEmpty { out.append(Section(id: .comingUp, title: "Coming up", summary: nil, entries: up)) }
         if g.isNight {
             // tonight, then the day the night belongs to: from its midnight until the night began ("Earlier today" before midnight,
