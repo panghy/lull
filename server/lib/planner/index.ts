@@ -374,7 +374,8 @@ async function forcedReplan(
   // Claim first, then read the log: a turn that reads first could clear the mark of an event
   // that arrived in between, and that event would never be planned for.
   const babyRow = { id: ready.babyId };
-  const claim = await claimCall(db, babyRow.id, now(), true, { resetRetry: true });
+  const claimAt = now();
+  const claim = await claimCall(db, babyRow.id, claimAt, true, { resetRetry: true });
   if (!claim.claimed && !options.strict) {
     const row = await latestPlanRow(db, babyRow.id);
     return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
@@ -405,6 +406,7 @@ async function forcedReplan(
       memberId: options.memberId ?? null,
       shiftBy: options.shiftBy ?? null,
       fallback: true,
+      claimedAt: claimAt,
       sourceDevice: options.sourceDevice,
       sourceDeviceId: deviceId,
     });
@@ -858,6 +860,7 @@ async function eventTurn(
     signal?: AbortSignal;
     cancelIfDeleted?: string[];
     claimedGeneration?: number;
+    claimedAt?: Date;
     undoCandidate?: UndoCheckpointCandidate;
     sourceDevice?: string;
     sourceDeviceId?: string;
@@ -898,6 +901,7 @@ async function eventTurn(
     signal: options.signal,
     cancelIfDeleted: options.cancelIfDeleted,
     claimedGeneration: options.claimedGeneration,
+    claimedAt: options.claimedAt,
     undoCandidate: options.undoCandidate,
     budgetMs: options.budgetMs,
   });
@@ -1249,6 +1253,7 @@ export async function planAfterEvents(
         signal,
         cancelIfDeleted: liveTriggerIds,
         claimedGeneration: undoCandidate ? claim.claimedGeneration : undefined,
+        claimedAt: at,
         undoCandidate,
         sourceDevice,
         sourceDeviceId: deviceId,
@@ -1417,6 +1422,7 @@ export async function runPendingReplan(
           return eventTurn(prepared, changes, null, {
             signal,
             cancelIfDeleted: liveTriggerIds,
+            claimedAt: at,
             budgetMs,
             ...(pendingReason ? { extraTriggerText: profileTriggerText(pendingReason) } : {}),
           });
@@ -1436,6 +1442,7 @@ export async function runPendingReplan(
       },
       memberId: null,
       fallback: true,
+      claimedAt: at,
       budgetMs,
     });
   });

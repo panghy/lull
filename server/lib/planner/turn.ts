@@ -177,7 +177,7 @@ import {
 } from "./plans";
 import { decisionHolds } from "./decision-card";
 import { babyNamingPrompt, SYSTEM_PROMPT, volumeUnitPrompt } from "./prompt";
-import { saveStatus } from "./state";
+import { LEASE_MS, saveStatus } from "./state";
 import { dayState } from "./summaries";
 import "./subscribers";
 import type {
@@ -418,6 +418,8 @@ export interface TurnInput {
   cancelIfDeleted?: string[];
   /** `planner_state.turn_generation` observed at `claimCall`; mismatch at commit rejects as stale. */
   claimedGeneration?: number;
+  /** Server timestamp when this turn claimed its lease (`claimCall`), for LUL-101 absorb checks. */
+  claimedAt?: Date;
   /** Pre-turn snapshot candidate when this is an eligible single-event turn. */
   undoCandidate?: UndoCheckpointCandidate;
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
@@ -1818,7 +1820,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         : undefined;
     const savedLogRev = repeats ? Math.max(planLogRev, repeats.rev) : planLogRev;
     const accountedLogRev = repeats ? Math.max(turnLogRev, repeats.rev) : turnLogRev;
-    const absorbed = repeats && lockedState ? pendingAfterAbsorb(lockedState, repeats) : undefined;
+    const turnClaimedAt =
+      input.claimedAt ??
+      (lockedState?.leaseUntil ? new Date(lockedState.leaseUntil.getTime() - LEASE_MS) : now);
+    const absorbed =
+      repeats && lockedState
+        ? pendingAfterAbsorb(lockedState, repeats, turnClaimedAt)
+        : undefined;
     if (absorbed) {
       await tx.update(plannerState).set(absorbed).where(eq(plannerState.babyId, babyId));
     }
