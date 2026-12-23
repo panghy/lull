@@ -176,7 +176,7 @@ import SwiftUI
         XCTAssertEqual(p.pills[1].link?.absoluteString, "lull://baby/b/feed/feed-2")
         bottle.feedAmountMl = 120
         p = LullActivityPresentation(babyId: "b", style: .full, state: bottle, calendar: cal)
-        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · 3:00 PM")
+        XCTAssertEqual(p.targetLabel, "Bottle ~3:00 PM · ~120 ml")
         XCTAssertEqual(p.pills[1].request.action, .logBottle)
         XCTAssertEqual(p.pills[1].request.amountMl, 120)
         bottle.feedMethod = "breast"
@@ -219,7 +219,7 @@ import SwiftUI
         var p = LullActivityPresentation(babyId: "b", style: .full, state: bottle, now: t(15, 20), calendar: cal)
         XCTAssertEqual(p.tint, .overdue); XCTAssertEqual(p.symbol, "drop.fill")
         XCTAssertEqual(p.phaseLabel, "Feed overdue")
-        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00 PM")
+        XCTAssertEqual(p.targetLabel, "Bottle · was due 3:00 PM · ~120 ml")
         XCTAssertEqual(p.clock, .countUp(from: t(15)), "how long it has been due")
         XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: no bounded end, no bar")
         XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Log 120 ml"])
@@ -994,8 +994,10 @@ import SwiftUI
 
     func testPredictedFeedLeadDueEndAndCoverage() throws {
         let feed = feedRow(likely: t(15), latest: t(15, 10))
+        let history = (1...3).map { d in ev(EventKind.bottle, t(10).addingTimeInterval(-Double(d) * 86_400), ["takenMl": 120]) }
         XCTAssertNil(project([feed], at: t(14, 29)))
-        let up = try XCTUnwrap(project([feed], at: t(14, 35)))
+        XCTAssertNil(project([feed], at: t(14, 35))?.feedAmountMl, "LUL-137: < 3 bottles in 7d suppresses volume")
+        let up = try XCTUnwrap(project([feed], history, at: t(14, 35)))
         XCTAssertEqual(up.phaseKind, .feedUpcoming); XCTAssertEqual(up.feedAmountMl, 120); XCTAssertEqual(up.feedMethod, "bottle")
         XCTAssertEqual(up.windowStartAt, sec(t(14, 30))); XCTAssertEqual(up.windowEndAt, sec(t(15)))
         XCTAssertEqual(up.staleAt, sec(t(16)), "feedEnd: an hour after it was due (LUL-64)")

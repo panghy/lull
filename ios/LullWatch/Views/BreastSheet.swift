@@ -49,7 +49,7 @@ struct BreastSheet: View {
     }
 
     private var idle: some View {
-        let suggested = WatchQuickLog.suggestedSide(events: store.activeBabyId.map { store.snapshot.liveEvents(for: $0) } ?? [])
+        let suggested = WatchQuickLog.suggestedSide(events: store.activeBabyId.map { store.snapshot.liveEvents(for: $0) } ?? [], now: store.clock())
         return VStack(spacing: 6) {
             ForEach(["left", "right"], id: \.self) { side in
                 Button {

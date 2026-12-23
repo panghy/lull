@@ -94,10 +94,10 @@ final class WatchQuickLogDefaultsTests: XCTestCase {
         XCTAssertEqual(start.undo, .created(eventId: feed.id))
 
         let last = EventDTO(type: EventKind.breast, start: now.addingTimeInterval(-3 * 3600), end: now.addingTimeInterval(-3 * 3600 + 600), payload: ["sides": ["left"]], updatedAt: now)
-        XCTAssertEqual(WatchQuickLog.suggestedSide(events: [last]), "right")
+        XCTAssertEqual(WatchQuickLog.suggestedSide(events: [last], now: now), "right")
         let lastRight = EventDTO(type: EventKind.breast, start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(-3000), payload: ["sides": ["left", "right"]], updatedAt: now)
-        XCTAssertEqual(WatchQuickLog.suggestedSide(events: [last, lastRight]), "left", "the newest feed's last side")
-        XCTAssertNil(WatchQuickLog.suggestedSide(events: []))
+        XCTAssertEqual(WatchQuickLog.suggestedSide(events: [last, lastRight], now: now), "right", "LUL-136: flips the newest finished feed's starting side (left -> right)")
+        XCTAssertNil(WatchQuickLog.suggestedSide(events: [], now: now))
     }
 
     func testBreastSheetSwitchesSideAndDoneEndsTheFeedWithUndoThatReopens() throws {

@@ -241,7 +241,7 @@ struct RootView: View {
             let row = n.userInfo?["rowId"] as? String
             if let p = store.feedPredictions.first(where: { $0.id == row }) {
                 let milk = LogPrefs.openingMilk(last: store.prefs.savedLastMilk, feedingTypes: store.baby?.feedingTypes ?? [])
-                sheet = .predictedFeed(FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: store.suggestedSide))
+                sheet = .predictedFeed(FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: p.suggestedSide))
             } else { sheet = .feed }
         }
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openLogSleep)) { _ in sheet = .logEntry(.sleep) }

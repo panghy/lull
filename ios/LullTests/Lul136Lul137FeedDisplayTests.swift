@@ -348,4 +348,382 @@ import SwiftData
             XCTAssertFalse(up?.spoken?.contains("Start on") == true, up?.spoken ?? "nil")
         }
     }
+
+    // MARK: 6. Codable backward-compatibility, fallbacks & Dynamic Island exclusion (LUL-136 + LUL-137)
+
+    func testContentStateSuggestedSideCodableCompatIslandExclusionAndFallbacks() throws {
+        typealias State = LullActivityAttributes.ContentState
+        // Legacy APNs / live-activities.json payload without `suggestedSide` decodes cleanly as nil
+        let legacyJSON = #"{"schemaVersion":1,"babyName":"Theo","babyColorIndex":2,"showBabyName":true,"phase":"feed_due","feedMethod":"breast","targetKind":"feed_now","targetTimeAt":1797000000}"#
+        let decodedLegacy = try JSONDecoder().decode(State.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decodedLegacy.suggestedSide)
+
+        // Round-trip with suggestedSide set
+        var withSide = decodedLegacy
+        withSide.suggestedSide = "right"
+        let roundTripped = try JSONDecoder().decode(State.self, from: JSONEncoder().encode(withSide))
+        XCTAssertEqual(roundTripped.suggestedSide, "right")
+
+        // keepingShownWindow keeps shown.windowStartAt and preserves local.suggestedSide
+        var shown = State(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: .feedUpcoming,
+                          planRowId: "f1", feedMethod: "breast", windowStartAt: 1000, windowEndAt: 2800,
+                          targetKind: .feedAt, targetTimeAt: 2800)
+        var local = shown
+        local.windowStartAt = 1005
+        local.suggestedSide = "left"
+        let merged = LiveActivityProjection.keepingShownWindow(local, shown: shown)
+        XCTAssertEqual(merged.windowStartAt, 1000)
+        XCTAssertEqual(merged.suggestedSide, "left")
+
+        // Dynamic Island targetLabel NEVER shows start side; Lock Screen fallback drops side/volume while keeping time
+        let nurseAt = t(9, 15)
+        let nurseState = State(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: .feedDue,
+                               planRowId: "f-nurse", feedMethod: "breast", targetKind: .feedNow,
+                               targetTimeAt: floor(nurseAt.timeIntervalSince1970), suggestedSide: "right")
+        let nursePres = LullActivityPresentation(babyId: "b", style: .full, state: nurseState, now: t(9, 20), calendar: cal)
+        XCTAssertEqual(nursePres.targetLabel, "Breast feed · due 9:15 AM · start right")
+        XCTAssertEqual(nursePres.targetLabelFallback, "Breast feed · due 9:15 AM")
+        XCTAssertEqual(nursePres.islandTargetLabel, "Breast feed · due 9:15 AM", "Dynamic Island must NEVER show start side")
+
+        let botAt = t(10, 30)
+        let botState = State(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: .feedUpcoming,
+                             planRowId: "f-bot", feedMethod: "bottle", feedAmountMl: 118, targetKind: .feedAt,
+                             targetTimeAt: floor(botAt.timeIntervalSince1970), volumeUnit: "oz", suggestedSide: "right")
+        let botPres = LullActivityPresentation(babyId: "b", style: .full, state: botState, now: t(10, 10), calendar: cal)
+        XCTAssertEqual(botPres.targetLabel, "Bottle ~10:30 AM · ~4 oz", "bottles never show start side even if suggestedSide set")
+        XCTAssertEqual(botPres.targetLabelFallback, "Bottle ~10:30 AM", "tight width drops volume, keeps time")
+        XCTAssertFalse(botPres.accessibilityLabel.contains("Start on"), botPres.accessibilityLabel)
+
+        // Home next-feed line compactText drops volume/side, keeps time
+        let botRow = feedRow("f-bot", likely: t(10, 30), method: "bottle", ml: VolumeRange(min: 112, max: 117))
+        let botPlan = PlanDTO(rows: [botRow], dayStart: t(7, 0), createdAt: t(7, 0))
+        let botEv = [sleep("s1", t(7, 30), t(8, 30))] + threeRecentBottles(before: t(10, 0))
+        let botHome = HomeModel.make(events: botEv, plan: botPlan, now: t(10, 0), calendar: cal)
+        let botLine = try XCTUnwrap(botHome.headlineLine(now: t(10, 0), calendar: cal, plan: botPlan,
+                                                         feeds: FeedPrediction.list(plan: botPlan, events: botEv, home: botHome, now: t(10, 0), unit: .ml)))
+        XCTAssertEqual(botLine.text, "Bottle ~10:30\u{00A0}AM · ~115 ml")
+        XCTAssertEqual(botLine.compactText, "Bottle ~10:30\u{00A0}AM")
+
+        // LiveActivityProjection feedingTypes guard for formula-only baby on pre-LUL-137 unknown row
+        let unkRow = feedRow("f-unk", likely: t(10, 30), method: nil, ml: nil)
+        let unkPlan = PlanDTO(rows: [unkRow], dayStart: t(7, 0), createdAt: t(7, 0))
+        let recentBreast = [breastFeed("br1", start: t(8, 0), end: t(8, 20), sides: ["left"])]
+        let formulaProj = try XCTUnwrap(LiveActivityProjection.project(LiveActivityProjection.Input(
+            babyName: "Milo", colorIndex: 1, babyCount: 1, dreamFeedOn: false,
+            plan: unkPlan, events: recentBreast, now: t(10, 10), isNight: false, nightStartedAt: nil, feedingTypes: ["formula"]
+        )))
+        XCTAssertNil(formulaProj.suggestedSide, "formula-only baby never gets suggestedSide")
+        let breastProj = try XCTUnwrap(LiveActivityProjection.project(LiveActivityProjection.Input(
+            babyName: "Nora", colorIndex: 1, babyCount: 1, dreamFeedOn: false,
+            plan: unkPlan, events: recentBreast, now: t(10, 10), isNight: false, nightStartedAt: nil, feedingTypes: ["breast"]
+        )))
+        XCTAssertEqual(breastProj.suggestedSide, "right", "breast baby with pre-LUL-137 volumeless row gets suggestedSide")
+
+        // Dynamic Island presentation (includeSide: false) omits start side from both targetLabel and VoiceOver
+        let islandPres = LullActivityPresentation(babyId: "b", style: .full, state: nurseState, now: t(9, 20), calendar: cal, includeSide: false)
+        XCTAssertEqual(islandPres.targetLabel, "Breast feed · due 9:15 AM")
+        XCTAssertFalse(islandPres.accessibilityLabel.contains("Start on"), islandPres.accessibilityLabel)
+
+        // When targetTimeAt is nil (visual omits start side), VoiceOver also omits start side (1:1 match)
+        var noTimeNurse = nurseState
+        noTimeNurse.targetTimeAt = nil
+        let noTimePres = LullActivityPresentation(babyId: "b", style: .full, state: noTimeNurse, now: t(9, 20), calendar: cal)
+        XCTAssertEqual(noTimePres.targetLabel, "Breast feed")
+        XCTAssertFalse(noTimePres.accessibilityLabel.contains("Start on"), noTimePres.accessibilityLabel)
+    }
+
+    func testDayRingModelForwardsFeedingTypesToPredictedFeeds() throws {
+        let now = t(10, 0)
+        let unkRow = feedRow("f-unk", likely: t(10, 30), method: nil, ml: nil)
+        let plan = PlanDTO(rows: [unkRow], dayStart: t(7, 0), createdAt: t(7, 0))
+        let events = [sleep("s1", t(7, 30), t(8, 30)),
+                      breastFeed("br1", start: t(8, 0), end: t(8, 20), sides: ["left", "right"])]
+        let home = HomeModel.make(events: events, plan: plan, now: now, calendar: cal)
+
+        let breastRing = DayRingModel.make(events: events, plan: plan, now: now, calendar: cal, home: home,
+                                           feedPaused: false, planIsStale: false, feedingTypes: ["breast"])
+        XCTAssertEqual(breastRing.predictedFeeds.first?.suggestedSide, "right", "breast baby keeps start side on pre-LUL-137 row")
+
+        for types in [["formula"], ["pumped"], ["formula", "pumped"]] {
+            let ring = DayRingModel.make(events: events, plan: plan, now: now, calendar: cal, home: home,
+                                         feedPaused: false, planIsStale: false, feedingTypes: types)
+            XCTAssertNil(ring.predictedFeeds.first?.suggestedSide, "\(types) baby suppresses start side on DayRingModel")
+        }
+    }
+
+    // MARK: 7. Lock Screen Option B + 1 rule candidate ordering (LUL-136 + LUL-137 r5)
+
+    func testLockScreenTargetCandidatesOptionB() {
+        typealias State = LullActivityAttributes.ContentState
+        typealias Candidate = LullActivityPresentation.LockScreenTargetCandidate
+        let awakeAt = floor(t(8, 21).timeIntervalSince1970)
+        let targetAt = floor(t(10, 0).timeIntervalSince1970)
+        let now = t(10, 0)
+
+        func makeState(phase: LullActivityPhase, target: LullActivityTargetKind, method: String?, ml: Int? = nil, unit: String? = nil,
+                       side: String? = nil, awake: Double? = awakeAt, asleep: Double? = nil, dream: Bool? = nil) -> State {
+            var s = State(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: phase,
+                          planRowId: "f1", isDreamFeed: dream, feedMethod: method, feedAmountMl: ml,
+                          targetKind: target, targetTimeAt: targetAt,
+                          asleepSinceAt: asleep, volumeUnit: unit, suggestedSide: side)
+            s.awakeSinceAt = awake
+            if phase == .nap { s.startedAt = floor(t(9, 0).timeIntervalSince1970) }
+            return s
+        }
+
+        // 1. Nursing WITH start side + elapsed -> 4 candidates, Candidate 1 omits "Breast feed"
+        let nurseUpcoming = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedUpcoming, target: .feedAt, method: "breast", side: "right"),
+            now: t(9, 45), calendar: cal
+        )
+        XCTAssertEqual(nurseUpcoming.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "due 10:00 AM · start right"),
+            Candidate(includeElapsed: true, label: "Breast feed · 10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Breast feed · 10:00 AM"),
+        ])
+        XCTAssertTrue(nurseUpcoming.accessibilityLabel.contains("Start on the right side."), "VoiceOver stays untouched")
+
+        let nurseDue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "breast", side: "right"),
+            now: now, calendar: cal
+        )
+        XCTAssertEqual(nurseDue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "due 10:00 AM · start right"),
+            Candidate(includeElapsed: true, label: "Breast feed · due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Breast feed · due 10:00 AM"),
+        ])
+
+        let nurseOverdue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedOverdue, target: .feedNow, method: "breast", side: "left"),
+            now: t(10, 20), calendar: cal
+        )
+        XCTAssertEqual(nurseOverdue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "was due 10:00 AM · start left"),
+            Candidate(includeElapsed: true, label: "Breast feed · was due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "was due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Breast feed · was due 10:00 AM"),
+        ])
+
+        // 2. Bottle WITH volume + elapsed -> 4 candidates, Candidate 1 omits "Bottle"
+        let bottleUpcoming = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedUpcoming, target: .feedAt, method: "bottle", ml: 120),
+            now: t(9, 45), calendar: cal
+        )
+        XCTAssertEqual(bottleUpcoming.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "due 10:00 AM · ~120 ml"),
+            Candidate(includeElapsed: true, label: "Bottle ~10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Bottle ~10:00 AM"),
+        ])
+
+        let bottleDue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "bottle", ml: 120),
+            now: now, calendar: cal
+        )
+        XCTAssertEqual(bottleDue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "due 10:00 AM · ~120 ml"),
+            Candidate(includeElapsed: true, label: "Bottle · due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Bottle · due 10:00 AM"),
+        ])
+
+        let bottleDueOz = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "bottle", ml: 118, unit: "oz"),
+            now: now, calendar: cal
+        )
+        XCTAssertEqual(bottleDueOz.lockScreenTargetCandidates.first,
+                       Candidate(includeElapsed: true, label: "due 10:00 AM · ~4 oz"))
+
+        let bottleOverdue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedOverdue, target: .feedNow, method: "bottle", ml: 120),
+            now: t(10, 20), calendar: cal
+        )
+        XCTAssertEqual(bottleOverdue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "was due 10:00 AM · ~120 ml"),
+            Candidate(includeElapsed: true, label: "Bottle · was due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "was due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Bottle · was due 10:00 AM"),
+        ])
+
+        // 3. Nursing WITH NO side + elapsed -> 3 candidates, Candidate 1 keeps "Breast feed"
+        let nurseNoSideUpcoming = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedUpcoming, target: .feedAt, method: "breast", side: nil),
+            now: t(9, 45), calendar: cal
+        )
+        XCTAssertEqual(nurseNoSideUpcoming.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "Breast feed · 10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Breast feed · 10:00 AM"),
+        ])
+
+        let nurseNoSideDue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "breast", side: nil),
+            now: now, calendar: cal
+        )
+        XCTAssertEqual(nurseNoSideDue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "Breast feed · due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Breast feed · due 10:00 AM"),
+        ])
+
+        let nurseNoSideOverdue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedOverdue, target: .feedNow, method: "breast", side: nil),
+            now: t(10, 20), calendar: cal
+        )
+        XCTAssertEqual(nurseNoSideOverdue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "Breast feed · was due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "was due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Breast feed · was due 10:00 AM"),
+        ])
+
+        // 4. Bottle with < 3 bottles (feedAmountMl == nil) + elapsed -> 3 candidates, Candidate 1 keeps "Bottle"
+        let bottleNoVolUpcoming = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedUpcoming, target: .feedAt, method: "bottle", ml: nil),
+            now: t(9, 45), calendar: cal
+        )
+        XCTAssertEqual(bottleNoVolUpcoming.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "Bottle ~10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Bottle ~10:00 AM"),
+        ])
+
+        let bottleNoVolDue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "bottle", ml: nil),
+            now: now, calendar: cal
+        )
+        XCTAssertEqual(bottleNoVolDue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "Bottle · due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Bottle · due 10:00 AM"),
+        ])
+
+        let bottleNoVolOverdue = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedOverdue, target: .feedNow, method: "bottle", ml: nil),
+            now: t(10, 20), calendar: cal
+        )
+        XCTAssertEqual(bottleNoVolOverdue.lockScreenTargetCandidates, [
+            Candidate(includeElapsed: true, label: "Bottle · was due 10:00 AM"),
+            Candidate(includeElapsed: true, label: "was due 10:00 AM"),
+            Candidate(includeElapsed: false, label: "Bottle · was due 10:00 AM"),
+        ])
+
+        // 5. Asleep / dream feed (elapsed == nil) -> empty candidates; keeps full targetLabel + targetLabelFallback unchanged
+        let dreamNoAwake = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "bottle", ml: 120, awake: nil, dream: true),
+            now: now, calendar: cal
+        )
+        XCTAssertTrue(dreamNoAwake.lockScreenTargetCandidates.isEmpty)
+        XCTAssertEqual(dreamNoAwake.targetLabel, "Dream feed · due 10:00 AM · ~120 ml")
+        XCTAssertEqual(dreamNoAwake.targetLabelFallback, "Dream feed · due 10:00 AM")
+
+        let dreamAsleep = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "bottle", ml: 120, awake: awakeAt, asleep: floor(t(9, 0).timeIntervalSince1970), dream: true),
+            now: now, calendar: cal
+        )
+        XCTAssertTrue(dreamAsleep.lockScreenTargetCandidates.isEmpty)
+
+        // 6. Non-feed phases (nap, bedtime) & .compact style & Dynamic Island (includeSide: false) remain untouched
+        let napSoon = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .putDownSoon, target: .idealDown, method: nil),
+            now: now, calendar: cal
+        )
+        XCTAssertTrue(napSoon.lockScreenTargetCandidates.isEmpty)
+        XCTAssertEqual(napSoon.targetLabel, "Ideal 10:00 AM")
+
+        let asleepNap = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .nap, target: .wakeIn, method: nil),
+            now: now, calendar: cal
+        )
+        XCTAssertTrue(asleepNap.lockScreenTargetCandidates.isEmpty)
+
+        let watchSmartStack = LullActivityPresentation(
+            babyId: "b", style: .compact,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "breast", side: "right"),
+            now: now, calendar: cal
+        )
+        XCTAssertTrue(watchSmartStack.lockScreenTargetCandidates.isEmpty)
+
+        let island = LullActivityPresentation(
+            babyId: "b", style: .full,
+            state: makeState(phase: .feedDue, target: .feedNow, method: "breast", side: "right"),
+            now: now, calendar: cal, includeSide: false
+        )
+        XCTAssertEqual(island.islandTargetLabel, "Breast feed · due 10:00 AM")
+        XCTAssertFalse(island.accessibilityLabel.contains("Start on"), island.accessibilityLabel)
+        XCTAssertFalse(island.lockScreenTargetCandidates.contains { $0.label.contains("start right") })
+    }
+
+    // MARK: 8. End-to-end LiveActivityManager.projectedState(forBaby:) (LUL-136 + LUL-137 r6)
+
+    func testLiveActivityManagerProjectedStateEndToEnd() async throws {
+        typealias Candidate = LullActivityPresentation.LockScreenTargetCandidate
+        let now = t(10, 0)
+        let wakeAt = t(8, 15)
+
+        // 1. Nursing baby: finished morning sleep + finished left-start breast feed 100 min ago + due breast feed row
+        let nurseBaby = BabyDTO(id: "b-nurse-e2e", name: "Nora", birthDate: "2026-06-01", dueDate: nil, feedingTypes: ["breast"], pronoun: "she")
+        let nurseRow = feedRow("f-nurse-due", likely: now, method: "breast", ml: nil, dueNow: true)
+        let nursePlan = PlanDTO(rows: [nurseRow], dayStart: t(7, 0), createdAt: now)
+        let (nurseStore, nurseMock) = try await makeStore(now: now, baby: nurseBaby, plan: nursePlan)
+        _ = nurseStore.logSleep(start: t(6, 45), end: wakeAt, location: "crib")
+        _ = nurseStore.startFeed(side: "left", at: t(8, 20))
+        _ = nurseStore.finishFeed(at: t(8, 35))
+        await nurseStore.flush()
+
+        let nurseManager = LiveActivityManager(
+            store: nurseStore, api: nurseMock, host: FakeHost(),
+            defaults: UserDefaults(suiteName: "lull.e2e.nurse.\(UUID().uuidString)")!
+        )
+        let nurseState = try XCTUnwrap(nurseManager.projectedState(forBaby: nurseBaby.id))
+        XCTAssertEqual(nurseState.phaseKind, .feedDue)
+        XCTAssertEqual(nurseState.awakeSinceAt, floor(wakeAt.timeIntervalSince1970), "awake feed prompt must carry awakeSinceAt")
+        XCTAssertEqual(nurseState.suggestedSide, "right", "left-start breast feed 100 min ago alternates to start right")
+        XCTAssertNil(nurseState.feedAmountMl, "nursing Live Activity must never carry volume")
+        let nursePres = LullActivityPresentation(babyId: nurseBaby.id, style: .full, state: nurseState, now: now, calendar: cal)
+        XCTAssertEqual(nursePres.lockScreenTargetCandidates.first,
+                       Candidate(includeElapsed: true, label: "due 10:00 AM · start right"))
+
+        // 2. Bottle baby: finished morning sleep + 3 logged bottles in last 7 d + due bottle row
+        let bottleBaby = BabyDTO(id: "b-bottle-e2e", name: "Milo", birthDate: "2026-06-01", dueDate: nil, feedingTypes: ["formula"], pronoun: "he")
+        let bottleRow = feedRow("f-bot-due", likely: now, method: "bottle", ml: VolumeRange(min: 118, max: 122), dueNow: true)
+        let bottlePlan = PlanDTO(rows: [bottleRow], dayStart: t(7, 0), createdAt: now)
+        let (bottleStore, bottleMock) = try await makeStore(now: now, baby: bottleBaby, plan: bottlePlan)
+        _ = bottleStore.logSleep(start: t(6, 45), end: wakeAt, location: "crib")
+        _ = bottleStore.logBottle(ml: 120, milk: "formula", offered: 120, at: t(8, 0, day: 10))
+        _ = bottleStore.logBottle(ml: 120, milk: "formula", offered: 120, at: t(14, 0, day: 10))
+        _ = bottleStore.logBottle(ml: 120, milk: "formula", offered: 120, at: t(20, 0, day: 10))
+        await bottleStore.flush()
+
+        let bottleManager = LiveActivityManager(
+            store: bottleStore, api: bottleMock, host: FakeHost(),
+            defaults: UserDefaults(suiteName: "lull.e2e.bottle.\(UUID().uuidString)")!
+        )
+        let bottleState = try XCTUnwrap(bottleManager.projectedState(forBaby: bottleBaby.id))
+        XCTAssertEqual(bottleState.phaseKind, .feedDue)
+        XCTAssertEqual(bottleState.awakeSinceAt, floor(wakeAt.timeIntervalSince1970), "awake bottle prompt must carry awakeSinceAt")
+        XCTAssertEqual(bottleState.feedAmountMl, 120, "3 bottles in 7 d enables rounded 120 ml prediction")
+        XCTAssertNil(bottleState.suggestedSide, "bottle Live Activity must never carry suggestedSide")
+        let bottlePres = LullActivityPresentation(babyId: bottleBaby.id, style: .full, state: bottleState, now: now, calendar: cal)
+        XCTAssertEqual(bottlePres.lockScreenTargetCandidates.first,
+                       Candidate(includeElapsed: true, label: "due 10:00 AM · ~120 ml"))
+    }
 }

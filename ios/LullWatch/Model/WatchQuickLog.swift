@@ -111,10 +111,9 @@ nonisolated enum WatchQuickLog {
 
     static func otherSide(_ side: String) -> String { side == "left" ? "right" : "left" }
 
-    /// The side to start on: the opposite of the newest breast feed's last side (the iPhone's `suggestedSide`).
-    static func suggestedSide(events: [EventDTO]) -> String? {
-        let last = events.filter { $0.type == EventKind.breast && !$0.deleted }.max { $0.startAt < $1.startAt }
-        return last.flatMap(currentSide(of:)).map(otherSide)
+    /// The side to start on: the opposite of the newest finished breast feed's starting side, within 24 hours of `now` (LUL-136).
+    static func suggestedSide(events: [EventDTO], now: Date = Date()) -> String? {
+        WatchNowState.suggestedStartSide(events: events, now: now)
     }
 
     /// The tiles under the primary pill. Bottle and Breast never move: awake the bottom row is a full-width Diaper, asleep it is Stir | Diaper.

@@ -54,6 +54,14 @@ nonisolated struct LullActivityPresentation: Equatable {
         var since: Date
     }
 
+    /// LUL-136 / LUL-137 (P&D Option B): ordered single-line Lock Screen target candidates for awake feed prompts.
+    /// `LullLockScreenCard.targetRow` tries all but the last at 100% scale via `ViewThatFits(in: .horizontal)`,
+    /// allowing only the final candidate to scale down to 0.8x so the due time is never dropped.
+    struct LockScreenTargetCandidate: Equatable, Sendable {
+        var includeElapsed: Bool
+        var label: String
+    }
+
     struct Pill: Equatable {
         var title: String
         var request: LullActivityRequest
@@ -76,6 +84,13 @@ nonisolated struct LullActivityPresentation: Equatable {
     var tint: Tint
     var clock: Clock
     var targetLabel: String?
+    /// Shorter target line (volume or start side dropped, time kept) when width is tight on the Lock Screen (LUL-136/137).
+    var targetLabelFallback: String?
+    /// LUL-136 / LUL-137 (P&D Option B): ordered Lock Screen target candidates for awake feed prompts (`feed_upcoming`, `feed_due`,
+    /// `feed_overdue` with `elapsed != nil`). Empty for non-feed phases, `.compact` style, or when `elapsed == nil`.
+    var lockScreenTargetCandidates: [LockScreenTargetCandidate]
+    /// Target line for the expanded Dynamic Island (LUL-136: never includes the breast start side).
+    var islandTargetLabel: String?
     /// "Asleep · <timer>" under a feed that runs during a sleep.
     var asleepSince: Date?
     /// LUL-70: the target line's elapsed time ("Awake 2 hr, 5 min · Ideal 3:35"); nil keeps the plain target line.
@@ -94,7 +109,7 @@ nonisolated struct LullActivityPresentation: Equatable {
     /// `.full` ("3:00 PM"): the phone's Lock Screen, Live Activity and Dynamic Island. `.compact` ("3:00p"): the Watch's own style (Smart Stack).
     enum TimeStyle: Equatable, Sendable { case full, compact }
 
-    init(babyId: String, style: TimeStyle, state s: LullActivityAttributes.ContentState, now: Date = Date(), calendar: Calendar = .current) {
+    init(babyId: String, style: TimeStyle, state s: LullActivityAttributes.ContentState, now: Date = Date(), calendar: Calendar = .current, includeSide: Bool = true) {
         self.babyId = babyId
         let phase = s.phaseKind ?? .nap
         let name = s.babyName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -112,10 +127,17 @@ nonisolated struct LullActivityPresentation: Equatable {
         clock = Self.clock(phase, s)
         // LUL-79: "… in" only beside a number; with nothing to count to, "… soon"
         if clock == .none { phaseLabel = Self.withoutNumber(phaseLabel) }
-        targetLabel = Self.targetLabel(phase, s, style: style, calendar: calendar)
+        targetLabel = Self.targetLabel(phase, s, style: style, calendar: calendar, includeSide: includeSide)
+        let reducedTarget = Self.targetLabel(phase, s, style: style, calendar: calendar, includeSide: false, includeVolume: false)
+        targetLabelFallback = (reducedTarget != targetLabel) ? reducedTarget : nil
+        islandTargetLabel = Self.targetLabel(phase, s, style: style, calendar: calendar, includeSide: false)
         // VoiceOver always reads the full sentence ("3:00 PM"), never the compact "3:00p"
-        let spokenTarget = style == .full ? targetLabel : Self.targetLabel(phase, s, style: .full, calendar: calendar)
+        let spokenTarget = style == .full ? targetLabel : Self.targetLabel(phase, s, style: .full, calendar: calendar, includeSide: false)
         elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
+        lockScreenTargetCandidates = Self.lockScreenTargetCandidates(
+            phase, s, style: style, calendar: calendar, includeSide: includeSide,
+            elapsed: elapsed, asleepSince: asleepSince, methodAndTime: reducedTarget
+        )
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
         undo = s.localUndo
         if let u = s.localUndo {
@@ -129,6 +151,10 @@ nonisolated struct LullActivityPresentation: Equatable {
         // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
         if s.localUndo == nil, let e = elapsed {
             accessibilityLabel += ", \(e.word.lowercased()) for \(Self.minutes(now.timeIntervalSince(e.since)))"
+        }
+        // LUL-136: VoiceOver appends "Start on the right/left side." when start side is shown on Lock Screen (.full, includeSide, targetDate present)
+        if s.localUndo == nil, includeSide, style == .full, s.targetDate != nil, s.target == .feedAt || s.target == .feedNow, let side = Self.validatedSuggestedSide(s) {
+            accessibilityLabel += ". Start on the \(side) side."
         }
     }
 
@@ -238,7 +264,16 @@ nonisolated struct LullActivityPresentation: Equatable {
         return .none
     }
 
-    static func targetLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, style: TimeStyle, calendar: Calendar) -> String? {
+    /// LUL-136: only `"left"` or `"right"` (allowlisted), and never on a bottle or state with a volume.
+    static func validatedSuggestedSide(_ s: LullActivityAttributes.ContentState) -> String? {
+        guard s.feedMethod != "bottle", s.feedAmountMl == nil else { return nil }
+        guard let raw = s.suggestedSide?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              raw == "left" || raw == "right" else { return nil }
+        return raw
+    }
+
+    static func targetLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, style: TimeStyle, calendar: Calendar,
+                            includeSide: Bool = true, includeVolume: Bool = true) -> String? {
         func clock(_ d: Date) -> String { style == .full ? Fmt.time(d, calendar: calendar) : Fmt.compactTime(d, calendar: calendar) }
         let t = s.targetDate.map(clock)
         switch s.target {
@@ -251,14 +286,68 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .napOverdue: return t.map { "Was due \($0)" }
         case .snoozed: return t.map { "Snoozed until \($0)" }
         case .feedAt, .feedNow:
-            let what = feedName(s)
+            let isBottle = s.feedMethod == "bottle" || (s.feedMethod != "breast" && s.feedAmountMl != nil)
+            if isBottle {
+                let prefix = s.isDreamFeed == true ? "Dream feed" : (s.feedMethod == "bottle" ? "Bottle" : "Feed")
+                let vol = includeVolume ? (s.feedAmountMl.map { " · ~\(s.unit.format($0))" } ?? "") : ""
+                guard let t else { return includeVolume ? feedName(s) : prefix }
+                guard s.target == .feedNow else { return "\(prefix) ~\(t)\(vol)" }
+                return p == .feedOverdue ? "\(prefix) · was due \(t)\(vol)" : "\(prefix) · due \(t)\(vol)"
+            }
+            let what = s.isDreamFeed == true ? "Dream feed" : (s.feedMethod == "breast" ? "Breast feed" : "Feed")
+            let side = (includeSide && style == .full) ? validatedSuggestedSide(s) : nil
+            let sideSuffix = side.map { " · start \($0)" } ?? ""
             guard let t else { return what }
-            guard s.target == .feedNow else { return "\(what) · \(t)" }
-            return p == .feedOverdue ? "\(what) · was due \(t)" : "\(what) · due \(t)"
+            guard s.target == .feedNow else { return "\(what) · \(t)\(sideSuffix)" }
+            return p == .feedOverdue ? "\(what) · was due \(t)\(sideSuffix)" : "\(what) · due \(t)\(sideSuffix)"
         case nil:
             if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(clock(started))" }
             return nil
         }
+    }
+
+    /// LUL-136 / LUL-137 (P&D Option B + 1 rule): ordered Lock Screen target candidates for awake feed prompts only
+    /// (`feed_upcoming`, `feed_due`, `feed_overdue` with `elapsed != nil`).
+    /// - With a suffix (start side or bottle volume): omit the method word first so the suffix fits at 100% scale,
+    ///   then drop the suffix (restoring method + time), then drop the method word, then drop `Awake …` as last resort.
+    /// - Without a suffix: keep `Awake …` + method + time first, then drop the method word, then drop `Awake …` as last resort.
+    static func lockScreenTargetCandidates(
+        _ p: LullActivityPhase,
+        _ s: LullActivityAttributes.ContentState,
+        style: TimeStyle,
+        calendar: Calendar,
+        includeSide: Bool,
+        elapsed: Elapsed?,
+        asleepSince: Date?,
+        methodAndTime: String?
+    ) -> [LockScreenTargetCandidate] {
+        guard style == .full,
+              p.isFeedPrompt,
+              asleepSince == nil,
+              elapsed != nil,
+              s.target == .feedAt || s.target == .feedNow,
+              let targetDate = s.targetDate,
+              let methodAndTime else { return [] }
+        let t = Fmt.time(targetDate, calendar: calendar)
+        // Use "due <time>" (or "was due <time>" when overdue) whenever the method word is omitted so a bare time never sits beside "Awake …".
+        let timeOnly = (s.target == .feedNow && p == .feedOverdue) ? "was due \(t)" : "due \(t)"
+        let isBottle = s.feedMethod == "bottle" || (s.feedMethod != "breast" && s.feedAmountMl != nil)
+        let suffix: String? = isBottle
+            ? s.feedAmountMl.map { "~\(s.unit.format($0))" }
+            : (includeSide ? validatedSuggestedSide(s).map { "start \($0)" } : nil)
+        if let suffix {
+            return [
+                LockScreenTargetCandidate(includeElapsed: true, label: "\(timeOnly) · \(suffix)"),
+                LockScreenTargetCandidate(includeElapsed: true, label: methodAndTime),
+                LockScreenTargetCandidate(includeElapsed: true, label: timeOnly),
+                LockScreenTargetCandidate(includeElapsed: false, label: methodAndTime),
+            ]
+        }
+        return [
+            LockScreenTargetCandidate(includeElapsed: true, label: methodAndTime),
+            LockScreenTargetCandidate(includeElapsed: true, label: timeOnly),
+            LockScreenTargetCandidate(includeElapsed: false, label: methodAndTime),
+        ]
     }
 
     /// "Bottle ~120 ml" (or "Bottle ~4 oz"), "Dream feed ~110 ml", "Breast feed", "Feed".

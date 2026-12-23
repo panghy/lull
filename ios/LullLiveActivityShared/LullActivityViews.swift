@@ -236,11 +236,29 @@ struct LullLockScreenCard: View {
     }
 
     private var targetRow: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             if isStale {
                 Text(p.staleLine)
             } else if let since = p.asleepSince {
                 Text("Asleep · ") + Text(timerInterval: since...since.addingTimeInterval(14 * 3600), countsDown: false)
+            } else if !p.lockScreenTargetCandidates.isEmpty {
+                // LUL-136 / LUL-137 (P&D Option B): test candidates at 100% scale in order; shrink only the last resort so the due time never drops
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(p.lockScreenTargetCandidates.dropLast().enumerated()), id: \.offset) { _, candidate in
+                        candidateText(candidate)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .minimumScaleFactor(1.0)
+                    }
+                    if let last = p.lockScreenTargetCandidates.last {
+                        candidateText(last).minimumScaleFactor(0.8)
+                    }
+                }
+            } else if let fallback = p.targetLabelFallback, let full = p.targetLabel {
+                // LUL-136 / LUL-137: drop volume or start side rather than truncating the time when tight
+                ViewThatFits(in: .horizontal) {
+                    targetLineText(full).fixedSize(horizontal: true, vertical: false).minimumScaleFactor(1.0)
+                    targetLineText(fallback).minimumScaleFactor(0.8)
+                }
             } else if let e = p.elapsed {
                 // LUL-70: "Awake 2 hr, 5 min · Ideal 3:35 PM"
                 LullElapsedText.text(e) + Text(p.targetLabel.map { " · " + $0 } ?? "")
@@ -254,6 +272,20 @@ struct LullLockScreenCard: View {
         .lineLimit(1).minimumScaleFactor(0.8)
         .monospacedDigit()
         .accessibilityHidden(true)
+    }
+
+    private func candidateText(_ candidate: LullActivityPresentation.LockScreenTargetCandidate) -> Text {
+        if candidate.includeElapsed, let e = p.elapsed {
+            return LullElapsedText.text(e) + Text(" · " + candidate.label)
+        }
+        return Text(candidate.label)
+    }
+
+    private func targetLineText(_ label: String) -> Text {
+        if let e = p.elapsed {
+            return LullElapsedText.text(e) + Text(" · " + label)
+        }
+        return Text(label)
     }
 }
 
@@ -287,10 +319,13 @@ struct LullWatchCard: View {
     /// The Smart Stack's widths: 41 mm, 45/46 mm and the 49 mm Ultra.
     static let smartStackWidths: [CGFloat] = [152, 170, 188]
     /// The left column's third line: "Paused" while a feed is paused, else the one target, without the feed's name when the phase already
-    /// says it ("Bottle ~120 ml · was due 2:40p" → "~120 ml · was due 2:40p").
+    /// says it ("Bottle ~10:30p · ~115 ml" → "~10:30p · ~115 ml", "Bottle · was due 12:57p · ~120 ml" → "was due 12:57p · ~120 ml").
     static func subline(_ p: LullActivityPresentation) -> String? {
         if let badge = p.badge { return badge }
         guard let t = p.targetLabel else { return nil }
+        for prefix in ["Bottle · ", "Dream feed · ", "Feed · "] where t.hasPrefix(prefix) {
+            return String(t.dropFirst(prefix.count))
+        }
         guard t.contains(" · "), let tilde = t.firstIndex(of: "~") else { return t }
         return String(t[tilde...])
     }

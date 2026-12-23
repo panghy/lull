@@ -43,7 +43,7 @@ import XCTest
         let feeds = [feed("b", 9, 30, .breast), feed("o", 9, 50, .bottle)]
         let all = TodayTimeline.sections(events: [], plan: plan, now: t(7, 20), calendar: cal, baby: baby, feeds: feeds)
             .first { $0.id == .comingUp }!.entries
-        XCTAssertEqual(ComingUp.collapsed(all).map(\.title), ["Breast feed", "Next nap"])
+        XCTAssertEqual(ComingUp.collapsed(all).map(\.title), ["Feed", "Next nap"])
     }
 
     /// In the evening (a bottle, bedtime, the dream feed) nothing is hidden: no toggle.

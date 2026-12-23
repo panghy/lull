@@ -288,10 +288,14 @@ final class Lul53AODRingTests: XCTestCase {
 
     func testTheSublineAllowlistIsFixedPrefixesAndATime() {
         for ok in ["Wake by 3:00p", "Ideal 15:35", "Down by 8:00p", "Due 2:40p", "Feed 3:35p", "Dream feed 10:30p", "Nap 3:35p", "Bed 7:00p",
-                   "Started 4:40p", "Awake 1h 20m", "Asleep 42m"] {
+                   "Started 4:40p", "Awake 1h 20m", "Asleep 42m",
+                   "10:49a", "10:49a · start R", "10:49a · ~120 ml", "14:35 · ~4.5 oz",
+                   "Feed 10:30a · start R", "Due 10:30a · start L", "Feed 10:30a · ~115 ml", "Due 10:30a · ~4 oz", "Feed 10:30 · ~4.5 oz"] {
             XCTAssertTrue(WatchAODRing.isAllowedSubline(ok), ok)
         }
-        for bad in ["Started Arden", "SENTINEL_NOTE", "Wake by soon", "Ideal 3:35p because tired"] {
+        for bad in ["Started Arden", "SENTINEL_NOTE", "Wake by soon", "Ideal 3:35p because tired",
+                    "10:49a · Formula", "10:49a · Breast milk", "10:49a · start X",
+                    "Feed 10:30a · Formula", "Feed 10:30a · Breast milk", "Feed 10:30a · start X"] {
             XCTAssertFalse(WatchAODRing.isAllowedSubline(bad), bad)
         }
     }

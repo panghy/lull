@@ -17,7 +17,7 @@ final class ComingUpUITests: XCTestCase {
         XCTAssertTrue(el(app, "timeline.heading.comingUp").waitForExistence(timeout: 5))
     }
     @MainActor func breastRow(_ app: XCUIApplication) -> XCUIElement {
-        el(app, "timeline.section.comingUp").staticTexts["Breast feed"]
+        el(app, "timeline.section.comingUp").staticTexts["Feed"]
     }
 
     @MainActor func testCollapsedThenShowAllThenRememberedThroughTheDay() {

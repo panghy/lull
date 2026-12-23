@@ -174,6 +174,8 @@ import SwiftData
 
     func testAPredictedBottleOffersAHalfOunceAmount() async throws {
         let mock = MockAPIClient(clock: { self.clockNow })
+        mock.calendar = cal
+        mock.seedHistory(days: 3)   // LUL-137: >= 3 live bottles in the last 7 days so predicted bottle volumes show
         var row = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: clockNow.addingTimeInterval(600), likely: clockNow.addingTimeInterval(1500), latest: clockNow.addingTimeInterval(2400))
         row.method = "bottle"; row.volumeMl = VolumeRange(min: 110, max: 130)
         mock.usePlan(PlanDTO(rows: [row], dayStart: at(7), createdAt: clockNow.addingTimeInterval(-3600)))
@@ -311,11 +313,13 @@ import SwiftData
     }
 
     func testTheLocalProjectionSnapsToHalfOuncesAndLabelsTheState() {
+        let now = at(14, 20)
         var row = PlanRow(id: "feed-2", kind: PlanKind.feed, earliest: at(14, 25), likely: at(14, 40), latest: at(14, 55))
         row.method = "bottle"; row.volumeMl = VolumeRange(min: 110, max: 130)
+        let history = (1...3).map { bottle(120, at: now.addingTimeInterval(-Double($0) * 86_400)) }
         func project(_ unit: VolumeUnit) -> State? {
             LiveActivityProjection.project(LiveActivityProjection.Input(babyName: "Theo", colorIndex: 2, babyCount: 1, dreamFeedOn: false,
-                                                                         plan: PlanDTO(rows: [row], dayStart: at(7), createdAt: at(7)), events: [], now: at(14, 20),
+                                                                         plan: PlanDTO(rows: [row], dayStart: at(7), createdAt: at(7)), events: history, now: now,
                                                                          isNight: false, nightStartedAt: nil, volumeUnit: unit))
         }
         XCTAssertEqual(project(.ml)?.feedAmountMl, 120); XCTAssertNil(project(.ml)?.volumeUnit)

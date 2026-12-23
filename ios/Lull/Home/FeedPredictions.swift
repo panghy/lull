@@ -46,6 +46,9 @@ struct FeedPrediction: Equatable, Identifiable {
     var unit: VolumeUnit = .ml
     /// LUL-64: the row's first due time when the server promoted it to "Feed now" (`PlanRow.dueAt`).
     var dueAt: Date? = nil
+    /// LUL-136: the side to start a predicted nursing feed on ("left" / "right") when a finished breast feed occurred within 24 h.
+    /// Always nil for bottles and for formula-only / pumped-only babies.
+    var suggestedSide: String? = nil
 
     /// When it was due: `dueAt`, else its likely time (`PlanRow.feedDue`).
     var feedDue: Date { dueAt ?? likely }
@@ -69,7 +72,11 @@ struct FeedPrediction: Equatable, Identifiable {
     }
 
     /// The amount to offer: the middle of the range, to 5 ml (or the nearest half ounce).
-    var amountMl: Int? { volume.flatMap { unit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) } }
+    /// Nursing feeds never carry a bottle volume.
+    var amountMl: Int? {
+        guard method != .breast else { return nil }
+        return volume.flatMap { unit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) }
+    }
 
     /// The predictions to show: feed and dream feed rows no logged feed accounts for.
     /// - Each logged feed the plan did not see (`knowledge`) goes to one row: of the rows it can be (from an hour before their window), the one whose
@@ -87,7 +94,7 @@ struct FeedPrediction: Equatable, Identifiable {
     /// At most one is due at a time.
     static func list(plan: PlanDTO?, events: [EventDTO], home: HomeModel, now: Date, logged: [String: String] = [:],
                      knowledge: FeedKnowledge = FeedKnowledge(), dreamFeedOn: Bool = true,
-                     unit: VolumeUnit = .ml) -> [FeedPrediction] {
+                     unit: VolumeUnit = .ml, feedingTypes: [String] = []) -> [FeedPrediction] {
         guard let plan else { return [] }
         var feeds = events.filter { ($0.type == EventKind.bottle || $0.type == EventKind.breast) && !$0.deleted && $0.start <= now }
             .sorted { $0.start < $1.start }
@@ -105,6 +112,8 @@ struct FeedPrediction: Equatable, Identifiable {
                 taken.insert(nearest.id)
             }
         }
+        let bottleHistoryOK = WatchNowState.hasBottleVolumeHistory(events: events, now: now)
+        let startSide = WatchNowState.suggestedStartSide(events: events, now: now)
         var out: [FeedPrediction] = []
         for r in rows where !taken.contains(r.id) {
             let dream = r.kind == PlanKind.dreamFeed
@@ -117,10 +126,13 @@ struct FeedPrediction: Equatable, Identifiable {
             // fed since an hour before its window (a feed the plan did not see): superseded, never "Feed now" right after a feed
             if overdue, allFeeds.contains(where: { $0.start >= r.earliest.addingTimeInterval(-earlyLead) }) { continue }
             let method: Method = r.method == "bottle" ? .bottle : (r.method == "breast" ? .breast : .unknown)
-            out.append(FeedPrediction(id: r.id, method: method, earliest: r.earliest, likely: r.likely, latest: r.latest, volume: r.volumeMl,
+            let effectiveVolume: VolumeRange? = (method != .breast && bottleHistoryOK) ? r.volumeMl : nil
+            let side: String? = WatchNowState.allowsStartSide(method: r.method, hasVolume: effectiveVolume != nil, feedingTypes: feedingTypes) ? startSide : nil
+            out.append(FeedPrediction(id: r.id, method: method, earliest: r.earliest, likely: r.likely, latest: r.latest, volume: effectiveVolume,
                                       why: r.why?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty, isDueNow: overdue, at: overdue ? now : r.likely,
                                       isDreamFeed: r.kind == PlanKind.dreamFeed, isPastWindow: pastWindow,
-                                      isOverdue: overdue && now >= LiveActivityProjection.feedOverdueAt(r), unit: unit, dueAt: r.dueAt))
+                                      isOverdue: overdue && now >= LiveActivityProjection.feedOverdueAt(r), unit: unit, dueAt: r.dueAt,
+                                      suggestedSide: side))
         }
         // several overdue rows: only the latest is "now"
         let due = out.filter(\.isDueNow)
@@ -171,18 +183,19 @@ struct PredictedFeedCard: Equatable {
         isBottle = p.method == .bottle || (p.method == .unknown && p.amountMl != nil)
         let at = Fmt.clockAmPm(p.likely, calendar: calendar)
         let amount = isBottle ? p.amountMl.map { " for ~\(p.unit.format($0))" } ?? "" : ""
-        let side = p.method == .breast ? suggestedSide.map { ", start on the \($0) side" } ?? "" : ""
+        let side = (p.method == .breast || (p.method == .unknown && !isBottle)) ? suggestedSide.map { ", start on the \($0) side" } ?? "" : ""
         let shortAmount = isBottle ? p.amountMl.map { " · ~\(p.unit.format($0))" } ?? "" : ""
         summary = p.isOverdue ? "Was due \(at)\(shortAmount)\(side)" : p.isDueNow ? "Now\(amount)\(side) · was due \(at)" : "~\(at)\(amount)\(side)"
         why = p.why
         // Log it opens the Feeding card, prefilled: nothing is logged until it is saved
         logLabel = p.isDreamFeed ? "Log this dream feed" : (p.method == .bottle ? "Log this bottle" : (p.method == .breast ? "Log this breast feed" : "Log this feed"))
         let spokenAmount = isBottle ? p.amountMl.map { ", about \(p.unit.spoken($0))" } ?? "" : ""
-        voiceOver = p.isOverdue
+        let spokenSide = (p.method == .breast || (p.method == .unknown && !isBottle)) ? suggestedSide.map { ". " + WatchNowState.spokenStartSide($0) } ?? "" : ""
+        voiceOver = (p.isOverdue
             ? (p.isDreamFeed ? p.dueLabel : "\(p.dueLabel): \(name.lowercased())") + "\(spokenAmount), was due \(RingText.time(p.likely, calendar: calendar))"
             : p.isDueNow
             ? (p.isDreamFeed ? "Dream feed now" : "Feed now: \(name.lowercased())") + "\(spokenAmount), predicted for \(RingText.time(p.likely, calendar: calendar))"
-            : "Predicted \(name.lowercased())\(spokenAmount), most likely \(RingText.time(p.likely, calendar: calendar))"
+            : "Predicted \(name.lowercased())\(spokenAmount), most likely \(RingText.time(p.likely, calendar: calendar))") + spokenSide
     }
 }
 
@@ -224,7 +237,7 @@ extension AppStore {
     /// The predicted feeds for now, as the ring, the centre and the headline show them.
     var feedPredictions: [FeedPrediction] {
         FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: loggedPredictions, knowledge: feedKnowledge,
-                            dreamFeedOn: dreamFeedOn, unit: volumeUnit)
+                            dreamFeedOn: dreamFeedOn, unit: volumeUnit, feedingTypes: baby?.feedingTypes ?? [])
     }
 
     /// Skip on a late dream feed's Coming up row: the same decision as the push's Skip, so the row (and the server's nudge) go.

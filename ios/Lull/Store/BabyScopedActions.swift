@@ -102,12 +102,10 @@ extension AppStore {
         return p
     }
 
-    /// The side a new breast feed of baby `baby` starts on: the one not used last (left for the first).
+    /// The side a new breast feed of baby `baby` starts on: the one the last finished breast feed (within 24 h) did not start on (left when none).
     func suggestedSide(ofBaby baby: String) -> String {
         if isCurrentBaby(baby) { return suggestedSide ?? "left" }
-        let last = events(ofBaby: baby).filter { $0.type == EventKind.breast && $0.end != nil }.max { ($0.end ?? $0.start) < ($1.end ?? $1.start) }
-            .flatMap { ($0.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue).last }
-        return last == "left" ? "right" : "left"
+        return WatchNowState.suggestedStartSide(events: events(ofBaby: baby), now: now) ?? "left"
     }
 
     /// Starts a breast feed for baby `baby` (Start feed). Nil when one already runs.

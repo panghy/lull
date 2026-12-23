@@ -35,7 +35,11 @@ import SwiftData
     }
     func feeds(now: Date, plan p: PlanDTO? = nil) -> [FeedPrediction] {
         let p = p ?? plan()
-        return FeedPrediction.list(plan: p, events: [], home: HomeModel.make(events: [], plan: p, now: now, calendar: cal), now: now)
+        let hist = (1...3).map { d in
+            let at = now.addingTimeInterval(-Double(d) * 86_400)
+            return EventDTO(id: "hb-\(d)", type: EventKind.bottle, start: at, end: at, payload: ["takenMl": 120], updatedAt: at)
+        }
+        return FeedPrediction.list(plan: p, events: hist, home: HomeModel.make(events: hist, plan: p, now: now, calendar: cal), now: now)
     }
     func reminders(_ center: NudgeCenter = FakeCenter(), name: String? = "Theo", several: Bool = false) -> PrepareReminders {
         let r = PrepareReminders(center: center)
