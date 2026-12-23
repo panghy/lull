@@ -38,6 +38,8 @@ export type Step =
       onChunk?: (index: number) => Promise<void> | void;
       /** Emits a mid-stream OpenRouter error frame after sending `chunks` / `text`. */
       streamError?: { code: number; message: string };
+      /** Optional top-level OpenRouter `provider` field returned on the completion / SSE chunks. */
+      provider?: string;
       usage?: Partial<MockUsage>;
       /** Runs while the model "thinks": lets a test do something during a slow call. */
       during?: () => Promise<void>;
@@ -302,6 +304,7 @@ export function createOpenRouterMock(): OpenRouterMock {
       const response = {
         id: `gen-${generation}`,
         model: body.model,
+        ...(step.provider !== undefined ? { provider: step.provider } : {}),
         choices: [
           {
             finish_reason: toolCalls.length > 0 ? "tool_calls" : "stop",
@@ -442,6 +445,7 @@ export function createOpenRouterMock(): OpenRouterMock {
               `data: ${JSON.stringify({
                 id: genId,
                 model: modelId,
+                ...(step.provider !== undefined ? { provider: step.provider } : {}),
                 choices: [],
                 usage: response.usage,
               })}\n\n`,
