@@ -135,16 +135,29 @@ export interface StreamTextGate {
 const DEFAULT_MAX_CHARS = 4_000;
 
 /**
- * Cuts `text` to at most `budget` chars on a whitespace boundary so a partial token is never
- * emitted when hitting `maxChars`.
+ * Cuts `text` to at most `budget` chars on a whitespace boundary (or, when no whitespace exists
+ * in range, a safe CJK/Thai boundary for LUL-123) so a partial token is never emitted at `maxChars`.
  */
-function cutAtWhitespace(text: string, budget: number): string {
+function cutAtSafeBoundary(text: string, budget: number): string {
   if (budget <= 0) return "";
   if (text.length <= budget) return text;
   // If the character right at `budget` is whitespace, the token ending at `budget` is complete.
   if (/\s/.test(text[budget]!)) return text.slice(0, budget);
   for (let i = budget - 1; i >= 0; i -= 1) {
     if (/\s/.test(text[i]!)) return text.slice(0, i + 1);
+  }
+  for (let i = budget - 1; i >= 0; i -= 1) {
+    if (/[。、！？，；：｡､]/.test(text[i]!)) return text.slice(0, i + 1);
+  }
+  for (let cutPos = budget; cutPos > 0; cutPos -= 1) {
+    const prevChar = text[cutPos - 1]!;
+    if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(prevChar)) {
+      continue;
+    }
+    const prevCode = prevChar.charCodeAt(0);
+    if (prevCode >= 0xd800 && prevCode <= 0xdbff) continue;
+    if (cutPos < text.length && /\p{M}/u.test(text[cutPos]!)) continue;
+    return text.slice(0, cutPos);
   }
   return "";
 }
@@ -203,7 +216,16 @@ function incrementalCheckWindow(emitted: string, addition: string, minLookback: 
   const scanFloor = Math.max(0, emitted.length - MAX_CLAUSE_LOOKBACK_CHARS);
   for (let i = target; i >= scanFloor; i -= 1) {
     const ch = emitted[i]!;
-    if (ch === "\n" || ch === ";" || ch === "?" || (ch === "!" && emitted[i - 1] !== "<")) {
+    if (
+      ch === "\n" ||
+      ch === ";" ||
+      ch === "?" ||
+      ch === "。" ||
+      ch === "！" ||
+      ch === "？" ||
+      ch === "；" ||
+      (ch === "!" && emitted[i - 1] !== "<")
+    ) {
       return emitted.slice(i + 1) + addition;
     }
     if (ch === "." && i + 1 < emitted.length && /\s/.test(emitted[i + 1]!)) {
@@ -512,7 +534,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
         capped = true;
         pending = "";
         lastHeldLeakCheckLen = 0;
-        const safeSlice = cutAtWhitespace(fullReleasable, budget);
+        const safeSlice = cutAtSafeBoundary(fullReleasable, budget);
         if (safeSlice.length === 0) return [];
         emitted += safeSlice;
         emittedAny = true;
@@ -549,7 +571,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
       }
       if (tail.length > budget) {
         capped = true;
-        tail = cutAtWhitespace(tail, budget);
+        tail = cutAtSafeBoundary(tail, budget);
         if (tail.length === 0) return [];
       }
 

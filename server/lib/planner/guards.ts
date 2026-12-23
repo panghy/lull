@@ -1311,11 +1311,27 @@ export function markupHoldIndex(text: string): number {
   return open.index;
 }
 
+/** CJK sentence and clause punctuation (full-width and half-width forms, LUL-123). */
+const CJK_BREAK_PUNCT_RE = /[。、！？，；：｡､]/;
+/** Half-width ASCII sentence/clause punctuation when immediately following a CJK/Thai character. */
+const HALFWIDTH_BREAK_PUNCT_RE = /[.!?,;:]/;
+/** Scripts written without inter-word spaces (Japanese, Chinese, Thai; LUL-123). */
+const SPACELESS_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+/** Thai script characters (may be followed by a combining vowel or tone mark in the next chunk). */
+const THAI_CHAR_RE = /\p{Script=Thai}/u;
+/** Unicode combining marks (never split from their base character across stream chunks). */
+const COMBINING_MARK_RE = /\p{M}/u;
+/** Release spaceless-script text after this many chars with no space or punctuation (LUL-123). */
+const SPACELESS_RELEASE_CHARS = 32;
+
 /**
- * Where a streamed text can be cut for release (LUL-115): right after the last space that is
- * before `markupHoldIndex` and not inside a whole tag ('<a href="x">') or a wrapped name
- * ("<name> Milo </name>"). So a tag is never released in two pieces. 0 when there is no such
- * space yet.
+ * Where a streamed text can be cut for release (LUL-115, LUL-123): right after the last space
+ * (or CJK sentence/clause punctuation) before `markupHoldIndex` and not inside a whole tag
+ * ('<a href="x">') or a wrapped name ("<name> Milo </name>"). For spaceless-script runs
+ * (Japanese, Chinese, Thai) with at least 32 chars and no space or punctuation, also cuts at
+ * the furthest safe CJK/Thai boundary without splitting ASCII tokens, tags, surrogate pairs,
+ * or combining marks. English streaming stays strictly at whitespace boundaries.
  */
 export function markupCutIndex(text: string): number {
   const hold = markupHoldIndex(text);
@@ -1331,14 +1347,41 @@ export function markupCutIndex(text: string): number {
   const reach: number[] = [];
   for (const [, end] of spans) reach.push(Math.max(end, reach.at(-1) ?? 0));
   // One walk over the text and one over the spans, both from the end (review r4).
+  let lastBreak = 0;
   let last = spans.length - 1;
   for (let i = hold - 1; i >= 0; i -= 1) {
-    if (!/\s/.test(text[i]!)) continue;
-    while (last >= 0 && spans[last]![0] >= i) last -= 1;
-    if (last >= 0 && reach[last]! > i) continue;
-    return i + 1;
+    const ch = text[i]!;
+    const isBreak =
+      /\s/.test(ch) ||
+      CJK_BREAK_PUNCT_RE.test(ch) ||
+      (HALFWIDTH_BREAK_PUNCT_RE.test(ch) && i > 0 && SPACELESS_SCRIPT_RE.test(text[i - 1]!));
+    if (!isBreak) continue;
+    const cutPos = i + 1;
+    while (last >= 0 && spans[last]![0] >= cutPos) last -= 1;
+    if (last >= 0 && reach[last]! > cutPos) continue;
+    lastBreak = cutPos;
+    break;
   }
-  return 0;
+  if (hold - lastBreak < SPACELESS_RELEASE_CHARS) return lastBreak;
+
+  let spanIdx = spans.length - 1;
+  for (let cutPos = hold; cutPos > lastBreak; cutPos -= 1) {
+    const prevChar = text[cutPos - 1]!;
+    // Never cut inside or after an ASCII/Latin/digit token: only right after CJK/Thai text.
+    if (!SPACELESS_SCRIPT_RE.test(prevChar)) continue;
+    const prevCode = prevChar.charCodeAt(0);
+    if (prevCode >= 0xd800 && prevCode <= 0xdbff) continue;
+    if (cutPos < text.length) {
+      if (COMBINING_MARK_RE.test(text[cutPos]!)) continue;
+    } else if (THAI_CHAR_RE.test(prevChar)) {
+      // Hold the final Thai grapheme cluster in case a combining vowel/tone mark follows.
+      continue;
+    }
+    while (spanIdx >= 0 && spans[spanIdx]![0] >= cutPos) spanIdx -= 1;
+    if (spanIdx >= 0 && reach[spanIdx]! > cutPos) continue;
+    return cutPos;
+  }
+  return lastBreak;
 }
 
 /** Plain-words phrasing for each decision choice, used in context and when stripping. */
