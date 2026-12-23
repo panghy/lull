@@ -145,6 +145,63 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         if e.type == EventKind.decision, let d = take("decisionId") { e.payload["promptId"] = .string(d) }
         return e
     }
+
+    /// LUL-126: when the baby last woke — the later of the last non-deleted ended sleep's `end`
+    /// (`<= now + clockSkew`) and any non-deleted `day_start` (`<= now + clockSkew`).
+    /// Returns `nil` when `requireAwake` is true and a non-deleted sleep is still running at `now + clockSkew`.
+    static func lastWake(in events: [EventDTO], now: Date, clockSkew: TimeInterval = 0, requireAwake: Bool = false) -> Date? {
+        let cutoff = now.addingTimeInterval(clockSkew)
+        var lastSleepEnd: Date?
+        var lastDayStart: Date?
+        for e in events where !e.deleted {
+            if e.type == EventKind.sleep, e.startAt <= cutoff {
+                if let end = e.endAt, end <= cutoff {
+                    if lastSleepEnd.map({ end > $0 }) ?? true { lastSleepEnd = end }
+                } else if requireAwake {
+                    return nil
+                }
+            } else if e.type == EventKind.dayStart, e.startAt <= cutoff {
+                if lastDayStart.map({ e.startAt > $0 }) ?? true { lastDayStart = e.startAt }
+            }
+        }
+        switch (lastSleepEnd, lastDayStart) {
+        case (let s?, let d?): return max(s, d)
+        case (let s?, nil): return s
+        case (nil, let d?): return d
+        case (nil, nil): return nil
+        }
+    }
+
+    /// LUL-127: whether a sleep started as night sleep, matching the server's `startedAsNight`
+    /// (`server/lib/events/open-sleep.ts`) and `opensNightByClock` (`server/lib/planner/night.ts`).
+    /// Judged strictly by the sleep's own plan row (or `plannedRow`) and start time — never by `now` or `home.isNight`.
+    static func startedAsNight(_ sleep: EventDTO, rows: [PlanRow], calendar: Calendar) -> Bool {
+        let row = rows.first {
+            ($0.kind == PlanKind.nap || $0.kind == PlanKind.bedtime) && $0.sleepEventId?.lowercased() == sleep.id.lowercased()
+        } ?? sleep.plannedRow.flatMap { $0.kind == PlanKind.nap || $0.kind == PlanKind.bedtime ? $0 : nil }
+        if let row { return row.kind == PlanKind.bedtime }
+        return opensNightByClock(start: sleep.startAt, rows: rows, calendar: calendar)
+    }
+
+    /// Server `opensNightByClock` (`server/lib/planner/night.ts`):
+    /// 1. `start < 05:00` or `start >= 20:00` local time -> night regardless of plan rows.
+    /// 2. With a bedtime row for tonight (`likely` in `[noon of start's day, next 05:00)`): `start >= bedtime - 75 min`.
+    /// 3. Without one: `start >= 18:30` local time.
+    static func opensNightByClock(start: Date, rows: [PlanRow], calendar: Calendar) -> Bool {
+        let comps = calendar.dateComponents([.hour, .minute], from: start)
+        let hour = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+        if hour < 5 || hour >= 20 { return true }
+        let day = calendar.startOfDay(for: start)
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day.addingTimeInterval(12 * 3600)
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(24 * 3600)
+        let morning = calendar.date(bySettingHour: 5, minute: 0, second: 0, of: nextDay) ?? nextDay.addingTimeInterval(5 * 3600)
+        let tonight = rows.filter { $0.kind == PlanKind.bedtime && $0.likely >= noon && $0.likely < morning }
+        if tonight.isEmpty {
+            return hour * 60 + minute >= 18 * 60 + 30
+        }
+        return tonight.contains { start >= $0.likely.addingTimeInterval(-75 * 60) }
+    }
 }
 
 nonisolated struct LadderStep: Codable, Hashable {

@@ -202,4 +202,37 @@ final class WatchNowStateTests: XCTestCase {
         XCTAssertEqual(WatchBabySummary.text(WatchNowState.compute(events: [sleep], plan: nil, now: now), now: now), "Asleep 34m")
         XCTAssertEqual(WatchBabySummary.text(WatchNowState.compute(events: [], plan: plan(row("n", likely: 20 * 60, latest: 40 * 60)), now: now), now: now), "Nap in 20m")
     }
+
+    // MARK: LUL-126: Watch ring and complication count from a later `day_start`
+
+    func testLul126WatchCountsAwakeFromLaterDayStart() {
+        let sleepEnd = now.addingTimeInterval(-200 * 60)      // e.g. 5:10 AM (200 min ago)
+        let dayStartAt = now.addingTimeInterval(-120 * 60)    // e.g. 6:30 AM (80 min after sleep end)
+        let sleep = EventDTO(id: "s1", type: EventKind.sleep, start: sleepEnd.addingTimeInterval(-8 * 3600), end: sleepEnd, payload: ["location": "crib"], source: "tap", updatedAt: sleepEnd)
+        let dayStart = EventDTO(id: "d1", type: EventKind.dayStart, start: dayStartAt, end: dayStartAt, payload: [:], source: "tap", updatedAt: dayStartAt)
+        let napSoon = plan(row("n", likely: 20 * 60, latest: 40 * 60))
+
+        // 1. Sleep end + later day_start -> Watch ring, AOD ring, and complication all count from day_start
+        let plainLater = WatchNowState.compute(events: [sleep, dayStart], plan: nil, now: now)
+        XCTAssertEqual(plainLater.clock, .countUp(from: dayStartAt))
+        XCTAssertEqual(WatchAODRing.Model.from(state: plainLater, now: now).timer, "2h00m")
+        let soonLater = WatchNowState.compute(events: [sleep, dayStart], plan: napSoon, now: now)
+        XCTAssertEqual(soonLater.elapsedSince, dayStartAt)
+        XCTAssertEqual(soonLater.complication(now: now).elapsedSince, dayStartAt)
+
+        // 2. No day_start -> counts from sleep end
+        XCTAssertEqual(WatchNowState.compute(events: [sleep], plan: nil, now: now).clock, .countUp(from: sleepEnd))
+        XCTAssertEqual(WatchNowState.compute(events: [sleep], plan: napSoon, now: now).elapsedSince, sleepEnd)
+
+        // 3. day_start BEFORE sleep end -> counts from sleep end
+        let earlier = EventDTO(id: "d-early", type: EventKind.dayStart, start: sleepEnd.addingTimeInterval(-30 * 60), end: sleepEnd.addingTimeInterval(-30 * 60), payload: [:], source: "tap", updatedAt: sleepEnd)
+        XCTAssertEqual(WatchNowState.compute(events: [earlier, sleep], plan: nil, now: now).clock, .countUp(from: sleepEnd))
+        XCTAssertEqual(WatchNowState.compute(events: [earlier, sleep], plan: napSoon, now: now).elapsedSince, sleepEnd)
+
+        // 4. Deleted day_start after sleep end -> ignored, counts from sleep end
+        var deletedDayStart = dayStart
+        deletedDayStart.deletedAt = dayStartAt.addingTimeInterval(60)
+        XCTAssertEqual(WatchNowState.compute(events: [sleep, deletedDayStart], plan: nil, now: now).clock, .countUp(from: sleepEnd))
+        XCTAssertEqual(WatchNowState.compute(events: [sleep, deletedDayStart], plan: napSoon, now: now).elapsedSince, sleepEnd)
+    }
 }

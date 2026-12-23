@@ -1208,7 +1208,8 @@ final class MockAPIClient: APIClient {
             // LULL_OPEN_SLEEP_AGE=<seconds>: how long ago the other phone started it (default 30 minutes)
             let age = TimeInterval(env["LULL_OPEN_SLEEP_AGE"] ?? "") ?? 30 * 60
             let t = clock().addingTimeInterval(-age)
-            openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t, isNight: false, expectedWakeAt: nil,
+            openSleepConflict = OpenSleepInfo(id: "7a7a7a7a-0000-4000-8000-0000000000a1", start: t,
+                                              isNight: EventDTO.opensNightByClock(start: t, rows: plan.rows, calendar: calendar), expectedWakeAt: nil,
                                               startedBy: .init(memberId: "m-sam", name: "Sam"))
         }
         if env["LULL_OPEN_SLEEP_OLD"] == "1" {

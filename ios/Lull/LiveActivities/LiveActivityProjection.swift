@@ -110,14 +110,9 @@ enum LiveActivityProjection {
         return s
     }
 
-    /// When the baby last woke: the latest end of a live sleep that has ended by `now`; nil while a sleep runs (the server's `lastWakeAt`).
+    /// When the baby last woke: the later of the last live sleep's end and any live `day_start` by `now`; nil while a sleep runs.
     static func lastWake(_ events: [EventDTO], now: Date) -> Date? {
-        var last: Date?
-        for e in events where e.type == EventKind.sleep && !e.deleted && e.start <= now {
-            guard let end = e.end, end <= now else { return nil }
-            if last.map({ end > $0 }) ?? true { last = end }
-        }
-        return last
+        EventDTO.lastWake(in: events, now: now, requireAwake: true)
     }
 
     private static func projectBase(_ i: Input) -> State? {

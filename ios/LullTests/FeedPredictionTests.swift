@@ -630,4 +630,55 @@ import SwiftData
         XCTAssertTrue(short.contains { $0.id == "predicted-feed-1" && $0.title.contains("feed overdue") }, short.map(\.title).description)
         XCTAssertFalse(short.contains { $0.id == "predicted-feed-2" }, "the later feed is behind Show all")
     }
+
+    // MARK: LUL-130: paid plan with no regular feed row left never invents a feed time
+
+    func testLul130PaidPlanWithNoRegularFeedRowShowsRemainingPlannedFeedOrNothing() {
+        let now = t(17, 30)
+        let ev = napped()
+
+        // 1. Paid plan with no feed row at all (only sleep rows): Home shows nothing for feeds and never invents a time
+        let noFeedsPlan = plan(feeds: [])
+        let noFeedsHome = HomeModel.make(events: ev, plan: noFeedsPlan, now: now, calendar: cal)
+        let noFeeds = FeedPrediction.list(plan: noFeedsPlan, events: ev, home: noFeedsHome, now: now, dreamFeedOn: true)
+        XCTAssertTrue(noFeeds.isEmpty, "paid plan with no feed row must not invent a feed")
+        let ring = DayRingModel.make(events: ev, plan: noFeedsPlan, now: now, calendar: cal, home: noFeedsHome, feedPaused: false, planIsStale: false)
+        XCTAssertTrue(ring.predictedFeeds.isEmpty)
+        let centre = RingCentre(home: noFeedsHome, plan: noFeedsPlan, now: now, calendar: cal, feeds: noFeeds)
+        XCTAssertFalse(centre.label.hasPrefix("Feed"), centre.label)
+        XCTAssertFalse(centre.label.hasPrefix("Dream feed"), centre.label)
+        XCTAssertFalse((noFeedsHome.headline(now: now, calendar: cal, plan: noFeedsPlan, feeds: noFeeds) ?? "").localizedCaseInsensitiveContains("feed"))
+        let comingUp = TodayTimeline.sections(events: ev, plan: noFeedsPlan, now: now, calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he), feeds: noFeeds)
+            .first { $0.id == .comingUp }?.entries ?? []
+        XCTAssertTrue(comingUp.filter { $0.kind == .predicted }.isEmpty, "Coming up never invents a predicted feed")
+
+        // 2. Paid plan where all regular feed rows are already covered by logged feeds -> empty (no invented feed)
+        let coveredPlan = plan(feeds: [feedRow("feed-1", t(14, 25), t(14, 40), t(14, 55), method: "bottle")])
+        let coveredEvents = ev + [bottle("b-cover", t(14, 35))]
+        let coveredHome = HomeModel.make(events: coveredEvents, plan: coveredPlan, now: now, calendar: cal)
+        XCTAssertTrue(FeedPrediction.list(plan: coveredPlan, events: coveredEvents, home: coveredHome, now: now, dreamFeedOn: true).isEmpty)
+
+        // 3. Paid plan with no regular feed row left, only a remaining dream feed -> shows ONLY that dream feed (or nothing when off)
+        let dreamRow = PlanRow(id: "dream-1", kind: PlanKind.dreamFeed, earliest: t(22, 15), likely: t(22, 30), latest: t(22, 45))
+        var dreamPlan = plan(feeds: [dreamRow])
+        dreamPlan.night = NightDTO(sleepEventId: "night-1", startedAt: t(19, 15))
+        dreamPlan.nightKnown = true
+        let nightEvents = ev + [sleep("night-1", t(19, 15), nil)]
+        let nightNow = t(21, 30)
+        let nightHome = HomeModel.make(events: nightEvents, plan: dreamPlan, now: nightNow, calendar: cal)
+        let withDreamOn = FeedPrediction.list(plan: dreamPlan, events: nightEvents, home: nightHome, now: nightNow, dreamFeedOn: true)
+        XCTAssertEqual(withDreamOn.map(\.id), ["dream-1"])
+        XCTAssertTrue(withDreamOn[0].isDreamFeed)
+        let withDreamOff = FeedPrediction.list(plan: dreamPlan, events: nightEvents, home: nightHome, now: nightNow, dreamFeedOn: false)
+        XCTAssertTrue(withDreamOff.isEmpty)
+
+        // 4. Paid plan with no regular daytime feed row left, only a remaining planned night feed -> shows ONLY that night feed
+        let nextDay = cal.date(byAdding: .day, value: 1, to: t(0, 0))!
+        let nightFeedAt = nextDay.addingTimeInterval(2 * 3600 + 30 * 60)
+        let nightFeedRow = feedRow("night-feed-1", nightFeedAt.addingTimeInterval(-15 * 60), nightFeedAt, nightFeedAt.addingTimeInterval(15 * 60), method: "breast")
+        let nightFeedPlan = plan(feeds: [nightFeedRow])
+        let nightFeedList = FeedPrediction.list(plan: nightFeedPlan, events: nightEvents, home: nightHome, now: nightNow, dreamFeedOn: false)
+        XCTAssertEqual(nightFeedList.map(\.id), ["night-feed-1"])
+        XCTAssertFalse(nightFeedList[0].isDreamFeed)
+    }
 }

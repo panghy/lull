@@ -135,13 +135,13 @@ extension AppStore {
     /// The ask for `open`, as this phone knows the sleep (its plan row, who started it).
     func openSleepAsk(for open: EventDTO, newStart: Date, location: String) -> OpenSleepAsk {
         let row = home.sleepRow
-        // Nap or night is the sleep's own (by when it began, as the server's startedAsNight), on every path. Only a sleep that began today
-        // (and is not stale) keeps Home's reading of the clock, which also picks the expected wake below.
+        // LUL-127: the title word ("nap" vs "night sleep") comes from the sleep's start ONLY, matching server `startedAsNight`.
+        // Home's clock reading is kept ONLY for the pre-filled expected-wake default so wording never flips at midnight.
+        let night = EventDTO.startedAsNight(open, rows: plan?.rows ?? [], calendar: calendar)
         let stale = now.timeIntervalSince(open.start) > OpenSleepAsk.staleAfter
         let startedToday = Fmt.dayWord(open.start, now: now, calendar: calendar) == nil
-        // LUL-112: keep `now: nil` when `!startedToday || stale` so a forgotten yesterday evening nap (e.g. 6:10 PM) stays judged by its start.
-        let night = home.openSleep?.id == open.id && !stale && startedToday ? home.isNight : HomeModel.isNightSleep(open, plan: plan, events: events, calendar: calendar)
-        let expected = night ? (row?.gradient?.shouldWakeBy ?? row?.gradient?.mustWakeBy) : DayRingGeometry.openSleepExpectedEnd(open: open, row: row)
+        let expectedNight = home.openSleep?.id == open.id && !stale && startedToday ? home.isNight : night
+        let expected = expectedNight ? (row?.gradient?.shouldWakeBy ?? row?.gradient?.mustWakeBy) : DayRingGeometry.openSleepExpectedEnd(open: open, row: row)
         let latest = row?.gradient?.mustWakeBy ?? row?.gradient?.shouldWakeBy ?? expected
         let name = loggedBy(open)
         let info = OpenSleepInfo(id: open.id, start: open.start, isNight: night, expectedWakeAt: expected,

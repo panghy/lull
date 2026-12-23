@@ -33,14 +33,14 @@ import SwiftData
         XCTAssertEqual(shownSince(store), at(9, 50))
         XCTAssertEqual(shownSince(store), store.home.since)
     }
-    /// A morning logged after the last sleep: the server counts from it, the ring counts from the sleep's end. The line follows the ring.
+    /// A morning logged after the last sleep: both the ring and the LUL-110 line count from the later `day_start` (LUL-126).
     func testADayStartAfterTheLastSleepShowsTheRingsAwakeSince() throws {
         let store = try makeStore()
         store.log(EventKind.sleep, start: at(6, 20), end: at(7, 25))
         store.log(EventKind.dayStart, start: at(8, 5))
         hint(store, at(8, 5))
-        XCTAssertEqual(store.home.since, at(7, 25))
-        XCTAssertEqual(shownSince(store), at(7, 25))
+        XCTAssertEqual(store.home.since, at(8, 5))
+        XCTAssertEqual(shownSince(store), at(8, 5))
     }
     func testASleepLoggedHereButNotInThePlanStillHidesTheLine() throws {
         let store = try makeStore()
@@ -89,11 +89,10 @@ import SwiftData
     }
     // MARK: round 5
 
-    /// The example: the last sleep ended the day before yesterday at 8:00 PM, nothing yesterday, "Up for the day" at 7:00 today.
+    /// The example: the last sleep ended the day before yesterday at 8:00 PM, nothing logged since locally, server hint at 7:00 today.
     func testADayBeforeYesterdayWakeNamesItsWeekday() throws {
         let store = try makeStore()
         store.log(EventKind.sleep, start: at(18, 30, day: 6), end: at(20, 0, day: 6))
-        store.log(EventKind.dayStart, start: at(7, 0))
         hint(store, at(7, 0))
         XCTAssertEqual(shownSince(store), at(20, 0, day: 6))
         Fmt.use24hOverride = false
@@ -141,5 +140,114 @@ import SwiftData
         let ends = mock.events.values.filter { $0.type == EventKind.sleep }.compactMap(\.endAt)
         XCTAssertEqual(ends.max(), t)
         XCTAssertFalse(mock.events.values.contains { $0.type == EventKind.sleep && $0.endAt == nil })
+    }
+
+    // MARK: LUL-126: last wake counts from a later `day_start` across Home, LUL-110, Live Activity, Widget and Watch
+
+    private func makeStore(now: Date) throws -> AppStore {
+        let c = try LullSchema.container(inMemory: true); containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let mock = MockAPIClient(clock: { now }, seed: false)
+        return AppStore(api: mock, context: c.mainContext, session: session, clock: { now }, calendar: cal)
+    }
+
+    private func assertAllFourSurfacesCountFrom(_ expected: Date, events: [EventDTO], now: Date, store: AppStore,
+                                                file: StaticString = #filePath, line: UInt = #line) throws {
+        let nap = PlanRow(id: "nap-1", kind: PlanKind.nap, earliest: now.addingTimeInterval(20 * 60),
+                          likely: now.addingTimeInterval(35 * 60), latest: now.addingTimeInterval(50 * 60),
+                          gradient: Gradient(cueFrom: now.addingTimeInterval(20 * 60), idealDown: now.addingTimeInterval(35 * 60),
+                                             mustDownBy: now.addingTimeInterval(50 * 60)))
+        let plan = PlanDTO(rows: [nap], dayStart: nil, createdAt: at(4, 0))
+
+        // 1. Home ring ("Awake for" / `since`)
+        let home = HomeModel.make(events: events, plan: plan, now: now, calendar: cal)
+        XCTAssertEqual(home.phase, .awake, file: file, line: line)
+        XCTAssertTrue(home.sinceKnown, file: file, line: line)
+        XCTAssertEqual(home.since, expected, "Home ring should count from expected wake", file: file, line: line)
+
+        // 2. Live Activity projection (`lastWake` + `awakeSinceAt`)
+        XCTAssertEqual(LiveActivityProjection.lastWake(events, now: now), expected, "LiveActivityProjection.lastWake", file: file, line: line)
+        let laInput = LiveActivityProjection.Input(babyName: "Milo", colorIndex: 0, babyCount: 1, dreamFeedOn: false,
+                                                   plan: plan, events: events, now: now, isNight: false, nightStartedAt: nil)
+        let laState = try XCTUnwrap(LiveActivityProjection.project(laInput), file: file, line: line)
+        XCTAssertEqual(laState.awakeSinceAt, floor(expected.timeIntervalSince1970), "Live Activity awakeSinceAt", file: file, line: line)
+
+        // 3. Widget snapshot + Watch ring / complication snapshot
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo", birthDate: nil, dueDate: nil, feedingTypes: [])
+        let widget = WidgetSnapshotBuilder.baby(info: baby, colorIndex: 0, events: events, plan: plan, now: now, calendar: cal)
+        XCTAssertEqual(widget.startedAt, floor(expected.timeIntervalSince1970), "WidgetSnapshotBuilder startedAt", file: file, line: line)
+
+        let watchPlain = WatchNowState.compute(events: events, plan: nil, now: now)
+        XCTAssertEqual(watchPlain.clock, .countUp(from: expected), "Watch ring awake count-up", file: file, line: line)
+        let watchSoon = WatchNowState.compute(events: events, plan: plan, now: now)
+        XCTAssertEqual(watchSoon.elapsedSince, expected, "Watch elapsedSince", file: file, line: line)
+        let comp = try XCTUnwrap(ComplicationPayloadBuilder.entry(.init(id: baby.id, name: "Milo", events: events, plan: plan),
+                                                                  now: now, isFree: false), file: file, line: line)
+        XCTAssertEqual(comp.snapshot.elapsedSince, expected, "Watch complication snapshot elapsedSince", file: file, line: line)
+
+        // 4. LUL-110 "No sleep logged since …" line
+        XCTAssertEqual(store.home.since, expected, "AppStore home.since", file: file, line: line)
+        XCTAssertEqual(shownSince(store), expected, "LUL-110 line since", file: file, line: line)
+    }
+
+    func testLul126LaterDayStartMovesLastWakeOnAllFourSurfaces() throws {
+        let now = at(12, 30)
+        let sleepEnd = at(5, 10)
+        let dayStart = at(6, 30)   // 80 min later
+        let store = try makeStore(now: now)
+        let s = store.log(EventKind.sleep, start: at(20, 0, day: 7), end: sleepEnd)
+        let d = store.log(EventKind.dayStart, start: dayStart, end: dayStart)
+        hint(store, sleepEnd)   // even if server hint still names 5:10 AM before re-plan, local wake is 6:30 AM
+        try assertAllFourSurfacesCountFrom(dayStart, events: [s, d], now: now, store: store)
+        Fmt.use24hOverride = false
+        XCTAssertEqual(store.planNotice?.accessibilityLabel(calendar: cal, now: now), "No sleep logged since 6:30 AM")
+    }
+
+    func testLul126WithoutDayStartCountsFromSleepEndUnchanged() throws {
+        let now = at(12, 30)
+        let sleepEnd = at(5, 10)
+        let store = try makeStore(now: now)
+        let s = store.log(EventKind.sleep, start: at(20, 0, day: 7), end: sleepEnd)
+        hint(store, sleepEnd)
+        try assertAllFourSurfacesCountFrom(sleepEnd, events: [s], now: now, store: store)
+    }
+
+    func testLul126DayStartBeforeSleepEndCountsFromSleepEnd() throws {
+        let now = at(12, 30)
+        let earlyDayStart = at(4, 30)
+        let sleepEnd = at(5, 10)
+        let store = try makeStore(now: now)
+        let d = store.log(EventKind.dayStart, start: earlyDayStart, end: earlyDayStart)
+        let s = store.log(EventKind.sleep, start: at(4, 40), end: sleepEnd)
+        hint(store, sleepEnd)
+        try assertAllFourSurfacesCountFrom(sleepEnd, events: [d, s], now: now, store: store)
+    }
+
+    func testLul126DeletedDayStartAfterSleepEndIsIgnored() throws {
+        let now = at(12, 30)
+        let sleepEnd = at(5, 10)
+        let dayStart = at(6, 30)
+        let store = try makeStore(now: now)
+        let s = store.log(EventKind.sleep, start: at(20, 0, day: 7), end: sleepEnd)
+        var d = store.log(EventKind.dayStart, start: dayStart, end: dayStart)
+        XCTAssertTrue(store.delete(id: d.id))
+        d.deletedAt = at(6, 35)
+        hint(store, dayStart)   // even if server hint was stale at 6:30, deleted local day_start falls back to 5:10
+        try assertAllFourSurfacesCountFrom(sleepEnd, events: [s, d], now: now, store: store)
+    }
+
+    func testLul126FutureDayStartIsIgnoredAndLul156NightRuleIsUnchanged() throws {
+        let now = at(12, 30)
+        let sleepEnd = at(5, 10)
+        let futureDayStart = at(13, 0)
+        let s = EventDTO(id: "s1", type: EventKind.sleep, start: at(20, 0, day: 7), end: sleepEnd, updatedAt: sleepEnd)
+        let future = EventDTO(id: "d-future", type: EventKind.dayStart, start: futureDayStart, end: futureDayStart, updatedAt: now)
+        XCTAssertEqual(HomeModel.make(events: [s, future], plan: nil, now: now, calendar: cal).since, sleepEnd)
+        XCTAssertEqual(LiveActivityProjection.lastWake([s, future], now: now), sleepEnd)
+        // LUL-156 free-tier NightSleepRule classification stays untouched
+        let shortEvening = EventDTO(id: "se", type: EventKind.sleep, start: at(18, 30), end: at(19, 15), updatedAt: at(19, 15))
+        XCTAssertFalse(NightSleepRule.isFinishedNight(shortEvening, in: [shortEvening], calendar: cal))
+        let longEvening = EventDTO(id: "le", type: EventKind.sleep, start: at(18, 30), end: at(20, 0), updatedAt: at(20, 0))
+        XCTAssertTrue(NightSleepRule.isFinishedNight(longEvening, in: [longEvening], calendar: cal))
     }
 }
