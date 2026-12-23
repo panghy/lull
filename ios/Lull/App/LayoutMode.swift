@@ -330,50 +330,58 @@ struct NavRailView: View {
     /// A glass pill with the four places and a tinted + under it, in one container (the same glass as the bottom bar), floating at the left.
     var body: some View {
         let m = NavRailMetrics.of(safeInsets: safeInsets, cornerFlow: cornerFlow)
-        GlassEffectContainer(spacing: 14) {
-            VStack(spacing: 14) {
-                VStack(spacing: 4) {
-                    ForEach(NavRail.items, id: \.tab) { item in
-                        let on = selection == item.tab
-                        Button { selection = item.tab } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
-                                    .layoutProbe("rail.icon.\(item.tab.rawValue)")   // LUL-98: LullTests' layout harness (debug only)
-                                // LUL-98: one line that shrinks to fit the item, never "H…", and never down over the icon
-                                Text(item.title).font(Theme.ui(11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.6)
-                                    .layoutProbe("rail.label.\(item.tab.rawValue)")
+        // LUL-155: a zero-min-height placeholder reserves the rail's width in `.safeAreaInset(edge: .leading)` without ever forcing
+        // the inset container taller than the keyboard-avoided height (e.g. ~320 pt on iPad mini landscape), while the rail itself
+        // stays pinned at full window height via `.ignoresSafeArea(.keyboard)`.
+        Color.clear
+            .frame(width: m.railWidth)
+            .overlay(alignment: .topLeading) {
+                GlassEffectContainer(spacing: 14) {
+                    VStack(spacing: 14) {
+                        VStack(spacing: 4) {
+                            ForEach(NavRail.items, id: \.tab) { item in
+                                let on = selection == item.tab
+                                Button { selection = item.tab } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
+                                            .layoutProbe("rail.icon.\(item.tab.rawValue)")   // LUL-98: LullTests' layout harness (debug only)
+                                        // LUL-98: one line that shrinks to fit the item, never "H…", and never down over the icon
+                                        Text(item.title).font(Theme.ui(11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.6)
+                                            .layoutProbe("rail.label.\(item.tab.rawValue)")
+                                    }
+                                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the labels stop growing at AX1
+                                    .foregroundStyle(on ? Theme.accent : Color.secondary)
+                                    .frame(width: 64, height: 62)
+                                    .layoutProbe("rail.item.\(item.tab.rawValue)")
+                                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
+                                }
+                                .hoverEffect(.highlight)
+                                .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
+                                // LUL-98: the label stops growing at AX1; a long press shows it large, as the phone's tab bar does
+                                .accessibilityShowsLargeContentViewer { Image(systemName: TabBarView.icons(item.tab).off); Text(item.title) }
+                                .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                             }
-                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the labels stop growing at AX1
-                            .foregroundStyle(on ? Theme.accent : Color.secondary)
-                            .frame(width: 64, height: 62)
-                            .layoutProbe("rail.item.\(item.tab.rawValue)")
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
                         }
-                        .hoverEffect(.highlight)
-                        .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
-                        // LUL-98: the label stops growing at AX1; a long press shows it large, as the phone's tab bar does
-                        .accessibilityShowsLargeContentViewer { Image(systemName: TabBarView.icons(item.tab).off); Text(item.title) }
-                        .accessibilityIdentifier("tab.\(item.tab.rawValue)")
+                        .padding(6)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 30)).glassEffectID("items", in: glass)
+                        Spacer(minLength: 0)
+                        Button { Haptics.tap(); openLog() } label: {
+                            Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
+                        }
+                        .plusButtonGlass()
+                        .popover(isPresented: logPopover, arrowEdge: .leading) { logPanel() }
+                        .glassEffectID("plus", in: glass)
+                        .accessibilityLabel("Log").accessibilityIdentifier("logButton")
                     }
+                    .frame(width: NavRailMetrics.pillWidth)
                 }
-                .padding(6)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 30)).glassEffectID("items", in: glass)
-                Spacer(minLength: 0)
-                Button { Haptics.tap(); openLog() } label: {
-                    Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
-                }
-                .plusButtonGlass()
-                .popover(isPresented: logPopover, arrowEdge: .leading) { logPanel() }
-                .glassEffectID("plus", in: glass)
-                .accessibilityLabel("Log").accessibilityIdentifier("logButton")
+                // asymmetric: the pill hugs the display's corner, so the rail's frame must not centre it back
+                .padding(.leading, m.leading).padding(.trailing, m.trailing).padding(.top, m.top).padding(.bottom, m.bottom)
+                .frame(width: m.railWidth, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea(.keyboard)
             }
-            .frame(width: NavRailMetrics.pillWidth)
-        }
-        // asymmetric: the pill hugs the display's corner, so the rail's frame must not centre it back
-        .padding(.leading, m.leading).padding(.trailing, m.trailing).padding(.top, m.top).padding(.bottom, m.bottom)
-        .frame(width: m.railWidth, alignment: .leading)
-        .frame(maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
+            .ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
     }
 }
 

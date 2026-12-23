@@ -17,9 +17,12 @@ struct PadChatPage<Chat: View>: View {
         HStack(spacing: 0) {
             chat().frame(maxWidth: .infinity)
             if layout == .columnWithGlance {
+                // LUL-155: keep the divider and Today-at-a-glance pinned to the full window height while only the Chat column avoids the keyboard.
                 Rectangle().fill(Theme.line).frame(width: 1)
+                    .ignoresSafeArea(.keyboard)
                 TodayGlance(store: store, openAsleep: openAsleep, openAwake: openAwake, openFeed: openFeed, openStir: openStir)
                     .frame(width: PadChat.glanceWidth)
+                    .ignoresSafeArea(.keyboard)
             }
         }
     }
