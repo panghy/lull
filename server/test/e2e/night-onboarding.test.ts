@@ -980,6 +980,51 @@ describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
       warn.mockRestore();
     }
   });
+
+  describe("LUL-130: post_bedtime_feed_dropped statusLine handling", () => {
+    const runPostBedtimeDrop = async (statusLine: string) => {
+      const session = await ctx.signInReady({ birthDate: bornDaysAgo(119) });
+      await request("PATCH", "/api/baby", { token: session.token, body: { dreamFeed: "open" } });
+      const sleep = event("sleep", at("19:15", -1), {}, null);
+      const rows = [
+        nightRow(sleep),
+        row("feed-4", "feed", at("20:00", -1), at("20:15", -1), at("20:30", -1), "Too-early feed."),
+        row("dream-feed", "dream_feed", at("22:15", -1), at("22:30", -1), at("22:45", -1), "Dream feed."),
+        row("feed-n1", "feed", at("03:15"), at("03:30"), at("03:45"), "Night feed."),
+        ...NEXT_DAY,
+      ];
+      await backfill(ctx, session.token, utc("19:40", -1), [sleep], [
+        calls(plan(rows, statusLine), gradient("bedtime", MORNING), reply(statusLine)),
+      ]);
+      const pulled = await request("GET", "/api/plan", { token: session.token });
+      return pulled.body as { plan: { rows: Row[] }; statusLine?: string | null };
+    };
+
+    it.each([
+      "Asleep since 7:15 PM. Next feeding around 8:15 PM.",
+      "Next feed at 8:15 pm.",
+      "Next bottle around 20:15.",
+      "Next milk feed around 8:15.",
+    ])("clears statusLine when it names the dropped post-bedtime feed: %j", async (line) => {
+      const pulled = await runPostBedtimeDrop(line);
+      expect(pulled.plan.rows.map((r) => r.id)).not.toContain("feed-4");
+      expect(pulled.statusLine).toBeNull();
+    });
+
+    it("keeps statusLine when it names a kept feed row instead of the dropped feed", async () => {
+      const line = "Asleep since 7:15 PM. Dream feed around 10:30 PM.";
+      const pulled = await runPostBedtimeDrop(line);
+      expect(pulled.plan.rows.map((r) => r.id)).not.toContain("feed-4");
+      expect(pulled.statusLine).toBe(line);
+    });
+
+    it("keeps statusLine when it names no feed", async () => {
+      const line = "Asleep since 7:15 PM. Morning around 6:45 AM.";
+      const pulled = await runPostBedtimeDrop(line);
+      expect(pulled.plan.rows.map((r) => r.id)).not.toContain("feed-4");
+      expect(pulled.statusLine).toBe(line);
+    });
+  });
 });
 
 describe("LUL-121 case 9: 07:00 is today's flow, unchanged", () => {
