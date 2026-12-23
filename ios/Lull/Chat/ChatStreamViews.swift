@@ -50,6 +50,41 @@ struct StreamingBubble: View {
     }
 }
 
+/// Reads `store.shownReply` (`store.chatStream`) inside its own body so each incoming streaming token
+/// invalidates only the streaming bubble, never `ChatView` or the saved history rows (LUL-95).
+struct ChatStreamingSlot: View {
+    let store: AppStore
+
+    static func observedReply(in store: AppStore) -> ChatStreamState? { store.shownReply }
+
+    var body: some View {
+        if let shown = Self.observedReply(in: store) {
+            StreamingBubble(state: shown)
+        }
+    }
+}
+
+/// Observes `store.chatStream` in an isolated zero-size view so autoscroll follows streaming tokens
+/// without making `ChatView` or `ChatScrollArea` observe `store.chatStream` (LUL-95).
+struct ChatStreamScrollObserver: View {
+    let store: AppStore
+    let onStreamChange: () -> Void
+
+    static func observedKey(in store: AppStore) -> ChatScroll.StreamKey? {
+        ChatScroll.streamKey(store.chatStream)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: Self.observedKey(in: store)) { _, _ in
+                onStreamChange()
+            }
+    }
+}
+
 /// The demo mode only, for UI tests: what the reply bubble showed, in order ("dots,words", or "dots,words,dots,words" after a reset).
 /// A test reads it after the reply, instead of catching a phase that may last under a second on a busy machine.
 @MainActor @Observable final class ChatTrace {

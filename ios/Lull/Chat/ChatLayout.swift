@@ -128,7 +128,7 @@ struct ReplyBubble: View {
         VStack(spacing: 0) {
             ForEach(parts) { p in
                 // one paragraph: the bubble hugs its text; several: the slices share the full width, one bubble
-                let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: parts.count > 1)
+                let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: parts.count > 1).equatable()
                 if let copy {
                     slice.contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copy } }
                 } else {
@@ -140,13 +140,17 @@ struct ReplyBubble: View {
 }
 
 /// One paragraph of a reply with its slice of the bubble (see ReplyBubble).
-struct ReplySlice: View {
+struct ReplySlice: View, Equatable {
     let text: String
     let first: Bool
     let last: Bool
     /// Takes the full width (a reply of several paragraphs); else hugs the text.
     var fill = true
     @Environment(\.displayScale) private var scale
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text && lhs.first == rhs.first && lhs.last == rhs.last && lhs.fill == rhs.fill
+    }
 
     /// How far a slice's fill reaches past its bottom: a pixel into the next slice (which draws over it), so no hairline shows where
     /// slice heights fall between pixels; none for the last.
