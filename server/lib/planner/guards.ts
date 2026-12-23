@@ -3101,3 +3101,76 @@ export function statusLineFromReply(reply: string | undefined): string | undefin
   }
   return undefined;
 }
+
+/** LUL-130: words a status line uses to name a milk feed. */
+const DROPPED_FEED_WORD_RE =
+  /\b(?:feed(?:s|ing)?|bottles?|nurs(?:e|es|ed|ing)|breastfeed(?:s|ing)?|milk|formula|top[- ]?ups?)\b/i;
+
+function localClockKey(iso: string, timeZone: string): string | null {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return null;
+  const p = localParts(new Date(at), timeZone);
+  return `${p.hour}:${p.minute}`;
+}
+
+function clockTimePattern(hour: number, minute: number): RegExp {
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  const min2 = String(minute).padStart(2, "0");
+  const h24 = hour < 10 ? `0?${hour}` : String(hour);
+  const half = hour < 12 ? "a" : "p";
+  const parts: string[] = [
+    `(?<![\\d:])0?${h12}:${min2}\\s*${half}\\.?m\\.?(?![a-z0-9])`,
+    `(?<![\\d:])${h24}:${min2}(?![\\d:])(?!\\s*[ap]\\.?m\\b)`,
+  ];
+  if (minute === 0) {
+    parts.push(`(?<![\\d:])0?${h12}\\s*${half}\\.?m\\.?(?![a-z0-9])`);
+  }
+  if (hour === 0 || hour >= 13) {
+    parts.push(`(?<![\\d:])0?${h12}:${min2}(?![\\d:])(?!\\s*[ap]\\.?m\\b)`);
+  }
+  return new RegExp(parts.join("|"), "i");
+}
+
+/**
+ * LUL-130: true when `line` names a feed row dropped by `feed_dropped` or
+ * `post_bedtime_feed_dropped` (mentions a feed word and that dropped row's local clock time,
+ * unless a kept feed row shares that exact clock time). When a kept sleep row shares that clock
+ * time, both the feed word and the clock time must appear in the same sentence.
+ */
+export function statusLineNamesDroppedFeed(
+  line: string,
+  droppedFeedRows: readonly PlanRow[],
+  keptRows: readonly PlanRow[],
+  timeZone: string,
+): boolean {
+  if (!line || droppedFeedRows.length === 0 || !DROPPED_FEED_WORD_RE.test(line)) return false;
+  const keptFeedTimes = new Set(
+    keptRows
+      .filter((row) => row.kind === "feed" || row.kind === "dream_feed")
+      .map((row) => localClockKey(row.likely, timeZone))
+      .filter((key): key is string => key !== null),
+  );
+  const keptSleepTimes = new Set(
+    keptRows
+      .filter((row) => row.kind === "nap" || row.kind === "bedtime")
+      .map((row) => localClockKey(row.likely, timeZone))
+      .filter((key): key is string => key !== null),
+  );
+  const sentences = (line.match(SENTENCE_RE) ?? [line]).map((s) => s.trim()).filter(Boolean);
+  for (const dropped of droppedFeedRows) {
+    const at = Date.parse(dropped.likely);
+    if (!Number.isFinite(at)) continue;
+    const p = localParts(new Date(at), timeZone);
+    const key = `${p.hour}:${p.minute}`;
+    if (keptFeedTimes.has(key)) continue;
+    const re = clockTimePattern(p.hour, p.minute);
+    if (keptSleepTimes.has(key)) {
+      if (sentences.some((sentence) => DROPPED_FEED_WORD_RE.test(sentence) && re.test(sentence))) {
+        return true;
+      }
+    } else if (re.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
