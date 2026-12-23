@@ -33,11 +33,13 @@ import SwiftUI
         return mock
     }
 
-    func makeStore(_ mock: MockAPIClient) throws -> AppStore {
+    func makeStore(_ mock: MockAPIClient, clock: (() -> Date)? = nil, calendar: Calendar? = nil) throws -> AppStore {
         let c = try LullSchema.container(inMemory: true)
         containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t1"
-        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
+        let storeClock: () -> Date = clock ?? { self.clockNow }
+        let storeCal: Calendar = calendar ?? cal
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: storeClock, calendar: storeCal)
         store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.live.\(UUID().uuidString)")!)
         return store
     }
@@ -443,30 +445,39 @@ import SwiftUI
     }
 
     func testLogBottleMatchesLogItWithTheLastMilkAndItsGhostComesBackOnUndo() async throws {
-        let mock = makeMock()
-        var row = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: clockNow.addingTimeInterval(10 * 60), likely: clockNow.addingTimeInterval(25 * 60),
-                          latest: clockNow.addingTimeInterval(40 * 60))
-        row.method = "bottle"; row.volumeMl = VolumeRange(min: 110, max: 130)
-        mock.usePlan(PlanDTO(rows: [row], dayStart: t(7), createdAt: clockNow.addingTimeInterval(-3600)))
-        let store = try makeStore(mock)
-        await store.refresh()
-        store.prefs.lastMilk = "breast milk"
-        XCTAssertEqual(store.feedPredictions.map(\.id), ["feed-1"])
-        let runner = LockScreenActionRunner(store: store)
-        guard case .undoable(let label, let ids, _, _) = try XCTUnwrap(runner.run(LullActivityRequest(babyId: theo.id, action: .logBottle, rowId: "feed-1",
-                                                                                                    amountMl: 120)))
-        else { return XCTFail() }
-        XCTAssertEqual(label, "Bottle logged · 120 ml")
-        let e = try XCTUnwrap(store.event(id: ids[0]))
-        XCTAssertEqual(e.source, "widget")
-        XCTAssertEqual(e.payload["takenMl"], .number(120)); XCTAssertEqual(e.payload["offeredMl"], .number(120))
-        XCTAssertEqual(e.payload["milk"], .string("breast_milk"))
-        XCTAssertEqual(e.start, clockNow, "the predicted time is still ahead: now")
-        XCTAssertEqual(store.loggedPredictions.values.first, e.id)
-        XCTAssertTrue(store.feedPredictions.isEmpty, "its ghost goes")
-        runner.undo(UndoBanner(token: "x", label: label, actionKind: "log_bottle", targetEventIds: ids, expiresAt: 0), babyId: theo.id, reopen: nil)
-        XCTAssertTrue(store.loggedPredictions.isEmpty)
-        XCTAssertEqual(store.feedPredictions.map(\.id), ["feed-1"], "and comes back")
+        // LUL-91: pin `now` and pass the test calendar into MockAPIClient at init (with seed: false so no default-timezone
+        // seed-bottle from Calendar.current can supersede feed-1 after plan.createdAt), and exercise SGT, UTC and a US zone.
+        for tzID in ["Asia/Singapore", "UTC", "America/Los_Angeles"] {
+            var tzCal = Calendar(identifier: .gregorian)
+            tzCal.timeZone = try XCTUnwrap(TimeZone(identifier: tzID))
+            let pinnedNow = try XCTUnwrap(tzCal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 10)))
+            let dayStart = try XCTUnwrap(tzCal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 7, minute: 0)))
+            let mock = MockAPIClient(clock: { pinnedNow }, seed: false, calendar: tzCal)
+            mock.baby = theo
+            var row = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: pinnedNow.addingTimeInterval(10 * 60), likely: pinnedNow.addingTimeInterval(25 * 60),
+                              latest: pinnedNow.addingTimeInterval(40 * 60))
+            row.method = "bottle"; row.volumeMl = VolumeRange(min: 110, max: 130)
+            mock.usePlan(PlanDTO(rows: [row], dayStart: dayStart, createdAt: pinnedNow.addingTimeInterval(-3600)))
+            let store = try makeStore(mock, clock: { pinnedNow }, calendar: tzCal)
+            await store.refresh()
+            store.prefs.lastMilk = "breast milk"
+            XCTAssertEqual(store.feedPredictions.map(\.id), ["feed-1"], tzID)
+            let runner = LockScreenActionRunner(store: store)
+            guard case .undoable(let label, let ids, _, _) = try XCTUnwrap(runner.run(LullActivityRequest(babyId: theo.id, action: .logBottle, rowId: "feed-1",
+                                                                                                        amountMl: 120)), tzID)
+            else { return XCTFail(tzID) }
+            XCTAssertEqual(label, "Bottle logged · 120 ml", tzID)
+            let e = try XCTUnwrap(store.event(id: ids[0]), tzID)
+            XCTAssertEqual(e.source, "widget", tzID)
+            XCTAssertEqual(e.payload["takenMl"], .number(120), tzID); XCTAssertEqual(e.payload["offeredMl"], .number(120), tzID)
+            XCTAssertEqual(e.payload["milk"], .string("breast_milk"), tzID)
+            XCTAssertEqual(e.start, pinnedNow, "the predicted time is still ahead: now (\(tzID))")
+            XCTAssertEqual(store.loggedPredictions.values.first, e.id, tzID)
+            XCTAssertTrue(store.feedPredictions.isEmpty, "its ghost goes (\(tzID))")
+            runner.undo(UndoBanner(token: "x", label: label, actionKind: "log_bottle", targetEventIds: ids, expiresAt: 0), babyId: theo.id, reopen: nil)
+            XCTAssertTrue(store.loggedPredictions.isEmpty, tzID)
+            XCTAssertEqual(store.feedPredictions.map(\.id), ["feed-1"], "and comes back (\(tzID))")
+        }
     }
 
     func testTenMoreSkipStirAndSettledWriteTheirDecisionsAndTheLogSaysFromLockScreen() async throws {
