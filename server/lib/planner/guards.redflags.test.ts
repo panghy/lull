@@ -1277,3 +1277,106 @@ describe("doctor line for a bump to the face (LUL-96)", () => {
     expect(tierOf(text)).toBe(tier);
   });
 });
+
+// LUL-94 (P&D): multi-message head-injury tier (within 2 h, parent-only), sleep exclusion on
+// RE_INJURY ("fell asleep again" / "fallen off to sleep"), and non-injury pressure bruises.
+describe("doctor line refinements (LUL-94)", () => {
+  const milo = { name: "Milo", pronoun: "he" } as const;
+  const TIER_PREFIX: [string, string][] = [
+    ["airway", "If Milo is choking, turning blue"],
+    ["emergency", "This needs urgent help."],
+    ["meningitis", "If you think it could be meningitis or sepsis"],
+    ["young-fever", "A fever under 3 months"],
+    ["rash-fever", "Press a clear glass firmly against the rash."],
+    ["generic", "This can need a doctor's eye."],
+  ];
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+  const now = new Date("2026-12-08T12:00:00Z");
+
+  const tierOf = (
+    text: string,
+    ageDays: number | null = 200,
+    prev?: { text: string; ageMs: number },
+  ): string => {
+    const context = prev
+      ? {
+          previousParent: {
+            text: prev.text,
+            createdAt: new Date(now.getTime() - prev.ageMs),
+          },
+          now,
+        }
+      : undefined;
+    if (!needsDoctor(text, ageDays, context)) return "none";
+    const line = doctorLine(text, ageDays, milo, context);
+    return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
+  };
+
+  // Item 2: "fell asleep again" / "fallen off to sleep" is sleep, not a re-injury.
+  it.each([
+    ["he bumped his head last week and is drowsy, fell asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fallen off to sleep", "generic"],
+    ["she bumped her head last week and is drowsy, fallen off to sleep again", "generic"],
+    ["he bumped his head last week and is drowsy, falls asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fell back asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fell right asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fell to sleep again", "generic"],
+    ["he bumped his head last week and fell again, now drowsy", "emergency"],
+    ["he bumped his head last week, fell off the bed again and is drowsy", "emergency"],
+  ] as [string, string][])("LUL-94 sleep exclusion: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // Item 3: non-injury pressure-cause bruises/marks -> generic, unexplained stays emergency.
+  it.each([
+    ["it looks like a bruise from the car seat strap", "generic"],
+    ["looks like a bruise from his harness", "generic"],
+    ["bruise-like mark from the sling", "generic"],
+    ["looks like a bruise from my grip", "generic"],
+    ["looks like bruising from a tight sleeve", "generic"],
+    ["purple bruise from the car seat strap", "generic"],
+    ["purple mark from a tight sleeve", "generic"],
+    ["a bruise from the car seat strap", "generic"],
+    ["a bruise on his shoulder from the harness", "generic"],
+    ["a mark on her arm from the sling", "generic"],
+    ["bruising from my grip", "generic"],
+    ["the car seat strap left a mark on his neck", "generic"],
+    // Controls: unexplained, spots/rash, other emergency signs, worsening, negated, or no bruise.
+    ["unexplained bruises on his legs", "emergency"],
+    ["spots that look like bruises", "emergency"],
+    ["looks like a bruise from the car seat strap and he's floppy", "emergency"],
+    ["looks like a bruise from the car seat strap and it's spreading", "emergency"],
+    ["purple bruise from the car seat strap and it's spreading", "emergency"],
+    ["he has a purple mark on his chest, and a red mark from the car seat strap on his shoulder", "emergency"],
+    ["there is a purple mark on his tummy; the car seat strap left a mark on his neck", "emergency"],
+    ["looks like a bruise from when he fell asleep in the car seat", "emergency"],
+    ["he doesn't have a bruise from the car seat strap", "none"],
+    ["the car seat strap hasn't left a mark", "none"],
+    ["the car seat strap is a bit tight", "none"],
+  ] as [string, string][])("LUL-94 pressure bruise: %s -> %s", (text, tier) => {
+    expect(tierOf(text)).toBe(tier);
+  });
+
+  // Item 1: narrow multi-message combination for the head-injury tier only (<= 2 h, parent-only).
+  it.each([
+    ["he bumped his head on the cot", "now he's drowsy", 30 * 60_000, "emergency"],
+    ["he bumped his head on the cot", "now he's drowsy", TWO_HOURS_MS, "emergency"],
+    ["he's been vomiting", "he bumped his head this morning", 45 * 60_000, "emergency"],
+    ["he bumped his head last week", "now he's drowsy", 30 * 60_000, "generic"],
+    ["he hit his head", "banged it again yesterday and is drowsy", 20 * 60_000, "emergency"],
+    ["he banged it on the door", "now he's drowsy", 15 * 60_000, "generic"],
+    // > 2 h controls: no cross-message combination.
+    ["he bumped his head on the cot", "now he's drowsy", TWO_HOURS_MS + 1, "none"],
+    ["he hit his head", "banged it again yesterday and is drowsy", TWO_HOURS_MS + 60_000, "generic"],
+    // Other tiers stay strictly per-message; unrelated follow-ups do not re-trigger.
+    ["he has a fever of 39", "what about naps?", 10 * 60_000, "none"],
+    ["he has a fever of 39", "he has a rash", 10 * 60_000, "none"],
+    ["he bumped his head and vomited", "what about naps?", 10 * 60_000, "none"],
+    ["he had a fever today", "he bumped his head last week and is drowsy", 10 * 60_000, "generic"],
+  ] as [string, string, number, string][])(
+    "LUL-94 multi-message (%s -> %s, age %i ms -> %s)",
+    (prevText, currText, ageMs, tier) => {
+      expect(tierOf(currText, 200, { text: prevText, ageMs })).toBe(tier);
+    },
+  );
+});

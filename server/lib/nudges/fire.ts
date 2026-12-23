@@ -14,7 +14,7 @@ import { and, eq, isNotNull, lt, or } from "drizzle-orm";
 
 import { resolveEntitlement } from "../billing/entitlement";
 import type { Db } from "../db/client";
-import { device, member, nudge, type NudgeKind } from "../db/schema";
+import { device, liveActivityToken, member, nudge, type NudgeKind } from "../db/schema";
 import { getDeps } from "../deps";
 import type { HourCycle } from "../hour-cycle";
 import { replan, ROUTE_MAX_DURATION_MS, runPendingReplan } from "../planner";
@@ -141,6 +141,13 @@ async function fire(
   if (!entitlement.isActive) {
     await finish("skipped", "subscription lapsed");
     return { outcome: "skipped", reason: "subscription lapsed" };
+  }
+
+  // LUL-109: skip before any model call (replan or pending catch-up) when no device of the
+  // family can receive an alert push or Live Activity update for this baby.
+  if (!(await hasPushOrLiveActivityTarget(db, home.familyId, row.babyId))) {
+    await finish("skipped", "no device is registered for pushes");
+    return { outcome: "skipped", reason: "no device is registered for pushes" };
   }
 
   let checkedPendingReplan = false;
@@ -407,6 +414,36 @@ export function nudgePayload(
     ...(subject.sleepId ? { sleepId: subject.sleepId } : {}),
     kind,
   };
+}
+
+/**
+ * LUL-109: true when the family has any device with an alert push token (`apnsToken`), a Live
+ * Activity start token (`liveActivityStartToken`), or an active `liveActivityToken` for `babyId`.
+ */
+async function hasPushOrLiveActivityTarget(
+  db: Db,
+  familyId: string,
+  babyId: string,
+): Promise<boolean> {
+  const [familyDevices, activeLiveActivities] = await Promise.all([
+    db
+      .select({ id: device.id })
+      .from(device)
+      .innerJoin(member, eq(member.id, device.memberId))
+      .where(
+        and(
+          eq(member.familyId, familyId),
+          or(isNotNull(device.apnsToken), isNotNull(device.liveActivityStartToken)),
+        ),
+      )
+      .limit(1),
+    db
+      .select({ id: liveActivityToken.id })
+      .from(liveActivityToken)
+      .where(eq(liveActivityToken.babyId, babyId))
+      .limit(1),
+  ]);
+  return familyDevices.length > 0 || activeLiveActivities.length > 0;
 }
 
 function describeFailures(results: ApnsResult[]): string {

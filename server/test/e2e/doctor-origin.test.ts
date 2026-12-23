@@ -411,4 +411,99 @@ describe("LUL-86: where a doctor line came from", () => {
     expect(line).toMatchObject({ safety: "doctor" });
     expect(line).not.toHaveProperty("safetyOrigin");
   });
+
+  // LUL-94: multi-message head-injury tier end-to-end (chat turn + persistAnswersWithoutModel).
+  it("LUL-94: combines a head bump with a follow-up sign within 2 hours in chat", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(say("Keep an eye on him."));
+    const first = await chat(session.token, "he bumped his head on the cot");
+    expect(doctorLines(first.body.messages)).toEqual([]);
+
+    ctx.setNow(utc("11:30"));
+    ctx.openrouter.script(say("Check on him."));
+    const second = await chat(session.token, "now he's drowsy");
+    const lines = doctorLines(second.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].safetyOrigin).toBe("chat");
+    expect(lines[0].text).toMatch(/^This needs urgent help\./);
+  });
+
+  it("LUL-94: resolves pronoun 'banged it again yesterday and is drowsy' after 'he hit his head' within 2 hours", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(say("Keep an eye on him."));
+    await chat(session.token, "he hit his head");
+
+    ctx.setNow(utc("10:20"));
+    ctx.openrouter.script(say("Let's check."));
+    const second = await chat(session.token, "banged it again yesterday and is drowsy");
+    const lines = doctorLines(second.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].text).toMatch(/^This needs urgent help\./);
+  });
+
+  it("LUL-94: does not combine head bump and sign more than 2 hours apart", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(say("Keep an eye on him."));
+    await chat(session.token, "he bumped his head on the cot");
+
+    ctx.setNow(utc("12:01"));
+    ctx.openrouter.script(say("Might be nap time."));
+    const second = await chat(session.token, "now he's drowsy");
+    expect(doctorLines(second.body.messages)).toEqual([]);
+  });
+
+  it("LUL-94: keeps non-head-injury tiers per-message and ignores assistant messages", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(say("Monitor the fever."));
+    const fever = await chat(session.token, "he has a fever of 39");
+    expect(doctorLines(fever.body.messages)).toHaveLength(1);
+
+    ctx.setNow(utc("10:15"));
+    ctx.openrouter.script(say("Did he hit his head?"));
+    const naps = await chat(session.token, "what about naps?");
+    expect(doctorLines(naps.body.messages)).toEqual([]);
+
+    // Assistant asked "Did he hit his head?" — never counts as previous parent message.
+    ctx.setNow(utc("10:20"));
+    ctx.openrouter.script(say("Sounds like nap time."));
+    const drowsy = await chat(session.token, "now he's drowsy");
+    expect(doctorLines(drowsy.body.messages)).toEqual([]);
+  });
+
+  it("LUL-94: wires previous parent message into persistAnswersWithoutModel fallback path", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(
+        tool("ask_question", {
+          questions: [
+            { text: "How is he seeming?", options: ["Fine", "Drowsy"], allowText: true },
+            { text: "Any feeding changes?", options: ["Normal", "Less"], allowText: true },
+          ],
+        }),
+      ),
+      say("A couple of quick questions."),
+    );
+    const first = await chat(session.token, "he bumped his head on the cot");
+    const set = first.body.update.question;
+    expect(set).toBeTruthy();
+
+    // Answer only the first of two questions so !outcome.done triggers persistAnswersWithoutModel().
+    ctx.setNow(utc("10:05"));
+    const partial = await answer(
+      session.token,
+      set.id,
+      [{ itemId: set.items[0].id, text: "now he's drowsy", skipped: false }],
+      "home",
+    );
+    expect(partial.status).toBe(200);
+    const lines = doctorLines(partial.body.messages);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].safetyOrigin).toBe("home");
+    expect(lines[0].text).toMatch(/^This needs urgent help\./);
+  });
 });
