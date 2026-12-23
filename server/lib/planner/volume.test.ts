@@ -1,16 +1,26 @@
 import { describe, expect, it } from "vitest";
 
+import type { EventRow } from "../serialize";
+
 import {
+  BOTTLE_VOLUME_LOOKBACK_DAYS,
+  countRecentBottles,
+  estimateBottleVolumeMl,
   formatOz,
   formatOzNumber,
   formatOzRange,
   formatVolume,
   formatVolumeRange,
+  hasBottleVolumeHistory,
+  loggedBottleMl,
   MAX_PLANNED_VOLUME_ML,
+  MIN_BOTTLES_FOR_VOLUME,
   ML_PER_OZ,
   mlToOz,
   normalizePlannedVolumeMl,
   ozToMl,
+  sanitizePlannedVolumeMl,
+  snapMlToFive,
   snapMlToHalfOz,
   sumMlAsOz,
 } from "./volume";
@@ -89,5 +99,126 @@ describe("volume conversion & formatting (LUL-34)", () => {
     expect(formatOz(4.5)).toBe("4.5 oz");
     expect(formatOzRange(4, 4)).toBe("4 oz");
     expect(formatOzRange(4, 4.5)).toBe("4–4.5 oz");
+  });
+});
+
+describe("LUL-137 planned bottle volume rounding, 3-in-7d gate, and estimation", () => {
+  const NOW = new Date("2026-12-16T12:00:00.000Z");
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+
+  const ev = (
+    type: EventRow["type"],
+    offsetMs: number,
+    payload: Record<string, unknown> = {},
+    deletedAt: Date | null = null,
+  ): EventRow =>
+    ({
+      id: `${type}-${offsetMs}`,
+      type,
+      startAt: new Date(NOW.getTime() + offsetMs),
+      endAt: null,
+      deletedAt,
+      payload,
+    }) as unknown as EventRow;
+
+  it("rounds planned ml volumes to nearest 5 ml and clamps to 0 <= min <= max <= 500", () => {
+    expect(snapMlToFive(0)).toBe(0);
+    expect(snapMlToFive(112)).toBe(110);
+    expect(snapMlToFive(113)).toBe(115);
+    expect(snapMlToFive(130.5)).toBe(130);
+    expect(snapMlToFive(127.5)).toBe(130);
+
+    expect(normalizePlannedVolumeMl({ min: 112, max: 128 }, "ml")).toEqual({ min: 110, max: 130 });
+    expect(normalizePlannedVolumeMl({ min: 90, max: 130.5 }, "ml")).toEqual({ min: 90, max: 130 });
+    expect(normalizePlannedVolumeMl({ min: 113, max: 117 }, "ml")).toEqual({ min: 115, max: 115 });
+    expect(normalizePlannedVolumeMl({ min: 498, max: 500 }, "ml")).toEqual({ min: 500, max: 500 });
+    expect(normalizePlannedVolumeMl({ min: -5, max: 515 }, "ml")).toEqual({ min: 0, max: 500 });
+    // oz families keep 0.5 oz snapping + post-snap clamp.
+    expect(normalizePlannedVolumeMl({ min: 120, max: 135 }, "oz")).toEqual({ min: 118, max: 133 });
+    expect(normalizePlannedVolumeMl({ min: 480, max: 500 }, "oz")).toEqual({ min: 473, max: 500 });
+  });
+
+  it("enforces the 3-bottles-in-last-7-days gate over [now - 7d, now]", () => {
+    expect(BOTTLE_VOLUME_LOOKBACK_DAYS).toBe(7);
+    expect(MIN_BOTTLES_FOR_VOLUME).toBe(3);
+
+    // 2 bottles in window + 1 older than 7 days + 1 deleted + 1 future + 1 refused + 1 breast -> count 2
+    const events = [
+      ev("feed_bottle", -7 * DAY - 1, { takenMl: 120 }),
+      ev("feed_bottle", -6 * DAY, { takenMl: 110 }),
+      ev("feed_bottle", -2 * HOUR, { takenMl: 125 }),
+      ev("feed_bottle", -1 * HOUR, { takenMl: 120 }, new Date()),
+      ev("feed_bottle", 1000, { takenMl: 120 }),
+      ev("feed_bottle", -3 * HOUR, { offeredMl: 120, takenMl: 0, followUp: "none" }),
+      ev("feed_breast", -4 * HOUR, { sides: ["left"] }),
+    ];
+    expect(countRecentBottles(events, NOW)).toBe(2);
+    expect(hasBottleVolumeHistory(events, NOW)).toBe(false);
+
+    // Adding a 3rd bottle right at the exact [now - 7d] boundary unlocks bottle volumes.
+    const unlocked = [...events, ev("feed_bottle", -7 * DAY, { takenMl: 115 })];
+    expect(countRecentBottles(unlocked, NOW)).toBe(3);
+    expect(hasBottleVolumeHistory(unlocked, NOW)).toBe(true);
+  });
+
+  it("estimates rounded bottle volume ranges from >= 3 bottles in 7d and returns undefined with < 3", () => {
+    expect(loggedBottleMl(ev("feed_bottle", -HOUR, { offeredMl: 120, takenMl: 95 }))).toBe(95);
+    expect(loggedBottleMl(ev("feed_bottle", -HOUR, { offeredMl: 120 }))).toBe(120);
+    expect(loggedBottleMl(ev("feed_bottle", -HOUR, { offeredMl: 120, takenMl: 0 }))).toBeNull();
+    expect(loggedBottleMl(ev("feed_breast", -HOUR, { sides: ["left"] }))).toBeNull();
+
+    const two = [
+      ev("feed_bottle", -5 * DAY, { takenMl: 112 }),
+      ev("feed_bottle", -2 * DAY, { takenMl: 118 }),
+    ];
+    expect(estimateBottleVolumeMl(two, NOW, "ml")).toBeUndefined();
+
+    // 3 bottles spanning 6 days: [112, 118, 123] -> IQR [115, 120.5] -> rounded nearest 5 ml: {115, 120}
+    const threeMl = [...two, ev("feed_bottle", -1 * HOUR, { takenMl: 123 })];
+    expect(estimateBottleVolumeMl(threeMl, NOW, "ml")).toEqual({ min: 115, max: 120 });
+
+    // 3 bottles in oz mode: 4 oz (118), 4.5 oz (133), 5 oz (148) -> snapped to 0.5 oz steps
+    const threeOz = [
+      ev("feed_bottle", -4 * DAY, { takenMl: 118 }),
+      ev("feed_bottle", -2 * DAY, { takenMl: 133 }),
+      ev("feed_bottle", -1 * HOUR, { offeredMl: 148 }),
+    ];
+    expect(estimateBottleVolumeMl(threeOz, NOW, "oz")).toEqual({ min: 118, max: 148 });
+  });
+
+  it("sanitizePlannedVolumeMl strips volumeMl on breast rows and when bottle history < 3", () => {
+    expect(
+      sanitizePlannedVolumeMl({
+        method: "breast",
+        volumeMl: { min: 110, max: 130 },
+        unit: "ml",
+        hasBottleHistory: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      sanitizePlannedVolumeMl({
+        method: "bottle",
+        volumeMl: { min: 110, max: 130 },
+        unit: "ml",
+        hasBottleHistory: false,
+      }),
+    ).toBeUndefined();
+    expect(
+      sanitizePlannedVolumeMl({
+        method: "bottle",
+        volumeMl: { min: 112, max: 128 },
+        unit: "ml",
+        hasBottleHistory: true,
+      }),
+    ).toEqual({ min: 110, max: 130 });
+    expect(
+      sanitizePlannedVolumeMl({
+        method: "bottle",
+        volumeMl: { min: 120, max: 135 },
+        unit: "oz",
+        hasBottleHistory: true,
+      }),
+    ).toEqual({ min: 118, max: 133 });
   });
 });

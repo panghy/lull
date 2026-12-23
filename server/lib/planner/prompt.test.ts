@@ -55,8 +55,8 @@ describe("the invariant system prompt", () => {
     // No example of a card or a line for the parent has a bare time left.
     expect(SYSTEM_PROMPT).not.toContain("by 4:00 to");
     expect(babyNamingPrompt({ name: "Milo", pronoun: "he" })).toContain('"Wake <name> by 4:00 PM"');
-    // Short: LUL-99 added under 300 chars (14,164 before LUL-99), LUL-142 added 1 bullet (~297 chars).
-    expect(SYSTEM_PROMPT.length).toBeLessThan(14_164 + 650);
+    // Short: LUL-99 added under 300 chars (14,164 before LUL-99), LUL-142 added 1 bullet (~297 chars), LUL-137 added ~451 chars in # Feeds.
+    expect(SYSTEM_PROMPT.length).toBeLessThan(14_164 + 1_150);
   });
 
   it("tells the model to say the put-down time the app shows", () => {
@@ -182,6 +182,25 @@ describe("the invariant system prompt", () => {
     );
     expect(SYSTEM_PROMPT).not.toMatch(/don['’]?t feed/i);
     expect(SYSTEM_PROMPT).not.toMatch(/wait to feed/i);
+  });
+
+  it("LUL-137: explains feedingTypes (breast, pumped, formula), mixed pattern, 3-bottle volume gate, and forbids Breast milk/Formula labels on predicted feeds", () => {
+    const feedsStart = SYSTEM_PROMPT.indexOf("# Feeds");
+    const feedsEnd = SYSTEM_PROMPT.indexOf("# Sleep is a gradient");
+    expect(feedsStart).toBeGreaterThan(-1);
+    expect(feedsEnd).toBeGreaterThan(feedsStart);
+    const feeds = SYSTEM_PROMPT.slice(feedsStart, feedsEnd);
+
+    expect(feeds).toMatch(/"breast"\s*=\s*nursing.*time-only.*never volumeMl.*alternate sides/i);
+    expect(feeds).toMatch(/"pumped"\s*=\s*breast milk by bottle.*breast-milk spacing.*method "bottle"/i);
+    expect(feeds).toMatch(/"formula".*longer spacing when formula-only.*method "bottle"/i);
+    expect(feeds).toMatch(/mixed babies.*method.*per feed.*logged pattern/i);
+    expect(feeds).toMatch(/3 or more bottles.*last 7 days/i);
+    expect(feeds).toMatch(/never label predicted feeds "Breast milk" or "Formula"/i);
+    // Cross-family caching invariants preserved: zero gendered pronouns, zero raw model IDs.
+    expect(feeds).not.toMatch(MALE);
+    expect(feeds).not.toMatch(FEMALE);
+    expect(feeds).not.toMatch(/anthropic\/|openai\/|google\/|claude-|gpt-|gemini-/i);
   });
 });
 

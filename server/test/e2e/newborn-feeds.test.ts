@@ -939,3 +939,95 @@ describe("LUL-114 review: a baby last fed longer ago than the longest gap", () =
     expect(feedsOf(after.rows)[0]!.likely).toBe(utc("22:40"));
   });
 });
+
+describe("LUL-137 e2e: pumped spacing, 7-day bottle volume gate across loadContext, breast stripping, and mixed pattern", () => {
+  const ctx = setupApi();
+
+  it("pumped-only newborn uses breast-milk spacing + bottle method, unlocks rounded volumeMl from 3 bottles spanning 6 days, and strips volumeMl on nursing rows", async () => {
+    const { token } = await signIn(ctx, { days: 21, feedingTypes: ["pumped"] });
+    // Seed 2 bottles from 6 days ago and 4 days ago (beyond LOAD_HOURS = 66h, inside 7d).
+    ctx.setNow(utc("12:00", -6));
+    ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
+    await push(token, [event("feed_bottle", at("11:30", -6), { milk: "breast_milk", takenMl: 112 })]);
+
+    ctx.setNow(utc("12:00", -4));
+    ctx.openrouter.script(...sleepsOnlyAfterLoggedFeed());
+    await push(token, [event("feed_bottle", at("11:30", -4), { milk: "breast_milk", takenMl: 118 })]);
+
+    // Still only 2 bottles in last 7 days -> no volumeMl on synthesized or model-sent bottle rows.
+    ctx.setNow(utc("18:00"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          ...EVENING,
+          row("feed-model", "feed", at("19:45"), at("20:00"), at("20:15"), "Next bottle.", {
+            method: "bottle",
+            volumeMl: { min: 112, max: 128 },
+          }),
+        ]),
+        reply("Planned."),
+      ),
+    );
+    const under = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
+    expect(under.status).toBe(200);
+    const underFeeds = feedsOf(under.body.plan.rows) as (Row & { method?: string; volumeMl?: unknown })[];
+    expect(underFeeds.find((r) => r.id === "feed-model")?.volumeMl).toBeUndefined();
+    for (const r of underFeeds) {
+      expect(r.method).toBe("bottle");
+      expect(r.volumeMl).toBeUndefined();
+    }
+
+    // Log 3rd bottle today -> 3 bottles in [now - 7d, now] unlocks bottle volumes across loadContext!
+    ctx.setNow(utc("19:00"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          ...EVENING,
+          row("feed-model-bottle", "feed", at("20:45"), at("21:00"), at("21:15"), "Next bottle.", {
+            method: "bottle",
+            volumeMl: { min: 112, max: 128 },
+          }),
+          row("feed-model-breast", "feed", at("23:45"), at("00:00", 1), at("00:15", 1), "Nursing row.", {
+            method: "breast",
+            volumeMl: { min: 110, max: 130 },
+          }),
+        ]),
+        reply("Planned."),
+      ),
+    );
+    const unlocked = await push(token, [
+      event("feed_bottle", at("18:50"), { milk: "breast_milk", takenMl: 123 }),
+    ]);
+    expect(unlocked.status).toBe(200);
+    // Context exposes 7-day bottle count & rounded estimate.
+    expect(ctx.openrouter.chats.at(-1)!.context.bottleHistoryLast7d).toMatchObject({
+      count: 3,
+      estimatedVolumeMl: { min: 115, max: 120 },
+    });
+    // Breast-milk spacing for pumped-only newborn (120 min at 21 days).
+    expect(ctx.openrouter.chats.at(-1)!.context.newbornFeeds).toMatchObject({ spacingMin: 120 });
+
+    const unlockedRows = unlocked.body.update.plan.rows as (Row & {
+      method?: string;
+      volumeMl?: { min: number; max: number };
+      why?: string;
+    })[];
+    // Model bottle row rounded to nearest 5 ml.
+    expect(unlockedRows.find((r) => r.id === "feed-model-bottle")?.volumeMl).toEqual({
+      min: 110,
+      max: 130,
+    });
+    // Nursing row ALWAYS stripped of volumeMl even with >= 3 bottles in 7d.
+    expect(unlockedRows.find((r) => r.id === "feed-model-breast")?.volumeMl).toBeUndefined();
+    // Server-synthesized newborn rows get method: "bottle" + rounded 7d estimate {115, 120}.
+    const serverRows = unlockedRows.filter(
+      (r) => r.kind === "feed" && r.id !== "feed-model-bottle" && r.id !== "feed-model-breast",
+    );
+    expect(serverRows.length).toBeGreaterThan(0);
+    for (const r of serverRows) {
+      expect(r.method).toBe("bottle");
+      expect(r.volumeMl).toEqual({ min: 115, max: 120 });
+      expect(r.why ?? "").not.toMatch(/breast milk|formula/i);
+    }
+  });
+});

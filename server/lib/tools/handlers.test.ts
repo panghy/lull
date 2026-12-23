@@ -1365,3 +1365,193 @@ describe("LUL-142: soft tool notes for wakeWindows and feedGaps", () => {
     expect((resExcluded.result as any).note).toBeUndefined();
   });
 });
+
+describe("LUL-137: volumeMl rounding, breast stripping, and 3-bottles-in-7d gate in update_plan & edit_plan_rows", () => {
+  const TZ = "America/New_York";
+  const NOW_NY = new Date("2026-12-08T14:00:00-05:00");
+
+  function bottleEvent(id: string, iso: string, payload: Record<string, unknown> = { takenMl: 120 }) {
+    const start = new Date(iso);
+    return {
+      id,
+      babyId: "baby-1",
+      type: "feed_bottle" as const,
+      startAt: start,
+      endAt: null,
+      payload,
+      source: "tap" as const,
+      importJobId: null,
+      memberId: null,
+      createdAt: start,
+      updatedAt: start,
+      clientUpdatedAt: null,
+      deletedAt: null,
+      plannedRow: null,
+      rev: 1,
+    };
+  }
+
+  function makeDraft(options: {
+    events?: ReturnType<typeof bottleEvent>[];
+    recentMilkFeeds?: ReturnType<typeof bottleEvent>[];
+    rows?: PlanRow[] | null;
+    volumeUnit?: "ml" | "oz";
+    purpose?: "plan" | "chat";
+  }): TurnDraft {
+    const unit = options.volumeUnit ?? "ml";
+    return {
+      context: {
+        now: NOW_NY,
+        timeZone: TZ,
+        volumeUnit: unit,
+        family: { volumeUnit: unit },
+        baby: { id: "baby-1", pronoun: "she", feedingTypes: ["pumped"] },
+        events: options.events ?? [],
+        ...(options.recentMilkFeeds ? { recentMilkFeeds: options.recentMilkFeeds } : {}),
+        day: { openSleep: null, lastWakeAt: null, dayStart: null, napsToday: [] },
+        plan: null,
+      },
+      purpose: options.purpose ?? "plan",
+      rows: options.rows ?? null,
+      events: new Map(),
+      modelTies: new Map(),
+      modelCanWake: [],
+      planChanged: false,
+      planAttempted: false,
+      receipts: [],
+      factsSaved: [],
+      planMayChange: false,
+    } as unknown as TurnDraft;
+  }
+
+  it("strips volumeMl in update_plan when fewer than 3 bottles are logged in the last 7 days", async () => {
+    // 2 bottles in last 7 days + 1 bottle 8 days ago -> gate blocks volumeMl
+    const d = makeDraft({
+      recentMilkFeeds: [
+        bottleEvent("00000000-0000-4000-8000-000000000201", "2026-11-30T10:00:00-05:00"),
+        bottleEvent("00000000-0000-4000-8000-000000000202", "2026-12-06T10:00:00-05:00"),
+        bottleEvent("00000000-0000-4000-8000-000000000203", "2026-12-08T10:00:00-05:00"),
+      ],
+    });
+    const out = await runTool(d, "update_plan", {
+      rows: [
+        {
+          id: "feed-1",
+          kind: "feed",
+          earliest: "2026-12-08T15:45:00-05:00",
+          likely: "2026-12-08T16:00:00-05:00",
+          latest: "2026-12-08T16:15:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 112, max: 128 },
+          why: "Afternoon bottle.",
+        },
+        {
+          id: "dream-feed",
+          kind: "dream_feed",
+          earliest: "2026-12-08T22:15:00-05:00",
+          likely: "2026-12-08T22:30:00-05:00",
+          latest: "2026-12-08T22:45:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 100, max: 120 },
+          why: "Dream feed.",
+        },
+      ],
+    });
+    expect(out.ok).toBe(true);
+    expect(d.rows?.find((r) => r.id === "feed-1")?.volumeMl).toBeUndefined();
+    expect(d.rows?.find((r) => r.id === "dream-feed")?.volumeMl).toBeUndefined();
+  });
+
+  it("rounds ml volumes to nearest 5 ml when >= 3 bottles in 7d and ALWAYS strips volumeMl on method === breast", async () => {
+    const threeBottles = [
+      bottleEvent("00000000-0000-4000-8000-000000000211", "2026-12-02T10:00:00-05:00"),
+      bottleEvent("00000000-0000-4000-8000-000000000212", "2026-12-05T10:00:00-05:00"),
+      bottleEvent("00000000-0000-4000-8000-000000000213", "2026-12-08T10:00:00-05:00"),
+    ];
+    const d = makeDraft({ recentMilkFeeds: threeBottles });
+    const out = await runTool(d, "update_plan", {
+      rows: [
+        {
+          id: "feed-1",
+          kind: "feed",
+          earliest: "2026-12-08T15:45:00-05:00",
+          likely: "2026-12-08T16:00:00-05:00",
+          latest: "2026-12-08T16:15:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 112, max: 128 },
+          why: "Afternoon bottle.",
+        },
+        {
+          id: "feed-2",
+          kind: "feed",
+          earliest: "2026-12-08T18:45:00-05:00",
+          likely: "2026-12-08T19:00:00-05:00",
+          latest: "2026-12-08T19:15:00-05:00",
+          method: "breast",
+          volumeMl: { min: 110, max: 130 },
+          why: "Evening nursing feed.",
+        },
+      ],
+    });
+    expect(out.ok).toBe(true);
+    expect(d.rows?.find((r) => r.id === "feed-1")?.volumeMl).toEqual({ min: 110, max: 130 });
+    expect(d.rows?.find((r) => r.id === "feed-2")?.volumeMl).toBeUndefined();
+  });
+
+  it("enforces breast stripping, 3-bottle gate, and nearest-5 ml rounding in edit_plan_rows", async () => {
+    const initialRows: PlanRow[] = [
+      {
+        id: "feed-bottle",
+        kind: "feed",
+        earliest: "2026-12-08T15:45:00-05:00",
+        likely: "2026-12-08T16:00:00-05:00",
+        latest: "2026-12-08T16:15:00-05:00",
+        method: "bottle",
+        why: "Bottle.",
+      },
+      {
+        id: "feed-breast",
+        kind: "feed",
+        earliest: "2026-12-08T18:45:00-05:00",
+        likely: "2026-12-08T19:00:00-05:00",
+        latest: "2026-12-08T19:15:00-05:00",
+        method: "breast",
+        why: "Nursing.",
+      },
+    ];
+
+    // Under 3 bottles -> edit volumeMl stripped on bottle row too.
+    const dUnder = makeDraft({
+      purpose: "chat",
+      rows: initialRows,
+      recentMilkFeeds: [
+        bottleEvent("00000000-0000-4000-8000-000000000221", "2026-12-08T10:00:00-05:00"),
+      ],
+    });
+    const outUnder = await runTool(dUnder, "edit_plan_rows", {
+      edits: [{ rowId: "feed-bottle", volumeMl: { min: 112, max: 128 } }],
+    });
+    expect(outUnder.ok).toBe(true);
+    expect(dUnder.rows?.find((r) => r.id === "feed-bottle")?.volumeMl).toBeUndefined();
+
+    // >= 3 bottles -> bottle row gets nearest-5 ml rounding, breast row STILL strips volumeMl.
+    const dReady = makeDraft({
+      purpose: "chat",
+      rows: initialRows,
+      recentMilkFeeds: [
+        bottleEvent("00000000-0000-4000-8000-000000000231", "2026-12-03T10:00:00-05:00"),
+        bottleEvent("00000000-0000-4000-8000-000000000232", "2026-12-06T10:00:00-05:00"),
+        bottleEvent("00000000-0000-4000-8000-000000000233", "2026-12-08T10:00:00-05:00"),
+      ],
+    });
+    const outReady = await runTool(dReady, "edit_plan_rows", {
+      edits: [
+        { rowId: "feed-bottle", volumeMl: { min: 113, max: 127 } },
+        { rowId: "feed-breast", volumeMl: { min: 110, max: 130 } },
+      ],
+    });
+    expect(outReady.ok).toBe(true);
+    expect(dReady.rows?.find((r) => r.id === "feed-bottle")?.volumeMl).toEqual({ min: 115, max: 125 });
+    expect(dReady.rows?.find((r) => r.id === "feed-breast")?.volumeMl).toBeUndefined();
+  });
+});
