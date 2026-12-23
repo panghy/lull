@@ -1,12 +1,53 @@
 import type { Metadata } from "next";
 
-import { getAppStoreCta, isAppStoreLive } from "./_components/appStore";
+import { APP_STORE_URL, getAppStoreCta, isAppStoreLive } from "./_components/appStore";
 import { PricingSection } from "./_components/landing/PricingSection";
 import { PhoneFrame } from "./_components/landing/mockups/PhoneFrame";
 
+const SITE_URL = "https://lull.family";
+const ORGANIZATION_ID = `${SITE_URL}/#organization`;
 const LANDING_TITLE = "Lull — Calm baby sleep tracker & nap planner for iPhone";
 const LANDING_DESCRIPTION =
   "Lull is an iOS baby sleep planner and manual log for families. Live day ring, gentle nap and bedtime windows, caregiver sync, and Ask Lull chat.";
+const JSON_LD_DESCRIPTION =
+  "Log sleep, feeds and diapers in seconds and get a gentle plan for naps and bedtime that the whole family can share.";
+
+function buildHomepageJsonLd(appStoreLive: boolean) {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": ORGANIZATION_ID,
+        name: "Lull",
+        url: SITE_URL,
+        logo: `${SITE_URL}/lull-icon.png`,
+        ...(appStoreLive ? { sameAs: [APP_STORE_URL] } : {}),
+      },
+      {
+        "@type": "SoftwareApplication",
+        name: "Lull: Baby Sleep & Nap Tracker",
+        operatingSystem: "iOS, iPadOS, watchOS",
+        applicationCategory: "LifestyleApplication",
+        url: appStoreLive ? APP_STORE_URL : SITE_URL,
+        ...(appStoreLive ? { downloadUrl: APP_STORE_URL } : {}),
+        description: JSON_LD_DESCRIPTION,
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "USD",
+        },
+        publisher: {
+          "@id": ORGANIZATION_ID,
+        },
+      },
+    ],
+  };
+}
+
+function serializeJsonLd(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
 
 export const metadata: Metadata = {
   title: {
@@ -69,19 +110,17 @@ export default function HomePage() {
   const heroCta = getAppStoreCta("Download free", appStoreLive, "#pricing");
   const footerCta = getAppStoreCta("Download free", appStoreLive, "#pricing");
 
+  const jsonLdHtml = serializeJsonLd(buildHomepageJsonLd(appStoreLive));
+
   return (
     <div className="lull-page">
-      {/* NAV + HERO */}
-      <header
-        style={{
-          position: "relative",
-          background:
-            "linear-gradient(180deg, var(--night-bg-top) 0%, var(--night-bg) 62%, var(--night-bg) 100%)",
-          overflow: "hidden",
-        }}
-      >
-        <div className="stars" aria-hidden="true" />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLdHtml }}
+      />
 
+      {/* NAV */}
+      <header style={{ background: "var(--night-bg-top)" }}>
         <nav className="lull-nav" aria-label="Primary">
           <a className="lull-nav-brand" href="#top">
             <img
@@ -134,112 +173,125 @@ export default function HomePage() {
             {navCta.label}
           </a>
         </nav>
-
-        <div id="top" className="lull-hero">
-          <div className="lull-hero-copy">
-            <p
-              style={{
-                margin: 0,
-                fontWeight: 500,
-                fontSize: 15,
-                lineHeight: 1.4,
-                color: "var(--night-dim)",
-              }}
-            >
-              {appStoreLive
-                ? "iPhone & iPad · iOS 26"
-                : "Coming soon · iPhone & iPad (iOS 26)"}
-            </p>
-            <h1
-              style={{
-                margin: 0,
-                fontFamily: "var(--font-display)",
-                fontWeight: 600,
-                fontSize: "clamp(40px, 5.2vw, 64px)",
-                lineHeight: 1.05,
-                color: "var(--night-text)",
-                letterSpacing: "-0.5px",
-                maxWidth: "13ch",
-              }}
-            >
-              Restful nights, calmer days.
-            </h1>
-            <p
-              style={{
-                margin: 0,
-                maxWidth: "28em",
-                fontWeight: 400,
-                fontSize: 19,
-                lineHeight: 1.5,
-                color: "var(--night-dim)",
-              }}
-            >
-              Log naps, feeds, and stirs in seconds. Lull quietly adapts the rest of the day.
-            </p>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
-              <a
-                className="lull-btn lull-btn-primary"
-                href={heroCta.href}
-                {...(heroCta.isExternal ? { rel: "noopener noreferrer" } : {})}
-                style={{
-                  gap: 10,
-                  minHeight: 60,
-                  padding: "0 28px",
-                  borderRadius: 20,
-                  fontWeight: 600,
-                  fontSize: appStoreLive ? 18 : 17,
-                  lineHeight: 1.2,
-                }}
-              >
-                {heroCta.isExternal ? (
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    width="22"
-                    height="22"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
-                  </svg>
-                ) : null}
-                {heroCta.label}
-              </a>
-            </div>
-            <p
-              style={{
-                margin: 0,
-                fontWeight: 400,
-                fontSize: 15,
-                lineHeight: 1.45,
-                color: "var(--night-dim)",
-              }}
-            >
-              Free manual logging forever · Up to 6 caregivers
-            </p>
-          </div>
-
-          <div className="lull-hero-phones">
-            <PhoneFrame
-              src="/screenshots/chat.webp"
-              alt="Ask Lull chat screen logging a 120 ml bottle in plain words with one-tap Undo and an updated nap and bedtime plan"
-              className="lull-phone-back"
-              loading="lazy"
-            />
-            <PhoneFrame
-              src="/screenshots/home.webp"
-              alt="Lull live day ring showing 5 minutes until the next nap, ideal put-down window, and one-tap Asleep and Feeding buttons"
-              style={{ zIndex: 1 }}
-              priority
-            />
-          </div>
-        </div>
       </header>
 
       <main>
+        {/* HERO */}
+        <section
+          id="top"
+          style={{
+            position: "relative",
+            background:
+              "linear-gradient(180deg, var(--night-bg-top) 0%, var(--night-bg) 62%, var(--night-bg) 100%)",
+            overflow: "hidden",
+          }}
+        >
+          <div className="stars" aria-hidden="true" />
+
+          <div className="lull-hero">
+            <div className="lull-hero-copy">
+              <p
+                style={{
+                  margin: 0,
+                  fontWeight: 500,
+                  fontSize: 15,
+                  lineHeight: 1.4,
+                  color: "var(--night-dim)",
+                }}
+              >
+                {appStoreLive
+                  ? "iPhone & iPad · iOS 26"
+                  : "Coming soon · iPhone & iPad (iOS 26)"}
+              </p>
+              <h1
+                style={{
+                  margin: 0,
+                  fontFamily: "var(--font-display)",
+                  fontWeight: 600,
+                  fontSize: "clamp(40px, 5.2vw, 64px)",
+                  lineHeight: 1.05,
+                  color: "var(--night-text)",
+                  letterSpacing: "-0.5px",
+                  maxWidth: "13ch",
+                }}
+              >
+                Restful nights, calmer days.
+              </h1>
+              <p
+                style={{
+                  margin: 0,
+                  maxWidth: "28em",
+                  fontWeight: 400,
+                  fontSize: 19,
+                  lineHeight: 1.5,
+                  color: "var(--night-dim)",
+                }}
+              >
+                Log naps, feeds, and stirs in seconds. Lull quietly adapts the rest of the day.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+                <a
+                  className="lull-btn lull-btn-primary"
+                  href={heroCta.href}
+                  {...(heroCta.isExternal ? { rel: "noopener noreferrer" } : {})}
+                  style={{
+                    gap: 10,
+                    minHeight: 60,
+                    padding: "0 28px",
+                    borderRadius: 20,
+                    fontWeight: 600,
+                    fontSize: appStoreLive ? 18 : 17,
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {heroCta.isExternal ? (
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      width="22"
+                      height="22"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+                    </svg>
+                  ) : null}
+                  {heroCta.label}
+                </a>
+              </div>
+              <p
+                style={{
+                  margin: 0,
+                  fontWeight: 400,
+                  fontSize: 15,
+                  lineHeight: 1.45,
+                  color: "var(--night-dim)",
+                }}
+              >
+                Free manual logging forever · Up to 6 caregivers
+              </p>
+            </div>
+
+            <div className="lull-hero-phones" aria-hidden="true">
+              <PhoneFrame
+                src="/screenshots/chat.webp"
+                alt="Ask Lull chat screen logging a 120 ml bottle in plain words with one-tap Undo and an updated nap and bedtime plan"
+                className="lull-phone-back"
+                loading="lazy"
+              />
+              <PhoneFrame
+                src="/screenshots/home.webp"
+                alt="Lull live day ring showing 5 minutes until the next nap, ideal put-down window, and one-tap Asleep and Feeding buttons"
+                style={{ zIndex: 1 }}
+                priority
+              />
+            </div>
+          </div>
+        </section>
+
         {/* HOW IT WORKS */}
         <section
           id="how"
@@ -646,7 +698,10 @@ export default function HomePage() {
             className="lull-container"
             style={{ display: "flex", flexWrap: "wrap", gap: 64, alignItems: "center" }}
           >
-            <div style={{ flex: "1 1 330px", display: "flex", justifyContent: "center", minWidth: 0 }}>
+            <div
+              aria-hidden="true"
+              style={{ flex: "1 1 330px", display: "flex", justifyContent: "center", minWidth: 0 }}
+            >
               <PhoneFrame
                 src="/screenshots/subscription.webp"
                 alt="Lull Settings screen showing one Lull Standard subscription covering up to 6 family caregivers, manual logging free forever, and Live Activities"
@@ -823,11 +878,13 @@ export default function HomePage() {
                   minWidth: 0,
                 }}
               >
-                <PhoneFrame
-                  src="/screenshots/plans.webp"
-                  alt="In-app Lull plan picker comparing Standard, Pro, bring your own OpenRouter key (BYOK), and free manual logging"
-                  loading="lazy"
-                />
+                <div aria-hidden="true" style={{ maxWidth: "100%" }}>
+                  <PhoneFrame
+                    src="/screenshots/plans.webp"
+                    alt="In-app Lull plan picker comparing Standard, Pro, bring your own OpenRouter key (BYOK), and free manual logging"
+                    loading="lazy"
+                  />
+                </div>
                 <p
                   style={{
                     margin: 0,
