@@ -20,7 +20,8 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 export const PUT_DOWN_LEAD_MS = 60 * MINUTE_MS;
 export const FEED_LEAD_MS = 30 * MINUTE_MS;
-export const WAKE_LEAD_MS = 30 * MINUTE_MS;
+/** LUL-54: 60 min, matching iOS Home, the Watch and the widgets ("Wake in" from idealWake - 60). */
+export const WAKE_LEAD_MS = 60 * MINUTE_MS;
 export const OVERDUE_AFTER_MS = 15 * MINUTE_MS;
 /** How long a put-down card stays after its anchor (mustDownBy, else idealDown). */
 export const OVERDUE_WINDOW_MS = 2 * HOUR_MS;

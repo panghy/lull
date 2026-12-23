@@ -192,7 +192,7 @@ describe("projectLiveActivityState", () => {
     });
     const plan = { rows: [row], logRev: 5 };
 
-    // Calm nap at 13:20 (> 30m before shouldWakeBy 14:30)
+    // Calm nap at 13:20 (> 60m before shouldWakeBy 14:30; LUL-54 wake lead is 60 min)
     const calm = project({ now: dt("13:20"), plan, events: [sleep] });
     expect(calm).toMatchObject({
       phase: "nap",
@@ -206,11 +206,12 @@ describe("projectLiveActivityState", () => {
       staleAt: unixSec(new Date(dt("13:00").getTime() + (7 * 60 + 45) * 60_000)),
     });
 
-    // Wake soon at 14:00 (30m before idealWake 14:30)
+    // Wake soon at 14:00 (inside the 60m lead before idealWake 14:30). LUL-54: the window now
+    // starts at idealWake - 60 = 13:30 (it was 14:00 with the old 30-min lead).
     const wakeSoon = project({ now: dt("14:00"), plan, events: [sleep] });
     expect(wakeSoon).toMatchObject({
       phase: "nap_wake_soon",
-      windowStartAt: unixSec(dt("14:00")),
+      windowStartAt: unixSec(dt("13:30")),
       windowEndAt: unixSec(dt("14:30")),
       targetKind: "wake_in",
       targetTimeAt: unixSec(dt("14:30")),
@@ -378,7 +379,7 @@ describe("projectLiveActivityState", () => {
       staleAt: unixSec(dt("04:00", "2026-12-09")), // LUL-64: likely 03:00 + 1 h
     });
 
-    // 06:30 AM (30m before morning shouldWakeBy 07:00, falling back to bedtime row after night waking): night_wake_soon
+    // 06:30 AM (inside the 60m lead before morning shouldWakeBy 07:00, falling back to bedtime row after night waking): night_wake_soon
     const morningSoon = project({ now: dt("06:30", "2026-12-09"), plan, events: [s1, s2] });
     expect(morningSoon).toMatchObject({
       phase: "night_wake_soon",
@@ -777,7 +778,9 @@ describe("projectLiveActivityState", () => {
       targetTimeAt: unixSec(dt("14:15")),
     });
 
-    // computeLiveActivityJobs schedules wake_window_open at canWakeFrom and wake_must at mustWakeBy
+    // computeLiveActivityJobs schedules wake_window_open at canWakeFrom and wake_must at mustWakeBy.
+    // LUL-54: wake_soon would be canWakeFrom - 60 = 12:45, already past at 13:10, so it is not scheduled
+    // (it was 13:15 with the old 30-min lead).
     const jobs = computeLiveActivityJobs({
       baby: defaultBaby,
       familyBabyCount: 1,
@@ -787,7 +790,6 @@ describe("projectLiveActivityState", () => {
       now: dt("13:10"),
     });
     expect(jobs.map((j) => `${j.kind}@${j.fireAt.toISOString()}`)).toEqual([
-      `wake_soon@${iso("13:15")}`,
       `wake_window_open@${iso("13:45")}`,
       `wake_must@${iso("14:15")}`,
     ]);
@@ -1151,5 +1153,134 @@ describe("LUL-64 feed reminder window", () => {
     });
     expect(jobs.find((j) => j.kind === "put_down_end")?.fireAt).toEqual(dt("16:15"));
     expect(project({ now: dt("16:14"), plan: { rows: [nap], logRev: 1 } })?.phase).toBe("put_down_overdue");
+  });
+});
+
+describe("LUL-54 wake lead is 60 min (matches iOS Home, Watch and widgets)", () => {
+  const jobsAt = (now: Date, plan: LiveActivityProjectionInput["plan"], events: EventRow[]) =>
+    computeLiveActivityJobs({ baby: defaultBaby, familyBabyCount: 1, timeZone: TZ, plan, events, now }).map(
+      (j) => `${j.kind}@${j.fireAt.toISOString()}`,
+    );
+
+  const napSleep = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000005401" });
+  const ninetyMinNap = napRow("nap-2", {
+    likely: "13:00",
+    shouldWakeBy: "14:30",
+    mustWakeBy: "14:45",
+    sleepEventId: napSleep.id,
+  });
+  const napPlan = { rows: [ninetyMinNap], logRev: 5 };
+
+  it("90-min nap: asleep at 13:20, wake_soon from 13:30 (was 14:00), and the wake_soon job fires at 13:30", () => {
+    expect(project({ now: dt("13:20"), plan: napPlan, events: [napSleep] })?.phase).toBe("nap");
+    expect(project({ now: dt("13:29"), plan: napPlan, events: [napSleep] })?.phase).toBe("nap");
+    expect(project({ now: dt("13:30"), plan: napPlan, events: [napSleep] })).toMatchObject({
+      phase: "nap_wake_soon",
+      windowStartAt: unixSec(dt("13:30")),
+      windowEndAt: unixSec(dt("14:30")),
+      targetKind: "wake_in",
+      targetTimeAt: unixSec(dt("14:30")),
+    });
+    expect(jobsAt(dt("13:05"), napPlan, [napSleep])).toEqual([
+      `wake_soon@${iso("13:30")}`,
+      `wake_should@${iso("14:30")}`,
+      `wake_must@${iso("14:45")}`,
+    ]);
+  });
+
+  it("45-min nap: wake_soon right after put-down, with no wake_soon job scheduled in the past", () => {
+    const sleep = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000005402" });
+    const row = napRow("nap-2", { likely: "13:00", shouldWakeBy: "13:45", mustWakeBy: "14:00", sleepEventId: sleep.id });
+    const plan = { rows: [row], logRev: 5 };
+
+    expect(project({ now: dt("13:01"), plan, events: [sleep] })).toMatchObject({
+      phase: "nap_wake_soon",
+      windowStartAt: unixSec(dt("13:00")), // clamped to put-down, not idealWake - 60 (12:45)
+      windowEndAt: unixSec(dt("13:45")),
+      targetKind: "wake_in",
+      targetTimeAt: unixSec(dt("13:45")),
+    });
+    const jobs = jobsAt(dt("13:00"), plan, [sleep]);
+    expect(jobs).toEqual([`wake_should@${iso("13:45")}`, `wake_must@${iso("14:00")}`]);
+    expect(jobs.some((j) => j.startsWith("wake_soon@"))).toBe(false);
+  });
+
+  it("night: the morning wake_soon starts at idealWake - 60 and its job fires then", () => {
+    const nightSleep = ev("sleep", dt("20:00"), { id: "00000000-0000-4000-8000-000000005403" });
+    const bed = bedtimeRow({ likely: "20:00", shouldWakeBy: "07:00", mustWakeBy: "07:30", sleepEventId: nightSleep.id });
+    const plan = {
+      rows: [bed],
+      logRev: 5,
+      night: { sleepEventId: nightSleep.id, startedAt: nightSleep.startAt.toISOString() },
+    };
+    expect(project({ now: dt("05:59", "2026-12-09"), plan, events: [nightSleep] })).toBeNull();
+    expect(project({ now: dt("06:00", "2026-12-09"), plan, events: [nightSleep] })).toMatchObject({
+      phase: "night_wake_soon",
+      isNight: true,
+      planRowId: "bedtime",
+      windowStartAt: unixSec(dt("06:00", "2026-12-09")),
+      windowEndAt: unixSec(dt("07:00", "2026-12-09")),
+      targetKind: "wake_in",
+      targetTimeAt: unixSec(dt("07:00", "2026-12-09")),
+    });
+    expect(jobsAt(dt("02:00", "2026-12-09"), plan, [nightSleep])).toContain(`wake_soon@${iso("06:00", "2026-12-09")}`);
+  });
+
+  it("re-plan with unchanged times produces identical jobs (no churn), ordered wake_soon <= should <= must", () => {
+    const first = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: napPlan,
+      events: [napSleep],
+      now: dt("13:05"),
+    });
+    const replanned = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: { rows: [{ ...ninetyMinNap, gradient: { ...ninetyMinNap.gradient! } }], logRev: 6 },
+      events: [napSleep],
+      now: dt("13:12"),
+    });
+    expect(replanned).toEqual(first);
+    const keys = first.map((j) => `${j.kind}:${j.planRowId}:${j.fireAt.getTime()}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    const at = (kind: string) => first.find((j) => j.kind === kind)!.fireAt.getTime();
+    expect(at("wake_soon")).toBeGreaterThanOrEqual(napSleep.startAt.getTime());
+    expect(at("wake_soon")).toBeLessThanOrEqual(at("wake_should"));
+    expect(at("wake_should")).toBeLessThanOrEqual(at("wake_must"));
+  });
+
+  it("should_wake and must_wake phases are unchanged", () => {
+    expect(project({ now: dt("14:29"), plan: napPlan, events: [napSleep] })?.phase).toBe("nap_wake_soon");
+    expect(project({ now: dt("14:30"), plan: napPlan, events: [napSleep] })).toMatchObject({
+      phase: "nap_should_wake",
+      targetKind: "wake_by",
+      targetTimeAt: unixSec(dt("14:45")),
+      windowStartAt: unixSec(dt("14:30")),
+      windowEndAt: unixSec(dt("14:45")),
+    });
+    expect(project({ now: dt("14:45"), plan: napPlan, events: [napSleep] })).toMatchObject({
+      phase: "nap_must_wake",
+      targetKind: "wake_now",
+      targetTimeAt: unixSec(dt("14:45")),
+    });
+
+    const nightSleep = ev("sleep", dt("20:00"), { id: "00000000-0000-4000-8000-000000005404" });
+    const bed = bedtimeRow({ likely: "20:00", shouldWakeBy: "07:00", mustWakeBy: "07:30", sleepEventId: nightSleep.id });
+    const plan = {
+      rows: [bed],
+      logRev: 5,
+      night: { sleepEventId: nightSleep.id, startedAt: nightSleep.startAt.toISOString() },
+    };
+    expect(project({ now: dt("07:05", "2026-12-09"), plan, events: [nightSleep] })).toMatchObject({
+      phase: "nap_should_wake",
+      isNight: true,
+    });
+    expect(project({ now: dt("07:31", "2026-12-09"), plan, events: [nightSleep] })).toMatchObject({
+      phase: "nap_must_wake",
+      isNight: true,
+    });
   });
 });
