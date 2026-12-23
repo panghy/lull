@@ -232,23 +232,32 @@ describe("LUL-81 round 3: a followUp change is quiet only in the shape of an ans
   });
 });
 
-// Review round 3, nit 1: absorbing repeat answers at a turn's commit clears the pending wake only
-// when that wake is no older than the absorbed writes (else it is another wake, e.g. the restore
-// after a cancelled turn, and stays).
-describe("LUL-81 round 3: pendingAfterAbsorb", () => {
-  const written = new Date("2026-12-21T11:05:02.000Z");
-  const absorbed = { ids: ["b1"], writtenAt: written };
+// Review round 3, nit 1 & LUL-101: absorbing repeat answers at a turn's commit clears the
+// pending wake only when that wake is no older than the turn's server claim/lease start time
+// (else it is another wake, e.g. the restore after a cancelled turn, and stays).
+describe("LUL-81 round 3 & LUL-101: pendingAfterAbsorb", () => {
+  const claimedAt = new Date("2026-12-21T11:05:00.000Z");
+  const afterClaim = new Date("2026-12-21T11:05:02.000Z");
+  const absorbed = { ids: ["b1"] };
 
-  it("clears the wake the absorbed answer set", () => {
+  it("clears the wake the absorbed answer set (after or matching server claim time)", () => {
     expect(
       pendingAfterAbsorb(
-        { pendingEventIds: ["b1"], pendingReason: null, pendingSince: written },
+        { pendingEventIds: ["b1"], pendingReason: null, pendingSince: afterClaim },
         absorbed,
+        claimedAt,
+      ),
+    ).toEqual({ pendingEventIds: [], pendingSince: null, retryAfter: null });
+    expect(
+      pendingAfterAbsorb(
+        { pendingEventIds: ["b1"], pendingReason: null, pendingSince: claimedAt },
+        absorbed,
+        claimedAt,
       ),
     ).toEqual({ pendingEventIds: [], pendingSince: null, retryAfter: null });
   });
 
-  it("keeps an older wake (the restore after a cancelled turn)", () => {
+  it("keeps an older wake (the restore after a cancelled turn, pendingSince before server claim time)", () => {
     expect(
       pendingAfterAbsorb(
         {
@@ -257,6 +266,7 @@ describe("LUL-81 round 3: pendingAfterAbsorb", () => {
           pendingSince: new Date("2026-12-21T11:04:00.000Z"),
         },
         absorbed,
+        claimedAt,
       ),
     ).toEqual({ pendingEventIds: [] });
   });
@@ -264,14 +274,16 @@ describe("LUL-81 round 3: pendingAfterAbsorb", () => {
   it("keeps other pending ids and a pending reason", () => {
     expect(
       pendingAfterAbsorb(
-        { pendingEventIds: ["b1", "e2"], pendingReason: null, pendingSince: written },
+        { pendingEventIds: ["b1", "e2"], pendingReason: null, pendingSince: afterClaim },
         absorbed,
+        claimedAt,
       ),
     ).toEqual({ pendingEventIds: ["e2"] });
     expect(
       pendingAfterAbsorb(
-        { pendingEventIds: ["b1"], pendingReason: "profile", pendingSince: written },
+        { pendingEventIds: ["b1"], pendingReason: "profile", pendingSince: afterClaim },
         absorbed,
+        claimedAt,
       ),
     ).toEqual({ pendingEventIds: [] });
   });
@@ -279,8 +291,9 @@ describe("LUL-81 round 3: pendingAfterAbsorb", () => {
   it("changes nothing when no absorbed id is pending", () => {
     expect(
       pendingAfterAbsorb(
-        { pendingEventIds: ["e2"], pendingReason: null, pendingSince: written },
+        { pendingEventIds: ["e2"], pendingReason: null, pendingSince: afterClaim },
         absorbed,
+        claimedAt,
       ),
     ).toBeUndefined();
   });

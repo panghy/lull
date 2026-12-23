@@ -131,6 +131,7 @@ import {
   PLAN_ROW_ID_RE,
   safeReplacement,
   statusLineFromReply,
+  statusLineNamesDroppedFeed,
   stripInternalLeaks,
   stripInternalLeaksInTool,
   writeBabyName,
@@ -176,7 +177,7 @@ import {
 } from "./plans";
 import { decisionHolds } from "./decision-card";
 import { babyNamingPrompt, SYSTEM_PROMPT, volumeUnitPrompt } from "./prompt";
-import { saveStatus } from "./state";
+import { LEASE_MS, saveStatus } from "./state";
 import { dayState } from "./summaries";
 import "./subscribers";
 import type {
@@ -417,6 +418,8 @@ export interface TurnInput {
   cancelIfDeleted?: string[];
   /** `planner_state.turn_generation` observed at `claimCall`; mismatch at commit rejects as stale. */
   claimedGeneration?: number;
+  /** Server timestamp when this turn claimed its lease (`claimCall`), for LUL-101 absorb checks. */
+  claimedAt?: Date;
   /** Pre-turn snapshot candidate when this is an eligible single-event turn. */
   undoCandidate?: UndoCheckpointCandidate;
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
@@ -1345,6 +1348,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let note: string | null = null;
   /** LUL-121: the server took out or re-tied a row the model's line may name. */
   let nightLineStale = false;
+  /** LUL-130: feed rows dropped by `feed_dropped` or `post_bedtime_feed_dropped`. */
+  const droppedFeedRows: PlanRow[] = [];
   const { openSleep } = dayOf(draft);
   const liveEvents = eventsOf(draft);
   if (draft.planChanged && draft.rows) {
@@ -1367,8 +1372,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       );
       const badFeedIds = new Set(boundsReport.feedProblems.map((entry) => entry.rowId));
       const filtered = draft.rows.filter((row) => !badFeedIds.has(row.id));
-      if (filtered.length > 0) keptRows = filtered;
-      else allDropped = true;
+      if (filtered.length > 0) {
+        droppedFeedRows.push(...draft.rows.filter((row) => badFeedIds.has(row.id)));
+        keptRows = filtered;
+      } else allDropped = true;
     }
     if (!allDropped && guardsNightPlan) {
       // LUL-121: what a plan of the night still gets wrong after its one correction round is
@@ -1404,7 +1411,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         sleepEnds: new Map(
           loggedSleeps.flatMap((row) => (row.endAt ? [[row.id, row.endAt] as const] : [])),
         ),
+        events: liveEvents,
       });
+      if (afterBedtime.keptByHistory.length > 0) {
+        console.info("planner kept regular feeds planned shortly after bedtime by recent night history", {
+          event: "kept_by_history",
+          turnId,
+          kept: afterBedtime.keptByHistory,
+        });
+        await appendCallValidation(
+          db,
+          lastCallId,
+          `kept_by_history: ${afterBedtime.keptByHistory.map((entry) => entry.detail).join("; ")}`,
+        );
+      }
       if (afterBedtime.dropped.length > 0) {
         console.warn("planner dropped regular feeds planned shortly after bedtime", {
           event: "post_bedtime_feed_dropped",
@@ -1416,6 +1436,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           lastCallId,
           `post_bedtime_feed_dropped: ${afterBedtime.dropped.map((entry) => entry.detail).join("; ")}`,
         );
+        const droppedIds = new Set(afterBedtime.dropped.map((entry) => entry.rowId));
+        droppedFeedRows.push(...keptRows.filter((row) => droppedIds.has(row.id)));
         keptRows = afterBedtime.rows;
       }
     }
@@ -1556,7 +1578,22 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     (nightLineStale || NIGHT_LINE_BEDTIME_RE.test(line))
       ? undefined
       : line;
-  statusLine = withoutNightBedtime(statusLine);
+  // LUL-130: clear statusLine when it names a feed dropped by `feed_dropped` or
+  // `post_bedtime_feed_dropped`, so Home falls back cleanly to its own line from the plan.
+  let droppedFeedStatusCleared = false;
+  const withoutDroppedFeed = (line: string | undefined): string | undefined => {
+    if (
+      line &&
+      planRows !== null &&
+      droppedFeedRows.length > 0 &&
+      statusLineNamesDroppedFeed(line, droppedFeedRows, planRows, timeZone)
+    ) {
+      droppedFeedStatusCleared = true;
+      return undefined;
+    }
+    return line;
+  };
+  statusLine = withoutDroppedFeed(withoutNightBedtime(statusLine));
   if (planStatus === "shifted") {
     // A key or model problem does not pass on its own: say what to do, not "try again".
     statusLine = toFix
@@ -1583,8 +1620,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // the hours the 24 h moved on, is the same plan: the line stays.
     (!newbornPlan || planRowsDiffer(inForce, withoutNewTailFeeds(planRows, inForce)));
   if (rowsChanged && !isPlanTurn && !statusLine && saidIsModel) {
-    // LUL-121: a line taken from the reply is held to the same rule.
-    statusLine = withoutNightBedtime(statusLineFromReply(said));
+    // LUL-121 & LUL-130: a line taken from the reply is held to the same rules.
+    statusLine = withoutDroppedFeed(withoutNightBedtime(statusLineFromReply(said)));
   }
   if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
   // LUL-114: a newborn's first plan says once that the feed times are a guide.
@@ -1602,7 +1639,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     statusLine = statusLineWithMovedFeeds(statusLine, movedFeedTimes, timeZone, planRows ?? []);
   }
   if (firstNewbornPlan) statusLine = withHungerCueLine(statusLine, context.baby.pronoun);
-  const clearStatusLine = (staleStatusDropped || rowsChanged) && statusLine === undefined;
+  const clearStatusLine =
+    (staleStatusDropped || rowsChanged || droppedFeedStatusCleared) && statusLine === undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {
@@ -1783,7 +1821,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         : undefined;
     const savedLogRev = repeats ? Math.max(planLogRev, repeats.rev) : planLogRev;
     const accountedLogRev = repeats ? Math.max(turnLogRev, repeats.rev) : turnLogRev;
-    const absorbed = repeats && lockedState ? pendingAfterAbsorb(lockedState, repeats) : undefined;
+    const turnClaimedAt =
+      input.claimedAt ??
+      (lockedState?.leaseUntil ? new Date(lockedState.leaseUntil.getTime() - LEASE_MS) : now);
+    const absorbed =
+      repeats && lockedState
+        ? pendingAfterAbsorb(lockedState, repeats, turnClaimedAt)
+        : undefined;
     if (absorbed) {
       await tx.update(plannerState).set(absorbed).where(eq(plannerState.babyId, babyId));
     }

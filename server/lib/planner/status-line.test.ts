@@ -8,6 +8,7 @@ import {
   PLAN_ROW_ID_RE,
   plainStatusText,
   statusLineFromReply,
+  statusLineNamesDroppedFeed,
   stripInternalLeaksInTool,
 } from "./guards";
 import { planRowsDiffer } from "./plans";
@@ -335,5 +336,75 @@ describe("the prompt", () => {
     expect(line).toBeDefined();
     expect(line).toContain("update_plan");
     expect(line).toContain("edit_plan_rows");
+  });
+});
+
+describe("LUL-130: statusLineNamesDroppedFeed", () => {
+  const TZ = "America/New_York";
+  const droppedFeed: PlanRow = {
+    id: "feed-4",
+    kind: "feed",
+    earliest: "2026-12-08T21:30:00-05:00",
+    likely: "2026-12-08T21:45:00-05:00",
+    latest: "2026-12-08T22:00:00-05:00",
+    why: "Post-bedtime feed.",
+  };
+  const droppedOnTheHour: PlanRow = {
+    id: "feed-5",
+    kind: "feed",
+    earliest: "2026-12-08T20:45:00-05:00",
+    likely: "2026-12-08T21:00:00-05:00",
+    latest: "2026-12-08T21:15:00-05:00",
+    why: "Post-bedtime feed on the hour.",
+  };
+  const keptDreamFeed: PlanRow = {
+    id: "dream-feed",
+    kind: "dream_feed",
+    earliest: "2026-12-08T22:15:00-05:00",
+    likely: "2026-12-08T22:30:00-05:00",
+    latest: "2026-12-08T22:45:00-05:00",
+    why: "Dream feed.",
+  };
+  const keptNightFeed: PlanRow = {
+    id: "feed-n1",
+    kind: "feed",
+    earliest: "2026-12-09T03:15:00-05:00",
+    likely: "2026-12-09T03:30:00-05:00",
+    latest: "2026-12-09T03:45:00-05:00",
+    why: "Night feed.",
+  };
+  const keptRows = [keptDreamFeed, keptNightFeed];
+
+  it.each([
+    "Asleep since 8:00 PM. Next feeding around 9:45 PM.",
+    "Next feed at 9:45 pm.",
+    "Next bottle around 21:45.",
+    "Nursing around 9:45.",
+    "Time to nurse at 9:45 p.m.",
+    "Milk feed around 9:45PM.",
+  ])("detects dropped feed across feed words and clock formats: %j", (line) => {
+    expect(statusLineNamesDroppedFeed(line, [droppedFeed], keptRows, TZ)).toBe(true);
+  });
+
+  it("detects on-the-hour dropped feed written as 9 PM / 9pm / 21:00, but not 9 oz", () => {
+    expect(statusLineNamesDroppedFeed("Next bottle around 9 PM.", [droppedOnTheHour], keptRows, TZ)).toBe(true);
+    expect(statusLineNamesDroppedFeed("Next feed at 9pm.", [droppedOnTheHour], keptRows, TZ)).toBe(true);
+    expect(statusLineNamesDroppedFeed("Next feed at 21:00.", [droppedOnTheHour], keptRows, TZ)).toBe(true);
+    expect(statusLineNamesDroppedFeed("Offered 9 oz milk today.", [droppedOnTheHour], keptRows, TZ)).toBe(false);
+  });
+
+  it("keeps line intact when it names a kept feed row, wrong AM/PM, or no feed", () => {
+    expect(
+      statusLineNamesDroppedFeed("Asleep since 8:00 PM. Dream feed around 10:30 PM.", [droppedFeed], keptRows, TZ),
+    ).toBe(false);
+    expect(
+      statusLineNamesDroppedFeed("Next feed around 3:30 AM.", [droppedFeed], keptRows, TZ),
+    ).toBe(false);
+    expect(
+      statusLineNamesDroppedFeed("Next bottle around 9:45 AM.", [droppedFeed], keptRows, TZ),
+    ).toBe(false);
+    expect(
+      statusLineNamesDroppedFeed("Asleep since 8:00 PM. Morning around 6:45 AM.", [droppedFeed], keptRows, TZ),
+    ).toBe(false);
   });
 });

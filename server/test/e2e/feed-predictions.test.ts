@@ -1346,4 +1346,55 @@ describe("planner feed predictions", () => {
       "feed-n1",
     ]);
   });
+
+  describe("LUL-130: feed_dropped statusLine handling", () => {
+    const runInvalidFeedDrop = async (statusLine: string) => {
+      const session = await ctx.signInReady();
+      const token = session.token as string;
+      ctx.setNow(utc("11:00"));
+      const morningFeed = event(
+        "feed_bottle",
+        at("08:30"),
+        { milk: "formula", offeredMl: 120, takenMl: 120 },
+        at("08:45"),
+      );
+      const nap1 = event("sleep", at("09:00"), { location: "crib" }, at("10:15"));
+      const badRows = [
+        row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap.", { durationMin: 75 }),
+        feedRow("feed-bad", at("12:35"), at("12:40"), at("12:45"), "Mid-nap feed.", { method: "bottle" }),
+        feedRow("feed-kept", at("15:00"), at("15:15"), at("15:30"), "Afternoon bottle.", { method: "bottle" }),
+        row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+        row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
+      ];
+      ctx.openrouter.script(
+        calls(plan(badRows, statusLine), reply(statusLine)),
+        calls(plan(badRows, statusLine), reply(statusLine)),
+      );
+      const res = await push(token, [morningFeed, nap1]);
+      expect(res.status).toBe(200);
+      const pulled = await request("GET", "/api/plan", { token });
+      return pulled.body as { plan: { rows: { id: string }[] }; statusLine?: string | null };
+    };
+
+    it("clears statusLine when it names the dropped feed (feed_dropped)", async () => {
+      const pulled = await runInvalidFeedDrop("Next bottle around 12:40 PM.");
+      expect(pulled.plan.rows.map((r) => r.id)).not.toContain("feed-bad");
+      expect(pulled.plan.rows.map((r) => r.id)).toContain("feed-kept");
+      expect(pulled.statusLine).toBeNull();
+    });
+
+    it("keeps statusLine when it names a kept feed row instead of the dropped feed", async () => {
+      const line = "Next bottle around 3:15 PM.";
+      const pulled = await runInvalidFeedDrop(line);
+      expect(pulled.plan.rows.map((r) => r.id)).not.toContain("feed-bad");
+      expect(pulled.statusLine).toBe(line);
+    });
+
+    it("keeps statusLine when it names no feed", async () => {
+      const line = "Midday nap around 12:30 PM.";
+      const pulled = await runInvalidFeedDrop(line);
+      expect(pulled.plan.rows.map((r) => r.id)).not.toContain("feed-bad");
+      expect(pulled.statusLine).toBe(line);
+    });
+  });
 });

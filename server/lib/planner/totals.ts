@@ -900,6 +900,7 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
       timeZone,
       sleepStarts,
       sleepEnds,
+      events: liveEvents,
     }).dropped.map((entry) => entry.rowId),
   );
 

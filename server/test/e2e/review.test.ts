@@ -15,7 +15,7 @@ import {
 } from "@/lib/db/schema";
 
 import { messageText } from "@/lib/llm/cache";
-import { LEASE_MS } from "@/lib/planner/state";
+import { LEASE_MS, markPending, readState } from "@/lib/planner/state";
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
@@ -1180,6 +1180,102 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
     expect(ctx.openrouter.chats.length).toBe(callsAfterTurn);
     const after = await request("GET", "/api/plan", { token });
     expect(after.body.plan.logRev).toBeGreaterThanOrEqual(during.patched.body.event.rev);
+    expect(after.body.replanAt).toBeUndefined();
+  });
+
+  it("LUL-101: absorbed bottle follow-up with past client updatedAt keeps an older restore wake", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const given = { milk: "formula", offeredMl: 120, takenMl: 120 };
+    const bottle = {
+      ...event("feed_bottle", at("10:40"), given, at("10:50")),
+      updatedAt: utc("10:50"),
+    };
+    ctx.openrouter.script(calls(plan(FED), reply("Next nap around 12:45.")));
+    await push(token, [...morningSleeps(), bottle]);
+
+    // Turn claims at server clock 11:05:00.
+    ctx.setNow(utc("11:05"));
+    const at1 = Date.parse(utc("11:05"));
+    const olderWake = new Date(utc("11:04"));
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [
+        plan([NAP[0]!, row("feed-1", "feed", at("13:15"), at("13:30"), at("13:45"), "Fed less: sooner.")]),
+        reply("Next feed a little sooner."),
+      ],
+      during: async () => {
+        // Simulate an older restore wake (before this turn's server claim at 11:05:00).
+        await markPending(ctx.db, session.baby.id, [], olderWake);
+        ctx.setNow(new Date(at1 + 2_000).toISOString());
+        // Second phone sends repeat answer with an offline clock stamped well in the past (11:00).
+        during.second = await request("PATCH", `/api/events/${bottle.id}`, {
+          token,
+          body: { payload: { ...given, takenMl: 50, followUp: "less" }, updatedAt: utc("11:00") },
+        });
+      },
+    });
+    const first = await request("PATCH", `/api/events/${bottle.id}`, {
+      token,
+      body: { payload: { ...given, takenMl: 40, followUp: "less" }, updatedAt: utc("10:55") },
+    });
+    expect(first.status).toBe(200);
+    expect(during.second.status).toBe(200);
+    expect(during.second.body.event.updatedAt).toBe(utc("11:00"));
+
+    // The bottle answer was absorbed (id removed, plan covers its rev), yet the older wake MUST stay.
+    const state = await readState(ctx.db, session.baby.id);
+    expect(state?.pendingEventIds).toEqual([]);
+    expect(state?.pendingSince?.toISOString()).toBe(olderWake.toISOString());
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.plan.logRev).toBeGreaterThanOrEqual(during.second.body.event.rev);
+    expect(after.body.replanAt).toBeDefined();
+  });
+
+  it("LUL-101: absorbed bottle follow-up with past client updatedAt still clears its own wake", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const given = { milk: "formula", offeredMl: 120, takenMl: 120 };
+    const bottle = {
+      ...event("feed_bottle", at("10:40"), given, at("10:50")),
+      updatedAt: utc("10:50"),
+    };
+    ctx.openrouter.script(calls(plan(FED), reply("Next nap around 12:45.")));
+    await push(token, [...morningSleeps(), bottle]);
+
+    ctx.setNow(utc("11:05"));
+    const at1 = Date.parse(utc("11:05"));
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [
+        plan([NAP[0]!, row("feed-1", "feed", at("13:15"), at("13:30"), at("13:45"), "Fed less: sooner.")]),
+        reply("Next feed a little sooner."),
+      ],
+      during: async () => {
+        ctx.setNow(new Date(at1 + 2_000).toISOString());
+        during.second = await request("PATCH", `/api/events/${bottle.id}`, {
+          token,
+          body: { payload: { ...given, takenMl: 50, followUp: "less" }, updatedAt: utc("11:00") },
+        });
+      },
+    });
+    const first = await request("PATCH", `/api/events/${bottle.id}`, {
+      token,
+      body: { payload: { ...given, takenMl: 40, followUp: "less" }, updatedAt: utc("10:55") },
+    });
+    expect(first.status).toBe(200);
+    expect(during.second.status).toBe(200);
+    const callsAfterFirst = ctx.openrouter.chats.length;
+
+    const state = await readState(ctx.db, session.baby.id);
+    expect(state?.pendingEventIds).toEqual([]);
+    expect(state?.pendingSince).toBeNull();
+    await ctx.advance(25_000);
+    expect(ctx.openrouter.chats.length).toBe(callsAfterFirst);
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.plan.logRev).toBeGreaterThanOrEqual(during.second.body.event.rev);
     expect(after.body.replanAt).toBeUndefined();
   });
 

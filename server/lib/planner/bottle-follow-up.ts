@@ -160,7 +160,7 @@ export async function coalescedBottleRepeats(
   babyId: string,
   seen: readonly EventRow[],
   turnLogRev: number,
-): Promise<{ ids: string[]; rev: number; writtenAt: Date } | undefined> {
+): Promise<{ ids: string[]; rev: number } | undefined> {
   const newer = await tx
     .select()
     .from(event)
@@ -174,25 +174,27 @@ export async function coalescedBottleRepeats(
   return {
     ids: newer.map((row) => row.id),
     rev: Math.max(...newer.map((row) => row.rev)),
-    writtenAt: new Date(Math.min(...newer.map((row) => row.updatedAt.getTime()))),
   };
 }
 
 /**
  * The `planner_state` change when a turn absorbs answers (`coalescedBottleRepeats`): their ids
  * leave the pending queue. The wake (`pendingSince`, `retryAfter`) goes too only when nothing
- * else is pending and it is no older than the first absorbed write: an older one is another
- * wake (the restore after a cancelled turn, see `index.ts`) and stays. Undefined when none of
- * them is pending.
+ * else is pending and `pendingSince` is no older than the turn's server claim/lease start time
+ * (`claimedAt`, server clock): an older one is another wake (the restore after a cancelled turn,
+ * see `index.ts`) and stays. Comparing against the server claim time rather than the absorbed
+ * rows' client-stamped `event.updated_at` keeps an offline phone's past clock from wiping an
+ * older wake (LUL-101). Undefined when none of them is pending.
  */
 export function pendingAfterAbsorb(
   state: { pendingEventIds: string[]; pendingReason: string | null; pendingSince: Date | null },
-  absorbed: { ids: string[]; writtenAt: Date },
+  absorbed: { ids: string[] },
+  claimedAt: Date,
 ): { pendingEventIds: string[]; pendingSince?: null; retryAfter?: null } | undefined {
   const left = state.pendingEventIds.filter((id) => !absorbed.ids.includes(id));
   if (left.length === state.pendingEventIds.length) return undefined;
   const ownWake =
-    state.pendingSince === null || state.pendingSince.getTime() >= absorbed.writtenAt.getTime();
+    state.pendingSince === null || state.pendingSince.getTime() >= claimedAt.getTime();
   return left.length === 0 && state.pendingReason === null && ownWake
     ? { pendingEventIds: [], pendingSince: null, retryAfter: null }
     : { pendingEventIds: left };
