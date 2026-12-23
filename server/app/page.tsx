@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { getPost } from "@/lib/blog/posts";
+
 import { APP_STORE_URL, getAppStoreCta, isAppStoreLive } from "./_components/appStore";
 import { PricingSection } from "./_components/landing/PricingSection";
 import { PhoneFrame } from "./_components/landing/mockups/PhoneFrame";
@@ -8,9 +10,22 @@ const SITE_URL = "https://lull.family";
 const ORGANIZATION_ID = `${SITE_URL}/#organization`;
 const LANDING_TITLE = "Lull — Calm baby sleep tracker & nap planner for iPhone";
 const LANDING_DESCRIPTION =
-  "Lull is an iOS baby sleep planner and manual log for families. Live day ring, gentle nap and bedtime windows, caregiver sync, and Ask Lull chat.";
+  "Lull is an iPhone, iPad & Apple Watch baby sleep planner and manual log. Live day ring, gentle nap and bedtime windows, caregiver sync, and Ask Lull chat.";
 const JSON_LD_DESCRIPTION =
   "Log sleep, feeds and diapers in seconds and get a gentle plan for naps and bedtime that the whole family can share.";
+
+const COMPARISON_POST_SLUGS = [
+  "best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice",
+  "best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter",
+] as const;
+
+const COMPARISON_POSTS = COMPARISON_POST_SLUGS.map((slug) => {
+  const post = getPost(slug);
+  if (!post) {
+    throw new Error(`Missing comparison blog post: ${slug}`);
+  }
+  return post;
+});
 
 function buildHomepageJsonLd(appStoreLive: boolean) {
   return {
@@ -53,6 +68,7 @@ export const metadata: Metadata = {
   title: {
     absolute: LANDING_TITLE,
   },
+  description: LANDING_DESCRIPTION,
   openGraph: {
     type: "website",
     locale: "en_US",
@@ -68,46 +84,72 @@ export const metadata: Metadata = {
   },
 };
 
-function getFaqItems(appStoreLive: boolean) {
-  return [
-    {
-      q: "Which AI does Lull use?",
-      a: "On Standard and Pro, Lull chooses and upgrades the models automatically. On Your own key, you pick.",
-    },
-    {
-      q: "Does every caregiver need to pay?",
-      a: "No. One subscription covers up to 6 caregivers in your family.",
-    },
-    {
-      q: "What happens if I cancel?",
-      a: "Nothing is deleted. Manual logging, history, and family sync stay free forever.",
-    },
-    {
-      q: "Can I use Apple Family Sharing?",
-      a: "No. Lull shares through its own QR invites so one plan stays with one family.",
-    },
-    {
-      q: "I already have an OpenRouter key. Do I need Standard?",
-      a: "No. Your own key (BYOK) is $1.99/mo for the app and sync; AI usage bills to your key.",
-    },
-    {
-      q: "Is there an Android version?",
-      a: appStoreLive
-        ? "Not yet. Lull is free to download on iPhone and iPad (iOS 26) from the App Store."
-        : "Not yet. Lull is coming soon to iPhone and iPad (iOS 26) on the App Store.",
-    },
-    {
-      q: "Does Lull follow a specific sleep-training method?",
-      a: "No. Lull never pushes cry-it-out or rigid schedules — it adapts to whatever works for your baby.",
-    },
-  ] as const;
-}
+type FaqItem = {
+  id?: string;
+  q: string;
+  a: string;
+};
+
+const FAQ_ITEMS: readonly FaqItem[] = [
+  {
+    q: "Which AI does Lull use?",
+    a: "On Standard and Pro, Lull chooses and upgrades the models automatically. On Your own key, you pick.",
+  },
+  {
+    q: "Does every caregiver need to pay?",
+    a: "No. One subscription covers up to 6 caregivers in your family.",
+  },
+  {
+    q: "What happens if I cancel?",
+    a: "Nothing is deleted. Manual logging, history, and family sync stay free forever.",
+  },
+  {
+    q: "Can I use Apple Family Sharing?",
+    a: "No. Lull shares through its own QR invites so one plan stays with one family.",
+  },
+  {
+    q: "I already have an OpenRouter key. Do I need Standard?",
+    a: "No. Your own key (BYOK) is $1.99/mo for the app and sync; AI usage bills to your key.",
+  },
+  {
+    id: "watch-setup",
+    q: "How do I get Lull on Apple Watch?",
+    a: "Lull for Apple Watch comes with the iPhone app and needs watchOS 26 or later. If Automatic App Install is on, it appears on your watch by itself. Otherwise open the Watch app on your iPhone, go to Available Apps and tap Install. With your iPhone nearby, the watch signs in on its own. Then add a Lull complication to your watch face.",
+  },
+  {
+    q: "Does Lull detect sleep automatically on Apple Watch?",
+    a: "No. You log sleep yourself with a press and hold on Asleep or Woke up. Apple Watch is not a baby sleep sensor or a medical monitor.",
+  },
+  {
+    q: "Is there an Android version?",
+    a: "Not yet. Lull runs on iPhone and iPad (iOS/iPadOS 26), with an Apple Watch companion (watchOS 26 or later, paired with an iPhone).",
+  },
+  {
+    q: "Does Lull follow a specific sleep-training method?",
+    a: "No. Lull never pushes cry-it-out or rigid schedules — it adapts to whatever works for your baby.",
+  },
+];
+
+const WATCH_FEATURES = [
+  {
+    title: "Glance, then get back to your day.",
+    body: "Watch face complications show awake or asleep time at a glance.",
+  },
+  {
+    title: "A little room to undo.",
+    body: "Every log from your wrist can be undone for 10 seconds.",
+  },
+  {
+    title: "One shared family log.",
+    body: "Logs sync through your paired iPhone, and queue offline until it's back in reach.",
+  },
+] as const;
 
 export default function HomePage() {
   const appStoreLive = isAppStoreLive();
-  const faqItems = getFaqItems(appStoreLive);
   const navCta = getAppStoreCta("Get Lull", appStoreLive, "#pricing");
   const heroCta = getAppStoreCta("Download free", appStoreLive, "#pricing");
+  const watchCta = getAppStoreCta("Get Lull on the App Store", appStoreLive, "#pricing");
   const footerCta = getAppStoreCta("Download free", appStoreLive, "#pricing");
 
   const jsonLdHtml = serializeJsonLd(buildHomepageJsonLd(appStoreLive));
@@ -200,8 +242,8 @@ export default function HomePage() {
                 }}
               >
                 {appStoreLive
-                  ? "iPhone & iPad · iOS 26"
-                  : "Coming soon · iPhone & iPad (iOS 26)"}
+                  ? "iPhone, iPad & Apple Watch · iOS/iPadOS 26 · watchOS 26 or later"
+                  : "Coming soon · iPhone, iPad & Apple Watch"}
               </p>
               <h1
                 style={{
@@ -688,6 +730,340 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* APPLE WATCH */}
+        <section
+          id="apple-watch"
+          className="lull-section"
+          style={{ background: "var(--night-bg)", borderTop: "1px solid var(--night-line)" }}
+        >
+          <div className="lull-container lull-watch-layout">
+            <div
+              style={{
+                flex: "1 1 480px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 24,
+                minWidth: 0,
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <h2
+                  style={{
+                    margin: 0,
+                    fontFamily: "var(--font-display)",
+                    fontWeight: 600,
+                    fontSize: "clamp(34px, 4vw, 48px)",
+                    lineHeight: 1.08,
+                    color: "var(--night-text)",
+                  }}
+                >
+                  Baby logging, right from your wrist.
+                </h2>
+                <p
+                  style={{
+                    margin: 0,
+                    fontWeight: 400,
+                    fontSize: 18,
+                    lineHeight: 1.5,
+                    color: "var(--night-dim)",
+                    maxWidth: "36em",
+                  }}
+                >
+                  Check how long your baby has been awake or asleep. Press and hold Asleep or Woke
+                  up to log sleep, or record bottles, breastfeeding and diaper changes on Apple
+                  Watch.
+                </p>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {WATCH_FEATURES.map((feature) => (
+                  <div
+                    key={feature.title}
+                    style={{
+                      padding: "18px 20px",
+                      borderRadius: 18,
+                      background: "var(--night-card)",
+                      border: "1px solid var(--night-line)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <h3
+                      style={{
+                        margin: 0,
+                        fontWeight: 600,
+                        fontSize: 17,
+                        lineHeight: 1.3,
+                        color: "var(--night-text)",
+                      }}
+                    >
+                      {feature.title}
+                    </h3>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontWeight: 400,
+                        fontSize: 15,
+                        lineHeight: 1.45,
+                        color: "var(--night-dim)",
+                      }}
+                    >
+                      {feature.body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <p
+                style={{
+                  margin: 0,
+                  fontWeight: 400,
+                  fontSize: 15,
+                  lineHeight: 1.5,
+                  color: "var(--night-dim)",
+                  maxWidth: "38em",
+                }}
+              >
+                Manual logging, history and sync for up to 6 caregivers stay free. Adaptive AI
+                planning and Ask Lull chat require a paid plan.
+              </p>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "12px 20px",
+                  alignItems: "center",
+                }}
+              >
+                <a
+                  className="lull-btn lull-btn-primary"
+                  href={watchCta.href}
+                  {...(watchCta.isExternal ? { rel: "noopener noreferrer" } : {})}
+                  style={{
+                    minHeight: 56,
+                    padding: "0 24px",
+                    borderRadius: 20,
+                    fontWeight: 600,
+                    fontSize: appStoreLive ? 17 : 15,
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {watchCta.label}
+                </a>
+                <a className="lull-watch-link" href="#watch-setup">
+                  Already have Lull? Set up Apple Watch
+                </a>
+              </div>
+
+              <p
+                style={{
+                  margin: 0,
+                  fontWeight: 400,
+                  fontSize: 14,
+                  lineHeight: 1.5,
+                  color: "var(--night-dim)",
+                  maxWidth: "40em",
+                }}
+              >
+                Included with Lull 1.1. Requires a paired iPhone and Apple Watch running watchOS 26
+                or later; the iPhone app requires iOS 26.
+              </p>
+            </div>
+
+            <div className="lull-watch-visual" aria-hidden="true">
+              <div className="lull-watch-case">
+                <div className="lull-watch-screen">
+                  <div
+                    style={{
+                      width: "100%",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: "var(--night-dim)",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    <span style={{ color: "var(--accent)" }}>Lull</span>
+                    <span>2:40</span>
+                  </div>
+
+                  <div
+                    style={{
+                      position: "relative",
+                      width: 144,
+                      height: 144,
+                      maxWidth: "100%",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 144 144"
+                      width="144"
+                      height="144"
+                      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+                    >
+                      <circle
+                        cx="72"
+                        cy="72"
+                        r="56"
+                        fill="none"
+                        stroke="rgba(255, 255, 255, 0.08)"
+                        strokeWidth="12"
+                      />
+                      <circle
+                        cx="72"
+                        cy="72"
+                        r="56"
+                        fill="none"
+                        stroke="var(--ring-night)"
+                        strokeWidth="12"
+                        strokeLinecap="round"
+                        strokeDasharray="132 220"
+                        transform="rotate(-90 72 72)"
+                      />
+                      <circle
+                        cx="72"
+                        cy="72"
+                        r="56"
+                        fill="none"
+                        stroke="var(--accent)"
+                        strokeWidth="12"
+                        strokeLinecap="round"
+                        strokeDasharray="68 284"
+                        transform="rotate(42 72 72)"
+                      />
+                      <circle cx="112" cy="34" r="4.5" fill="var(--ring-feed)" />
+                      <circle cx="30" cy="108" r="4" fill="var(--ring-diaper)" />
+                    </svg>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        gap: 2,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          letterSpacing: 0.8,
+                          textTransform: "uppercase",
+                          color: "var(--night-dim)",
+                        }}
+                      >
+                        Asleep
+                      </span>
+                      <span
+                        style={{
+                          fontFamily: "var(--font-display)",
+                          fontWeight: 600,
+                          fontSize: 22,
+                          lineHeight: 1.1,
+                          color: "var(--night-text)",
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        1h 42m
+                      </span>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      width: "100%",
+                      display: "flex",
+                      gap: 8,
+                      justifyContent: "center",
+                    }}
+                  >
+                    <span
+                      style={{
+                        flex: 1,
+                        textAlign: "center",
+                        padding: "8px 10px",
+                        borderRadius: 9999,
+                        background: "var(--lavender-solid)",
+                        color: "#ffffff",
+                        fontWeight: 600,
+                        fontSize: 12,
+                        lineHeight: 1,
+                      }}
+                    >
+                      Woke up
+                    </span>
+                    <span
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: 9999,
+                        background: "var(--night-card-hi)",
+                        border: "1px solid var(--night-line-strong)",
+                        color: "var(--night-text)",
+                        fontWeight: 500,
+                        fontSize: 12,
+                        lineHeight: 1,
+                      }}
+                    >
+                      Log
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lull-watch-complications">
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "8px 12px",
+                    borderRadius: 9999,
+                    background: "var(--night-card)",
+                    border: "1px solid var(--night-line)",
+                    fontSize: 13,
+                    color: "var(--night-text)",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 9999,
+                      background: "var(--accent)",
+                      display: "inline-block",
+                    }}
+                  />
+                  <span>Awake · 1h 18m</span>
+                </div>
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "8px 12px",
+                    borderRadius: 9999,
+                    background: "var(--night-card)",
+                    border: "1px solid var(--night-line)",
+                    fontSize: 13,
+                    color: "var(--night-dim)",
+                  }}
+                >
+                  <span style={{ color: "var(--sun)" }}>✓</span>
+                  <span>Logged</span>
+                  <span style={{ fontWeight: 600, color: "var(--accent)" }}>Undo</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* FAMILIES */}
         <section
           id="families"
@@ -1148,11 +1524,68 @@ export default function HomePage() {
                 minWidth: 0,
               }}
             >
-              {faqItems.map((item) => (
-                <details key={item.q} className="lull-faq-item">
+              {FAQ_ITEMS.map((item) => (
+                <details
+                  key={item.q}
+                  {...(item.id ? { id: item.id } : {})}
+                  className="lull-faq-item"
+                >
                   <summary className="lull-faq-summary">{item.q}</summary>
                   <p className="lull-faq-answer">{item.a}</p>
                 </details>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* COMPARING BABY TRACKERS */}
+        <section
+          id="comparing"
+          className="lull-section lull-section-compact"
+          style={{ background: "var(--night-bg)", borderTop: "1px solid var(--night-line)" }}
+        >
+          <div className="lull-container" style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+            <h2
+              style={{
+                margin: 0,
+                fontFamily: "var(--font-display)",
+                fontWeight: 600,
+                fontSize: "clamp(26px, 3vw, 34px)",
+                lineHeight: 1.15,
+                color: "var(--night-text)",
+              }}
+            >
+              Comparing baby trackers?
+            </h2>
+
+            <div className="lull-compare-grid">
+              {COMPARISON_POSTS.map((post) => (
+                <a key={post.slug} className="lull-compare-card" href={`/blog/${post.slug}`}>
+                  <h3
+                    className="lull-compare-title"
+                    style={{
+                      margin: 0,
+                      fontFamily: "var(--font-display)",
+                      fontWeight: 600,
+                      fontSize: 21,
+                      lineHeight: 1.3,
+                      color: "var(--accent)",
+                    }}
+                  >
+                    {post.title}
+                  </h3>
+                  <p
+                    style={{
+                      margin: 0,
+                      fontWeight: 400,
+                      fontSize: 15,
+                      lineHeight: 1.5,
+                      color: "var(--night-dim)",
+                    }}
+                  >
+                    {post.description}
+                  </p>
+                </a>
               ))}
             </div>
           </div>
@@ -1271,8 +1704,8 @@ export default function HomePage() {
           >
             Lull is not medical advice ·{" "}
             {appStoreLive
-              ? "iPhone & iPad (iOS 26)"
-              : "Coming soon for iPhone & iPad (iOS 26)"}
+              ? "iPhone, iPad & Apple Watch (iOS 26, watchOS 26)"
+              : "Coming soon for iPhone, iPad & Apple Watch (iOS 26, watchOS 26)"}
             .
           </p>
         </div>
