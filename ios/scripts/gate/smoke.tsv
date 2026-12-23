@@ -37,6 +37,7 @@ phone	FeedUITests/testDiaperIsOneTapWithUndo	logging
 phone	FeedUITests/testBreastTimerFromFeedingSwitchPauseAndDone	logging,live-activity
 pad	IPadUITests/testTheAskDraftSurvivesRotatingAcrossTheWideThreshold	chat,ipad
 pad	IPadUITests/testLeavingTheChatTabJustAfterASendEndsTheKeptFocus	chat,ipad
+pad	ChatComposerUITests/testAKeyboardDismissJustAfterASendKeepsTheKeyboardDown	chat,ipad
 unit	LiveActivitiesTests	live-activity
 unit	PhoneWatchBridgeTests	watch
 unit	WatchComplicationPushTests	watch
