@@ -166,27 +166,16 @@ enum StatsEngine {
     // MARK: The night rule
 
     /// The core of the night: a sleep that overlaps it is night sleep.
-    static let coreStartHour = 22, coreEndHour = 5
+    static let coreStartHour = NightSleepRule.coreStartHour, coreEndHour = NightSleepRule.coreEndHour
     /// An evening sleep from this hour on that lasts at least `eveningMinimum` is the night (its first stretch, before a waking).
-    static let eveningHour = 18
-    static let eveningMinimum: TimeInterval = 90 * 60
+    static let eveningHour = NightSleepRule.eveningStartHour
+    static let eveningMinimum: TimeInterval = NightSleepRule.eveningMinimum
 
-    /// Past sleeps carry no night flag, so Stats decides: a sleep is night sleep when it overlaps the core of the night (10 pm to 5 am,
-    /// so every stretch between night wakings counts), or starts at 6 pm or later and lasts at least 90 minutes (bedtime's first stretch).
-    /// Everything else is a nap: an evening catnap, a morning nap from 5 am on, a long afternoon nap.
+    /// Past sleeps carry no night flag, so Stats decides via the shared `NightSleepRule`: a sleep is night sleep when it overlaps the
+    /// core of the night (10 pm to 5 am), starts at 6 pm or later and lasts at least 90 minutes, or (with event context in `wake` / `day`)
+    /// is a continuation of a night sleep before 5 am and before `day_start`. Everything else is a nap.
     static func isNight(start: Date, end: Date, calendar: Calendar) -> Bool {
-        let hour = calendar.component(.hour, from: start)
-        if hour >= eveningHour && end.timeIntervalSince(start) >= eveningMinimum { return true }
-        // the core hours from the evening before the start to the morning after it
-        let day = calendar.startOfDay(for: start)
-        for offset in [-1, 0] {
-            guard let d = calendar.date(byAdding: .day, value: offset, to: day),
-                  let a = calendar.date(bySettingHour: coreStartHour, minute: 0, second: 0, of: d),
-                  let next = calendar.date(byAdding: .day, value: 1, to: d),
-                  let b = calendar.date(bySettingHour: coreEndHour, minute: 0, second: 0, of: next) else { continue }
-            if start < b && end > a { return true }
-        }
-        return false
+        NightSleepRule.isStandaloneFinishedNight(start: start, end: end, calendar: calendar)
     }
 
     // MARK: Day windows
@@ -204,8 +193,9 @@ enum StatsEngine {
         let from = hour(wakeFromHour), until = hour(wakeUntilHour), fallback = hour(fallbackWakeHour)
         let inMorning = { (d: Date) in d >= from && d < until }
         if let up = events.filter({ $0.type == EventKind.dayStart && !$0.deleted && inMorning($0.start) }).map(\.start).min() { return up }
+        let nightIDs = NightSleepRule.finishedNightIDs(in: events, calendar: calendar)
         let ends = events.compactMap { e -> Date? in
-            guard e.type == EventKind.sleep, !e.deleted, let end = e.end, inMorning(end), isNight(start: e.start, end: end, calendar: calendar)
+            guard e.type == EventKind.sleep, !e.deleted, let end = e.end, inMorning(end), nightIDs.contains(e.id)
             else { return nil }
             return end
         }
@@ -251,6 +241,7 @@ enum StatsEngine {
     static func day(_ w: DateInterval, events: [EventDTO], now: Date, calendar: Calendar) -> StatsDay {
         var d = StatsDay(start: w.start, end: w.end, complete: w.end <= now)
         let limit = min(w.end, now)
+        let nightIDs = NightSleepRule.finishedNightIDs(in: events, calendar: calendar)
         // the day's part of each sleep, with its kind and its whole length (overlaps are merged below)
         var parts: [(a: Date, b: Date, night: Bool, whole: TimeInterval, startsHere: Bool)] = []
         for e in events where !e.deleted {
@@ -260,7 +251,11 @@ enum StatsEngine {
                 guard end > e.start else { continue }
                 let a = max(e.start, w.start), b = min(end, limit)
                 guard b > a else { continue }
-                parts.append((a, b, isNight(start: e.start, end: end, calendar: calendar), end.timeIntervalSince(e.start), e.start >= w.start))
+                let isNightSleep = e.end != nil
+                    ? nightIDs.contains(e.id)
+                    : (NightSleepRule.isOpenNight(e, in: events, now: now, calendar: calendar)
+                        || NightSleepRule.isStandaloneFinishedNight(start: e.start, end: end, calendar: calendar))
+                parts.append((a, b, isNightSleep, end.timeIntervalSince(e.start), e.start >= w.start))
             case EventKind.bottle where e.start >= w.start && e.start < w.end:
                 let taken = e.number("takenMl") ?? 0
                 d.bottles += 1; d.bottleTakenMl += taken; d.bottleOfferedMl += max(e.number("offeredMl") ?? taken, taken)

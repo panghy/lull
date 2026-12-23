@@ -182,7 +182,7 @@ struct LogListView: View {
                             .listRowBackground(Theme.card)
                         }
                 } header: {
-                    HistoryDayHeading(day: selection.day, events: dayEvents, allEvents: store.events, plan: store.plan, calendar: store.calendar, unit: store.volumeUnit).textCase(nil)
+                    HistoryDayHeading(day: selection.day, events: dayEvents, allEvents: store.events, plan: store.plan, calendar: store.calendar, unit: store.volumeUnit, now: store.now).textCase(nil)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }

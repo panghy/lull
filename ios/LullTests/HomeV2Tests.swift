@@ -396,12 +396,14 @@ import UserNotifications
     }
 
     func testWithNoPlanAnEveningSleepFromHalfPastSixIsTheNight() {
+        // LUL-156 Rule B: open sleeps in [18:00, 20:00) stay in day mode until 20:00 (or 90 min elapsed).
         let down = ev("night", t(18, 45), nil)
-        let g = DayRingGeometry.make(events: [down], plan: nil, now: t(19, 0), calendar: cal)
+        XCTAssertFalse(DayRingGeometry.make(events: [down], plan: nil, now: t(19, 0), calendar: cal).isNight, "18:45 stays day before 20:00")
+        let g = DayRingGeometry.make(events: [down], plan: nil, now: t(20, 0), calendar: cal)
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(18, 45))
         let nap = ev("nap", t(18, 5), nil)
-        XCTAssertFalse(DayRingGeometry.make(events: [nap], plan: nil, now: t(18, 30), calendar: cal).isNight, "6:05 is a late nap")
+        XCTAssertFalse(DayRingGeometry.make(events: [nap], plan: nil, now: t(18, 30), calendar: cal).isNight, "6:05 is a late nap before 90 min / 8 PM")
     }
 
     func testBackToSleepAfterANightFeedIsStillTheNight() {
@@ -781,9 +783,11 @@ import UserNotifications
 
     func testAnEndedEveningSleepIsJudgedWithin24HoursOfItsStartLikeTheServer() {
         let s = ev("night", t(19, 30), night(5, 0))   // 7:30 PM to 5 AM
-        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: night(5, 0), calendar: cal))
-        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(20 * 3600), calendar: cal), "20 h after its start: still judged (14 h before)")
-        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(24 * 3600), calendar: cal), "24 h or more after its start: no longer")
+        let paid = PlanDTO(rows: [], dayStart: t(7, 0), createdAt: t(14, 0))
+        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: paid, now: night(5, 0), calendar: cal))
+        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: paid, now: t(19, 30).addingTimeInterval(20 * 3600), calendar: cal), "20 h after its start: still judged (14 h before)")
+        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: paid, now: t(19, 30).addingTimeInterval(24 * 3600), calendar: cal), "24 h or more after its start: no longer")
+        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: nil, now: night(5, 0), calendar: cal), "free tier uses NightSleepRule, not runsIntoTheNight")
     }
 
     // MARK: Headline times: lower-case am/pm; a nap's length
@@ -1122,5 +1126,144 @@ extension HomeV2Tests {
         XCTAssertEqual(asleep.label, "Wake in"); XCTAssertTrue(asleep.isCountdown)
         XCTAssertEqual(asleep.chip, "☾ Asleep 42m")
         XCTAssertEqual(asleep.spoken, "Wake in 49 minutes. Asleep for 42 minutes.")
+    }
+}
+
+// MARK: LUL-156: Free-tier unified night-sleep rule on Home, Ring, Timeline & Paid-tier invariance
+
+extension HomeV2Tests {
+    /// Row 1: 18:40-19:15 (35 min) evening catnap stays a nap; at 19:15 Home is in day mode ("Awake now" / "since 7:15 PM"),
+    /// DayRing is day mode, and TodayTimeline lists it as Nap 1.
+    func testLul156FreeEveningCatnapLeavesHomeInDayMode() {
+        let catnap = ev("catnap", t(18, 40), t(19, 15))
+        let now = t(19, 15)
+        let h = HomeModel.make(events: [catnap], plan: nil, now: now, calendar: cal)
+        XCTAssertFalse(h.isNight)
+        XCTAssertNil(h.nightCloseAt)
+        XCTAssertEqual(h.phase, .awake)
+        XCTAssertEqual(h.since, t(19, 15))
+        XCTAssertNil(h.headline(now: now, calendar: cal))
+
+        let g = DayRingGeometry.make(events: [catnap], plan: nil, now: now, calendar: cal)
+        XCTAssertFalse(g.isNight)
+
+        let nowRow = TodayTimeline.nowEntry(home: h, now: now, calendar: cal)
+        XCTAssertEqual(nowRow?.title, "Awake now")
+        XCTAssertEqual(nowRow?.detail, "since 7:15 PM")
+
+        let sections = TodayTimeline.sections(events: [catnap], plan: nil, now: now, calendar: cal, baby: .they)
+        XCTAssertEqual(sections.map(\.title), ["Earlier today"])
+        XCTAssertEqual(sections.first?.entries.first(where: { $0.id == "sleep-catnap" })?.title, "Nap 1")
+    }
+
+    /// Updated Rule B (open sleeps, free tier plan == nil):
+    /// - >= 20:00 or < 05:00 or continuation -> provisional night straight away
+    /// - 18:00 <= start < 20:00 -> day until min(sameDay 20:00, start + 90 min)
+    /// - 05:00 <= start < 18:00 -> day until sameDay 22:00
+    /// - Ending a provisional-night sleep that fails Rule A returns Home straight to day mode.
+    func testLul156FreeOpenSleepDelayedFlipAndReturnToDayMode() {
+        struct OpenCase {
+            let label: String
+            let start: Date
+            let now: Date
+            let expectNight: Bool
+        }
+        let cases: [OpenCase] = [
+            // Example 1: open from 18:00 -> day at 19:29, night at 19:30 (90 min reached)
+            OpenCase(label: "18:00 open at 19:29 (89 min)", start: t(18, 0), now: t(19, 29), expectNight: false),
+            OpenCase(label: "18:00 open at 19:30 (90 min)", start: t(18, 0), now: t(19, 30), expectNight: true),
+            // Example 2: open from 18:45 -> day at 19:00 and 19:15, night at 20:00
+            OpenCase(label: "18:45 open at 19:00", start: t(18, 45), now: t(19, 0), expectNight: false),
+            OpenCase(label: "18:45 open at 19:15", start: t(18, 45), now: t(19, 15), expectNight: false),
+            OpenCase(label: "18:45 open at 19:59", start: t(18, 45), now: t(19, 59), expectNight: false),
+            OpenCase(label: "18:45 open at 20:00", start: t(18, 45), now: t(20, 0), expectNight: true),
+            // Example 3: open from 19:15 -> day at 19:59, provisional night at 20:00
+            OpenCase(label: "19:15 open at 19:59", start: t(19, 15), now: t(19, 59), expectNight: false),
+            OpenCase(label: "19:15 open at 20:00", start: t(19, 15), now: t(20, 0), expectNight: true),
+            // >= 20:00 and < 05:00 -> provisional night straight away
+            OpenCase(label: "20:00 open at 20:01", start: t(20, 0), now: t(20, 1), expectNight: true),
+            OpenCase(label: "04:30 open at 04:35", start: night(4, 30), now: night(4, 35), expectNight: true),
+            // Row 12: open from 17:30 -> day at 21:59, night at 22:00 and 22:01
+            OpenCase(label: "17:30 open at 21:59", start: t(17, 30), now: t(21, 59), expectNight: false),
+            OpenCase(label: "17:30 open at 22:00", start: t(17, 30), now: t(22, 0), expectNight: true),
+            OpenCase(label: "17:30 open at 22:01", start: t(17, 30), now: t(22, 1), expectNight: true),
+        ]
+
+        for c in cases {
+            let open = ev("s", c.start, nil)
+            let h = HomeModel.make(events: [open], plan: nil, now: c.now, calendar: cal)
+            let g = DayRingGeometry.make(events: [open], plan: nil, now: c.now, calendar: cal)
+            XCTAssertEqual(h.isNight, c.expectNight, "HomeModel: \(c.label)")
+            XCTAssertEqual(g.isNight, c.expectNight, "DayRingGeometry: \(c.label)")
+        }
+
+        // Example 3 ending: 19:15 open was provisional night at 20:00; when ended at 20:15 (60 min, < 90 min, before 22:00),
+        // Rule A re-classifies it as a nap and Home goes straight back to day mode with zero lingering night state.
+        let endedEveningNap = ev("s", t(19, 15), t(20, 15))
+        let hAfter = HomeModel.make(events: [endedEveningNap], plan: nil, now: t(20, 15), calendar: cal)
+        XCTAssertFalse(hAfter.isNight)
+        XCTAssertNil(hAfter.nightCloseAt)
+        XCTAssertEqual(hAfter.phase, .awake)
+        XCTAssertEqual(hAfter.since, t(20, 15))
+        XCTAssertNil(hAfter.headline(now: t(20, 15), calendar: cal))
+        XCTAssertFalse(DayRingGeometry.make(events: [endedEveningNap], plan: nil, now: t(20, 15), calendar: cal).isNight)
+
+        // Row 11: 18:45 open ended at 19:15 (30 min) -> nap, Home in day mode at 19:15
+        let endedCatnap = ev("c", t(18, 45), t(19, 15))
+        let hCatnap = HomeModel.make(events: [endedCatnap], plan: nil, now: t(19, 15), calendar: cal)
+        XCTAssertFalse(hCatnap.isNight)
+        XCTAssertNil(hCatnap.nightCloseAt)
+        XCTAssertEqual(hCatnap.phase, .awake)
+        XCTAssertEqual(hCatnap.since, t(19, 15))
+
+        // Continuation open sleep in [18:00, 20:00): after 18:00-19:30 (night by A.2), open from 19:45 is night straight away at 19:50
+        let prior = ev("p", t(18, 0), t(19, 30))
+        let contOpen = ev("cont", t(19, 45), nil)
+        XCTAssertTrue(HomeModel.make(events: [prior, contOpen], plan: nil, now: t(19, 50), calendar: cal).isNight)
+        XCTAssertTrue(DayRingGeometry.make(events: [prior, contOpen], plan: nil, now: t(19, 50), calendar: cal).isNight)
+    }
+
+    /// Row 13: Once a finished sleep counts as night under Rule A, Home stays in night mode while awake until 05:00 or Up for the day.
+    func testLul156FreeNightModeAfterWakingStaysUntilFiveAmOrUpForTheDay() {
+        let first = ev("n1", t(19, 0), t(20, 40))   // 100 min -> night by A.2
+        let cont = ev("n2", t(21, 0), t(21, 45))    // 45 min -> night by A.3
+        let h23 = HomeModel.make(events: [first, cont], plan: nil, now: t(23, 0), calendar: cal)
+        XCTAssertTrue(h23.isNight, "awake at 23:00 after counted night sleeps stays in night mode")
+        XCTAssertEqual(h23.nightCloseAt, night(5, 0))
+        XCTAssertTrue(DayRingGeometry.make(events: [first, cont], plan: nil, now: t(23, 0), calendar: cal).isNight)
+
+        // Still night at 04:59, day at 05:00
+        XCTAssertTrue(HomeModel.make(events: [first, cont], plan: nil, now: night(4, 59), calendar: cal).isNight)
+        XCTAssertFalse(HomeModel.make(events: [first, cont], plan: nil, now: night(5, 0), calendar: cal).isNight)
+        XCTAssertFalse(DayRingGeometry.make(events: [first, cont], plan: nil, now: night(5, 0), calendar: cal).isNight)
+
+        // Up for the day (day_start) at 23:10 ends night mode at once on both Home and Ring
+        let up = EventDTO(id: "up", type: EventKind.dayStart, start: t(23, 10), updatedAt: t(23, 10))
+        XCTAssertFalse(HomeModel.make(events: [first, cont, up], plan: nil, now: t(23, 15), calendar: cal).isNight)
+        XCTAssertFalse(DayRingGeometry.make(events: [first, cont, up], plan: nil, now: t(23, 15), calendar: cal).isNight)
+    }
+
+    /// Row 14: Paid tier (`plan != nil`) preserves plan.night, -75 min eveningBedtime, and runsIntoTheNight 100% unchanged.
+    func testLul156PaidTierPlanNightBehaviorIsUnchanged() {
+        // 1) eveningBedtime (-75 min): bedtime 19:10 -> 18:45 open is night immediately at 18:50 on paid tier
+        let bedPlan = planWithBedtime(19, 10)
+        let down = ev("n", t(18, 45), nil)
+        XCTAssertTrue(HomeModel.make(events: [down], plan: bedPlan, now: t(18, 50), calendar: cal).isNight, "paid tier -75 min rule unchanged")
+        XCTAssertFalse(HomeModel.make(events: [down], plan: nil, now: t(18, 50), calendar: cal).isNight, "free tier stays day until 20:00")
+
+        // 2) runsIntoTheNight on paid tier without bedtime row still flips at 20:00 (not 22:00)
+        let barePlan = PlanDTO(rows: [], dayStart: t(7, 0), createdAt: t(7, 0))
+        let lateNap = ev("ln", t(17, 40), nil)
+        XCTAssertFalse(HomeModel.make(events: [lateNap], plan: barePlan, now: t(19, 59), calendar: cal).isNight)
+        XCTAssertTrue(HomeModel.make(events: [lateNap], plan: barePlan, now: t(20, 0), calendar: cal).isNight, "paid tier 20:00 fallback unchanged")
+        XCTAssertFalse(HomeModel.make(events: [lateNap], plan: nil, now: t(20, 0), calendar: cal).isNight, "free tier waits until 22:00")
+
+        // 3) plan.night open overrides clock
+        var openNightPlan = bedPlan
+        openNightPlan.night = NightDTO(sleepEventId: "n", startedAt: t(18, 45))
+        openNightPlan.nightKnown = true
+        let shortWake = ev("n", t(18, 45), t(19, 15))
+        XCTAssertTrue(HomeModel.make(events: [shortWake], plan: openNightPlan, now: t(19, 20), calendar: cal).isNight, "paid plan.night unchanged")
+        XCTAssertFalse(HomeModel.make(events: [shortWake], plan: nil, now: t(19, 20), calendar: cal).isNight, "free tier treats 30 min catnap as day")
     }
 }

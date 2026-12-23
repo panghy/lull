@@ -157,6 +157,8 @@ struct HistoryDayHeading: View {
     let calendar: Calendar
     /// LUL-34: the family's unit, for the day's bottle total.
     var unit: VolumeUnit = .ml
+    /// Current clock time so open free-tier sleeps follow Rule B in the day summary.
+    var now: Date? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -170,7 +172,7 @@ struct HistoryDayHeading: View {
     }
     /// One line beside the title when it fits; otherwise under it, wrapping to at most two lines.
     @ViewBuilder private func counts(wraps: Bool) -> some View {
-        let text = Text(HistoryDay.counts(events, day: day, allEvents: allEvents, plan: plan, calendar: calendar, unit: unit)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        let text = Text(HistoryDay.counts(events, day: day, allEvents: allEvents, plan: plan, calendar: calendar, unit: unit, now: now)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         if wraps {
             text.lineLimit(Theme.stacksRows(dynamicTypeSize) ? nil : 2).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("dayCounts")
         } else {

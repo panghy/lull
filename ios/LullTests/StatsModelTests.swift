@@ -474,4 +474,213 @@ import XCTest
         XCTAssertNil(StatsSelectionLegend.dayIndex("T"))
         XCTAssertNil(StatsSelectionLegend.dayIndex(""))
     }
+
+    // MARK: LUL-156: Unified finished night-sleep rule (Rule A), edge cases & History parity
+
+    func testLul156FinishedSleepTableMatchesRuleAInStatsAndHistory() {
+        struct Case {
+            let label: String
+            let start: String
+            let end: String
+            let expectNight: Bool
+        }
+        let cases: [Case] = [
+            // Row 1: evening catnap (35 min)
+            Case(label: "18:40-19:15 catnap", start: "2026-12-14T18:40", end: "2026-12-14T19:15", expectNight: false),
+            // Row 2: full overnight sleep
+            Case(label: "19:00-06:30 full night", start: "2026-12-14T19:00", end: "2026-12-15T06:30", expectNight: true),
+            // Row 4: afternoon into early evening (starts < 18:00, ends < 22:00)
+            Case(label: "17:30-19:30 nap", start: "2026-12-14T17:30", end: "2026-12-14T19:30", expectNight: false),
+            // Row 5: overlaps 22:00 core night
+            Case(label: "21:50-22:20 overlaps 22:00", start: "2026-12-14T21:50", end: "2026-12-14T22:20", expectNight: true),
+            // Row 7: early morning nap after 05:00
+            Case(label: "05:30-06:15 morning nap", start: "2026-12-15T05:30", end: "2026-12-15T06:15", expectNight: false),
+            // Row 8: 18:00 start boundary (90 min = night, 89 min = nap)
+            Case(label: "18:00-19:30 exact 90 min", start: "2026-12-14T18:00", end: "2026-12-14T19:30", expectNight: true),
+            Case(label: "18:00-19:29 89 min", start: "2026-12-14T18:00", end: "2026-12-14T19:29", expectNight: false),
+            // Row 9: 17:59 start, 120 min (ends 19:59, before 22:00)
+            Case(label: "17:59-19:59 120 min before 18:00", start: "2026-12-14T17:59", end: "2026-12-14T19:59", expectNight: false),
+            // Updated Rule B follow-up: 19:15-20:15 (60 min, ends before 22:00) -> nap
+            Case(label: "19:15-20:15 60 min evening nap", start: "2026-12-14T19:15", end: "2026-12-14T20:15", expectNight: false),
+            // Exact core-night boundary cases
+            Case(label: "21:00-22:00 ends at 22:00 boundary", start: "2026-12-14T21:00", end: "2026-12-14T22:00", expectNight: false),
+            Case(label: "05:00-06:00 starts at 05:00 boundary", start: "2026-12-15T05:00", end: "2026-12-15T06:00", expectNight: false),
+            Case(label: "04:59-05:15 overlaps 05:00 boundary", start: "2026-12-15T04:59", end: "2026-12-15T05:15", expectNight: true),
+        ]
+
+        for c in cases {
+            let s = sleep(c.start, c.end)
+            let dur = s.end!.timeIntervalSince(s.start)
+            XCTAssertEqual(StatsEngine.isNight(start: s.start, end: s.end!, calendar: cal), c.expectNight, "StatsEngine.isNight: \(c.label)")
+            XCTAssertEqual(HomeModel.isNightSleep(s, plan: nil, calendar: cal), c.expectNight, "HomeModel.isNightSleep: \(c.label)")
+
+            let dayMidnight = cal.startOfDay(for: s.start)
+            let w = StatsEngine.window(containing: s.start, boundary: .midnight, events: [s], calendar: cal)
+            let stats = StatsEngine.day(w, events: [s], now: t("2026-12-16T12:00"), calendar: cal)
+            if c.expectNight {
+                XCTAssertEqual(stats.napCount, 0, "Stats napCount: \(c.label)")
+                XCTAssertGreaterThan(stats.night, 0, "Stats night > 0: \(c.label)")
+            } else {
+                XCTAssertEqual(stats.napCount, 1, "Stats napCount: \(c.label)")
+                XCTAssertEqual(stats.naps, dur, accuracy: 0.5, "Stats naps duration: \(c.label)")
+                XCTAssertEqual(stats.night, 0, "Stats night == 0: \(c.label)")
+            }
+
+            let dayEvs = HistoryDay.events(on: dayMidnight, in: [s], calendar: cal)
+            let counts = HistoryDay.counts(dayEvs, day: dayMidnight, allEvents: [s], plan: nil, calendar: cal)
+            XCTAssertEqual(counts.contains("nap"), !c.expectNight, "History nap parity: \(c.label) -> \(counts)")
+        }
+
+        // Zero-duration and inverted sleeps never match core night overlap
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-12-15T02:00"), end: t("2026-12-15T02:00"), calendar: cal), "zero-duration at 02:00")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-12-15T03:00"), end: t("2026-12-15T02:00"), calendar: cal), "inverted span")
+    }
+
+    func testLul156ContinuationSleepsCountAsNightInStatsUntilFiveAmOrDayStart() {
+        // Row 3: 19:00-20:40 (100 min, night by A.2), then 21:00-21:45 (45 min, night by A.3 continuation)
+        let first = sleep("2026-12-14T19:00", "2026-12-14T20:40")
+        let cont = sleep("2026-12-14T21:00", "2026-12-14T21:45")
+        // Row 6: 03:00-04:00 after a night sleep -> night
+        let lateNight = sleep("2026-12-15T03:00", "2026-12-15T04:00")
+        // Row 7: 05:30-06:15 -> nap (after 05:00 close)
+        let morningNap = sleep("2026-12-15T05:30", "2026-12-15T06:15")
+        let all = [first, cont, lateNight, morningNap]
+
+        let d14 = StatsEngine.day(
+            StatsEngine.window(containing: t("2026-12-14T12:00"), boundary: .midnight, events: all, calendar: cal),
+            events: all, now: t("2026-12-16T12:00"), calendar: cal
+        )
+        XCTAssertEqual(d14.napCount, 0, "19:00-20:40 and 21:00-21:45 are both night")
+        XCTAssertEqual(d14.night, (100 + 45) * 60, accuracy: 0.5)
+        XCTAssertEqual(d14.naps, 0, accuracy: 0.5)
+
+        let d15 = StatsEngine.day(
+            StatsEngine.window(containing: t("2026-12-15T12:00"), boundary: .midnight, events: all, calendar: cal),
+            events: all, now: t("2026-12-16T12:00"), calendar: cal
+        )
+        XCTAssertEqual(d15.napCount, 1, "only 05:30-06:15 is a nap")
+        XCTAssertEqual(d15.night, 60 * 60, accuracy: 0.5, "03:00-04:00 is night")
+        XCTAssertEqual(d15.naps, 45 * 60, accuracy: 0.5, "05:30-06:15 is nap")
+
+        // Up for the day (day_start) at 20:50 breaks continuation -> 21:00-21:45 becomes a nap
+        let broken = [first, dayStart("2026-12-14T20:50"), cont]
+        let d14Broken = StatsEngine.day(
+            StatsEngine.window(containing: t("2026-12-14T12:00"), boundary: .midnight, events: broken, calendar: cal),
+            events: broken, now: t("2026-12-16T12:00"), calendar: cal
+        )
+        XCTAssertEqual(d14Broken.napCount, 1, "day_start at 20:50 stops continuation so 21:00-21:45 is a nap")
+        XCTAssertEqual(d14Broken.night, 100 * 60, accuracy: 0.5)
+        XCTAssertEqual(d14Broken.naps, 45 * 60, accuracy: 0.5)
+    }
+
+    func testLul156MultiNightIsolationAndRuleA1OverDayStart() {
+        // Multi-night isolation: yesterday 19:00-06:30 followed by today's 08:00-09:00 morning nap and 18:40-19:15 catnap -> both today's sleeps are naps
+        let yesterdayNight = sleep("2026-12-14T19:00", "2026-12-15T06:30")
+        let morningNap = sleep("2026-12-15T08:00", "2026-12-15T09:00")
+        let eveningCatnap = sleep("2026-12-15T18:40", "2026-12-15T19:15")
+        let multi = [yesterdayNight, morningNap, eveningCatnap]
+        let d15 = StatsEngine.day(
+            StatsEngine.window(containing: t("2026-12-15T12:00"), boundary: .midnight, events: multi, calendar: cal),
+            events: multi, now: t("2026-12-16T12:00"), calendar: cal
+        )
+        XCTAssertEqual(d15.napCount, 2, "morning nap and evening catnap are both naps")
+        XCTAssertEqual(d15.naps, (60 + 35) * 60, accuracy: 0.5)
+        XCTAssertEqual(d15.night, 6.5 * h, accuracy: 0.5, "midnight-06:30 portion of yesterday's night")
+        let d15Mid = t("2026-12-15T00:00")
+        XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d15Mid, in: multi, calendar: cal), day: d15Mid, allEvents: multi, plan: nil, calendar: cal), "2 naps")
+        XCTAssertFalse(HomeModel.make(events: multi, plan: nil, now: t("2026-12-15T19:15"), calendar: cal).isNight)
+
+        // Rule A.1 vs dayStart: 19:00-04:30, dayStart 04:35, then 04:45-05:15 -> night by A.1 overlap, 0 night wakings in History since end >= 05:00
+        let a1Events = [
+            sleep("2026-12-14T19:00", "2026-12-15T04:30"),
+            dayStart("2026-12-15T04:35"),
+            sleep("2026-12-15T04:45", "2026-12-15T05:15"),
+        ]
+        let d15A1 = StatsEngine.day(
+            StatsEngine.window(containing: t("2026-12-15T12:00"), boundary: .midnight, events: a1Events, calendar: cal),
+            events: a1Events, now: t("2026-12-16T12:00"), calendar: cal
+        )
+        XCTAssertEqual(d15A1.napCount, 0, "04:45-05:15 still overlaps 22:00-05:00 (Rule A.1)")
+        XCTAssertEqual(d15A1.night, (4.5 * 60 + 30) * 60, accuracy: 0.5)
+        XCTAssertEqual(HistoryDay.nightWakings(on: d15Mid, in: a1Events, plan: nil, calendar: cal), 0, "04:30 ended by dayStart; 05:15 >= 05:00 morning close")
+        XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d15Mid, in: a1Events, calendar: cal), day: d15Mid, allEvents: a1Events, plan: nil, calendar: cal), "")
+    }
+
+    func testLul156OpenSleepsInStatsEngineDayAndDSTTransitions() {
+        // Open sleep 18:45-nil: nap at 19:15, night at 20:00
+        let open1845 = [sleep("2026-12-14T18:45", nil)]
+        let w14 = StatsEngine.window(containing: t("2026-12-14T12:00"), boundary: .midnight, events: open1845, calendar: cal)
+        let s1915 = StatsEngine.day(w14, events: open1845, now: t("2026-12-14T19:15"), calendar: cal)
+        XCTAssertEqual(s1915.napCount, 1); XCTAssertEqual(s1915.naps, 30 * 60, accuracy: 0.5); XCTAssertEqual(s1915.night, 0)
+        let s2000 = StatsEngine.day(w14, events: open1845, now: t("2026-12-14T20:00"), calendar: cal)
+        XCTAssertEqual(s2000.napCount, 0); XCTAssertEqual(s2000.night, 75 * 60, accuracy: 0.5); XCTAssertEqual(s2000.naps, 0)
+
+        // Open sleep 17:30-nil: nap at 21:59, night at 22:00
+        let open1730 = [sleep("2026-12-14T17:30", nil)]
+        let s2159 = StatsEngine.day(w14, events: open1730, now: t("2026-12-14T21:59"), calendar: cal)
+        XCTAssertEqual(s2159.napCount, 1); XCTAssertEqual(s2159.night, 0)
+        let s2200 = StatsEngine.day(w14, events: open1730, now: t("2026-12-14T22:00"), calendar: cal)
+        XCTAssertEqual(s2200.napCount, 0); XCTAssertEqual(s2200.night, 270 * 60, accuracy: 0.5)
+
+        // DST spring-forward (2026-03-08) and fall-back (2026-11-01) in America/Los_Angeles
+        var la = Calendar(identifier: .gregorian); la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        XCTAssertTrue(StatsEngine.isNight(start: t("2026-03-08T01:30", la), end: t("2026-03-08T03:30", la), calendar: la), "spring-forward core overlap")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-03-08T05:00", la), end: t("2026-03-08T06:00", la), calendar: la), "spring-forward 05:00 morning nap")
+        let springOpen = [sleep("2026-03-08T18:45", nil, la)]
+        XCTAssertFalse(HomeModel.make(events: springOpen, plan: nil, now: t("2026-03-08T19:59", la), calendar: la).isNight)
+        XCTAssertTrue(HomeModel.make(events: springOpen, plan: nil, now: t("2026-03-08T20:00", la), calendar: la).isNight)
+
+        XCTAssertTrue(StatsEngine.isNight(start: t("2026-10-31T21:50", la), end: t("2026-10-31T22:15", la), calendar: la), "fall-back core overlap")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-11-01T05:00", la), end: t("2026-11-01T06:00", la), calendar: la), "fall-back 05:00 morning nap")
+        let fallOpen = [sleep("2026-11-01T17:30", nil, la)]
+        XCTAssertFalse(HomeModel.make(events: fallOpen, plan: nil, now: t("2026-11-01T21:59", la), calendar: la).isNight)
+        XCTAssertTrue(HomeModel.make(events: fallOpen, plan: nil, now: t("2026-11-01T22:00", la), calendar: la).isNight)
+    }
+
+    func testLul156NightSleepRuleDirectAPIs() {
+        let first = sleep("2026-12-14T19:00", "2026-12-14T20:40")
+        let cont = sleep("2026-12-14T21:00", "2026-12-14T21:45")
+        let catnap = sleep("2026-12-14T18:40", "2026-12-14T19:15")
+        XCTAssertFalse(NightSleepRule.isFinishedNight(catnap, in: [catnap], calendar: cal))
+        XCTAssertTrue(NightSleepRule.isFinishedNight(first, in: [first, cont], calendar: cal))
+        XCTAssertTrue(NightSleepRule.isFinishedNight(cont, in: [first, cont], calendar: cal))
+        XCTAssertFalse(NightSleepRule.isFinishedNight(cont, in: [first, dayStart("2026-12-14T20:50"), cont], calendar: cal))
+        XCTAssertEqual(NightSleepRule.morningClose(after: t("2026-12-14T19:00"), calendar: cal), t("2026-12-15T05:00"))
+        XCTAssertEqual(NightSleepRule.morningClose(after: t("2026-12-15T03:00"), calendar: cal), t("2026-12-15T05:00"))
+
+        // NIT 1: zero-duration & inverted spans return false for core-night overlap
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-12-15T02:00"), end: t("2026-12-15T02:00"), calendar: cal))
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-12-15T03:00"), end: t("2026-12-15T02:00"), calendar: cal))
+
+        // NIT 2: an overlapping short sleep that started before the prior night ended is not a continuation
+        let overlapped = sleep("2026-12-14T19:15", "2026-12-14T19:45")
+        XCTAssertFalse(NightSleepRule.isFinishedNight(overlapped, in: [first, overlapped], calendar: cal))
+
+        // Open sleep Rule B direct checks
+        let open1800 = sleep("2026-12-14T18:00", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1800, now: t("2026-12-14T19:29"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1800, now: t("2026-12-14T19:30"), calendar: cal))
+        let open1845 = sleep("2026-12-14T18:45", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1845, now: t("2026-12-14T19:15"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1845, now: t("2026-12-14T20:00"), calendar: cal))
+        let open1915 = sleep("2026-12-14T19:15", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1915, now: t("2026-12-14T19:59"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1915, now: t("2026-12-14T20:00"), calendar: cal))
+        let open1730 = sleep("2026-12-14T17:30", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1730, now: t("2026-12-14T21:59"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1730, now: t("2026-12-14T22:00"), calendar: cal))
+        let open2000 = sleep("2026-12-14T20:00", nil)
+        XCTAssertTrue(NightSleepRule.isOpenNight(open2000, now: t("2026-12-14T20:01"), calendar: cal))
+
+        // DST direct checks on America/Los_Angeles (2026-03-08 spring forward, 2026-11-01 fall back)
+        var la = Calendar(identifier: .gregorian); la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        XCTAssertTrue(NightSleepRule.overlapsCoreNight(start: t("2026-03-08T01:30", la), end: t("2026-03-08T03:30", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-03-08T05:00", la), end: t("2026-03-08T06:00", la), calendar: la))
+        XCTAssertTrue(NightSleepRule.overlapsCoreNight(start: t("2026-11-01T00:30", la), end: t("2026-11-01T04:30", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-11-01T05:00", la), end: t("2026-11-01T06:00", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.isOpenNight(sleep("2026-03-08T18:45", nil, la), now: t("2026-03-08T19:59", la), calendar: la))
+        XCTAssertTrue(NightSleepRule.isOpenNight(sleep("2026-03-08T18:45", nil, la), now: t("2026-03-08T20:00", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.isOpenNight(sleep("2026-11-01T17:30", nil, la), now: t("2026-11-01T21:59", la), calendar: la))
+        XCTAssertTrue(NightSleepRule.isOpenNight(sleep("2026-11-01T17:30", nil, la), now: t("2026-11-01T22:00", la), calendar: la))
+    }
 }

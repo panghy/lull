@@ -62,4 +62,45 @@ import XCTest
             XCTAssertGreaterThanOrEqual(i.label.minY, i.icon.maxY - 0.5, "\(tab)")
         }
     }
+
+    /// LUL-155: on iPad mini landscape with the software keyboard up, `.safeAreaInset(edge: .leading)` only has ~320 pt of
+    /// keyboard-avoided height. `NavRailView` must not force the inset container taller than that slot or push `rail.item.home`
+    /// and the adjacent content upward above the slot's top edge.
+    func testShortKeyboardAvoidedHeightDoesNotPushRailOrContentUpward() async throws {
+        let safeInsets = EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)
+        let metrics = NavRailMetrics.of(safeInsets: safeInsets, cornerFlow: false)
+        let slotHeight: CGFloat = 320
+        let view = VStack(spacing: 0) {
+            Color.clear
+                .layoutProbe("rail.content")
+                .safeAreaInset(edge: .leading, spacing: 0) {
+                    NavRailView(selection: .constant(.home), openLog: {}, safeInsets: safeInsets)
+                        .layoutProbe("rail.container")
+                }
+                .frame(height: slotHeight)
+                .layoutProbe("rail.slot")
+            Spacer(minLength: 0)
+        }
+        let h = try LayoutHarness(view, device: .iPadPro13, typeSize: .large)
+        harness = h
+        let ids = ["rail.slot", "rail.container", "rail.content", "rail.item.home"]
+        let settled = await h.settle(ids)
+        XCTAssertTrue(settled, "the short-height rail settled with its frames measured: \(h.frames)")
+
+        let slot = h.frame("rail.slot")
+        let container = h.frame("rail.container")
+        let content = h.frame("rail.content")
+        let home = h.frame("rail.item.home")
+        print("LUL-155 rail short: slot=\(slot) container=\(container) content=\(content) home=\(home)")
+
+        XCTAssertEqual(slot.height, slotHeight, accuracy: 0.5, "slot height")
+        XCTAssertLessThanOrEqual(container.height, slotHeight + 0.5, "NavRailView container \(container) must not exceed the \(slotHeight) pt keyboard-avoided slot \(slot)")
+        XCTAssertGreaterThanOrEqual(container.minY, slot.minY - 0.5, "NavRailView container \(container) must not overflow above slot \(slot)")
+        XCTAssertGreaterThanOrEqual(content.minY, slot.minY - 0.5, "adjacent content \(content) must not be pushed above slot \(slot)")
+        XCTAssertLessThanOrEqual(content.maxY, slot.maxY + 0.5, "adjacent content \(content) must not be pushed below slot \(slot)")
+        // Home sits 6 pt inside the pill, which starts `metrics.top` below the slot's top edge.
+        let expectedHomeMinY = slot.minY + metrics.top + 6
+        XCTAssertEqual(home.minY, expectedHomeMinY, accuracy: 1.5, "rail.item.home \(home) stays anchored at slot.minY + m.top + 6 (\(expectedHomeMinY))")
+        XCTAssertGreaterThanOrEqual(home.minY, slot.minY, "rail.item.home \(home) never rises above the top edge \(slot.minY)")
+    }
 }

@@ -196,17 +196,25 @@ struct RootView: View {
             }
             .allowsHitTesting(false)
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { next in
-            geometry.receiveSize(next)
-            var updated = launchGate
-            updated.receiveWindowSize(geometry.activeSize)
-            if updated != launchGate {
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) { launchGate = updated }
-            }
+        // LUL-155: measure the window's size and container safe area ignoring the keyboard so opening the software keyboard
+        // never shrinks `windowSize` (which could flip `LayoutMode` on 13" iPad portrait or `cornerFlow` on unfolded Duo portrait)
+        // or replaces `windowSafeInsets.bottom` with the keyboard height.
+        .background {
+            Color.clear
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { next in
+                    geometry.receiveSize(next)
+                    var updated = launchGate
+                    updated.receiveWindowSize(geometry.activeSize)
+                    if updated != launchGate {
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) { launchGate = updated }
+                    }
+                }
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { geometry.receiveSafeInsets($0) }
+                .ignoresSafeArea(.keyboard)
+                .allowsHitTesting(false)
         }
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { geometry.receiveSafeInsets($0) }
         .task(id: launchGate.needsFallbackTimer) {
             #if DEBUG
             if layoutProbe != nil { return }

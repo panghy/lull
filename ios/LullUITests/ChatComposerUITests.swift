@@ -5,9 +5,9 @@ import XCTest
 final class ChatComposerUITests: XCTestCase {
     /// `focusSteps`: the app records the composer's focus steps whatever the run (LUL-85's tests read them; in the app LULL_FOLD_DIAG
     /// only turns that recording on). Only those tests ask for it.
-    @MainActor func launch(trace: Bool = false, focusSteps: Bool = false) -> XCUIApplication {
+    @MainActor func launch(trace: Bool = false, focusSteps: Bool = false, extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"].merging(extra) { $1 }
         if trace { app.launchEnvironment["LULL_CHAT_TRACE"] = "1" }
         // the LUL-62 focus steps in the trace: only in a fold diagnosis (TEST_RUNNER_LULL_FOLD_DIAG=1), LUL-80, or when asked
         if trace && (Self.foldDiag || focusSteps) { app.launchEnvironment["LULL_FOLD_DIAG"] = "1" }
@@ -344,6 +344,121 @@ final class ChatComposerUITests: XCTestCase {
             if app.keyboards.count > 0 { XCTFail("\(how): the keyboard was up \(t) s after the dismiss"); return }
             usleep(200_000)
         }
+    }
+
+    /// All frames once two reads 0.3 s apart agree within 0.5 pt and none are empty (up to `timeout`; the last read after that).
+    @MainActor private func settledFrames(_ elements: [XCUIElement], timeout: TimeInterval = 5) -> [CGRect] {
+        func read() -> [CGRect] { elements.map(\.frame) }
+        func close(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) <= 0.5 && abs(a.minY - b.minY) <= 0.5
+                && abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5
+        }
+        var last = read()
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            usleep(300_000)
+            let now = read()
+            if now.allSatisfy({ !$0.isEmpty }) && zip(now, last).allSatisfy(close) { return now }
+            last = now
+        }
+        return last
+    }
+
+    /// LUL-155: on iPad landscape (especially iPad mini landscape, where keyboard-avoided height is ~320-330 pt), opening the
+    /// software keyboard in Chat must keep the rail's Home item, the "Ask Lull" title, and the TodayGlance panel anchored in place
+    /// below the status bar, keep the composer cleanly above the keyboard at unchanged width, keep at least one message visible
+    /// inside `chatScroll`, and restore all frames when the keyboard is dismissed.
+    @MainActor func testIPadLandscapeKeyboardKeepsHeaderRailAndInputVisible() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("iPad landscape only")
+        }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+
+        let app = launch(trace: true, extra: ["LULL_SEED_CHAT": "1"])
+        let home = app.buttons["tab.home"]
+        let title = app.staticTexts["Ask Lull"].firstMatch
+        let send = app.buttons["chatSend"]
+        let scroll = app.descendants(matching: .any)["chatScroll"].firstMatch
+        let glance = app.descendants(matching: .any)["chatGlance"].firstMatch
+        let messages = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'modelText' OR identifier == 'parentText'"))
+
+        XCTAssertTrue(home.waitForExistence(timeout: 10), "tab.home exists")
+        XCTAssertTrue(title.waitForExistence(timeout: 8), "Ask Lull title exists")
+        XCTAssertTrue(send.waitForExistence(timeout: 8), "chatSend exists")
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8), "chatScroll exists")
+        XCTAssertTrue(glance.waitForExistence(timeout: 8), "chatGlance exists in landscape")
+        XCTAssertTrue(messages.firstMatch.waitForExistence(timeout: 8), "seeded chat messages exist")
+
+        let field = input(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "chatInput exists")
+
+        let orientEnd = Date().addingTimeInterval(5)
+        while app.windows.firstMatch.frame.width <= app.windows.firstMatch.frame.height && Date() < orientEnd {
+            usleep(100_000)
+        }
+        XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height, "iPad is in landscape")
+
+        let before = settledFrames([home, title, send, field, glance])
+        let (beforeHome, beforeTitle, beforeSend, beforeField, beforeGlance) = (before[0], before[1], before[2], before[3], before[4])
+        print("LUL-155 before: home=\(beforeHome) title=\(beforeTitle) send=\(beforeSend) field=\(beforeField) glance=\(beforeGlance)")
+
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "on-screen keyboard appears")
+
+        let withKeyboard = settledFrames([keyboard, home, title, send, field, glance])
+        let (kbFrame, kbHome, kbTitle, kbSend, kbField, kbGlance) = (withKeyboard[0], withKeyboard[1], withKeyboard[2], withKeyboard[3], withKeyboard[4], withKeyboard[5])
+        let kbScroll = scroll.frame
+        print("LUL-155 kb: keyboard=\(kbFrame) home=\(kbHome) title=\(kbTitle) send=\(kbSend) field=\(kbField) scroll=\(kbScroll) glance=\(kbGlance)")
+
+        XCTAssertGreaterThanOrEqual(kbHome.minY, 24, "tab.home stays below the status bar: \(kbHome)")
+        XCTAssertEqual(kbHome.minY, beforeHome.minY, accuracy: 2, "tab.home did not jump upward: \(kbHome) vs \(beforeHome)")
+
+        // On iPad mini landscape, the tight header stack compresses ~4.75 pt (35.25 vs 40.0, still 11+ pt below the 24 pt status bar)
+        // while Air/Pro hold 0 pt drift; on broken main this jumps to -34 pt.
+        XCTAssertGreaterThanOrEqual(kbTitle.minY, 24, "Ask Lull stays below the status bar: \(kbTitle)")
+        XCTAssertEqual(kbTitle.minY, beforeTitle.minY, accuracy: 6, "Ask Lull did not jump upward: \(kbTitle) vs \(beforeTitle)")
+
+        XCTAssertLessThanOrEqual(kbSend.maxY, kbFrame.minY + 1, "chatSend sits above the keyboard: send=\(kbSend) keyboard=\(kbFrame)")
+        // iPadOS places a ~55 pt Input Assistant / Shortcuts bar above `app.keyboards.firstMatch.frame`, so the measured gap from
+        // `chatSend.maxY` to `keyboard.minY` is ~63 pt (~8 pt composer bottom padding + ~55 pt assistant bar).
+        let composerGap = kbFrame.minY - kbSend.maxY
+        XCTAssertTrue((2...75).contains(composerGap), "chatSend sits cleanly above keyboard + Shortcuts bar (gap=\(composerGap) pt, send=\(kbSend), keyboard=\(kbFrame))")
+        XCTAssertTrue(send.isHittable, "chatSend is visible and hittable above the keyboard")
+        XCTAssertTrue(field.isHittable, "chatInput is visible and hittable above the keyboard")
+
+        XCTAssertEqual(kbField.width, beforeField.width, accuracy: 2, "chatInput width stayed unchanged (rail remained visible): \(kbField) vs \(beforeField)")
+
+        let visibleMessages = messages.allElementsBoundByIndex.filter { el in
+            guard el.exists && !el.frame.isEmpty else { return false }
+            let f = el.frame
+            let overlap = f.intersection(kbScroll)
+            return !overlap.isNull && overlap.height > 8 && f.maxY <= kbSend.minY + 2
+        }
+        XCTAssertFalse(visibleMessages.isEmpty, "at least one chat message is visible inside chatScroll \(kbScroll) above chatSend \(kbSend)")
+
+        XCTAssertEqual(kbGlance.minY, beforeGlance.minY, accuracy: 2, "chatGlance top edge stayed anchored: \(kbGlance) vs \(beforeGlance)")
+
+        // Dismiss by tapping the messages (matching `tapTheMessagesAndCheckTheKeyboardStaysAway`) so `focused = false` resigns
+        // first responder completely and closes both the keyboard and iPadOS's Shortcuts bar (tapping the keyboard's Hide key
+        // leaves the 61 pt minimized Shortcuts bar up on iPadOS 27.3 simulators).
+        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 24)).tap()
+        let dismissEnd = Date().addingTimeInterval(3)
+        while (hasFocus(field) || app.keyboards.count > 0) && Date() < dismissEnd { usleep(100_000) }
+        XCTAssertFalse(hasFocus(field), "field resigned focus after tapping chatScroll")
+        XCTAssertEqual(app.keyboards.count, 0, "keyboard dismissed")
+
+        let after = settledFrames([home, title, send, field, glance])
+        let (afterHome, afterTitle, afterSend, afterField, afterGlance) = (after[0], after[1], after[2], after[3], after[4])
+        print("LUL-155 after: home=\(afterHome) title=\(afterTitle) send=\(afterSend) field=\(afterField) glance=\(afterGlance)")
+
+        XCTAssertEqual(afterHome.minY, beforeHome.minY, accuracy: 2, "tab.home restored: \(afterHome) vs \(beforeHome)")
+        XCTAssertEqual(afterTitle.minY, beforeTitle.minY, accuracy: 2, "Ask Lull restored: \(afterTitle) vs \(beforeTitle)")
+        XCTAssertEqual(afterSend.maxY, beforeSend.maxY, accuracy: 2, "chatSend restored: \(afterSend) vs \(beforeSend)")
+        XCTAssertEqual(afterField.minY, beforeField.minY, accuracy: 2, "chatInput restored: \(afterField) vs \(beforeField)")
+        XCTAssertEqual(afterField.width, beforeField.width, accuracy: 2, "chatInput width restored: \(afterField) vs \(beforeField)")
+        XCTAssertEqual(afterGlance.minY, beforeGlance.minY, accuracy: 2, "chatGlance restored: \(afterGlance) vs \(beforeGlance)")
     }
 }
 

@@ -152,7 +152,7 @@ enum TodayTimeline {
                                       symbol: .glyph(entry.kind), isFuture: false, eventIDs: [e.id]))
                 case EventKind.sleep:
                     let location = e.text("location").map { " · " + $0.replacingOccurrences(of: "_", with: " ").lowercased() } ?? ""
-                    let night = nightOnly || HomeModel.isNightSleep(e, plan: plan, calendar: calendar)
+                    let night = nightOnly || HomeModel.isNightSleep(e, plan: plan, events: events, now: now, calendar: calendar)
                     let title: String, detail: String, trailing: String
                     if let end = e.end {
                         title = night ? "Night sleep" : PadNapDetail.napNumber(of: e, events: events, plan: plan, calendar: calendar).map { "Nap \($0)" } ?? "Nap"

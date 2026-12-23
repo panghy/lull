@@ -87,7 +87,7 @@ struct PadNapDetail: Equatable {
     /// Which nap of its day this is: day sleeps (not the night's) that began on the same day, by start.
     static func napNumber(of s: EventDTO, events: [EventDTO], plan: PlanDTO?, calendar: Calendar) -> Int? {
         let naps = events.filter { $0.type == EventKind.sleep && !$0.deleted && calendar.isDate($0.start, inSameDayAs: s.start)
-            && !HomeModel.isNightSleep($0, plan: plan, calendar: calendar) }.sorted { $0.start < $1.start }
+            && !HomeModel.isNightSleep($0, plan: plan, events: events, calendar: calendar) }.sorted { $0.start < $1.start }
         return naps.firstIndex { $0.id == s.id }.map { $0 + 1 }
     }
 }
@@ -112,7 +112,7 @@ struct PadEntryGroup: Equatable {
         let context: String
         if isNight { context = "night waking" }
         else if let nap = events.filter({ $0.type == EventKind.sleep && !$0.deleted && ($0.end ?? .distantFuture) <= first
-                    && calendar.isDate($0.start, inSameDayAs: first) && !HomeModel.isNightSleep($0, plan: plan, calendar: calendar) })
+                    && calendar.isDate($0.start, inSameDayAs: first) && !HomeModel.isNightSleep($0, plan: plan, events: events, calendar: calendar) })
                     .max(by: { $0.start < $1.start }),
                 let n = PadNapDetail.napNumber(of: nap, events: events, plan: plan, calendar: calendar) { context = "after nap \(n)" }
         else { context = "before the first nap" }

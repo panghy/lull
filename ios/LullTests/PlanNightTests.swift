@@ -240,9 +240,13 @@ import XCTest
         let nap = ev("c", d(11, 19, 20), nil)
         XCTAssertFalse(isNight([nap], p, d(11, 20, 5)))
         XCTAssertTrue(isNight([nap], p, d(11, 21, 0)))
-        // with no bedtime row at all the 8 PM clock still decides
-        XCTAssertFalse(isNight([ev("d", d(11, 17, 40), nil)], nil, d(11, 19, 59)))
-        XCTAssertTrue(isNight([ev("d", d(11, 17, 40), nil)], nil, d(11, 20, 0)))
+        // paid tier with no bedtime row at all: the 8 PM clock still decides
+        let bare = PlanDTO(rows: [], createdAt: d(11, 14, 0))
+        XCTAssertFalse(isNight([ev("d", d(11, 17, 40), nil)], bare, d(11, 19, 59)))
+        XCTAssertTrue(isNight([ev("d", d(11, 17, 40), nil)], bare, d(11, 20, 0)))
+        // free tier (plan == nil): pre-18:00 open sleeps flip at 22:00 (Rule B)
+        XCTAssertFalse(isNight([ev("d", d(11, 17, 40), nil)], nil, d(11, 21, 59)))
+        XCTAssertTrue(isNight([ev("d", d(11, 17, 40), nil)], nil, d(11, 22, 0)))
     }
 
     func testAStillGoingSleepIsNotAskedTheClockAgainUntilHeWakes() {
@@ -290,10 +294,12 @@ import XCTest
         // opens before 5:00, not 6:30
         XCTAssertTrue(isNight([ev("a", d(12, 4, 50), nil)], nil, d(12, 5, 10)))
         XCTAssertFalse(isNight([ev("b", d(12, 5, 40), nil)], nil, d(12, 6, 0)), "5:40 AM is a morning nap")
-        // 18:30 and later with no bedtime row
-        XCTAssertTrue(isNight([ev("c", d(11, 18, 30), nil)], nil, d(11, 18, 45)))
+        // LUL-156 Rule B: 18:00-19:59 open sleeps stay day until 20:00 (or 90 min); >= 20:00 is provisional night straight away
+        XCTAssertFalse(isNight([ev("c", d(11, 18, 30), nil)], nil, d(11, 18, 45)), "18:30 stays day before 20:00")
+        XCTAssertTrue(isNight([ev("c", d(11, 18, 30), nil)], nil, d(11, 20, 0)), "18:30 flips to night at 20:00")
+        XCTAssertTrue(isNight([ev("c2", d(11, 20, 0), nil)], nil, d(11, 20, 5)), "20:00 is provisional night straight away")
         XCTAssertFalse(isNight([ev("d", d(11, 18, 20), nil)], nil, d(11, 18, 35)), "18:20 is a nap")
-        // a sleep that ended in under 20 minutes does not open the night
+        // a finished short evening sleep (< 90 min, before 22:00) does not open the night
         XCTAssertFalse(isNight([ev("e", d(11, 19, 0), d(11, 19, 15))], nil, d(11, 19, 40)))
     }
 
@@ -317,8 +323,11 @@ import XCTest
     func testTheNightContinuesThroughAFeedAndTheNextSleep() {
         let first = ev("a", d(11, 19, 30), d(12, 2, 0)), again = ev("b", d(12, 2, 40), nil)
         XCTAssertTrue(isNight([first, again], nil, d(12, 4, 0)))
-        // 5:10 start is not an opener by itself, the night is already open
+        // LUL-156 free tier: continuation stops at the 05:00 morning close (04:50 continues, 05:10 is a morning nap); paid tier unchanged
+        let beforeClose = ev("b0", d(12, 4, 50), nil)
+        XCTAssertTrue(isNight([first, beforeClose], nil, d(12, 5, 30)))
         let late = ev("b", d(12, 5, 10), nil)
-        XCTAssertTrue(isNight([first, late], nil, d(12, 5, 30)))
+        XCTAssertFalse(isNight([first, late], nil, d(12, 5, 30)), "free tier: 5:10 after waking at 2:00 is past the 5:00 close")
+        XCTAssertTrue(isNight([first, late], PlanDTO(rows: [], createdAt: d(11, 14, 0)), d(12, 5, 30)), "paid tier unchanged")
     }
 }

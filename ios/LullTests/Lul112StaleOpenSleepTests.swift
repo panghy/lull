@@ -153,7 +153,7 @@ import SwiftUI
     func testTheStaleSaveEndsTheOldSleepAtThePickedTimeAndStartsTheNewOne() async throws {
         let now = at(21, 14, 50)
         let store = try makeStore(now: now)
-        let old = store.logSleep(start: at(19, 19, 5), end: nil, location: "crib")
+        let old = store.logSleep(start: at(19, 20, 5), end: nil, location: "crib")
         guard case .ask(let a) = store.startSleep(.asleep(now: now, location: "contact")) else { return XCTFail("expected an ask") }
         XCTAssertTrue(a.isStale)
         let r = await store.answerWokeEarlier(a, at: a.defaultWake)
@@ -265,15 +265,15 @@ import SwiftUI
         XCTAssertEqual(a.kindPhrase, "nap")
         XCTAssertTrue(a.title.contains("nap from yesterday at 6:10 PM"), a.title)
     }
-    /// The opposite: a night sleep from yesterday 7:05 PM, still open at 9:00 AM (13 h 55) while Home may read the morning as day.
+    /// The opposite: a night sleep from yesterday 8:05 PM, still open at 9:00 AM (12 h 55) while Home may read the morning as day.
     func testANightFromYesterdayEveningIsStillANightInTheMorning() throws {
         let now = at(21, 9, 0)
         let (store, _) = try makeStore(now: now)
-        _ = store.logSleep(start: at(20, 19, 5), end: nil, location: "crib")
+        _ = store.logSleep(start: at(20, 20, 5), end: nil, location: "crib")
         guard case .ask(let a) = store.startSleep(.asleep(now: now, location: "crib")) else { return XCTFail("expected an ask") }
         XCTAssertFalse(a.isStale)
         XCTAssertTrue(a.open.isNight)
-        XCTAssertTrue(a.title.contains("night sleep from yesterday at 7:05 PM"), a.title)
+        XCTAssertTrue(a.title.contains("night sleep from yesterday at 8:05 PM"), a.title)
     }
     /// A stale NAP by its start while Home says night (3:00 AM, 37 h later).
     func testAStaleNapByItsStartIsANapWhileHomeSaysNight() throws {
