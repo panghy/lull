@@ -129,24 +129,22 @@ async function collectPendingFamilyNudges(tx: Tx, familyId: string): Promise<str
     .where(eq(baby.familyId, familyId));
   if (babies.length === 0) return [];
   const babyIds = babies.map((row) => row.id);
-  const [pendingNudges, pendingLaJobs] = await Promise.all([
-    tx
-      .select({ qstashId: nudge.qstashId })
-      .from(nudge)
-      .where(
-        and(inArray(nudge.babyId, babyIds), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)),
+  const pendingNudges = await tx
+    .select({ qstashId: nudge.qstashId })
+    .from(nudge)
+    .where(
+      and(inArray(nudge.babyId, babyIds), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)),
+    );
+  const pendingLaJobs = await tx
+    .select({ qstashId: liveActivityJob.qstashId })
+    .from(liveActivityJob)
+    .where(
+      and(
+        inArray(liveActivityJob.babyId, babyIds),
+        eq(liveActivityJob.status, "pending"),
+        isNotNull(liveActivityJob.qstashId),
       ),
-    tx
-      .select({ qstashId: liveActivityJob.qstashId })
-      .from(liveActivityJob)
-      .where(
-        and(
-          inArray(liveActivityJob.babyId, babyIds),
-          eq(liveActivityJob.status, "pending"),
-          isNotNull(liveActivityJob.qstashId),
-        ),
-      ),
-  ]);
+    );
   return [
     ...pendingNudges.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
     ...pendingLaJobs.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
@@ -337,28 +335,36 @@ async function familyHasData(tx: Tx, familyId: string, now: Date): Promise<boole
   if (babies.length === 0) return false;
   const babyIds = babies.map((b) => b.id);
 
-  const [hasEvent, hasPlan, hasChat, hasFact, hasQuestion] = await Promise.all([
-    tx.select({ id: event.id }).from(event).where(inArray(event.babyId, babyIds)).limit(1),
-    tx.select({ id: plan.id }).from(plan).where(inArray(plan.babyId, babyIds)).limit(1),
-    tx
-      .select({ id: chatMessage.id })
-      .from(chatMessage)
-      .where(inArray(chatMessage.babyId, babyIds))
-      .limit(1),
-    tx
-      .select({ babyId: profileFact.babyId })
-      .from(profileFact)
-      .where(inArray(profileFact.babyId, babyIds))
-      .limit(1),
-    tx.select({ id: question.id }).from(question).where(inArray(question.babyId, babyIds)).limit(1),
-  ]);
-  return (
-    hasEvent.length > 0 ||
-    hasPlan.length > 0 ||
-    hasChat.length > 0 ||
-    hasFact.length > 0 ||
-    hasQuestion.length > 0
-  );
+  const hasEvent = await tx
+    .select({ id: event.id })
+    .from(event)
+    .where(inArray(event.babyId, babyIds))
+    .limit(1);
+  if (hasEvent.length > 0) return true;
+  const hasPlan = await tx
+    .select({ id: plan.id })
+    .from(plan)
+    .where(inArray(plan.babyId, babyIds))
+    .limit(1);
+  if (hasPlan.length > 0) return true;
+  const hasChat = await tx
+    .select({ id: chatMessage.id })
+    .from(chatMessage)
+    .where(inArray(chatMessage.babyId, babyIds))
+    .limit(1);
+  if (hasChat.length > 0) return true;
+  const hasFact = await tx
+    .select({ babyId: profileFact.babyId })
+    .from(profileFact)
+    .where(inArray(profileFact.babyId, babyIds))
+    .limit(1);
+  if (hasFact.length > 0) return true;
+  const hasQuestion = await tx
+    .select({ id: question.id })
+    .from(question)
+    .where(inArray(question.babyId, babyIds))
+    .limit(1);
+  return hasQuestion.length > 0;
 }
 
 /**
@@ -694,10 +700,8 @@ export async function acceptInvite(
       .limit(1);
     if (!newFamily) throw unauthorized();
 
-    const [members, babies] = await Promise.all([
-      listMembers(tx, targetFamilyId),
-      listBabies(tx, targetFamilyId),
-    ]);
+    const members = await listMembers(tx, targetFamilyId);
+    const babies = await listBabies(tx, targetFamilyId);
 
     return {
       result: {
@@ -1020,10 +1024,8 @@ export async function leaveFamily(
       now,
       false,
     );
-    const [cancelledNudgeIds, tokenSnapshots] = await Promise.all([
-      collectPendingFamilyNudges(tx, session.familyId),
-      collectLiveActivityTokenSnapshots(tx, session.familyId),
-    ]);
+    const cancelledNudgeIds = await collectPendingFamilyNudges(tx, session.familyId);
+    const tokenSnapshots = await collectLiveActivityTokenSnapshots(tx, session.familyId);
     await tx.delete(family).where(eq(family.id, session.familyId));
     return {
       deletedFamily: true as const,
