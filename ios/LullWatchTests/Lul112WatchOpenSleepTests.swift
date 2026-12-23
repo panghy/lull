@@ -84,4 +84,28 @@ import XCTest
         XCTAssertNotNil(store.snapshot.liveEvents(for: Fixture.baby1).first { $0.id == ended.id }?.endAt, "the server's copy is back")
         XCTAssertNotNil(store.alreadyAsleepNotice)
     }
+
+    // MARK: LUL-127: shared server-parity open-sleep start rule is compiled into Watch too
+
+    func testLul127SharedStartedAsNightMatchesServerRuleOnWatch() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        cal.locale = Locale(identifier: "en_US_POSIX")
+        func at(_ day: Int, _ h: Int, _ m: Int) -> Date {
+            cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))!
+        }
+        func open(_ start: Date, id: String = "5e5e5e5e-0000-4000-8000-000000000127") -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: start, end: nil, payload: ["location": "crib"], source: "watch", updatedAt: start)
+        }
+        XCTAssertFalse(EventDTO.startedAsNight(open(at(20, 17, 0)), rows: [], calendar: cal), "5:00 PM -> nap")
+        XCTAssertFalse(EventDTO.startedAsNight(open(at(20, 18, 29)), rows: [], calendar: cal), "18:29 -> nap")
+        XCTAssertTrue(EventDTO.startedAsNight(open(at(20, 18, 30)), rows: [], calendar: cal), "18:30 -> night sleep")
+        XCTAssertTrue(EventDTO.startedAsNight(open(at(20, 19, 30)), rows: [], calendar: cal), "19:30 -> night sleep")
+        XCTAssertTrue(EventDTO.startedAsNight(open(at(21, 4, 59)), rows: [], calendar: cal), "04:59 -> night sleep")
+        XCTAssertFalse(EventDTO.startedAsNight(open(at(21, 5, 0)), rows: [], calendar: cal), "05:00 -> nap")
+
+        var tiedBed = PlanRow(id: "bed-1", kind: PlanKind.bedtime, earliest: at(20, 18, 45), likely: at(20, 19, 0), latest: at(20, 19, 15))
+        tiedBed.sleepEventId = "5e5e5e5e-0000-4000-8000-000000000127"
+        XCTAssertTrue(EventDTO.startedAsNight(open(at(20, 17, 30)), rows: [tiedBed], calendar: cal), "plan-tied night -> night sleep")
+    }
 }
