@@ -880,3 +880,89 @@ describe("LUL-120 StreamTextGate hourCycle (reply times in the app's cycle)", ()
     }
   });
 });
+
+describe("LUL-122 StreamTextGate incremental safety check performance", () => {
+  const collect = (gate: ReturnType<typeof createStreamTextGate>, chunks: string[]) => {
+    const out = [];
+    for (const chunk of chunks) out.push(...gate.push(chunk));
+    out.push(...gate.flush());
+    return out;
+  };
+
+  it("streams 4,200 chars of repeated unclosed comments ('<!-- x ' ×600) 1 char at a time in < 300 ms", () => {
+    const text = "<!-- x ".repeat(600);
+    expect(text.length).toBe(4_200);
+    const run = () => {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const started = performance.now();
+      for (const ch of text) gate.push(ch);
+      gate.flush();
+      return { ms: performance.now() - started, blocked: gate.isBlocked, emitted: gate.emittedText };
+    };
+    const runs = [run(), run(), run()];
+    const bestMs = Math.min(...runs.map((r) => r.ms));
+    const whole = createStreamTextGate({ babyName: "Milo" });
+    whole.push(text);
+    whole.flush();
+    expect(runs[0]!.blocked).toBe(whole.isBlocked);
+    expect(runs[0]!.emitted).toBe(whole.emittedText);
+    expect(bestMs).toBeLessThan(300);
+  });
+
+  it("streams 4,000 chars of plain text 1 char at a time in < 300 ms", () => {
+    const sentence = "Milo slept well this morning and his next nap should start around two thirty. ";
+    const text = sentence.repeat(Math.ceil(4_000 / sentence.length)).slice(0, 4_000);
+    const run = () => {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const started = performance.now();
+      for (const ch of text) gate.push(ch);
+      gate.flush();
+      return { ms: performance.now() - started, blocked: gate.isBlocked, emitted: gate.emittedText };
+    };
+    const runs = [run(), run(), run()];
+    const bestMs = Math.min(...runs.map((r) => r.ms));
+    const whole = createStreamTextGate({ babyName: "Milo" });
+    whole.push(text);
+    whole.flush();
+    expect(runs[0]!.blocked).toBe(false);
+    expect(runs[0]!.emitted).toBe(whole.emittedText);
+    expect(bestMs).toBeLessThan(300);
+  });
+
+  it("preserves identical safety and leak decisions across long prefixes and look-back boundaries", () => {
+    const prefix = "Milo had a calm morning nap and fed well after waking up at nine. ".repeat(24);
+    const longNegatedClause =
+      "Never put pillows or heavy quilts in the cot even if the nursery feels a little chilly during winter evenings or after a bath when dressing him in a warm sleep sack and checking the room temperature carefully with your hand on his tummy or back before settling him down on his back to sleep.";
+    const longCarveOutClause =
+      "Avoid loose blankets in the crib during naps and overnight sleep even when the nursery feels a bit cool in winter evenings unless it's cold.";
+
+    // Clean long negated clause after a long prefix must NOT falsely trip due to windowing.
+    const cleanGate = createStreamTextGate({ babyName: "Milo" });
+    const cleanEvents = collect(cleanGate, [...(prefix + longNegatedClause)]);
+    expect(cleanGate.isBlocked).toBe(false);
+    expect(cleanEvents.some((e) => e.type === "reset")).toBe(false);
+    expect(cleanGate.emittedText).toBe(prefix + longNegatedClause);
+
+    // Delayed carve-out after a long negated prefix MUST trip and match whole-text check.
+    const carveGate = createStreamTextGate({ babyName: "Milo" });
+    const carveEvents = collect(carveGate, [...(prefix + longCarveOutClause)]);
+    expect(carveGate.isBlocked).toBe(true);
+    expect(carveEvents.at(-1)).toEqual({ type: "reset" });
+
+    // Unsafe advice, UUID, camelCase field, snake_case key, <name>, and custom secretKey after long prefix.
+    const customSecret = `custom-secret-${"a".repeat(80)}`;
+    for (const tail of [
+      "Try putting Milo on his tummy to sleep.",
+      "Reference 550e8400-e29b-41d4-a716-446655440000.",
+      "Check sleepEventId now.",
+      "Action putting_down soon.",
+      "Soon <name> will nap.",
+      `Token ${customSecret} here.`,
+    ]) {
+      const gate = createStreamTextGate({ babyName: "Milo", secretKey: customSecret });
+      const events = collect(gate, [...(prefix + tail)]);
+      expect(gate.isBlocked, tail).toBe(true);
+      expect(events.at(-1), tail).toEqual({ type: "reset" });
+    }
+  });
+});
