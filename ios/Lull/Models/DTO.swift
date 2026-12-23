@@ -145,6 +145,32 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         if e.type == EventKind.decision, let d = take("decisionId") { e.payload["promptId"] = .string(d) }
         return e
     }
+
+    /// LUL-126: when the baby last woke — the later of the last non-deleted ended sleep's `end`
+    /// (`<= now + clockSkew`) and any non-deleted `day_start` (`<= now + clockSkew`).
+    /// Returns `nil` when `requireAwake` is true and a non-deleted sleep is still running at `now + clockSkew`.
+    static func lastWake(in events: [EventDTO], now: Date, clockSkew: TimeInterval = 0, requireAwake: Bool = false) -> Date? {
+        let cutoff = now.addingTimeInterval(clockSkew)
+        var lastSleepEnd: Date?
+        var lastDayStart: Date?
+        for e in events where !e.deleted {
+            if e.type == EventKind.sleep, e.startAt <= cutoff {
+                if let end = e.endAt, end <= cutoff {
+                    if lastSleepEnd.map({ end > $0 }) ?? true { lastSleepEnd = end }
+                } else if requireAwake {
+                    return nil
+                }
+            } else if e.type == EventKind.dayStart, e.startAt <= cutoff {
+                if lastDayStart.map({ e.startAt > $0 }) ?? true { lastDayStart = e.startAt }
+            }
+        }
+        switch (lastSleepEnd, lastDayStart) {
+        case (let s?, let d?): return max(s, d)
+        case (let s?, nil): return s
+        case (nil, let d?): return d
+        case (nil, nil): return nil
+        }
+    }
 }
 
 nonisolated struct LadderStep: Codable, Hashable {

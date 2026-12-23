@@ -80,7 +80,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             }
         case .awake:
             // the same last wake as the awake count-up below; dropped past 18 hours, as the server's `awakeSinceAt`
-            let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
+            let lastWake = EventDTO.lastWake(in: live, now: now, clockSkew: 120)
             if let w = lastWake, now.timeIntervalSince(w) <= Fmt.elapsedMax { s.elapsedSince = w; s.elapsedWord = "Awake" }
         case .nursing:
             break
@@ -102,7 +102,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let openFeed = live.filter { $0.type == EventKind.breast && $0.endAt == nil && $0.startAt <= now.addingTimeInterval(120) }
             .max { $0.startAt < $1.startAt }
 
-        let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
+        let lastWake = EventDTO.lastWake(in: live, now: now, clockSkew: 120)
 
         if let s = openSleep {
             return asleepState(s, plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn,

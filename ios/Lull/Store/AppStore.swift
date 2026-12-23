@@ -822,9 +822,9 @@ final class AppStore {
         let after = u.lastWakeAt.addingTimeInterval(0.001)
         let logged = events.contains { $0.type == EventKind.sleep && !$0.deleted && ($0.end == nil || $0.end! > after) }
         if logged { return nil }
-        // The time shown is the ring's awake-since (the end of the last logged sleep here), so the line and "Awake for" count from the same
-        // wake; the server's `lastWakeAt` (which also counts a `day_start`) only decides whether the line shows, and is the time when
-        // nothing local says when the baby woke.
+        // The time shown is the ring's awake-since (via `HomeModel.lastWake`: the later of the last logged sleep's end and any
+        // later `day_start`), so the line and "Awake for" count from the same wake; the server's `lastWakeAt` only decides whether
+        // the line shows, and is the time when nothing local says when the baby woke.
         let h = home
         // Within a minute (the server cuts to milliseconds) the two are the same wake: the server's time stays.
         let local = h.phase == .awake && h.sinceKnown && h.since <= now ? h.since : nil

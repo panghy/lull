@@ -78,7 +78,7 @@ struct HomeModel: Equatable {
                              lastFeedAt: lastFeedAt)
         }
         // A running feed adds its own bar: Home stays Awake, with its window.
-        let lastWakeEvent = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
+        let lastWakeEvent = Self.lastWake(events: live, now: now)
         let known = lastWakeEvent != nil || plan?.dayStart != nil
         let lastWake = lastWakeEvent ?? plan?.dayStart ?? calendar.startOfDay(for: now)
         let up = rows.filter { ($0.gradient?.mustDownBy ?? $0.latest) > now || $0.likely > now }
@@ -88,6 +88,11 @@ struct HomeModel: Equatable {
                          nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep,
                          sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past,
                          lastFeedAt: lastFeedAt)
+    }
+
+    /// LUL-126: the later of the last non-deleted ended sleep's `end` (`<= now`) and any non-deleted `day_start` (`<= now`).
+    static func lastWake(events: [EventDTO], now: Date) -> Date? {
+        EventDTO.lastWake(in: events, now: now)
     }
 
     /// A `day_start` logged since the night began (and no sleep since it): the parent ended the night.
