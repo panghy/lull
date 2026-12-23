@@ -143,6 +143,7 @@ export async function compactIfNeeded(
     );
     await logCall(db, {
       ...record,
+      provider: result.provider ?? null,
       usage: result.usage,
       latencyMs: performance.now() - started,
       outcome: "ok",

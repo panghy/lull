@@ -94,6 +94,7 @@ describe("the OpenRouter client", () => {
     expect(result).toEqual({
       id: "gen-1",
       model: "a/b",
+      provider: null,
       // The reasoning text and a malformed tool call are not passed on.
       message: {
         role: "assistant",
@@ -271,6 +272,92 @@ describe("the OpenRouter client", () => {
       cacheWriteTokens: 0,
       costUsd: 0.0014,
     });
+  });
+
+  it("parses top-level provider from non-streaming JSON responses and returns null when absent or invalid", async () => {
+    const withProvider = client(() =>
+      json({
+        id: "gen-prov-1",
+        model: "a/b",
+        provider: "  ProviderOne  ",
+        choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    );
+    const trimmed = await withProvider.openrouter.chat(KEY, { model: "a/b", messages: [] });
+    expect(trimmed.provider).toBe("ProviderOne");
+
+    for (const rawProvider of [undefined, null, "", "   \t\n ", 42, { name: "ProviderOne" }]) {
+      const body: Record<string, unknown> = {
+        id: "gen-prov-invalid",
+        model: "a/b",
+        choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      };
+      if (rawProvider !== undefined) body.provider = rawProvider;
+      const { openrouter } = client(() => json(body));
+      const res = await openrouter.chat(KEY, { model: "a/b", messages: [] });
+      expect(res.provider).toBeNull();
+    }
+  });
+
+  it("parses top-level provider from SSE stream chunks keeping the latest non-empty trimmed string", async () => {
+    const encodeSse = (frames: string[]) =>
+      new Response(new TextEncoder().encode(frames.join("")), {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      });
+
+    const { openrouter: updatedClient } = client(() =>
+      encodeSse([
+        `data: ${JSON.stringify({
+          id: "gen-prov-sse-1",
+          model: "a/b",
+          choices: [{ delta: { role: "assistant", content: "Hi " } }],
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          id: "gen-prov-sse-1",
+          model: "a/b",
+          provider: "ProviderOne",
+          choices: [{ delta: { content: "there" } }],
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          id: "gen-prov-sse-1",
+          model: "a/b",
+          provider: "  ProviderTwo  ",
+          choices: [{ delta: {}, finish_reason: "stop" }],
+        })}\n\n`,
+        // Trailing blank/non-string provider on usage chunk must not clobber the latest valid provider.
+        `data: ${JSON.stringify({
+          id: "gen-prov-sse-1",
+          model: "a/b",
+          provider: "   ",
+          choices: [],
+          usage: { prompt_tokens: 100, completion_tokens: 10 },
+        })}\n\n`,
+        "data: [DONE]\n\n",
+      ]),
+    );
+    const updatedRes = await updatedClient.chat(KEY, { model: "a/b", messages: [] });
+    expect(updatedRes.provider).toBe("ProviderTwo");
+
+    const { openrouter: missingClient } = client(() =>
+      encodeSse([
+        `data: ${JSON.stringify({
+          id: "gen-prov-sse-2",
+          model: "a/b",
+          provider: 123,
+          choices: [{ delta: { role: "assistant", content: "Ok" } }],
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          id: "gen-prov-sse-2",
+          model: "a/b",
+          provider: "",
+          choices: [{ delta: {}, finish_reason: "stop" }],
+        })}\n\n`,
+        "data: [DONE]\n\n",
+      ]),
+    );
+    const missingRes = await missingClient.chat(KEY, { model: "a/b", messages: [] });
+    expect(missingRes.provider).toBeNull();
   });
 
   it.each([
@@ -534,6 +621,7 @@ describe("the OpenRouter client", () => {
       expect(result).toEqual({
         id: "gen-s1",
         model: "a/b",
+        provider: null,
         message: { role: "assistant", content: "Next nap € soon." },
         finishReason: "stop",
         usage: {

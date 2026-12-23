@@ -37,6 +37,8 @@ export interface CallRecord {
   validation: string | null;
   billingMode?: BillingMode;
   managedSlot?: ManagedSlot;
+  /** Upstream provider reported by OpenRouter (server usage log only; never stored or returned to clients). */
+  provider?: string | null;
   /** When the call started. */
   at: Date;
   /** The planner turn this call belongs to, its step (1-based) and why it was made (LUL-68). */
@@ -111,6 +113,7 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
       console.info("openrouter call usage", {
         purpose: record.purpose,
         model: record.model,
+        provider: record.provider ?? null,
         promptTokens: record.usage?.promptTokens ?? null,
         cachedTokens,
         cacheWriteTokens,
