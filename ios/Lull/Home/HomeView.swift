@@ -1395,12 +1395,18 @@ enum HomeScrollBleed {
 /// Home's page 2 on the phone: the day's feed, newest first, in the same column. Its own view so that LullTests' layout harness renders
 /// this same page (LUL-84: LUL-71's check of the "Earlier today" header on the real page).
 struct HomeFeedPage: View {
+    /// LUL-150: clears the compact daytime sun disc and rays in the upper-right sky so the first section header and its summary
+    /// (free-tier "Earlier today", or paid "Coming up") never cross the sun art.
+    static let topInset: CGFloat = 68
     @Bindable var store: AppStore
     var open: (TodayTimeline.Entry) -> Void = { _ in }
 
     var body: some View {
         ScrollView {
-            TodayTimelineView(store: store, open: open).padding(.horizontal, 20).padding(.vertical, HomeView.fade)
+            TodayTimelineView(store: store, open: open)
+                .padding(.horizontal, 20)
+                .padding(.top, Self.topInset)
+                .padding(.bottom, HomeView.fade)
         }
         .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")
     }

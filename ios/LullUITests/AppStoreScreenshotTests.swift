@@ -8,7 +8,8 @@ import XCTest
 /// Environment variables (pass with `TEST_RUNNER_` prefix via `xcodebuild`):
 /// - `LULL_APPSTORE_SHOTS_DIR`: destination directory for App Store listing PNGs (required to run).
 /// - `LULL_REVIEW_SHOTS_DIR`: optional destination directory for App Review PNGs (Plan Picker + Settings Subscription).
-/// - `LULL_SHOT_PREFIX`: filename prefix for this device (e.g. `iPhone-6.9`, `iPad-13`).
+/// - `LULL_SHOT_PREFIX`: filename prefix for this device (e.g. `iPhone-6.9`, `iPad-13`, `Duo-Outer`).
+/// - `LULL_SHOT_KIND`: optional kind override (`duo-outer` captures `01_Home`, `02_ShortNap`, `03_AskLull`, `04_Stats`, `05_History`).
 /// - `LULL_ORIENTATION`: `portrait` (default) or `landscape`.
 /// - `LULL_INCLUDE_PLAN_PICKER_IN_LISTING`: `1` to also copy the Plan Picker screenshot into `LULL_APPSTORE_SHOTS_DIR`.
 final class AppStoreScreenshotTests: XCTestCase {
@@ -130,6 +131,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             "LULL_SCREENSHOT": "1",
             "LULL_DEMO": "day",
             "LULL_COMING_UP_RESET": "1",
+            "LULL_BOTTLE_HISTORY": "3",
         ]
     }
 
@@ -153,8 +155,10 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["zoneBar"].firstMatch.waitForExistence(timeout: 8), "zoneBar must be visible on Home")
     }
 
-    /// The approved 1.0.2 order. iPhone 6.3": Home, Short nap (after the re-plan), Timeline (free plan), Stats, History.
-    /// iPad 13" landscape: Home, Quick log, Ask Lull, Stats, History.
+    /// The approved listing order:
+    /// - iPhone 6.3" / 6.9": Home, Short nap (after the re-plan), Timeline (free plan), Stats, History.
+    /// - iPad 13" landscape: Home, Quick log, Ask Lull, Stats, History.
+    /// - Duo outer (`LULL_SHOT_KIND=duo-outer`): Home, Short nap (after the re-plan), Ask Lull, Stats, History.
     @MainActor
     func testCaptureAppStoreScreenshots() throws {
         guard let listingDir = envValue("LULL_APPSTORE_SHOTS_DIR") else {
@@ -163,7 +167,8 @@ final class AppStoreScreenshotTests: XCTestCase {
 
         let reviewDir = envValue("LULL_REVIEW_SHOTS_DIR")
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        let prefix = envValue("LULL_SHOT_PREFIX") ?? (isPad ? "iPad" : "iPhone")
+        let isDuoOuter = envValue("LULL_SHOT_KIND")?.lowercased() == "duo-outer"
+        let prefix = envValue("LULL_SHOT_PREFIX") ?? (isPad ? "iPad" : (isDuoOuter ? "Duo-Outer" : "iPhone"))
         let includePlanPickerInListing = envValue("LULL_INCLUDE_PLAN_PICKER_IN_LISTING") == "1"
 
         // 1. Home: the day plan (next nap near 3:35, sleepy cues from 3:20, bedtime around 7:00)
@@ -194,26 +199,42 @@ final class AppStoreScreenshotTests: XCTestCase {
             try capture(to: listingDir, filename: "\(prefix)-02_ShortNap.png", settleSeconds: 2)
             replanApp.terminate()
 
-            // 3. Today timeline on the free plan: logs and who logged them, no paid predictions
-            let timelineApp = launchDemo(["LULL_TIER": "free"])
-            XCTAssertTrue(timelineApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
-            XCTAssertTrue(timelineApp.descendants(matching: .any)["pageDots"].firstMatch.waitForExistence(timeout: 6), "iPhone Home has a pager")
-            timelineApp.swipeLeft()
-            let timeline = timelineApp.descendants(matching: .any)["todayTimeline"].firstMatch
-            XCTAssertTrue(waitForHittable(timeline, timeout: 8), "Today timeline did not become visible after swipeLeft")
-            try capture(to: listingDir, filename: "\(prefix)-03_Timeline.png", settleSeconds: 2)
-            timelineApp.terminate()
+            if isDuoOuter {
+                // 3. Ask Lull on Duo outer: the authored exchange (matches frame.py's Duo Shot 3)
+                let chatApp = launchDemo(["LULL_SHEET": "chat", "LULL_SEED_CHAT": "showcase"])
+                XCTAssertTrue(chatApp.descendants(matching: .any)["modelText"].firstMatch.waitForExistence(timeout: 12))
+                try capture(to: listingDir, filename: "\(prefix)-03_AskLull.png", settleSeconds: 1)
+                chatApp.terminate()
+            } else {
+                // 3. Today timeline on the free plan: logs and who logged them, no paid predictions (Guideline 2.3.2)
+                let timelineApp = launchDemo(["LULL_TIER": "free", "LULL_BOTTLE_HISTORY": "0"])
+                XCTAssertTrue(timelineApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
+                XCTAssertTrue(timelineApp.descendants(matching: .any)["pageDots"].firstMatch.waitForExistence(timeout: 6), "iPhone Home has a pager")
+                timelineApp.swipeLeft()
+                let timeline = timelineApp.descendants(matching: .any)["todayTimeline"].firstMatch
+                XCTAssertTrue(waitForHittable(timeline, timeout: 8), "Today timeline did not become visible after swipeLeft")
+                try capture(to: listingDir, filename: "\(prefix)-03_Timeline.png", settleSeconds: 2)
+                timelineApp.terminate()
+            }
         }
 
-        // 4. Stats (14 days of sleep, feeds and diapers; Week, as on a fresh install)
-        let statsApp = launchDemo(["LULL_STATS_HISTORY": "14", "LULL_STATS_RESET": "1"])
+        // 4. Stats (14 days of sleep, feeds and diapers; Week, as on a fresh install — disable extra bottle history to avoid spiking Dec 6–7)
+        let statsApp = launchDemo(["LULL_STATS_HISTORY": "14", "LULL_STATS_RESET": "1", "LULL_BOTTLE_HISTORY": "0"])
         let statsTab = statsApp.buttons["tab.stats"]
         if isPad || statsTab.waitForExistence(timeout: 3) {
             XCTAssertTrue(statsTab.waitForExistence(timeout: 10), "tab.stats not found on rail layout")
             statsTab.tap()
         } else {
             XCTAssertTrue(statsApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
-            statsApp.swipeRight()
+            if isDuoOuter {
+                // Drag inside the content area, left of the folded Duo's right-edge vertical bar and clear of the left edge.
+                let win = statsApp.windows.firstMatch
+                let left = win.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.45))
+                let midRight = win.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.45))
+                left.press(forDuration: 0.05, thenDragTo: midRight)
+            } else {
+                statsApp.swipeRight()
+            }
         }
         let sleepChart = statsApp.descendants(matching: .any)["stats.sleepChart"].firstMatch
         XCTAssertTrue(waitForHittable(sleepChart, timeout: 10), "Stats sleep chart did not become visible")
@@ -221,8 +242,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         statsApp.terminate()
 
         // 5. History: every day kept, and who logged what. Nothing is opened: on the iPad the list and the day's summary, with the detail
-        // pane left empty (no Edit form).
-        let historyApp = launchDemo(["LULL_SHEET": "list"])
+        // pane left empty (no Edit form). Disable extra bottle history so Dec 6 has no stray dot.
+        let historyApp = launchDemo(["LULL_SHEET": "list", "LULL_BOTTLE_HISTORY": "0"])
         let bottleRow = historyApp.descendants(matching: .any)["logRow.feed_bottle"].firstMatch
         let sleepRow = historyApp.descendants(matching: .any)["logRow.sleep"].firstMatch
         XCTAssertTrue(bottleRow.waitForExistence(timeout: 10) || sleepRow.waitForExistence(timeout: 4))

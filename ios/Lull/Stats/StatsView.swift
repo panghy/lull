@@ -97,7 +97,9 @@ struct StatsView<Chip: View>: View {
                         .id("\(store.currentBabyID ?? "")|\(rangeRaw)|\(offset)|\(boundaryRaw)")
                     }
                 }
-                .padding(.horizontal, side).padding(.vertical, 12)
+                .padding(.horizontal, side)
+                .padding(.top, StatsLayout.scrollTopInset(pinned: pinned))
+                .padding(.bottom, 12)
             }
             .scrollIndicators(.hidden)
             .refreshable { await store.pullToRefresh() }
@@ -137,6 +139,7 @@ struct StatsView<Chip: View>: View {
         .padding(StatsLayout.rangePickerInset)
         .background(Capsule().fill(.regularMaterial))
         .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
+        .layoutProbe("stats.rangePicker")
     }
 
     private func header(_ s: StatsMemo.Sums) -> some View {
@@ -201,6 +204,9 @@ enum StatsLayout {
     static let rangePickerHeight: CGFloat = rangeSegmentMinHeight + 2 * rangePickerInset
     /// With the chip (beside the rail) its row is pinned above the scroll, as on Home; on the phone Home pins the chip itself.
     static func pinsHeader(hasChip: Bool) -> Bool { hasChip }
+    /// LUL-150: in Home's pager (`!pinned`), clears the compact daytime sun disc & rays in the upper-right sky just like `HomeFeedPage`;
+    /// beside the rail (`pinned`), Stats sits on the plain backdrop and keeps its 12 pt scroll inset.
+    static func scrollTopInset(pinned: Bool) -> CGFloat { pinned ? 12 : HomeFeedPage.topInset }
     static func columns(width: Double) -> Int { width >= twoColumnsFrom ? 2 : 1 }
 }
 

@@ -175,12 +175,7 @@ final class MockAPIClient: APIClient {
         if seed, let n = ProcessInfo.processInfo.environment["LULL_STATS_HISTORY"].flatMap(Int.init), n > 0 { seedHistory(days: n) }
         // LULL_BOTTLE_HISTORY=n: n finished 120 ml bottles (>= 36 h before now, no sleeps), for UI tests exercising LUL-137's >=3-bottles-in-7d rule.
         if seed, let n = ProcessInfo.processInfo.environment["LULL_BOTTLE_HISTORY"].flatMap(Int.init), n > 0 {
-            let now = clock()
-            for i in 0..<n {
-                let a = now.addingTimeInterval(-Double(36 + i * 4) * 3600)
-                put(EventDTO(id: "seed-bottle-hist-\(i)", type: EventKind.bottle, start: a, end: a,
-                             payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: a))
-            }
+            seedBottleHistory(count: n)
         }
         // LULL_PLAN_NIGHT=open|none: the plan carries `night` (open from the seeded night sleep, or null), like the server that has the field.
         if let planNight, seed {
@@ -1245,9 +1240,20 @@ final class MockAPIClient: APIClient {
     }
 
 
+    /// LULL_BOTTLE_HISTORY=n: seeds n finished 120 ml bottles (>= 36 h before now) for LUL-137's >=3-bottles-in-7d rule.
+    func seedBottleHistory(count: Int) {
+        guard count > 0 else { return }
+        let now = clock()
+        for i in 0..<count {
+            let a = now.addingTimeInterval(-Double(36 + i * 4) * 3600)
+            put(EventDTO(id: "seed-bottle-hist-\(i)", type: EventKind.bottle, start: a, end: a,
+                         payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: a))
+        }
+    }
+
     /// LULL_DEMO=day|replan: the App Store screenshot demo family (`ScreenshotDemo`): Arden's day at 3:30 PM, logged by Alex (this phone)
     /// and Sam, with the authored re-plan made after his short morning nap. `replan`: Home also shows the planner's re-plan line.
-    /// Replaces the seeded day (history from LULL_STATS_HISTORY stays); the plan rows still to come are served exactly as authored.
+    /// Replaces the seeded day (history from LULL_STATS_HISTORY and LULL_BOTTLE_HISTORY stays); the plan rows still to come are served exactly as authored.
     func useScreenshotDemo(replan: Bool) {
         let now = clock()
         guard let demo = try? ScreenshotDemo.replan() else { return }
@@ -1256,8 +1262,10 @@ final class MockAPIClient: APIClient {
         if let i = members.firstIndex(where: { $0.id == myID }) { members[i].displayName = ScreenshotDemo.ownerName }
         members.removeAll { $0.id != myID }
         members.append(MemberDTO(id: "m-sam", displayName: ScreenshotDemo.caregiverName, role: .caregiver))
-        // the seeded day goes (its ids are "seed-…" and the seeded night's and open nap's UUIDs)
-        for id in stored.keys where id.hasPrefix("seed-") || id == Self.seedNightID || id == Self.seedOpenNapID { stored.removeValue(forKey: id) }
+        // the seeded day goes (its ids are "seed-…" and the seeded night's and open nap's UUIDs); bottle history stays (LUL-137 / LUL-150)
+        for id in stored.keys where (id.hasPrefix("seed-") && !id.hasPrefix("seed-bottle-hist-")) || id == Self.seedNightID || id == Self.seedOpenNapID {
+            stored.removeValue(forKey: id)
+        }
         func e(_ id: String, _ type: String, _ start: Date, _ end: Date?, _ p: [String: JSONValue], by member: String = "m-me",
                source: String = "tap", planned: PlanRow? = nil) {
             // a bottle was last written when it was logged, not now (BottleFollowUp reads a recent write as a late log, LUL-81)
