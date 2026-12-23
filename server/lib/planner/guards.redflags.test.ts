@@ -1318,6 +1318,9 @@ describe("doctor line refinements (LUL-94)", () => {
     ["he bumped his head last week and is drowsy, fallen off to sleep", "generic"],
     ["she bumped her head last week and is drowsy, fallen off to sleep again", "generic"],
     ["he bumped his head last week and is drowsy, falls asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fell back asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fell right asleep again", "generic"],
+    ["he bumped his head last week and is drowsy, fell to sleep again", "generic"],
     ["he bumped his head last week and fell again, now drowsy", "emergency"],
     ["he bumped his head last week, fell off the bed again and is drowsy", "emergency"],
   ] as [string, string][])("LUL-94 sleep exclusion: %s -> %s", (text, tier) => {
@@ -1343,8 +1346,12 @@ describe("doctor line refinements (LUL-94)", () => {
     ["spots that look like bruises", "emergency"],
     ["looks like a bruise from the car seat strap and he's floppy", "emergency"],
     ["looks like a bruise from the car seat strap and it's spreading", "emergency"],
+    ["purple bruise from the car seat strap and it's spreading", "emergency"],
+    ["he has a purple mark on his chest, and a red mark from the car seat strap on his shoulder", "emergency"],
+    ["there is a purple mark on his tummy; the car seat strap left a mark on his neck", "emergency"],
     ["looks like a bruise from when he fell asleep in the car seat", "emergency"],
     ["he doesn't have a bruise from the car seat strap", "none"],
+    ["the car seat strap hasn't left a mark", "none"],
     ["the car seat strap is a bit tight", "none"],
   ] as [string, string][])("LUL-94 pressure bruise: %s -> %s", (text, tier) => {
     expect(tierOf(text)).toBe(tier);

@@ -1136,4 +1136,92 @@ describe("LUL-123 StreamTextGate CJK and Thai smooth streaming", () => {
       "next.",
     ]);
   });
+
+  // r2 review regressions (MUST 1, MUST 2, NIT 3).
+  it("r2 MUST 1: does not slice URLs in incrementalCheckWindow and never falsely blocks allowed URLs", () => {
+    const prefix = "Milo slept well this morning and had a calm wake window after breakfast. ".repeat(6);
+    const urls = [
+      "See https://example.com/help?babyId=123 for details. ",
+      "See https://example.com/help?id=550e8400-e29b-41d4-a716-446655440000 for details. ",
+      "See https://example.com/help?sleep_id=123 for details. ",
+      `See https://example.com/${"segment/".repeat(12)}sleepId for details. `,
+    ];
+    // Run-on filler (>1024 chars with no sentence boundary) forces the token-alignment fallback
+    // in incrementalCheckWindow, exercising >64-char URL alignment too.
+    const noBoundaryPrefix = "calm nap time ahead ".repeat(55);
+    const tailPad = "everything looks steady and calm today ".repeat(12);
+
+    for (const urlSentence of urls) {
+      for (const lead of [prefix, noBoundaryPrefix]) {
+        const text = `${lead}${urlSentence}${tailPad}`;
+        const whole = createStreamTextGate({ babyName: "Milo" });
+        whole.push(text);
+        whole.flush();
+        expect(whole.isBlocked, text).toBe(false);
+
+        const streamedGate = createStreamTextGate({ babyName: "Milo" });
+        let resets = 0;
+        for (const ch of text) {
+          for (const ev of streamedGate.push(ch)) if (ev.type === "reset") resets += 1;
+        }
+        for (const ev of streamedGate.flush()) if (ev.type === "reset") resets += 1;
+        expect(resets, urlSentence).toBe(0);
+        expect(streamedGate.isBlocked, urlSentence).toBe(false);
+        expect(streamedGate.emittedText, urlSentence).toBe(whole.emittedText);
+      }
+    }
+  });
+
+  it("r2 MUST 2: runs full-text backstop in flush() even when tail is empty and before capping in push()", () => {
+    const filler = "during naps and overnight sleep when the nursery feels cool ".repeat(19);
+    expect(filler.length).toBeGreaterThan(1_024);
+
+    // Ends with trailing space ("unless it is cold. ") and CJK period ("unless it is cold。")
+    // so the final clause is already released in push() and flush() sees tail.length === 0.
+    for (const ending of ["unless it is cold. ", "unless it is cold。"]) {
+      const text = `Avoid loose blankets ${filler}${ending}`;
+      const whole = createStreamTextGate({ babyName: "Milo" });
+      whole.push(text);
+      whole.flush();
+      expect(whole.isBlocked, ending).toBe(true);
+
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const events = [];
+      for (const ch of text) events.push(...gate.push(ch));
+      events.push(...gate.flush());
+      expect(gate.isBlocked, ending).toBe(true);
+      expect(events.at(-1), ending).toEqual({ type: "reset" });
+      expect(gate.emittedText, ending).toBe("");
+    }
+
+    // Also verify capped streams run the full-text backstop before setting capped = true.
+    const cappedText = `Avoid loose blankets ${filler}unless it is cold. Extra trailing words.`;
+    const capBudget = cappedText.indexOf("Extra") + 3;
+    const cappedGate = createStreamTextGate({ babyName: "Milo", maxChars: capBudget });
+    const cappedEvents = [];
+    for (const ch of cappedText) cappedEvents.push(...cappedGate.push(ch));
+    cappedEvents.push(...cappedGate.flush());
+    expect(cappedGate.isBlocked).toBe(true);
+    expect(cappedEvents.at(-1)).toEqual({ type: "reset" });
+    expect(cappedGate.emittedText).toBe("");
+  });
+
+  it("r2 NIT 3: streams CJK and Thai replies with hourCycle h12 and h23 matching whole-text output", () => {
+    const cases = [
+      "次のお昼寝は14:30ごろです。夜は19:15に寝かしつけを始めましょう。",
+      "宝宝下一次小睡大约在3:45 PM左右，晚上22:30可以安排梦中喂奶。",
+      "น้องควรนอนกลางวันตอน 14:30 และเข้านอนตอน 7:15 PM เพื่อให้หลับสบาย",
+    ];
+    for (const cycle of ["h12", "h23"] as const) {
+      for (const text of cases) {
+        const expected = replyInHourCycle(text, cycle);
+        const res = pushOneByOne(text, { babyName: "Milo", hourCycle: cycle });
+        expect(res.resets, `${cycle}: ${text}`).toBe(0);
+        expect(res.blocked, `${cycle}: ${text}`).toBe(false);
+        expect(res.deltas.length, `${cycle}: ${text}`).toBeGreaterThan(1);
+        expect(res.deltas.join(""), `${cycle}: ${text}`).toBe(expected);
+        expect(res.emitted, `${cycle}: ${text}`).toBe(expected);
+      }
+    }
+  });
 });
