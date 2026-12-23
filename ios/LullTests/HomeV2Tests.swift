@@ -1266,4 +1266,82 @@ extension HomeV2Tests {
         XCTAssertTrue(HomeModel.make(events: [shortWake], plan: openNightPlan, now: t(19, 20), calendar: cal).isNight, "paid plan.night unchanged")
         XCTAssertFalse(HomeModel.make(events: [shortWake], plan: nil, now: t(19, 20), calendar: cal).isNight, "free tier treats 30 min catnap as day")
     }
+
+    // MARK: LUL-124: Sleep within 30 min of pre-5:00 night waking counts as night (Home, Ring, Timeline, Nap Number)
+
+    func testLul124PostPreFiveWakingNightModeAndLabelsBothTiers() {
+        let s1 = ev("s1", t(20, 0), night(4, 50))
+        let open15 = ev("s2", night(5, 5), nil)
+        let open30 = ev("s2", night(5, 20), nil)
+        let open35 = ev("s2", night(5, 25), nil)
+        let done15 = ev("s2", night(5, 5), night(7, 0))
+        let nap1 = ev("nap1", night(9, 0), night(10, 0))
+
+        // Paid plan whose night was closed at 04:50 by clock at 05:02 (before baby fell back asleep at 05:05/05:20/05:25)
+        var paidClosed = planWithBedtime(19, 30)
+        paidClosed.createdAt = night(5, 2)
+        paidClosed.night = NightDTO(sleepEventId: "s1", startedAt: t(20, 0), endedAt: night(4, 50))
+        paidClosed.nightKnown = true
+
+        for (label, p) in [("free", nil as PlanDTO?), ("paid-closed-at-502", paidClosed)] {
+            // 04:50 -> 05:05 (15 min): night, closeAt is same morning 05:00 (not next day's 05:00!), WakeKind is .upForTheDay
+            let h15 = HomeModel.make(events: [s1, open15], plan: p, now: night(5, 10), calendar: cal)
+            XCTAssertTrue(h15.isNight, "\(label): 05:05 after 04:50 waking is night")
+            XCTAssertEqual(h15.nightCloseAt, night(5, 0), "\(label): closeAt stays same-morning 05:00")
+            XCTAssertEqual(WakeKind.of(h15, now: night(5, 10)), .upForTheDay, "\(label): past 03:30 shows Up for the day")
+            XCTAssertTrue(DayRingGeometry.make(events: [s1, open15], plan: p, now: night(5, 10), calendar: cal).isNight, "\(label): ring agrees")
+
+            // 04:50 -> 05:20 (30 min inclusive): night
+            let h30 = HomeModel.make(events: [s1, open30], plan: p, now: night(5, 22), calendar: cal)
+            XCTAssertTrue(h30.isNight, "\(label): 05:20 (30 min) is night")
+            XCTAssertEqual(h30.nightCloseAt, night(5, 0), "\(label): closeAt stays same-morning 05:00")
+
+            // 04:50 -> 05:25 (35 min): nap (day mode!)
+            let h35 = HomeModel.make(events: [s1, open35], plan: p, now: night(5, 30), calendar: cal)
+            XCTAssertFalse(h35.isNight, "\(label): 05:25 (35 min) is a nap")
+            XCTAssertFalse(DayRingGeometry.make(events: [s1, open35], plan: p, now: night(5, 30), calendar: cal).isNight, "\(label): ring day")
+
+            // Once 05:05-07:00 finishes at 07:00, Home returns to day mode at 07:05 (not stuck in night mode!)
+            let hAfter = HomeModel.make(events: [s1, done15], plan: p, now: night(7, 5), calendar: cal)
+            XCTAssertFalse(hAfter.isNight, "\(label): 07:05 after 05:05-07:00 wake is day")
+
+            // Waking at 05:10 -> 05:15 sleep: nap
+            let s1Late = ev("s1", t(20, 0), night(5, 10))
+            let openLate = ev("s2", night(5, 15), nil)
+            XCTAssertFalse(HomeModel.make(events: [s1Late, openLate], plan: p, now: night(5, 20), calendar: cal).isNight, "\(label): 05:10 -> 05:15 is nap")
+
+            // Deleted 04:50 waking -> 05:05 sleep: nap
+            var s1Del = s1; s1Del.deleted = true
+            XCTAssertFalse(HomeModel.make(events: [s1Del, open15], plan: p, now: night(5, 10), calendar: cal).isNight, "\(label): deleted waking ignored")
+
+            // day_start at 04:55 between 04:50 and 05:05: nap
+            let ds = EventDTO(id: "ds1", type: EventKind.dayStart, start: night(4, 55), updatedAt: night(4, 55))
+            XCTAssertFalse(HomeModel.make(events: [s1, ds, open15], plan: p, now: night(5, 10), calendar: cal).isNight, "\(label): day_start breaks continuation")
+        }
+
+        // Regression: calling HomeModel.nightStatus with default events: nil preserves sleeps context for fresh post-waking sleep
+        let statusWithoutEvents = HomeModel.nightStatus(sleeps: [s1, open15], openSleep: open15, plan: paidClosed, now: night(5, 10), calendar: cal)
+        XCTAssertTrue(statusWithoutEvents.night, "nightStatus omitting events keeps sleeps context for 04:50 -> 05:05")
+        XCTAssertEqual(statusWithoutEvents.closeAt, night(5, 0))
+
+        // Regression: LUL-46 post-canWake resettle stays night even when plan.nightKnown == true with open plan.night
+        var openMorningPlan = morningPlan()
+        openMorningPlan.night = NightDTO(sleepEventId: "n1", startedAt: t(19, 10), endedAt: nil)
+        openMorningPlan.nightKnown = true
+        let lul46Ev = [ev("n1", t(19, 10), night(5, 20)), ev("n2", night(5, 35), nil)]
+        XCTAssertTrue(HomeModel.make(events: lul46Ev, plan: openMorningPlan, now: night(5, 40), calendar: cal).isNight,
+                      "LUL-46: post-canWake resettle stays night when plan.night is open")
+
+        // TodayTimeline & PadNapDetail parity on both free and paid tiers: 05:05-07:00 is "Night sleep", 09:00-10:00 is "Nap 1"
+        let baby = BabyRef(name: "Arden", pronoun: .they)
+        let morningEvents = [s1, done15, nap1]
+        for (label, p) in [("free", nil as PlanDTO?), ("paid", paidClosed)] {
+            XCTAssertNil(PadNapDetail.napNumber(of: done15, events: morningEvents, plan: p, calendar: cal), "\(label): 05:05-07:00 has no nap number")
+            XCTAssertEqual(PadNapDetail.napNumber(of: nap1, events: morningEvents, plan: p, calendar: cal), 1, "\(label): 09:00-10:00 is Nap 1")
+            let sections = TodayTimeline.sections(events: morningEvents, plan: p, now: night(10, 30), calendar: cal, baby: baby)
+            let entries = sections.flatMap(\.entries)
+            XCTAssertEqual(entries.first(where: { $0.id == "sleep-s2" })?.title, "Night sleep", "\(label): TodayTimeline labels 05:05-07:00 as Night sleep")
+            XCTAssertEqual(entries.first(where: { $0.id == "sleep-nap1" })?.title, "Nap 1", "\(label): TodayTimeline labels 09:00-10:00 as Nap 1")
+        }
+    }
 }

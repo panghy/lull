@@ -683,4 +683,108 @@ import XCTest
         XCTAssertFalse(NightSleepRule.isOpenNight(sleep("2026-11-01T17:30", nil, la), now: t("2026-11-01T21:59", la), calendar: la))
         XCTAssertTrue(NightSleepRule.isOpenNight(sleep("2026-11-01T17:30", nil, la), now: t("2026-11-01T22:00", la), calendar: la))
     }
+
+    // MARK: LUL-124: Sleep within 30 min of pre-5:00 night waking counts as night (parity with server)
+
+    func testLul124PostPreFiveWakingSharedParityFixtures() {
+        var ny = Calendar(identifier: .gregorian)
+        ny.timeZone = TimeZone(identifier: "America/New_York")!
+
+        func s1(_ end: String, deleted: Bool = false) -> EventDTO {
+            EventDTO(id: "s1", type: EventKind.sleep, start: t("2026-12-07T20:00", ny), end: t("2026-12-08T\(end)", ny),
+                     updatedAt: t("2026-12-08T04:52", ny), deleted: deleted)
+        }
+        func s2(_ start: String, _ end: String?, id: String = "s2") -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: t("2026-12-08T\(start)", ny), end: end.map { t("2026-12-08T\($0)", ny) },
+                     updatedAt: t("2026-12-08T\(start)", ny))
+        }
+        let paidPlan = PlanDTO(
+            rows: [PlanRow(id: "bed", kind: PlanKind.bedtime,
+                           earliest: t("2026-12-07T19:15", ny), likely: t("2026-12-07T19:30", ny), latest: t("2026-12-07T19:45", ny))],
+            dayStart: nil,
+            createdAt: t("2026-12-07T14:00", ny)
+        )
+
+        struct Case {
+            let label: String
+            let events: [EventDTO]
+            let candidate: EventDTO
+            let expectNight: Bool
+            let expectedNightMinOnDec8: Double
+            let expectedNapMinOnDec8: Double
+        }
+
+        let c15 = s2("05:05", "07:00")
+        let c30 = s2("05:20", "06:45")
+        let c35 = s2("05:25", "06:45")
+        let c30m1s = EventDTO(id: "s2", type: EventKind.sleep, start: t("2026-12-08T05:20", ny).addingTimeInterval(1),
+                              end: t("2026-12-08T06:30", ny), updatedAt: t("2026-12-08T05:20", ny))
+        let c500 = s2("05:15", "06:30")
+        let c510 = s2("05:15", "06:30")
+        let cDel = s2("05:05", "07:00")
+        let cDs = s2("05:05", "07:00")
+        let ds455 = EventDTO(id: "ds1", type: EventKind.dayStart, start: t("2026-12-08T04:55", ny), updatedAt: t("2026-12-08T04:55", ny))
+
+        let cases: [Case] = [
+            Case(label: "04:50 -> 05:05 (15 min) = night", events: [s1("04:50"), c15], candidate: c15,
+                 expectNight: true, expectedNightMinOnDec8: 290 + 115, expectedNapMinOnDec8: 0),
+            Case(label: "04:50 -> 05:20 (30 min inclusive) = night", events: [s1("04:50"), c30], candidate: c30,
+                 expectNight: true, expectedNightMinOnDec8: 290 + 85, expectedNapMinOnDec8: 0),
+            Case(label: "04:50 -> 05:25 (35 min) = nap", events: [s1("04:50"), c35], candidate: c35,
+                 expectNight: false, expectedNightMinOnDec8: 290, expectedNapMinOnDec8: 80),
+            Case(label: "04:50:00 -> 05:20:01 (30m01s) = nap", events: [s1("04:50"), c30m1s], candidate: c30m1s,
+                 expectNight: false, expectedNightMinOnDec8: 290, expectedNapMinOnDec8: 70 - 1.0 / 60.0),
+            Case(label: "05:00 -> 05:15 (waking >= 05:00) = nap", events: [s1("05:00"), c500], candidate: c500,
+                 expectNight: false, expectedNightMinOnDec8: 300, expectedNapMinOnDec8: 75),
+            Case(label: "05:10 -> 05:15 (5 min gap, waking >= 05:00) = nap", events: [s1("05:10"), c510], candidate: c510,
+                 expectNight: false, expectedNightMinOnDec8: 310, expectedNapMinOnDec8: 75),
+            Case(label: "deleted 04:50 waking -> 05:05 = nap", events: [s1("04:50", deleted: true), cDel], candidate: cDel,
+                 expectNight: false, expectedNightMinOnDec8: 0, expectedNapMinOnDec8: 115),
+            Case(label: "day_start 04:55 between 04:50 and 05:05 = nap", events: [s1("04:50"), ds455, cDs], candidate: cDs,
+                 expectNight: false, expectedNightMinOnDec8: 290, expectedNapMinOnDec8: 115),
+        ]
+
+        let d8Window = StatsEngine.window(containing: t("2026-12-08T12:00", ny), boundary: .midnight, events: [], calendar: ny)
+        let evalNow = t("2026-12-09T12:00", ny)
+
+        for c in cases {
+            XCTAssertEqual(NightSleepRule.isFinishedNight(c.candidate, in: c.events, calendar: ny), c.expectNight, "isFinishedNight: \(c.label)")
+            XCTAssertEqual(NightSleepRule.isContinuation(startingAt: c.candidate.start, in: c.events, calendar: ny), c.expectNight, "isContinuation: \(c.label)")
+            XCTAssertEqual(HomeModel.isNightSleep(c.candidate, plan: nil, events: c.events, now: evalNow, calendar: ny), c.expectNight, "free isNightSleep: \(c.label)")
+            XCTAssertEqual(HomeModel.isNightSleep(c.candidate, plan: paidPlan, events: c.events, now: evalNow, calendar: ny), c.expectNight, "paid isNightSleep: \(c.label)")
+
+            let openCand = EventDTO(id: c.candidate.id, type: EventKind.sleep, start: c.candidate.start, end: nil, updatedAt: c.candidate.start)
+            let openEvents = Array(c.events.dropLast()) + [openCand]
+            let openNow = c.candidate.start.addingTimeInterval(10 * 60)
+            XCTAssertEqual(NightSleepRule.isOpenNight(openCand, in: openEvents, now: openNow, calendar: ny), c.expectNight, "isOpenNight: \(c.label)")
+            XCTAssertEqual(HomeModel.isNightSleep(openCand, plan: paidPlan, events: openEvents, now: openNow, calendar: ny), c.expectNight, "paid open isNightSleep: \(c.label)")
+
+            let stats = StatsEngine.day(d8Window, events: c.events, now: evalNow, calendar: ny)
+            XCTAssertEqual(stats.napCount, c.expectNight ? 0 : 1, "Stats napCount: \(c.label)")
+            XCTAssertEqual(stats.night, c.expectedNightMinOnDec8 * 60, accuracy: 1.5, "Stats night: \(c.label)")
+            XCTAssertEqual(stats.naps, c.expectedNapMinOnDec8 * 60, accuracy: 1.5, "Stats naps: \(c.label)")
+        }
+
+        // Wake-to-wake boundary: 04:50 -> 05:05-07:00 ends the night at 07:00; 04:50 -> 05:25-06:45 ends the night at 04:50
+        XCTAssertEqual(StatsEngine.wake(on: t("2026-12-08T12:00", ny), events: [s1("04:50"), c15], calendar: ny), t("2026-12-08T07:00", ny))
+        XCTAssertEqual(StatsEngine.wake(on: t("2026-12-08T12:00", ny), events: [s1("04:50"), c35], calendar: ny), t("2026-12-08T04:50", ny))
+
+        // No chaining past 05:00 & LUL-156 evening catnap stays intact on the same day
+        let chainNight = s2("05:05", "05:25", id: "s2")
+        let chainNap = s2("05:40", "06:30", id: "s3")
+        let morningNap = s2("09:00", "10:00", id: "s4")
+        let eveningCatnap = s2("18:40", "19:15", id: "s5")
+        let fullDay = [s1("04:50"), chainNight, chainNap, morningNap, eveningCatnap]
+        XCTAssertTrue(NightSleepRule.isFinishedNight(chainNight, in: fullDay, calendar: ny))
+        XCTAssertFalse(NightSleepRule.isFinishedNight(chainNap, in: fullDay, calendar: ny), "must not chain after 05:25 >= 05:00")
+        XCTAssertFalse(NightSleepRule.isFinishedNight(morningNap, in: fullDay, calendar: ny), "morning nap unaffected")
+        XCTAssertFalse(NightSleepRule.isFinishedNight(eveningCatnap, in: fullDay, calendar: ny), "LUL-156 evening catnap stays a nap")
+        let fullStats = StatsEngine.day(d8Window, events: fullDay, now: evalNow, calendar: ny)
+        XCTAssertEqual(fullStats.napCount, 3)
+        XCTAssertEqual(fullStats.night, (290 + 20) * 60, accuracy: 1.0)
+
+        // Second pre-5:00 waking: 20:00-04:30, 04:35-04:50, 05:05-07:00 -> all night
+        let s2nd = [s1("04:30"), s2("04:35", "04:50", id: "s1b"), c15]
+        XCTAssertTrue(NightSleepRule.isFinishedNight(c15, in: s2nd, calendar: ny))
+    }
 }
