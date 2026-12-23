@@ -415,9 +415,12 @@ const hasReply = (turn: ChatRow[]) =>
 export interface HistoryWithBoundary {
   messages: ModelMessage[];
   /**
-   * Number of leading messages produced from older compacted record turns strictly before the
-   * first full turn. This leading slice stays byte-identical on the next turn until compaction,
-   * making it the maximal immutable history cache boundary.
+   * Number of leading messages produced from all turns strictly before the rolling `FULL_TURNS`
+   * tail (`index < Math.max(0, turns.length - FULL_TURNS)`), including older compacted record
+   * turns and any older pinned full parent-initiated chat turn before the tail. This leading
+   * slice stays byte-identical across consecutive plan turns (and during the next parent chat
+   * turn before its reply is stored) until a newer replied parent turn replaces the pinned turn
+   * or compaction runs.
    */
   stablePrefixCount: number;
 }
@@ -428,8 +431,9 @@ export function historyMessagesWithBoundary(
   withTools = true,
 ): HistoryWithBoundary {
   const turns = splitTurns(rows).slice(-MAX_UNCOMPACTED_TURNS);
+  const tailFullStart = Math.max(0, turns.length - FULL_TURNS);
   const fullIndices = new Set<number>();
-  for (let i = Math.max(0, turns.length - FULL_TURNS); i < turns.length; i += 1) {
+  for (let i = tailFullStart; i < turns.length; i += 1) {
     fullIndices.add(i);
   }
   for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -441,21 +445,22 @@ export function historyMessagesWithBoundary(
   }
   const messages: ModelMessage[] = [];
   let stablePrefixCount = 0;
-  let sawFull = false;
   for (let index = 0; index < turns.length; index += 1) {
     const turn = turns[index]!;
     if (fullIndices.has(index)) {
-      sawFull = true;
       for (const row of turn) {
         if (!withTools && (row.kind === "tool_call" || row.kind === "tool_result")) continue;
         const msg = modelMessage(row, timeZone);
-        if (msg) messages.push(msg);
+        if (msg) {
+          messages.push(msg);
+          if (index < tailFullStart) stablePrefixCount += 1;
+        }
       }
     } else {
       const record = recordOfTurn(turn, timeZone);
       if (record) {
         messages.push(record);
-        if (!sawFull) stablePrefixCount += 1;
+        if (index < tailFullStart) stablePrefixCount += 1;
       }
     }
   }
