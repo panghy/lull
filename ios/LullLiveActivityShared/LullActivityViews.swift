@@ -483,26 +483,30 @@ struct LullIslandCompactLeading: View {
     }
 }
 
-/// LUL-57: the Island's timer, by the timer's own rule: "45:12" under an hour, "2:14:05" over. Its slot is pinned to the widest case
-/// ("0:00:00", a hidden placeholder under the live text), so the Island never jumps at the hour or every second. Both directions are
-/// native timer text: count-ups over a range just under ten hours (not the Lock Screen's 18, which reserves "18:00:00"); countdowns stop
-/// at 0:00, where the card hands over to its due or overdue state, never a minus. Paused, the still feeding time.
+/// LUL-57 / LUL-152: the Island's timer, by the timer's own rule: "45:12" under an hour, "2:14:05" over. Its hidden placeholder is sized
+/// by digit class ("00:00" under an hour, "0:00:00" at 1 h+), and the live text is centered inside the slot (`ZStack(alignment: .center)`
+/// plus `.multilineTextAlignment(.center)`) so short timers never drift right or left in the vertical pill or compact trailing slot.
+/// Both directions are native timer text: count-ups over a range just under ten hours (not the Lock Screen's 18, which reserves
+/// "18:00:00"); countdowns stop at 0:00, where the card hands over to its due or overdue state, never a minus. Paused, the still feeding time.
 struct LullIslandTimerText: View {
     let timer: LullActivityPresentation.IslandTimer
+    var now: Date = Date()
     static let font = Font.system(size: 13, weight: .semibold, design: .rounded)
-    /// The widest the timer reads (under ten hours): the slot's width.
-    static let widest = "0:00:00"
+    /// The widest the timer reads (under ten hours): the slot's width at 1 h+.
+    nonisolated static let widest = "0:00:00"
+    /// The widest the timer reads under an hour: the slot's width for mm:ss.
+    nonisolated static let shortPlaceholder = "00:00"
     /// How long a count-up runs: just under ten hours, so its reserved width is "0:00:00" (never "10:00:00"); a card goes stale well before.
     nonisolated static let countUpSpan: TimeInterval = 10 * 3600 - 1
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            Text(Self.widest).hidden()
+        ZStack(alignment: .center) {
+            Text(Self.placeholder(for: timer, now: now)).hidden()
             switch timer {
             case .countUp(let from):
                 Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false)
             case .countDown(let to):
-                Text(timerInterval: Self.countdownRange(to: to, now: Date()), countsDown: true)
+                Text(timerInterval: Self.countdownRange(to: to, now: now), countsDown: true)
             case .paused(let seconds):
                 Text(Self.label(seconds: seconds))
             case .none:
@@ -513,6 +517,21 @@ struct LullIslandTimerText: View {
         .monospacedDigit()
         .lineLimit(1)
         .minimumScaleFactor(0.75)
+        .multilineTextAlignment(.center)
+    }
+
+    /// LUL-152: digit-class placeholder — "00:00" when under an hour (`< 3600` s) or `.none`, "0:00:00" at 1 h+.
+    nonisolated static func placeholder(for timer: LullActivityPresentation.IslandTimer, now: Date = Date()) -> String {
+        switch timer {
+        case .countUp(let from):
+            return max(0, now.timeIntervalSince(from)) < 3600 ? shortPlaceholder : widest
+        case .countDown(let to):
+            return max(0, to.timeIntervalSince(now)) < 3600 ? shortPlaceholder : widest
+        case .paused(let seconds):
+            return seconds < 3600 ? shortPlaceholder : widest
+        case .none:
+            return shortPlaceholder
+        }
     }
 
     /// `now...to`, or an empty range at `to` once it has passed: never reversed (a reversed range traps), so the countdown rests at 0:00.
@@ -530,7 +549,7 @@ struct LullIslandCompactTrailing: View {
             if p.undo != nil {
                 Text("Undo").font(LullIslandTimerText.font).lineLimit(1).minimumScaleFactor(0.75)
             } else {
-                LullIslandTimerText(timer: p.islandTimer).multilineTextAlignment(.trailing)
+                LullIslandTimerText(timer: p.islandTimer)
             }
         }
         .foregroundStyle(p.tint.color)

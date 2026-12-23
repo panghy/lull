@@ -95,4 +95,72 @@ import SwiftUI
         let trailing = try section(views, from: "struct LullIslandCompactTrailing: View", to: "/// Minimal:")
         XCTAssertFalse(trailing.contains(".multilineTextAlignment(.trailing)"), "LullIslandCompactTrailing must not force trailing text alignment")
     }
+
+    // MARK: Digit-class placeholder unit tests
+
+    func testPlaceholderByDigitClass() {
+        let now = Date(timeIntervalSince1970: 1_796_752_800)
+        XCTAssertEqual(LullIslandTimerText.shortPlaceholder, "00:00")
+        XCTAssertEqual(LullIslandTimerText.widest, "0:00:00")
+
+        // Count-up < 1 h -> "00:00"
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now.addingTimeInterval(15)), now: now), "00:00", "future start clamps to 0")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now), now: now), "00:00", "0:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now.addingTimeInterval(-(4 * 60 + 51))), now: now), "00:00", "4:51")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now.addingTimeInterval(-(45 * 60 + 12))), now: now), "00:00", "45:12")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now.addingTimeInterval(-(59 * 60 + 59))), now: now), "00:00", "59:59")
+
+        // Count-up >= 1 h -> "0:00:00"
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now.addingTimeInterval(-3600)), now: now), "0:00:00", "1:00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countUp(from: now.addingTimeInterval(-(2 * 3600 + 14 * 60 + 5))), now: now), "0:00:00", "2:14:05")
+
+        // Count-down < 1 h and past target -> "00:00"
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now.addingTimeInterval(-90)), now: now), "00:00", "past target")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now), now: now), "00:00", "0:00 remaining")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now.addingTimeInterval(4 * 60 + 51)), now: now), "00:00", "4:51 remaining")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now.addingTimeInterval(45 * 60 + 12)), now: now), "00:00", "45:12 remaining")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now.addingTimeInterval(59 * 60 + 59)), now: now), "00:00", "59:59 remaining")
+
+        // Count-down >= 1 h -> "0:00:00"
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now.addingTimeInterval(3600)), now: now), "0:00:00", "1:00:00 remaining")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .countDown(to: now.addingTimeInterval(2 * 3600 + 14 * 60 + 5)), now: now), "0:00:00", "2:14:05 remaining")
+
+        // Paused < 3600 -> "00:00"; >= 3600 -> "0:00:00"
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: -5), now: now), "00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: 0), now: now), "00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: 4 * 60 + 51), now: now), "00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: 754), now: now), "00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: 3599), now: now), "00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: 3600), now: now), "0:00:00")
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .paused(seconds: 2 * 3600 + 14 * 60 + 5), now: now), "0:00:00")
+
+        // None -> "00:00"
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: .none, now: now), "00:00")
+    }
+
+    func testDeterministicNowInitializerSizesTimerByDigitClass() {
+        let now = Date(timeIntervalSince1970: 1_796_752_800)
+        let shortPin = fittedWidth(Text(LullIslandTimerText.shortPlaceholder).font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+        let widePin = fittedWidth(Text(LullIslandTimerText.widest).font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+
+        let wUnder = fittedWidth(LullIslandTimerText(timer: .countDown(to: now.addingTimeInterval(4 * 60 + 51)), now: now))
+        let wOver = fittedWidth(LullIslandTimerText(timer: .countDown(to: now.addingTimeInterval(2 * 3600 + 14 * 60 + 5)), now: now))
+        let wNone = fittedWidth(LullIslandTimerText(timer: .none, now: now))
+
+        XCTAssertEqual(wUnder, shortPin, accuracy: 0.5)
+        XCTAssertEqual(wOver, widePin, accuracy: 0.5)
+        XCTAssertEqual(wNone, shortPin, accuracy: 0.5)
+        XCTAssertLessThan(wUnder, wOver)
+    }
+
+    func testUndoCompactTrailingIsUnchanged() {
+        var s = base(.nap)
+        s.startedAt = sec(Date().addingTimeInterval(-300))
+        s.localUndo = UndoBanner(token: "tok", label: "Asleep logged", actionKind: "asleep", targetEventIds: [], expiresAt: 0)
+        let p = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
+        let wUndo = fittedWidth(LullIslandCompactTrailing(p: p))
+        let wExpected = fittedWidth(Text("Undo").font(LullIslandTimerText.font).lineLimit(1).minimumScaleFactor(0.75))
+        XCTAssertEqual(wUndo, wExpected, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(wUndo, 52)
+    }
 }

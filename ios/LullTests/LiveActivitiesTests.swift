@@ -1710,27 +1710,47 @@ import SwiftUI
     }
 
     /// The count-up reserved room for "18:00:00" in a fixed 56 pt, so the timer was cut off. Now it follows the timer's own rule ("45:12"
-    /// under an hour, "2:14:05" over), at 13 pt rounded, in a slot pinned to its widest case ("0:00:00"), so the Island never jumps at the
-    /// hour or every second, and fits the compact trailing slot. The check is on what is drawn: an offset text ("2 hours, 14 minutes"), or
-    /// a range reserving "18:00:00", is wider.
+    /// under an hour, "2:14:05" over), at 13 pt rounded, with a digit-class placeholder ("00:00" under 1 h, "0:00:00" at 1 h+, LUL-152)
+    /// so under-hour timers stay centered without jitter and 1 h+ timers still fit the compact trailing slot (<= 52 pt).
     func testTheIslandTimerIsPinnedToItsWidestCaseAndFits() throws {
         let faces = try islandFaces()
         let soon = try XCTUnwrap(faces.first { $0.0 == "under-60m" }?.1), long = try XCTUnwrap(faces.first { $0.0 == "60m-plus" }?.1)
         guard case .countDown = soon.islandTimer else { return XCTFail("a countdown: \(soon.islandTimer)") }
         guard case .countUp = long.islandTimer else { return XCTFail("a count-up: \(long.islandTimer)") }
-        let pin = fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+        let shortPin = fittedWidth(Text(LullIslandTimerText.shortPlaceholder).font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+        let pin = fittedWidth(Text(LullIslandTimerText.widest).font(LullIslandTimerText.font).monospacedDigit().lineLimit(1))
+        XCTAssertLessThan(shortPin, pin, "\"00:00\" is strictly narrower than \"0:00:00\"")
         XCTAssertLessThanOrEqual(pin, 52, "the widest case fits the compact trailing slot (\(pin))")
         let w45 = fittedWidth(LullIslandCompactTrailing(p: soon)), w2h = fittedWidth(LullIslandCompactTrailing(p: long))
-        XCTAssertEqual(w45, w2h, accuracy: 0.5, "45:12 and 2:14:05 take the same width: no jump at the hour")
+        XCTAssertEqual(w45, shortPin, accuracy: 0.5, "45:00 countdown matches the \"00:00\" placeholder width")
+        XCTAssertEqual(w2h, pin, accuracy: 0.5, "2:14:05 count-up matches the \"0:00:00\" placeholder width")
+        XCTAssertLessThan(w45, w2h, "under-an-hour countdown is strictly narrower than 1 h+")
+        var fiveMin = base(.napWakeSoon)
+        fiveMin.targetKind = LullActivityTargetKind.wakeIn.rawValue
+        fiveMin.targetTimeAt = sec(Date().addingTimeInterval(5 * 60))
+        let w5 = fittedWidth(LullIslandCompactTrailing(p: LullActivityPresentation(babyId: "b", style: .full, state: fiveMin, calendar: cal)))
+        XCTAssertEqual(w5, shortPin, accuracy: 0.5, "5:00 countdown matches the \"00:00\" width")
+        XCTAssertEqual(w5, w45, accuracy: 0.5, "5:00 and 45:00 share the exact \"00:00\" width: no jitter under an hour")
         var fresh = base(.nap); fresh.startedAt = sec(Date().addingTimeInterval(-5 * 60))
-        let w5 = fittedWidth(LullIslandCompactTrailing(p: LullActivityPresentation(babyId: "b", style: .full, state: fresh, calendar: cal)))
-        XCTAssertEqual(w5, w45, accuracy: 0.5, "a count-up at 5:00 takes the same pinned width as the 45-minute countdown")
+        let freshPres = LullActivityPresentation(babyId: "b", style: .full, state: fresh, calendar: cal)
+        XCTAssertEqual(LullIslandTimerText.placeholder(for: freshPres.islandTimer), LullIslandTimerText.shortPlaceholder)
+        let wFresh = fittedWidth(LullIslandCompactTrailing(p: freshPres))
+        XCTAssertGreaterThanOrEqual(wFresh, shortPin - 0.5)
+        XCTAssertLessThanOrEqual(wFresh, pin + 1)
+        XCTAssertLessThanOrEqual(wFresh, 52)
         XCTAssertGreaterThanOrEqual(LullIslandTimerText.countUpSpan, LiveActivityProjection.activeStale,
                                     "the count-up's cap is never reached before the card goes stale")
         XCTAssertLessThan(LullIslandTimerText.countUpSpan, 10 * 3600, "under ten hours, so it never reserves more than \"0:00:00\"")
         for (name, p) in faces {
             let w = fittedWidth(LullIslandCompactTrailing(p: p))
-            XCTAssertEqual(w, pin, accuracy: 1, "\(name): pinned to \"0:00:00\" (\(w) vs \(pin))")
+            if case .countDown = p.islandTimer {
+                XCTAssertEqual(w, shortPin, accuracy: 1, "\(name): pinned to \"00:00\" (\(w) vs \(shortPin))")
+            } else if name == "60m-plus" {
+                XCTAssertEqual(w, pin, accuracy: 1, "\(name): pinned to \"0:00:00\" (\(w) vs \(pin))")
+            } else {
+                XCTAssertGreaterThanOrEqual(w, shortPin - 1, "\(name): at least \"00:00\" (\(w) vs \(shortPin))")
+                XCTAssertLessThanOrEqual(w, pin + 1, "\(name): at most \"0:00:00\" (\(w) vs \(pin))")
+            }
             XCTAssertLessThanOrEqual(w, 52, "\(name): fits the compact trailing slot whole, at 13 pt (\(w))")
         }
     }
@@ -1744,7 +1764,10 @@ import SwiftUI
         p.clock = .paused(seconds: 754)
         XCTAssertEqual(p.islandTimer, .paused(seconds: 754))
         XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
-                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1, "pinned too")
+                       fittedWidth(Text("00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1, "pinned to \"00:00\" under an hour")
+        p.clock = .paused(seconds: 2 * 3600 + 14 * 60 + 5)
+        XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
+                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1, "pinned to \"0:00:00\" at 1 h+")
     }
 
     /// A countdown stops at 0:00 and the card hands over to its due or overdue state: the range is never reversed (a target already past is
@@ -1755,13 +1778,13 @@ import SwiftUI
         XCTAssertEqual(LullIslandTimerText.countdownRange(to: ahead, now: now), now...ahead)
         XCTAssertEqual(LullIslandTimerText.countdownRange(to: past, now: now), past...past, "past: empty, at the target")
         XCTAssertEqual(LullIslandTimerText.countdownRange(to: now, now: now), now...now)
-        // drawn with a target already past: it renders (no trap) in the same pinned slot
+        // drawn with a target already past: it renders (no trap) in the under-hour "00:00" slot
         var s = base(.napWakeSoon)
         s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(Date().addingTimeInterval(-90))
         let p = LullActivityPresentation(babyId: "b", style: .full, state: s, calendar: cal)
         guard case .countDown = p.islandTimer else { return XCTFail("a countdown: \(p.islandTimer)") }
         XCTAssertEqual(fittedWidth(LullIslandCompactTrailing(p: p)),
-                       fittedWidth(Text("0:00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1)
+                       fittedWidth(Text("00:00").font(LullIslandTimerText.font).monospacedDigit().lineLimit(1)), accuracy: 1)
     }
 
     /// Minimal (two activities side by side): the ring only, never the timer's text, which could not fit its ~24 pt.
