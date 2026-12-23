@@ -91,7 +91,7 @@ enum HistoryDay {
         let naps = live.filter { s in
             guard s.type == EventKind.sleep else { return false }
             if plan != nil {
-                return !HomeModel.isNightSleep(s, plan: plan, calendar: calendar)
+                return !HomeModel.isNightSleep(s, plan: plan, events: context, now: now, calendar: calendar)
                     && !HomeModel.runsIntoTheNight(s, plan: plan, now: s.end ?? s.start, calendar: calendar)
             }
             return !NightSleepRule.isNight(s, in: context, now: now, calendar: calendar)
@@ -115,14 +115,17 @@ enum HistoryDay {
             guard let last = sleeps.filter({ $0.start < up.start }).max(by: { $0.start < $1.start }), let end = last.end, end <= up.start else { return nil }
             return last.id
         })
-        let freeNights = plan == nil ? NightSleepRule.finishedNightIDs(in: events, calendar: calendar) : []
+        let freeClosures = plan == nil ? NightSleepRule.finishedNightClosures(in: events, calendar: calendar) : [:]
         return sleeps.filter { s in
             guard let end = s.end, end > s.start, calendar.isDate(end, inSameDayAs: day), !morningWakes.contains(s.id) else { return false }
             let isNight = plan != nil
-                ? (HomeModel.isNightSleep(s, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight(s, plan: plan, now: end, calendar: calendar))
-                : freeNights.contains(s.id)
+                ? (HomeModel.isNightSleep(s, plan: plan, events: events, calendar: calendar) || HomeModel.runsIntoTheNight(s, plan: plan, now: end, calendar: calendar))
+                : freeClosures[s.id] != nil
             guard isNight else { return false }
-            return end < HomeModel.morningStarts(forStart: s.start, plan: plan, calendar: calendar)
+            let close = plan != nil
+                ? HomeModel.morningClose(forSleep: s, plan: plan, events: events, calendar: calendar)
+                : (freeClosures[s.id] ?? NightSleepRule.morningClose(after: s.start, calendar: calendar))
+            return end < close
         }.count
     }
 

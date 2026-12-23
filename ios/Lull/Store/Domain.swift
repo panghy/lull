@@ -101,7 +101,8 @@ struct HomeModel: Equatable {
     }
 
     /// Whether a sleep is night sleep.
-    /// - Paid tier (`plan != nil`): began before 5:00 AM, or from 75 minutes before the plan's bedtime row for this evening (else 6:30 PM).
+    /// - Paid tier (`plan != nil`): began before 5:00 AM, within 30 minutes of a pre-5:00 AM night waking (LUL-124),
+    ///   or from 75 minutes before the plan's bedtime row for this evening (else 6:30 PM).
     /// - Free tier (`plan == nil`): unified `NightSleepRule` (Rule A for finished sleeps, Rule B for open sleeps).
     static func isNightSleep(_ s: EventDTO, plan: PlanDTO?, events: [EventDTO] = [], now: Date? = nil, calendar: Calendar) -> Bool {
         guard let plan else {
@@ -109,6 +110,10 @@ struct HomeModel: Equatable {
         }
         let minutes = calendar.component(.hour, from: s.start) * 60 + calendar.component(.minute, from: s.start)
         if minutes < 5 * 60 { return true }
+        if !events.isEmpty,
+           NightSleepRule.postPreFiveWakingPredecessor(startingAt: s.start, excluding: s.id, in: events, calendar: calendar) != nil {
+            return true
+        }
         if let bed = eveningBedtime(for: s.start, plan: plan, calendar: calendar) { return s.start >= bed.addingTimeInterval(-75 * 60) }
         return minutes >= 18 * 60 + 30
     }
@@ -152,6 +157,17 @@ struct HomeModel: Equatable {
         let day = calendar.startOfDay(for: start)
         let fivePlus = calendar.date(byAdding: .day, value: calendar.component(.hour, from: start) < 5 ? 0 : 1, to: day) ?? day
         return calendar.date(bySettingHour: 5, minute: 0, second: 0, of: fivePlus) ?? fivePlus
+    }
+
+    /// The morning close time for a night sleep `s`. For a sleep starting at or after 5:00 AM within 30 minutes of a
+    /// pre-5:00 AM night waking (LUL-124), anchors to the predecessor's start so the close stays on the same morning
+    /// instead of advancing to tomorrow's 5:00 AM.
+    static func morningClose(forSleep s: EventDTO, plan: PlanDTO?, events: [EventDTO] = [], calendar: Calendar) -> Date {
+        if calendar.component(.hour, from: s.start) >= NightSleepRule.coreEndHour,
+           let pred = NightSleepRule.postPreFiveWakingPredecessor(startingAt: s.start, excluding: s.id, in: events, calendar: calendar) {
+            return morningStarts(forStart: pred.sleep.start, plan: plan, calendar: calendar)
+        }
+        return morningStarts(forStart: s.start, plan: plan, calendar: calendar)
     }
 
     /// Night. With a plan that carries `night` (the model's decision, the server's clock rule behind it) the night view shows exactly
@@ -198,7 +214,7 @@ struct HomeModel: Equatable {
                     return p.createdAt < begins
                 }
                 if fresh.isEmpty { return (false, nil) }
-                return clockNightStatus(sleeps: fresh, plan: plan, events: events, now: now, calendar: calendar)
+                return clockNightStatus(sleeps: fresh, plan: plan, events: events ?? sleeps, now: now, calendar: calendar)
             }
         }
         return clockNightStatus(sleeps: sleeps, plan: plan, events: events, now: now, calendar: calendar)
@@ -214,11 +230,12 @@ struct HomeModel: Equatable {
         if plan == nil {
             return freeNightStatus(events: events ?? sleeps, sleeps: sleeps, openSleep: open, now: now, calendar: calendar)
         }
+        let context = events ?? sleeps
         let openers = sleeps.filter { s in
             // display rule: how long a night stays on screen (an ended sleep for 14 h from its start); not the server's 24 h night rule
             guard s.start <= now, now.timeIntervalSince(s.start) < (s.end == nil ? 24 : 14) * 3600 else { return false }
             if let e = s.end, e.timeIntervalSince(s.start) < 20 * 60 { return false }   // a false start
-            if isNightSleep(s, plan: plan, calendar: calendar) { return true }
+            if isNightSleep(s, plan: plan, events: context, now: now, calendar: calendar) { return true }
             // a sleep that was going when the bedtime came
             return runsIntoTheNight(s, plan: plan, now: s.end ?? now, calendar: calendar)
         }
@@ -226,7 +243,7 @@ struct HomeModel: Equatable {
             let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
             return m < 5 * 60 ? (true, calendar.date(bySettingHour: 5, minute: 0, second: 0, of: now)) : (false, nil)
         }
-        let morning = morningStarts(forStart: first.start, plan: plan, calendar: calendar)
+        let morning = morningClose(forSleep: first, plan: plan, events: context, calendar: calendar)
         if open == nil && now >= morning { return (false, morning) }
         let woke = sleeps.compactMap { $0.end }.contains { $0 > first.start && $0 <= now && $0 >= morning && calendar.component(.hour, from: $0) < 12 }
         return (!woke, morning)
@@ -239,20 +256,22 @@ struct HomeModel: Equatable {
         // Rule B: open (in-progress) sleep within the 24 h display cap.
         if let open = openSleep, now.timeIntervalSince(open.start) < NightSleepRule.openDisplayCap {
             if NightSleepRule.isOpenNight(open, in: past, now: now, calendar: calendar) {
-                return (true, NightSleepRule.morningClose(after: open.start, calendar: calendar))
+                let close = NightSleepRule.continuationClose(startingAt: open.start, excluding: open.id, in: past, calendar: calendar)
+                    ?? NightSleepRule.morningClose(after: open.start, calendar: calendar)
+                return (true, close)
             }
             return (false, nil)
         }
 
         // Rule C: after waking, stay in night mode only if a finished sleep within 14 h counted as night under Rule A,
         // until 05:00 or "Up for the day" (`day_start`).
-        let nightIDs = NightSleepRule.finishedNightIDs(in: past, calendar: calendar)
+        let nightClosures = NightSleepRule.finishedNightClosures(in: past, calendar: calendar)
         let recentNights = sleeps.filter { s in
             guard let end = s.end, s.start <= now, end <= now, now.timeIntervalSince(s.start) < 14 * 3600 else { return false }
-            return nightIDs.contains(s.id)
+            return nightClosures[s.id] != nil
         }
         if let latest = recentNights.max(by: { $0.start < $1.start }) {
-            let morning = NightSleepRule.morningClose(after: latest.start, calendar: calendar)
+            let morning = nightClosures[latest.id] ?? NightSleepRule.morningClose(after: latest.start, calendar: calendar)
             let endedByDayStart = dayStarts.contains { $0 > latest.start && $0 <= now }
             if endedByDayStart || now >= morning { return (false, morning) }
             let wokeAtMorning = sleeps.compactMap(\.end).contains { $0 > latest.start && $0 <= now && $0 >= morning && calendar.component(.hour, from: $0) < 12 }
@@ -528,6 +547,8 @@ enum NightSleepRule {
     /// `[18:00, 20:00)` flip to provisional night at the earlier of `20:00` or 90 minutes elapsed.
     static let provisionalNightStartHour = 20
     static let eveningMinimum: TimeInterval = 90 * 60
+    /// Maximum awake gap after a pre-05:00 night waking for the next sleep to still count as night sleep (LUL-124).
+    static let postWakingNightWindow: TimeInterval = 30 * 60
     static let openDisplayCap: TimeInterval = 24 * 3600
 
     /// The 05:00 AM morning close for a night sleep that started at `start`.
@@ -561,31 +582,81 @@ enum NightSleepRule {
         return calendar.component(.hour, from: start) >= eveningStartHour && end.timeIntervalSince(start) >= eveningMinimum
     }
 
-    /// Rule A (finished sleeps): evaluates all non-deleted finished sleeps in `events` chronologically and returns the IDs
-    /// that count as night sleep under A.1 (core overlap), A.2 (`>= 18:00` and `>= 90 min`), or A.3 (continuation after a
-    /// Rule A night sleep ended, before the earlier of 05:00 or the next `day_start`).
-    static func finishedNightIDs(in events: [EventDTO], calendar: Calendar) -> Set<String> {
+    private static func hadSameMorningDayStart(before start: Date, endingAt end: Date, dayStarts: [Date], calendar: Calendar) -> Bool {
+        guard calendar.component(.hour, from: start) < coreEndHour else { return false }
+        let morningStart = calendar.startOfDay(for: end)
+        return dayStarts.contains { $0 >= morningStart && $0 <= start }
+    }
+
+    /// Returns the immediately preceding finished night sleep ending strictly before 05:00 local time when a sleep
+    /// starting at `start` begins within 30 minutes (`0 <= start - prevEnd <= 30 min`, inclusive) with no intervening
+    /// `day_start` (LUL-124). Matches server `postWakingNightPredecessor`.
+    static func postPreFiveWakingPredecessor(
+        startingAt start: Date,
+        excluding excludeID: String? = nil,
+        in events: [EventDTO],
+        calendar: Calendar
+    ) -> (sleep: EventDTO, close: Date)? {
+        let live = events.filter { !$0.deleted && $0.start <= start }
+        let dayStarts = live.filter { $0.type == EventKind.dayStart }.map(\.start)
+        var prev: EventDTO?
+        var prevEnd: Date?
+        for ev in live {
+            guard ev.type == EventKind.sleep, let end = ev.end, end > ev.start, end <= start else { continue }
+            if let excludeID, ev.id == excludeID { continue }
+            if prevEnd == nil || end > prevEnd! {
+                prev = ev
+                prevEnd = end
+            }
+        }
+        guard let prev, let end = prevEnd else { return nil }
+        let gap = start.timeIntervalSince(end)
+        guard gap >= 0, gap <= postWakingNightWindow else { return nil }
+        guard calendar.component(.hour, from: end) < coreEndHour else { return nil }
+        if dayStarts.contains(where: { $0 > prev.start && $0 <= start }) { return nil }
+        if hadSameMorningDayStart(before: prev.start, endingAt: end, dayStarts: dayStarts, calendar: calendar) { return nil }
+        let day = calendar.startOfDay(for: end)
+        let close = calendar.date(bySettingHour: coreEndHour, minute: 0, second: 0, of: day)
+            ?? day.addingTimeInterval(Double(coreEndHour) * 3600)
+        return (prev, close)
+    }
+
+    /// Rule A (finished sleeps): evaluates all non-deleted finished sleeps in `events` chronologically and maps each ID
+    /// that counts as night sleep under A.1 (core overlap), A.2 (`>= 18:00` and `>= 90 min`), A.3 (continuation before
+    /// 05:00 or `day_start`), or LUL-124 (within 30 min of a pre-05:00 night waking) to its night's 05:00 close time.
+    static func finishedNightClosures(in events: [EventDTO], calendar: Calendar) -> [String: Date] {
         let live = events.filter { !$0.deleted }
         let dayStarts = live.filter { $0.type == EventKind.dayStart }.map(\.start).sorted()
         let finished = live.filter { $0.type == EventKind.sleep && $0.end != nil }
             .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
 
-        var nights = Set<String>()
+        var closures: [String: Date] = [:]
         var activeNightStart: Date?
         var activeNightEnd: Date?
         var activeNightClose: Date?
 
         for s in finished {
-            guard let end = s.end else { continue }
+            guard let end = s.end, end > s.start else { continue }
             var night = isStandaloneFinishedNight(start: s.start, end: end, calendar: calendar)
+            var matchedClose: Date?
             if !night, let priorStart = activeNightStart, let priorEnd = activeNightEnd, let close = activeNightClose,
-               s.start >= priorEnd, s.start < close {
+               s.start >= priorEnd {
                 let endedByDayStart = dayStarts.contains { $0 > priorStart && $0 <= s.start }
-                if !endedByDayStart { night = true }
+                if !endedByDayStart {
+                    if s.start < close {
+                        night = true
+                        matchedClose = close
+                    } else if priorEnd < close,
+                              s.start.timeIntervalSince(priorEnd) <= postWakingNightWindow,
+                              !hadSameMorningDayStart(before: priorStart, endingAt: priorEnd, dayStarts: dayStarts, calendar: calendar) {
+                        night = true
+                        matchedClose = close
+                    }
+                }
             }
             if night {
-                nights.insert(s.id)
-                let close = morningClose(after: s.start, calendar: calendar)
+                let close = matchedClose ?? morningClose(after: s.start, calendar: calendar)
+                closures[s.id] = close
                 if let currentClose = activeNightClose, close == currentClose {
                     activeNightStart = s.start
                     activeNightEnd = max(activeNightEnd ?? end, end)
@@ -596,7 +667,13 @@ enum NightSleepRule {
                 }
             }
         }
-        return nights
+        return closures
+    }
+
+    /// Rule A (finished sleeps): evaluates all non-deleted finished sleeps in `events` chronologically and returns the IDs
+    /// that count as night sleep under A.1, A.2, A.3, or LUL-124 (within 30 min of a pre-05:00 night waking).
+    static func finishedNightIDs(in events: [EventDTO], calendar: Calendar) -> Set<String> {
+        Set(finishedNightClosures(in: events, calendar: calendar).keys)
     }
 
     /// Whether a finished sleep `sleep` counts as night under Rule A in the context of `events`.
@@ -607,21 +684,35 @@ enum NightSleepRule {
         return finishedNightIDs(in: context, calendar: calendar).contains(sleep.id)
     }
 
-    /// Whether a sleep starting at `start` is a Rule A.3 continuation of a prior finished night sleep in `events`
-    /// (ended on or before `start`, still before its 05:00 close, and with no `day_start` between them).
-    static func isContinuation(startingAt start: Date, in events: [EventDTO], calendar: Calendar) -> Bool {
+    /// Returns the morning close time if a sleep starting at `start` continues a prior finished night sleep — either
+    /// under Rule A.3 (before the prior night's 05:00 close) or LUL-124 (within 30 minutes of a pre-05:00 night waking).
+    static func continuationClose(
+        startingAt start: Date,
+        excluding excludeID: String? = nil,
+        in events: [EventDTO],
+        calendar: Calendar
+    ) -> Date? {
         let live = events.filter { !$0.deleted && $0.start <= start }
-        let nightIDs = finishedNightIDs(in: live, calendar: calendar)
-        guard !nightIDs.isEmpty else { return false }
+        let closures = finishedNightClosures(in: live, calendar: calendar)
         let dayStarts = live.filter { $0.type == EventKind.dayStart }.map(\.start)
         let priorNights = live.filter {
             guard $0.type == EventKind.sleep, let end = $0.end else { return false }
-            return end <= start && nightIDs.contains($0.id)
+            if let excludeID, $0.id == excludeID { return false }
+            return end <= start && closures[$0.id] != nil
         }
-        guard let latest = priorNights.max(by: { $0.start < $1.start }) else { return false }
-        let close = morningClose(after: latest.start, calendar: calendar)
-        guard start < close else { return false }
-        return !dayStarts.contains { $0 > latest.start && $0 <= start }
+        if let latest = priorNights.max(by: { $0.start < $1.start }),
+           let close = closures[latest.id],
+           start < close,
+           !dayStarts.contains(where: { $0 > latest.start && $0 <= start }) {
+            return close
+        }
+        return postPreFiveWakingPredecessor(startingAt: start, excluding: excludeID, in: live, calendar: calendar)?.close
+    }
+
+    /// Whether a sleep starting at `start` is a Rule A.3 continuation or LUL-124 post-waking continuation of a prior
+    /// finished night sleep in `events`.
+    static func isContinuation(startingAt start: Date, excluding excludeID: String? = nil, in events: [EventDTO], calendar: Calendar) -> Bool {
+        continuationClose(startingAt: start, excluding: excludeID, in: events, calendar: calendar) != nil
     }
 
     /// Rule B (open sleep, free tier `plan == nil`):
@@ -631,7 +722,7 @@ enum NightSleepRule {
     static func isOpenNight(_ open: EventDTO, in events: [EventDTO] = [], now: Date? = nil, calendar: Calendar) -> Bool {
         let hour = calendar.component(.hour, from: open.start)
         if hour >= provisionalNightStartHour || hour < coreEndHour { return true }
-        if isContinuation(startingAt: open.start, in: events, calendar: calendar) { return true }
+        if isContinuation(startingAt: open.start, excluding: open.id, in: events, calendar: calendar) { return true }
         guard let now, now >= open.start, now.timeIntervalSince(open.start) < openDisplayCap else { return false }
         let day = calendar.startOfDay(for: open.start)
         if hour >= eveningStartHour {
