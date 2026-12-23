@@ -171,32 +171,52 @@ import XCTest
         let nov29 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 12)))
         let sel = HistorySelection(today: nov29, calendar: cal)
 
-        func measureWeekRow(width: CGFloat, typeSize: DynamicTypeSize) async throws -> CGRect {
+        func measureWeekLabel(width: CGFloat, typeSize: DynamicTypeSize) async throws -> CGRect {
             let view = HistoryWeekRow(selection: sel, today: nov29, calendar: cal, marked: [], showCalendar: .constant(false),
                                       calendarIsPopover: true) { EmptyView() }
                 .frame(width: width)
                 .fixedSize(horizontal: false, vertical: true)
-                .layoutProbe("test.weekRow")
             let h = try LayoutHarness(view, device: .iPadPro13, typeSize: typeSize)
             harness = h
-            let settled = await h.settle(["test.weekRow"])
-            XCTAssertTrue(settled, "weekRow settled at width \(width), \(typeSize)")
-            let rect = h.frame("test.weekRow")
+            let settled = await h.settle(["weekLabel"])
+            XCTAssertTrue(settled, "weekLabel settled at width \(width), \(typeSize)")
+            let rect = h.frame("weekLabel")
             await h.close()
             harness = nil
             return rect
         }
 
-        // Exact iPad History sidebar inner width: 340 - 12 gutter - 32 horizontal padding = 296 pt
-        let narrowAX5 = try await measureWeekRow(width: 296, typeSize: .accessibility5)
-        let wideAX5 = try await measureWeekRow(width: 700, typeSize: .accessibility5)
-        XCTAssertGreaterThan(narrowAX5.height, wideAX5.height + 5,
-                             "weekLabel wraps to 2 lines in the narrow iPad sidebar at AX5 instead of shrinking/truncating on 1 line (narrow=\(narrowAX5), wide=\(wideAX5))")
+        func measureSingleLineBaseline(width: CGFloat, typeSize: DynamicTypeSize) async throws -> CGRect {
+            let view = Text(HistoryWeek.label(sel.weekStart, calendar: cal))
+                .font(Theme.ui(15, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .frame(width: width, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutProbe("singleLine")
+            let h = try LayoutHarness(view, device: .iPadPro13, typeSize: typeSize)
+            harness = h
+            let settled = await h.settle(["singleLine"])
+            XCTAssertTrue(settled, "singleLine settled at width \(width), \(typeSize)")
+            let rect = h.frame("singleLine")
+            await h.close()
+            harness = nil
+            return rect
+        }
 
-        let narrowDefault = try await measureWeekRow(width: 296, typeSize: .large)
-        let wideDefault = try await measureWeekRow(width: 700, typeSize: .large)
-        XCTAssertEqual(narrowDefault.height, wideDefault.height, accuracy: 1.0,
-                       "weekLabel keeps a 1-line layout at non-AX sizes (narrow=\(narrowDefault), wide=\(wideDefault))")
+        // Exact iPad History sidebar inner width: 340 - 12 gutter - 32 horizontal padding = 296 pt.
+        // Compare wrapped weekLabel against a 1-line baseline at the exact same narrow width so scaled 2-line heights pass on both iOS 26.5 and 27.3.
+        let narrowAX5 = try await measureWeekLabel(width: 296, typeSize: .accessibility5)
+        let singleLineAX5 = try await measureSingleLineBaseline(width: narrowAX5.width, typeSize: .accessibility5)
+        XCTAssertGreaterThan(narrowAX5.height, singleLineAX5.height * 1.4,
+                             "weekLabel wraps to 2 lines in the narrow iPad sidebar at AX5 instead of shrinking onto 1 line (wrapped=\(narrowAX5), singleLine=\(singleLineAX5))")
+
+        // At non-AX sizes, weekLabel stays on 1 line (may scale slightly narrower on iOS 26.5, so height <= wide 1-line height).
+        let narrowDefault = try await measureWeekLabel(width: 296, typeSize: .large)
+        let wideDefault = try await measureWeekLabel(width: 700, typeSize: .large)
+        XCTAssertGreaterThan(narrowDefault.height, 0)
+        XCTAssertLessThanOrEqual(narrowDefault.height, wideDefault.height + 1.0,
+                                 "weekLabel keeps a 1-line layout at non-AX sizes (narrow=\(narrowDefault), wide=\(wideDefault))")
     }
 
     func testLogMenuRowIconsScaleWithDynamicType() async throws {

@@ -206,6 +206,10 @@ import SwiftData
                 .first { $0.id == .comingUp }?.entries.first { $0.id == "predicted-f-bot" }
             XCTAssertEqual(up?.title, "Bottle", "case \(idx)")
             XCTAssertEqual(up?.detail, "~10:30 AM", "case \(idx): no volume and never start side on bottle")
+            if let pred = feeds.first {
+                let ghostVO = PredictedFeedCard(prediction: pred, now: now, suggestedSide: nil, calendar: cal).voiceOver
+                XCTAssertEqual(ghostVO, "Predicted bottle, most likely 10:30 AM", "case \(idx): ring ghost omits amount when < 3 bottles in 7d")
+            }
         }
 
         // >= 3 live bottles in [now - 7d, now]: ml -> "Bottle ~10:30 AM · ~115 ml"
@@ -217,6 +221,8 @@ import SwiftData
             .first { $0.id == .comingUp }?.entries.first { $0.id == "predicted-f-bot" })
         XCTAssertEqual(mlEntry.title, "Bottle")
         XCTAssertEqual(mlEntry.detail, "~10:30 AM · ~115 ml")
+        let mlGhostVO = PredictedFeedCard(prediction: try XCTUnwrap(mlFeeds.first), now: now, suggestedSide: nil, calendar: cal).voiceOver
+        XCTAssertEqual(mlGhostVO, "Predicted bottle, about 115 millilitres, most likely 10:30 AM")
         XCTAssertFalse(mlEntry.detail.contains("start")); XCTAssertFalse(mlEntry.detail.contains("Formula")); XCTAssertFalse(mlEntry.detail.contains("Breast milk"))
 
         // oz -> "Bottle ~10:30 AM · ~4 oz"

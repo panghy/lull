@@ -173,6 +173,15 @@ final class MockAPIClient: APIClient {
         if seed { seedDay() }
         // LULL_STATS_HISTORY=n: n days before today, for Stats
         if seed, let n = ProcessInfo.processInfo.environment["LULL_STATS_HISTORY"].flatMap(Int.init), n > 0 { seedHistory(days: n) }
+        // LULL_BOTTLE_HISTORY=n: n finished 120 ml bottles (>= 36 h before now, no sleeps), for UI tests exercising LUL-137's >=3-bottles-in-7d rule.
+        if seed, let n = ProcessInfo.processInfo.environment["LULL_BOTTLE_HISTORY"].flatMap(Int.init), n > 0 {
+            let now = clock()
+            for i in 0..<n {
+                let a = now.addingTimeInterval(-Double(36 + i * 4) * 3600)
+                put(EventDTO(id: "seed-bottle-hist-\(i)", type: EventKind.bottle, start: a, end: a,
+                             payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: a))
+            }
+        }
         // LULL_PLAN_NIGHT=open|none: the plan carries `night` (open from the seeded night sleep, or null), like the server that has the field.
         if let planNight, seed {
             self.plan.nightKnown = true

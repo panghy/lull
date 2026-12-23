@@ -166,7 +166,8 @@ final class FeedUITests: LullUITestCase {
     }
 
     @MainActor func testAPredictedBottlesLogItOpensTheFeedingCardPrefilledAndLogFeedLogsIt() {
-        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
+        // LUL-137: predicted bottle volumes require >= 3 live bottles in the last 7 days
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1", "LULL_BOTTLE_HISTORY": "3"])
         let ghosts = app.descendants(matching: .any).matching(identifier: "ring.predicted")
         XCTAssertTrue(ghosts.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(ghosts.count, 2, "the bottle and the breast feed")
