@@ -371,6 +371,74 @@ import XCTest
         }
     }
 
+    /// LUL-150: HomeFeedPage's top inset clears the compact daytime sun disc so the first section header and its summary
+    /// (free-tier "Earlier today", or paid "Coming up") never cross the ambient sun in the upper-right sky.
+    func testFeedPageTopInsetClearsCompactDaytimeSunDisc() async throws {
+        XCTAssertGreaterThan(HomeFeedPage.topInset, HomeView.fade, "LUL-150: HomeFeedPage.topInset must exceed HomeView.fade")
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhone17ProMax, .iPhoneSE] {
+            let sky = AmbientSkyMetrics(size: device.size, layoutMode: .compact, safeTop: Double(device.safeArea.top))
+            let sun = AmbientOrbPlacement.sun(AmbientState.dayAwake.scene, sky)
+            // AmbientPainter.drawSun shifts the sun vertically by +5 * cos(w) (+5 pt in still/screenshot phase w = 0).
+            let sunDiscBottom = sun.y + 5 + AmbientOrbPlacement.sunRadius
+            let topBarMinBottom = Double(device.safeArea.top + EdgeMargins.top(safeTop: device.safeArea.top, mode: .compact) + 40)
+            XCTAssertGreaterThan(
+                topBarMinBottom + Double(HomeFeedPage.topInset),
+                sunDiscBottom,
+                "\(device.name): topBarMinBottom (\(topBarMinBottom)) + HomeFeedPage.topInset (\(HomeFeedPage.topInset)) must clear still-phase daytime sun disc bottom (\(sunDiscBottom))"
+            )
+        }
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhone17ProMax] {
+            let store = try await mockStore()
+            let h = try LayoutHarness(HomeFeedPage(store: store), device: device)
+            harness = h
+            let settled = await h.settle(["timeline.heading.comingUp", "timeline.heading.earlier"])
+            XCTAssertTrue(settled, "\(device.name): timeline headings settled: \(h.frames.keys.sorted())")
+            let firstTop = min(h.frame("timeline.heading.comingUp").minY, h.frame("timeline.heading.earlier").minY)
+            XCTAssertGreaterThanOrEqual(
+                firstTop - h.safeArea.top,
+                HomeFeedPage.topInset - 1,
+                "\(device.name): first section heading (\(firstTop)) must start at least HomeFeedPage.topInset (\(HomeFeedPage.topInset)) below safeArea.top (\(h.safeArea.top))"
+            )
+            await h.close()
+            harness = nil
+        }
+    }
+
+    /// LUL-150 (P&D Must-Fix #2): in Home's compact pager (`pinned == false`), StatsView's top scroll inset matches `HomeFeedPage.topInset`
+    /// so the `Day / Week / Month` segmented control clears the compact daytime sun disc (including `+5 pt` still-phase offset),
+    /// while beside the rail (`pinned == true`, plain backdrop) it keeps its 12 pt scroll inset.
+    func testStatsCompactScrollTopInsetClearsDaytimeSunDisc() async throws {
+        XCTAssertEqual(StatsLayout.scrollTopInset(pinned: false), HomeFeedPage.topInset)
+        XCTAssertEqual(StatsLayout.scrollTopInset(pinned: true), 12)
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhone17ProMax, .iPhoneSE] {
+            let sky = AmbientSkyMetrics(size: device.size, layoutMode: .compact, safeTop: Double(device.safeArea.top))
+            let sun = AmbientOrbPlacement.sun(AmbientState.dayAwake.scene, sky)
+            // AmbientPainter.drawSun shifts the sun vertically by +5 * cos(w) (+5 pt in still/screenshot phase w = 0).
+            let sunDiscBottom = sun.y + 5 + AmbientOrbPlacement.sunRadius
+            let topBarMinBottom = Double(device.safeArea.top + EdgeMargins.top(safeTop: device.safeArea.top, mode: .compact) + 40)
+            XCTAssertGreaterThan(
+                topBarMinBottom + Double(StatsLayout.scrollTopInset(pinned: false)),
+                sunDiscBottom,
+                "\(device.name): topBarMinBottom (\(topBarMinBottom)) + StatsLayout.scrollTopInset(pinned: false) must clear still-phase daytime sun disc bottom (\(sunDiscBottom))"
+            )
+        }
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhone17ProMax] {
+            let store = try await mockStore()
+            let h = try LayoutHarness(StatsView(store: store), device: device)
+            harness = h
+            let settled = await h.settle(["stats.rangePicker"])
+            XCTAssertTrue(settled, "\(device.name): stats.rangePicker settled: \(h.frames.keys.sorted())")
+            let picker = h.frame("stats.rangePicker")
+            XCTAssertGreaterThanOrEqual(
+                picker.minY - h.safeArea.top,
+                StatsLayout.scrollTopInset(pinned: false) - 1,
+                "\(device.name): Stats rangePicker (\(picker.minY)) must start at least StatsLayout.scrollTopInset(pinned: false) (\(StatsLayout.scrollTopInset(pinned: false))) below safeArea.top (\(h.safeArea.top))"
+            )
+            await h.close()
+            harness = nil
+        }
+    }
+
     /// LUL-71, the header alone, with set summaries (the real page's is the mock day's): the summary on its own line under the heading
     /// on every width, even a short one that would fit beside it. The page is 20 pt in from each side, the header 6 pt more (HomeView,
     /// TodayTimelineView). At the largest text size too (P&D, when the UI test's design shot went): the summary whole (as tall as its

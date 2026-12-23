@@ -123,6 +123,35 @@ import XCTest
         XCTAssertTrue(events.contains { $0.type == EventKind.bottle })
     }
 
+    func testUseScreenshotDemoPreservesBottleHistoryForPredictedVolume() async throws {
+        let m = mock()
+        m.seedBottleHistory(count: 3)
+        m.useScreenshotDemo(replan: false)
+        let now = day(15, 30)
+        XCTAssertTrue(
+            WatchNowState.hasBottleVolumeHistory(events: m.liveEvents, now: now),
+            "LUL-150: useScreenshotDemo must preserve LULL_BOTTLE_HISTORY bottles for LUL-137's 3-bottles-in-7d rule"
+        )
+        let plan = try await m.fetchPlan().plan
+        let home = HomeModel.make(events: m.liveEvents, plan: plan, now: now, calendar: cal)
+        let preds = FeedPrediction.list(plan: plan, events: m.liveEvents, home: home, now: now, unit: .ml, feedingTypes: m.baby.feedingTypes)
+        let bottle = try XCTUnwrap(preds.first { $0.id == "feed-1" })
+        XCTAssertEqual(bottle.amountMl, 120, "LUL-150: Shot 1/2 predicted bottle should show ~120 ml")
+    }
+
+    func testZeroBottleHistoryWithStatsHistoryAddsNoExtraSeedBottles() {
+        let m = mock()
+        m.seedHistory(days: 14)
+        m.seedBottleHistory(count: 0)
+        m.useScreenshotDemo(replan: false)
+        let extra = m.liveEvents.filter { $0.id.hasPrefix("seed-bottle-hist-") }
+        XCTAssertTrue(extra.isEmpty, "LUL-150: LULL_BOTTLE_HISTORY=0 with seedHistory(days: 14) must add zero seed-bottle-hist-* events")
+        XCTAssertTrue(
+            WatchNowState.hasBottleVolumeHistory(events: m.liveEvents, now: day(15, 30)),
+            "14-day stats history already provides >= 3 bottles in the last 7 days"
+        )
+    }
+
     func testMockServesTheAuthoredAskLullChatUnchanged() async throws {
         let m = mock()
         m.seedScreenshotChat()
