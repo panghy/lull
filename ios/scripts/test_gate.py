@@ -8,6 +8,7 @@
     test_gate.py device-tier FILE                                     the device tier's rows (test, device, reason), checked
     test_gate.py area-classes FILE "AREA ..."                         the UI classes of these areas (--tier change)
     test_gate.py smoke FILE SUITE                                     the smoke set's tests for phone or pad (--tier full)
+    test_gate.py serial-batches SRC_DIR FILTER ...                    serial UI batches with ConnectHardwareKeyboard resets (LUL-102)
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
 ("suite os exit t0 t1") and <suite>-<os>.xcresult. The last line is "RESULT: PASS" only if every expected job reported, exited 0,
@@ -148,6 +149,32 @@ def mem_peaks(samples):
     return (max(swaps), min(frees)) if swaps and frees else None
 
 
+def combine_summaries(summaries):
+    """Combines xcresult summaries from a split serial UI run. Any unreadable part makes the combined result None."""
+    if not summaries or any(s is None for s in summaries):
+        return None
+    return {
+        "passedTests": sum(s["passedTests"] for s in summaries),
+        "failedTests": sum(s["failedTests"] for s in summaries),
+        "skippedTests": sum(s["skippedTests"] for s in summaries),
+        "testFailures": [f for s in summaries for f in s.get("testFailures", [])],
+    }
+
+
+def _part_bundles(run_dir, suite, os_ver):
+    prefix = f"{suite}-{os_ver}.part-"
+    suffix = ".xcresult"
+    found = []
+    if os.path.isdir(run_dir):
+        for name in os.listdir(run_dir):
+            if name.startswith(prefix) and name.endswith(suffix):
+                mid = name[len(prefix):-len(suffix)]
+                full = os.path.join(run_dir, name)
+                if mid.isdigit() and os.path.isdir(full):
+                    found.append((int(mid), full))
+    return [full for _, full in sorted(found)]
+
+
 def read_run(run_dir, load_summary):
     expected = []
     path = os.path.join(run_dir, "expected")
@@ -160,7 +187,11 @@ def read_run(run_dir, load_summary):
             _, _, rc, t0, t1 = open(tf).read().split()
             times[(suite, os_ver)] = (int(rc), float(t0), float(t1))
         bundle = os.path.join(run_dir, f"{suite}-{os_ver}.xcresult")
-        results[(suite, os_ver)] = load_summary(bundle) if os.path.isdir(bundle) else None
+        if os.path.isdir(bundle):
+            results[(suite, os_ver)] = load_summary(bundle)
+        else:
+            parts = _part_bundles(run_dir, suite, os_ver)
+            results[(suite, os_ver)] = combine_summaries([load_summary(p) for p in parts]) if parts else None
     return expected, times, results
 
 
@@ -306,6 +337,72 @@ def read_smoke(text):
     return rows
 
 
+# --- serial UI hardware-keyboard reset (LUL-102) ------------------------------------------------------------------------------
+KEYBOARD_RESET_CMD = (
+    "defaults", "write", "com.apple.iphonesimulator",
+    "ConnectHardwareKeyboard", "-bool", "false",
+)
+
+# LullUITests classes whose assertions require the Simulator's on-screen software keyboard. In serial runs (--phone-workers 1),
+# prior classes that call typeText (e.g. ChatStreamUITests) can flip the simulator into hardware-keyboard mode; resetting
+# ConnectHardwareKeyboard right before each of these classes keeps the software keyboard visible.
+KEYBOARD_DEPENDENT_CLASSES = frozenset({
+    "ChatComposerUITests",
+    "ChatUITests",
+    "OnboardingUITests",
+    "SettingsUITests",
+})
+
+
+def _normalize_ui_target(raw):
+    raw = raw.removeprefix("-only-testing:")
+    if raw == "LullUITests" or raw.startswith("LullUITests/"):
+        return raw
+    return f"LullUITests/{raw}"
+
+
+def _ui_target_class(target):
+    parts = target.split("/")
+    return parts[1] if len(parts) >= 2 else ""
+
+
+def serial_ui_batches(filters, all_classes=(), keyboard_classes=KEYBOARD_DEPENDENT_CLASSES):
+    """Partitions serial phone UI filters into [(reset_keyboard, [targets])] batches.
+
+    Targets are ordered by (class, target) to match xcodebuild's alphabetical execution order. Every keyboard-dependent class
+    starts a fresh batch with reset_keyboard=True so no earlier class can flip hardware-keyboard mode before it runs inside the
+    same xcodebuild invocation. Consecutive methods of the same keyboard-dependent class share one batch.
+    """
+    expanded = []
+    seen = set()
+    for raw in filters:
+        norm = _normalize_ui_target(raw)
+        items = [f"LullUITests/{c}" for c in sorted(all_classes)] if norm == "LullUITests" else [norm]
+        for item in items:
+            if item not in seen:
+                seen.add(item)
+                expanded.append(item)
+    expanded.sort(key=lambda t: (_ui_target_class(t), t))
+
+    batches = []
+    current_kb_class = None
+    for target in expanded:
+        cls = _ui_target_class(target)
+        if cls in keyboard_classes:
+            if batches and batches[-1][0] and current_kb_class == cls:
+                batches[-1][1].append(target)
+            else:
+                batches.append((True, [target]))
+                current_kb_class = cls
+        else:
+            if not batches:
+                batches.append((False, [target]))
+            else:
+                batches[-1][1].append(target)
+            current_kb_class = None
+    return batches
+
+
 def _cli_rows(read, path):
     try:
         return read(open(path).read())
@@ -345,6 +442,10 @@ def main(argv):
         for suite, test, _ in _cli_rows(read_smoke, argv[2]):
             if suite == argv[3]:
                 print(test)
+    elif cmd == "serial-batches":  # serial-batches SRC_DIR FILTER ...: "<reset|keep>\t<targets>" per batch (LUL-102)
+        all_classes = sorted(ui_test_methods(argv[2]))
+        for reset, targets in serial_ui_batches(argv[3:], all_classes=all_classes):
+            print(f"{'reset' if reset else 'keep'}\t{' '.join(targets)}")
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))
