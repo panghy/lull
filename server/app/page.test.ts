@@ -554,5 +554,85 @@ describe("lull.family Apple Watch homepage updates (LUL-161)", () => {
     expect(css).toMatch(/\.lull-watch-visual\b/);
     expect(css).toMatch(/\.lull-compare-grid\b/);
     expect(css).toMatch(/\.lull-watch-case\b[\s\S]*max-width:\s*100%/);
+    expect(css).toMatch(/\.lull-watch-screen\b[\s\S]*aspect-ratio:\s*410\s*\/\s*502/);
+    expect(css).toMatch(/\.lull-watch-back\b[\s\S]*opacity:\s*0\.\d+/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-watch-back\s*\{[^}]*display:\s*none/);
+
+    // PR #394 review NIT: hover color on .lull-compare-title is driven by CSS, not overridden inline.
+    expect(css).toMatch(/\.lull-compare-title\s*\{[^}]*color:\s*var\(--accent\)/);
+    expect(css).toMatch(
+      /\.lull-compare-card:hover\s+\.lull-compare-title\s*\{[^}]*color:\s*var\(--accent-hover\)/,
+    );
+    const html = renderHome();
+    const compareTitleTags = [...html.matchAll(/<h3\b[^>]*class="[^"]*\blull-compare-title\b[^"]*"[^>]*>/gi)];
+    expect(compareTitleTags).toHaveLength(2);
+    for (const [tag] of compareTitleTags) {
+      expect(tag).not.toMatch(/\bcolor\s*:/i);
+    }
+  });
+
+  it("renders both real 410x502 App Store Watch screenshots inside aria-hidden #apple-watch bezels", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const html = renderHome();
+    const mainHtml = extractElements(html, "main")[0]!;
+    const watchSection = extractElements(mainHtml, "section").find((sec) =>
+      /\bid="apple-watch"/.test(extractOpeningTag(sec)),
+    );
+    expect(watchSection).toBeDefined();
+
+    const watchVisuals = extractDivsMatching(
+      watchSection!,
+      (tag) => /\bclass="[^"]*\blull-watch-visual\b/.test(tag),
+    );
+    expect(watchVisuals).toHaveLength(1);
+    const visual = watchVisuals[0]!;
+    expect(extractOpeningTag(visual)).toContain('aria-hidden="true"');
+    assertNoFocusableDescendants(visual, "lull-watch-visual");
+    expect(visual).not.toMatch(/<h[1-6]\b/i);
+    expect(visual).not.toMatch(/<svg\b/i);
+
+    // Front watch (watch-awake) and back overlapping watch (watch-nursing) inside sleek CSS bezels.
+    const backWatches = extractDivsMatching(
+      visual,
+      (tag) => /\bclass="[^"]*\blull-watch-back\b/.test(tag),
+    );
+    const frontWatches = extractDivsMatching(
+      visual,
+      (tag) => /\bclass="[^"]*\blull-watch-front\b/.test(tag),
+    );
+    expect(backWatches).toHaveLength(1);
+    expect(frontWatches).toHaveLength(1);
+    expect(backWatches[0]).toContain('src="/screenshots/watch-nursing.webp"');
+    expect(frontWatches[0]).toContain('src="/screenshots/watch-awake.webp"');
+    expect(backWatches[0]).toContain('width="410"');
+    expect(backWatches[0]).toContain('height="502"');
+    expect(backWatches[0]).toContain('loading="lazy"');
+    expect(frontWatches[0]).toContain('width="410"');
+    expect(frontWatches[0]).toContain('height="502"');
+    expect(frontWatches[0]).toContain('loading="lazy"');
+
+    // Both WebP assets exist on disk in server/public/screenshots/ with exact 410x502 dimensions.
+    const screenshotsDir = path.resolve(import.meta.dirname, "../public/screenshots");
+    for (const file of ["watch-awake.webp", "watch-nursing.webp"]) {
+      const buf = fs.readFileSync(path.join(screenshotsDir, file));
+      expect(buf.length, `${file} must be non-empty`).toBeGreaterThanOrEqual(30);
+      expect(buf.subarray(0, 4).toString("ascii")).toBe("RIFF");
+      expect(buf.subarray(8, 12).toString("ascii")).toBe("WEBP");
+      const chunk = buf.subarray(12, 16).toString("ascii");
+      let width = 0;
+      let height = 0;
+      if (chunk === "VP8 ") {
+        width = buf.readUInt16LE(26) & 0x3fff;
+        height = buf.readUInt16LE(28) & 0x3fff;
+      } else if (chunk === "VP8X") {
+        width = 1 + buf.readUIntLE(24, 3);
+        height = 1 + buf.readUIntLE(27, 3);
+      } else if (chunk === "VP8L") {
+        const bits = buf.readUInt32LE(21);
+        width = (bits & 0x3fff) + 1;
+        height = ((bits >> 14) & 0x3fff) + 1;
+      }
+      expect({ file, width, height }).toEqual({ file, width: 410, height: 502 });
+    }
   });
 });
