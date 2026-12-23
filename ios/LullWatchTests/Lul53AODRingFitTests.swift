@@ -15,7 +15,7 @@ final class Lul53AODRingFitTests: XCTestCase {
 
     /// Every subline form, at its widest: each "<word> <time>" prefix at 12:59p, and the elapsed lines at 10h 59m.
     static let sublines = ["Wake by", "Ideal", "Down by", "Due", "Feed", "Dream feed", "Nap", "Bed", "Started"].map { $0 + " 12:59p" }
-        + ["Awake 10h 59m", "Asleep 10h 59m"]
+        + ["Awake 10h 59m", "Asleep 10h 59m", "Next feed ~12:59 AM"]
 
     @MainActor private func size(_ s: String, _ font: Font, _ type: DynamicTypeSize = .accessibility5) -> CGSize {
         render(Text(s).font(font).fixedSize(), type)

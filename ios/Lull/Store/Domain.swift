@@ -30,6 +30,10 @@ struct HomeModel: Equatable {
     var isNight = false
     /// When the night closes (the bedtime row's can-wake-from, else 5:00 AM), while it is night.
     var nightCloseAt: Date?
+    /// LUL-111: under 8w corrected age (or >= 8w without a >=4h night stretch in the prior 3 nights), night shows as a faint segmented band.
+    var segmentedNight = false
+    /// LUL-111: tonight's ring end (morning), used to scope upcoming planned night feeds to tonight.
+    var nightEndAt: Date? = nil
     /// Finished sleeps of the last day and a half: whether a planned nap was had (`OverdueSleep`).
     var pastSleeps: [EventDTO] = []
     /// When the last feed logged today began (a bottle or a breast feed, running or not): "Feed now" counts from it, "Since last feed"
@@ -43,7 +47,7 @@ struct HomeModel: Equatable {
         }
     }
 
-    static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar = .current) -> HomeModel {
+    static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar = .current, baby: BabyDTO? = nil) -> HomeModel {
         let live = events.filter { !$0.deleted }
         let sleeps = live.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start }
         let openSleep = sleeps.last(where: { $0.end == nil && $0.start <= now })
@@ -62,6 +66,11 @@ struct HomeModel: Equatable {
             nightInfo = (false, nightInfo.closeAt)
         }
         let night = nightInfo.night
+        let nightStart = night ? SegmentedNight.nightStart(events: live, plan: plan, now: now, calendar: calendar) : nil
+        let nightEnd = nightStart.map { SegmentedNight.nightEnd(nightStart: $0, plan: plan, calendar: calendar) }
+        let segmentedNight = night && nightStart.map {
+            SegmentedNight.isSegmented(birthDate: baby?.birthDate, dueDate: baby?.dueDate, events: live, nightStart: $0, now: now, calendar: calendar)
+        } ?? false
         let today = calendar.startOfDay(for: now)
         let feedsFrom = night && calendar.component(.hour, from: now) < 12 ? calendar.date(byAdding: .day, value: -1, to: today) ?? today : today
         let lastFeedAt = live.filter { ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now && $0.start >= feedsFrom }
@@ -74,7 +83,8 @@ struct HomeModel: Equatable {
             return HomeModel(phase: .asleep, since: s.start, openSleep: s, openFeed: openFeed,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
                              upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row,
-                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past,
+                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil,
+                             segmentedNight: segmentedNight, nightEndAt: nightEnd, pastSleeps: past,
                              lastFeedAt: lastFeedAt)
         }
         // A running feed adds its own bar: Home stays Awake, with its window.
@@ -86,7 +96,8 @@ struct HomeModel: Equatable {
         return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: openFeed,
                          zone: nextSleep.flatMap { putDownZone(row: $0, from: lastWake, now: now) },
                          nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep,
-                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past,
+                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil,
+                         segmentedNight: segmentedNight, nightEndAt: nightEnd, pastSleeps: past,
                          lastFeedAt: lastFeedAt)
     }
 

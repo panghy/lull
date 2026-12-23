@@ -196,7 +196,7 @@ final class AppStore {
     @ObservationIgnored var bottleRedrawFor: Date?
 
     var now: Date { clock() }
-    var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }
+    var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar, baby: baby) }
     var signedIn: Bool { session.token != nil }
 
     // MARK: Onboarding

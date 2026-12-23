@@ -617,4 +617,46 @@ final class Lul111WatchNewbornNightRingTests: XCTestCase {
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 223)
         XCTAssertEqual(WatchAODRingView.textBlockSide(diameter: 153, compact: true), (153 - 14) * 0.68, accuracy: 0.001)
     }
+
+    @MainActor func testWatchSegmentedNightBandSeparatesLoggedFilledAndPlannedHollowMarkers() throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 12, hour: 0, minute: 30)
+        let baby = BabyDTO(id: Fixture.baby1, name: "Milo", birthDate: dayString(daysBefore: bedtime, offset: 21), dueDate: nil, feedingTypes: ["breast"], pronoun: "he", colorIndex: 0)
+        let loggedFeed = EventDTO(id: "f-1", type: EventKind.breast, start: at(day: 11, hour: 22, minute: 20), end: at(day: 11, hour: 22, minute: 35), payload: ["sides": ["left"]], source: "watch", updatedAt: at(day: 11, hour: 22, minute: 35))
+        let events = [
+            sleep("n-tonight", bedtime, at(day: 11, hour: 22, minute: 15)),
+            loggedFeed,
+            sleep("n-2", at(day: 11, hour: 22, minute: 45), nil),
+        ]
+        let store = watchStore(baby: baby, events: events, plan: nightPlan(), now: now)
+        let state = store.nowState(at: now)
+        let band = try XCTUnwrap(state.segmentedNightBand)
+        XCTAssertEqual(band.sleepStretches.count, 2)
+        XCTAssertEqual(band.loggedFeeds.count, 1, "logged night feed draws filled")
+        XCTAssertEqual(band.loggedWakes.count, 1, "logged night wake draws filled")
+        XCTAssertEqual(band.plannedFeeds.count, 2, "upcoming planned night feeds draw hollow")
+        XCTAssertEqual(WatchAODRing.Model.from(state: state, now: now).arc, .segmentedNight(band))
+    }
+
+    /// SHOULD-2 regression: pre-bedtime naps ending before or at nightStart must not emit phantom 0.0...0.0 sleep stretches at bedtime.
+    @MainActor func testWatchSegmentedNightExcludesPreBedtimeNapEndingAtOrBeforeBedtime() throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 21, minute: 0)
+        let baby = BabyDTO(id: Fixture.baby1, name: "Milo", birthDate: dayString(daysBefore: bedtime, offset: 21), dueDate: nil, feedingTypes: ["breast"], pronoun: "he", colorIndex: 0)
+        let events = [
+            // Ended 15 min before bedtime (within the -3600s pre-filter window)
+            sleep("nap-before-bed", at(day: 11, hour: 18, minute: 35), at(day: 11, hour: 19, minute: 15)),
+            // Ended exactly at bedtime
+            sleep("nap-at-bed", at(day: 11, hour: 18, minute: 50), bedtime),
+            // Real night sleep stretch
+            sleep("n-tonight", bedtime, nil),
+        ]
+        let store = watchStore(baby: baby, events: events, plan: nightPlan(), now: now)
+        let state = store.nowState(at: now)
+        let band = try XCTUnwrap(state.segmentedNightBand)
+        XCTAssertEqual(band.sleepStretches.count, 1, "pre-bedtime naps must not emit phantom 0.0...0.0 stretches")
+        XCTAssertEqual(band.sleepStretches[0].lowerBound, 0, accuracy: 1e-9)
+        XCTAssertGreaterThan(band.sleepStretches[0].upperBound, 0.1)
+        XCTAssertTrue(band.loggedWakes.isEmpty)
+    }
 }

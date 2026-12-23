@@ -944,3 +944,134 @@ extension PlanDTO {
         return bedtimes.last
     }
 }
+
+/// LUL-111: under-8w segmented night ring display rule (client display only; planner keeps one bedtime/morning row).
+/// Compiled into both `Lull` and `LullWatch` so Home, Watch, and Live Activity share one source of truth.
+nonisolated enum SegmentedNight {
+    /// Under 8 weeks corrected age (`< 56` days): always segmented night mode.
+    static let ageThresholdDays = 56
+    /// Matches `server/lib/planner/age.ts` (`CORRECTED_AGE_FROM_DAYS_EARLY = 21`): use corrected age only when born > 21 days early.
+    static let correctedAgeMinDaysEarly = 21
+    /// From 8 weeks corrected age (`>= 56` days), transitions to one solid block only once a completed night sleep stretch
+    /// of at least 4 hours (`240 min`) exists in the prior 3 nights before tonight's bedtime.
+    static let minLongStretchSeconds: TimeInterval = 4 * 3600
+    static let priorNightCount = 3
+
+    /// Parses a calendar date `YYYY-MM-DD` as midnight in `calendar`.
+    static func parseDay(_ raw: String?, calendar: Calendar) -> Date? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: "-")
+        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1...12).contains(m), (1...31).contains(d) else { return nil }
+        var dc = DateComponents()
+        dc.year = y; dc.month = m; dc.day = d
+        guard let date = calendar.date(from: dc) else { return nil }
+        let round = calendar.dateComponents([.year, .month, .day], from: date)
+        guard round.year == y, round.month == m, round.day == d else { return nil }
+        return calendar.startOfDay(for: date)
+    }
+
+    /// Corrected reference age in days as of `date`, matching `server/lib/planner/age.ts` (`babyAge().referenceAgeDays`).
+    /// Nil when `birthDate` is absent or unreadable.
+    static func referenceAgeDays(birthDate: String?, dueDate: String?, on date: Date, calendar: Calendar) -> Int? {
+        guard let born = parseDay(birthDate, calendar: calendar) else { return nil }
+        let today = calendar.startOfDay(for: date)
+        let chronological = max(0, calendar.dateComponents([.day], from: born, to: today).day ?? 0)
+        if let due = parseDay(dueDate, calendar: calendar) {
+            let daysEarly = calendar.dateComponents([.day], from: born, to: due).day ?? 0
+            if daysEarly > correctedAgeMinDaysEarly {
+                return max(0, calendar.dateComponents([.day], from: due, to: today).day ?? 0)
+            }
+        }
+        return chronological
+    }
+
+    /// Tonight's bedtime anchor (same rule as `DayRingGeometry.make` at night) so eligibility never flips mid-night.
+    static func nightStart(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> Date {
+        let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now && now.timeIntervalSince($0.likely) < 18 * 3600 })?.likely
+        let planNight = plan.flatMap { $0.nightKnown ? $0.night : nil }
+            .flatMap { $0.endedAt == nil && now.timeIntervalSince($0.startedAt) < 18 * 3600 ? $0 : nil }
+        let nowHour = calendar.component(.hour, from: now)
+        let liveSleeps = events.filter { !$0.deleted && $0.type == EventKind.sleep && $0.startAt <= now }
+        let recentNightStarts = liveSleeps.filter { s in
+            guard now.timeIntervalSince(s.startAt) < (s.endAt == nil ? 24 : 14) * 3600 else { return false }
+            let h = calendar.component(.hour, from: s.startAt)
+            if h >= 18 { return true }
+            if h < 5 && nowHour < 12 { return true }
+            if let bed, s.startAt >= bed.addingTimeInterval(-75 * 60) { return true }
+            return false
+        }.map(\.startAt).min()
+        let down = planNight?.startedAt ?? recentNightStarts
+        var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
+        if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
+        let evening = [down, bed].compactMap { $0 }.min()
+        return evening ?? guess
+    }
+
+    /// Tonight's ring end: 7:00 AM after `nightStart`, or the plan's morning window close if later (matching `DayRingGeometry.make`).
+    static func nightEnd(nightStart start: Date, plan: PlanDTO?, calendar: Calendar) -> Date {
+        let morning = calendar.nextDate(after: start.addingTimeInterval(6 * 3600), matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime)
+            ?? start.addingTimeInterval(11.5 * 3600)
+        let bedRow: PlanRow? = {
+            let bedtimes = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime }
+            if let n = plan?.night, n.isOpen {
+                if let r = bedtimes.first(where: { $0.sleepEventId == n.sleepEventId }) { return r }
+                let limit = n.startedAt.addingTimeInterval(24 * 3600)
+                if let r = bedtimes.first(where: { $0.sleepEventId != nil && $0.likely >= n.startedAt.addingTimeInterval(-90 * 60) && $0.likely < limit }) { return r }
+            }
+            return bedtimes.last
+        }()
+        let wakeClose = bedRow?.gradient.flatMap { g in g.canWakeFrom != nil ? (g.mustWakeBy ?? g.shouldWakeBy) : nil }
+        return wakeClose.flatMap { $0 > morning && $0.timeIntervalSince(start) < 18 * 3600 ? $0 : nil } ?? morning
+    }
+
+    /// True when at least one completed night sleep stretch of `>= 4 hours` (`>= 240 min`) exists in the 3 nights prior to
+    /// `nightStart` (strictly completed before `nightStart`, so a stretch finishing mid-night tonight never flips tonight).
+    static func hasFourHourStretchInPriorNights(events: [EventDTO], nightStart: Date, now: Date, calendar: Calendar) -> Bool {
+        let startDay = calendar.startOfDay(for: nightStart)
+        let bedtimeEveningDay = calendar.component(.hour, from: nightStart) < 5
+            ? (calendar.date(byAdding: .day, value: -1, to: startDay) ?? startDay)
+            : startDay
+        let cutoff = min(nightStart, now)
+        let priorEvenings: [(eveningStart: Date, nextMidnight: Date, coreStart: Date, coreEnd: Date)] = (1...priorNightCount).compactMap { offset in
+            guard let eveningDay = calendar.date(byAdding: .day, value: -offset, to: bedtimeEveningDay),
+                  let nextDay = calendar.date(byAdding: .day, value: 1, to: eveningDay),
+                  let eveningStart = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: eveningDay),
+                  let coreStart = calendar.date(bySettingHour: 22, minute: 0, second: 0, of: eveningDay),
+                  let coreEnd = calendar.date(bySettingHour: 5, minute: 0, second: 0, of: nextDay)
+            else { return nil }
+            return (eveningStart, nextDay, coreStart, coreEnd)
+        }
+        guard !priorEvenings.isEmpty else { return false }
+        for e in events where e.type == EventKind.sleep && !e.deleted {
+            guard let end = e.endAt, end > e.startAt, end <= cutoff else { continue }
+            guard end.timeIntervalSince(e.startAt) >= minLongStretchSeconds else { continue }
+            for w in priorEvenings {
+                let overlapsCore = e.startAt < w.coreEnd && end > w.coreStart
+                let startedInEvening = e.startAt >= w.eveningStart && e.startAt < w.nextMidnight
+                if overlapsCore || startedInEvening { return true }
+            }
+        }
+        return false
+    }
+
+    /// Master segmented-night rule (LUL-111):
+    /// - Unknown `birthDate` -> `false` (preserves standard solid night).
+    /// - `< 56` days corrected age (evaluated at `nightStart`) -> `true`.
+    /// - `>= 56` days corrected age -> `true` until a `>= 4h` completed night sleep stretch exists in the prior 3 nights before `nightStart`.
+    static func isSegmented(birthDate: String?, dueDate: String?, events: [EventDTO], nightStart: Date, now: Date, calendar: Calendar) -> Bool {
+        guard let ageDays = referenceAgeDays(birthDate: birthDate, dueDate: dueDate, on: nightStart, calendar: calendar) else { return false }
+        if ageDays < ageThresholdDays { return true }
+        return !hasFourHourStretchInPriorNights(events: events, nightStart: nightStart, now: now, calendar: calendar)
+    }
+
+    /// Night countdown text when in segmented mode and a next planned night feed exists: `"Next feed ~1:30 AM"` / `"Next feed ~01:30"`.
+    static func nextFeedText(at date: Date, calendar: Calendar) -> String {
+        "Next feed ~\(Fmt.time(date, calendar: calendar))"
+    }
+
+    /// VoiceOver wording for `nextFeedText`: `"Next feed around 1:30 AM"` / `"Next feed around 01:30"`.
+    static func nextFeedSpoken(at date: Date, calendar: Calendar) -> String {
+        "Next feed around \(Fmt.time(date, calendar: calendar))"
+    }
+}

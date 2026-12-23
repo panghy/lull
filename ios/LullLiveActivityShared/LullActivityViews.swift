@@ -239,6 +239,8 @@ struct LullLockScreenCard: View {
         HStack(spacing: 0) {
             if isStale {
                 Text(p.staleLine)
+            } else if let t = p.targetLabel, t.hasPrefix("Next feed ~") {
+                Text(t)
             } else if let since = p.asleepSince {
                 Text("Asleep · ") + Text(timerInterval: since...since.addingTimeInterval(14 * 3600), countsDown: false)
             } else if !p.lockScreenTargetCandidates.isEmpty {

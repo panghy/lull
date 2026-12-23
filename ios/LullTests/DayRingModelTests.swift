@@ -753,5 +753,118 @@ extension DayRingModelTests {
         clockNow = at(day: 12, hour: 1, minute: 10)
         let nearState = try XCTUnwrap(manager.projectedState(forBaby: baby.id))
         XCTAssertEqual(LullActivityPresentation(babyId: baby.id, style: .full, state: nearState, now: clockNow, calendar: cal).targetLabel, "Next feed ~1:30 AM")
+
+        // Commit-2 model & style checks: segmented flag, logged night wakes, faint band, and filled logged markers.
+        XCTAssertTrue(ring.segmentedNight)
+        XCTAssertEqual(ring.nightWakes, [DayRingModel.NightWake(id: "n-tonight", at: at(day: 11, hour: 22, minute: 15))])
+        let style = DayRing.Style(model: ring, increasedContrast: false)
+        XCTAssertTrue(style.drawsNightBand)
+        XCTAssertTrue(style.fillsLoggedMarkers)
+        XCTAssertGreaterThan(style.nightBandOpacity, 0)
+    }
+
+    /// Direct unit tests for `SegmentedNight` corrected-age math (server parity: > 21 days early) and 4h-in-3-nights rule.
+    func testSegmentedNightHelperCorrectedAgeAndStretchBoundaries() {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        // 21 days early (37w0d): chronological age used (matches server CORRECTED_AGE_FROM_DAYS_EARLY = 21)
+        XCTAssertEqual(SegmentedNight.referenceAgeDays(birthDate: dayString(daysBefore: bedtime, offset: 70),
+                                                       dueDate: dayString(daysBefore: bedtime, offset: 49),
+                                                       on: bedtime, calendar: cal), 70)
+        // 22 days early: corrected age used
+        XCTAssertEqual(SegmentedNight.referenceAgeDays(birthDate: dayString(daysBefore: bedtime, offset: 70),
+                                                       dueDate: dayString(daysBefore: bedtime, offset: 48),
+                                                       on: bedtime, calendar: cal), 48)
+        // Preterm 12w chronological / 6w corrected
+        XCTAssertEqual(SegmentedNight.referenceAgeDays(birthDate: dayString(daysBefore: bedtime, offset: 84),
+                                                       dueDate: dayString(daysBefore: bedtime, offset: 42),
+                                                       on: bedtime, calendar: cal), 42)
+        // Missing or malformed birthDate -> nil -> not segmented
+        XCTAssertNil(SegmentedNight.referenceAgeDays(birthDate: nil, dueDate: nil, on: bedtime, calendar: cal))
+        XCTAssertNil(SegmentedNight.referenceAgeDays(birthDate: "2026-02-30", dueDate: nil, on: bedtime, calendar: cal))
+        XCTAssertFalse(SegmentedNight.isSegmented(birthDate: nil, dueDate: nil, events: [], nightStart: bedtime, now: bedtime, calendar: cal))
+
+        // Exact 55d vs 56d with a 4h stretch on Night -3
+        let night3Stretch = sleep("n3", at(day: 8, hour: 21, minute: 0), at(day: 9, hour: 1, minute: 0))
+        XCTAssertTrue(SegmentedNight.isSegmented(birthDate: dayString(daysBefore: bedtime, offset: 55), dueDate: nil,
+                                                 events: [night3Stretch], nightStart: bedtime, now: bedtime, calendar: cal))
+        XCTAssertFalse(SegmentedNight.isSegmented(birthDate: dayString(daysBefore: bedtime, offset: 56), dueDate: nil,
+                                                  events: [night3Stretch], nightStart: bedtime, now: bedtime, calendar: cal))
+
+        // Deleted 4h stretch is ignored
+        var deletedStretch = night3Stretch
+        deletedStretch.deletedAt = at(day: 9, hour: 2, minute: 0)
+        XCTAssertTrue(SegmentedNight.isSegmented(birthDate: dayString(daysBefore: bedtime, offset: 70), dueDate: nil,
+                                                 events: [deletedStretch], nightStart: bedtime, now: bedtime, calendar: cal))
+    }
+
+    /// SHOULD-1 regression: in segmented night mode, a planned feed near morning must never override a "Wake in" countdown or "Must wake" overdue headline.
+    func testSegmentedNightHeadlineDoesNotOverrideWakeCountdownOrMustWake() {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime, offset: 21), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        let events = [sleep("n-tonight", bedtime, nil)]
+        let bedRow = PlanRow(id: "bed-1", kind: PlanKind.bedtime, earliest: bedtime, likely: bedtime, latest: at(day: 11, hour: 19, minute: 45),
+                             gradient: Gradient(cueFrom: bedtime, idealDown: bedtime, mustDownBy: at(day: 11, hour: 19, minute: 45),
+                                                canWakeFrom: at(day: 12, hour: 6, minute: 15),
+                                                shouldWakeBy: at(day: 12, hour: 6, minute: 35),
+                                                mustWakeBy: at(day: 12, hour: 6, minute: 45)),
+                             sleepEventId: "n-tonight")
+        let feedLikely = at(day: 12, hour: 6, minute: 55)
+        var feedRow = PlanRow(id: "nf-morning", kind: PlanKind.feed,
+                              earliest: feedLikely.addingTimeInterval(-15 * 60),
+                              likely: feedLikely,
+                              latest: feedLikely.addingTimeInterval(15 * 60))
+        feedRow.method = "breast"
+        var plan = PlanDTO(rows: [bedRow, feedRow], dayStart: at(day: 11, hour: 7, minute: 0), createdAt: bedtime)
+        plan.night = NightDTO(sleepEventId: "n-tonight", startedAt: bedtime)
+        plan.nightKnown = true
+
+        // 6:20 AM: morning window open, Wake in 15 min (6:35 AM) beats planned feed (6:55 AM).
+        let wakeInNow = at(day: 12, hour: 6, minute: 20)
+        let wakeInHome = HomeModel.make(events: events, plan: plan, now: wakeInNow, calendar: cal, baby: baby)
+        XCTAssertTrue(wakeInHome.isNight)
+        XCTAssertTrue(wakeInHome.segmentedNight)
+        let wakeInFeeds = FeedPrediction.list(plan: plan, events: events, home: wakeInHome, now: wakeInNow, logged: [:], knowledge: FeedKnowledge(), dreamFeedOn: true, unit: .ml, feedingTypes: ["breast"])
+        XCTAssertNotNil(wakeInHome.nextPlannedNightFeed(in: wakeInFeeds, now: wakeInNow))
+        let wakeInCentre = RingCentre(home: wakeInHome, plan: plan, now: wakeInNow, calendar: cal, feeds: wakeInFeeds)
+        XCTAssertTrue(wakeInCentre.isCountdown)
+        XCTAssertEqual(wakeInCentre.label, "Wake in")
+        let wakeInHeadline = wakeInHome.headlineLine(now: wakeInNow, calendar: cal, plan: plan, feeds: wakeInFeeds)?.text
+        XCTAssertEqual(wakeInHeadline?.hasPrefix("Wake in "), true, "expected Wake in headline, got \(String(describing: wakeInHeadline))")
+        XCTAssertNotEqual(wakeInHeadline, "Next feed ~6:55 AM")
+
+        // 6:50 AM: past mustWakeBy (6:45 AM), Must wake overdue beats planned feed (6:55 AM <= 7:00 AM nightEnd).
+        let overdueNow = at(day: 12, hour: 6, minute: 50)
+        let overdueHome = HomeModel.make(events: events, plan: plan, now: overdueNow, calendar: cal, baby: baby)
+        XCTAssertTrue(overdueHome.isNight)
+        XCTAssertTrue(overdueHome.segmentedNight)
+        let overdueFeeds = FeedPrediction.list(plan: plan, events: events, home: overdueHome, now: overdueNow, logged: [:], knowledge: FeedKnowledge(), dreamFeedOn: true, unit: .ml, feedingTypes: ["breast"])
+        XCTAssertNotNil(overdueHome.nextPlannedNightFeed(in: overdueFeeds, now: overdueNow))
+        let overdueCentre = RingCentre(home: overdueHome, plan: plan, now: overdueNow, calendar: cal, feeds: overdueFeeds)
+        XCTAssertTrue(overdueCentre.isOverdue)
+        let overdueHeadline = overdueHome.headlineLine(now: overdueNow, calendar: cal, plan: plan, feeds: overdueFeeds)?.text
+        XCTAssertEqual(overdueHeadline?.hasPrefix("Must wake"), true, "expected Must wake headline, got \(String(describing: overdueHeadline))")
+        XCTAssertNotEqual(overdueHeadline, "Next feed ~6:55 AM")
+    }
+
+    /// NIT-1 regression: segmented-night Live Activity VoiceOver must not append ". Start on the <side> side." when targetLabel shows "Next feed ~<time>" without a start-side suffix.
+    func testSegmentedNightLiveActivityVoiceOverOmitsStartSideSuffix() {
+        let now = at(day: 11, hour: 23, minute: 0)
+        let target = at(day: 12, hour: 1, minute: 30)
+        let seg = LullActivityAttributes.ContentState(
+            babyName: "Milo", babyColorIndex: 0, showBabyName: false, phase: .feedUpcoming,
+            isNight: true, feedMethod: "breast", startedAt: at(day: 11, hour: 19, minute: 30).timeIntervalSince1970,
+            targetKind: .feedAt, targetTimeAt: target.timeIntervalSince1970,
+            suggestedSide: "left", segmentedNight: true)
+        let segPres = LullActivityPresentation(babyId: "9b1d2c3e-0000-4000-8000-0000000000b1", style: .full, state: seg, now: now, calendar: cal)
+        XCTAssertEqual(segPres.targetLabel, "Next feed ~1:30 AM")
+        XCTAssertFalse(segPres.accessibilityLabel.contains("Start on the left side"),
+                       "segmented night VoiceOver must not announce a start side that is not rendered: \(segPres.accessibilityLabel)")
+
+        var nonSeg = seg
+        nonSeg.segmentedNight = nil
+        let nonSegPres = LullActivityPresentation(babyId: "9b1d2c3e-0000-4000-8000-0000000000b1", style: .full, state: nonSeg, now: now, calendar: cal)
+        XCTAssertTrue(nonSegPres.accessibilityLabel.contains("Start on the left side"),
+                      "non-segmented Lock Screen feed keeps start-side VoiceOver announcement")
     }
 }
