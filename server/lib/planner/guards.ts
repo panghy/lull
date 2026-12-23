@@ -13,7 +13,8 @@ import {
   type BabyNaming,
   type Pronoun,
 } from "../pronoun";
-import { clock, duration, localParts, minutesBetween } from "../time";
+import type { EventRow } from "../serialize";
+import { addDays, clock, duration, instantOfLocal, localParts, minutesBetween } from "../time";
 import {
   DECISION_CHOICES,
   GRADIENT_POINTS,
@@ -26,6 +27,7 @@ import {
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
 import { newbornFeedBand, newbornFeedGaps, type NewbornFeedPlan } from "./newborn-feeds";
+import { NIGHT_CLOSES_AT_HOUR, opensNightByClock, runsIntoTheNight } from "./night";
 import { MIN_NAP_MS } from "./plans";
 import type { PlanRow } from "./types";
 
@@ -582,7 +584,17 @@ export interface PostBedtimeFeedDrop {
   rows: PlanRow[];
   /** One entry per dropped row, for the log. Never shown to the parent or sent to the model. */
   dropped: { rowId: string; detail: string }[];
+  /**
+   * LUL-129: feeds in the post-bedtime window kept because a non-deleted feed was logged in the
+   * same window on either of the last 2 nights. Never shown to the parent or sent to the model.
+   */
+  keptByHistory: { rowId: string; detail: string }[];
 }
+
+export type PostBedtimeHistoryEvent = Pick<
+  EventRow,
+  "id" | "type" | "startAt" | "endAt" | "deletedAt"
+> & { plannedRow?: EventRow["plannedRow"] };
 
 export interface PostBedtimeFeedOptions {
   /** The time of the turn: a bedtime that has not started has not put him to sleep before it. */
@@ -596,6 +608,100 @@ export interface PostBedtimeFeedOptions {
   sleepStarts?: ReadonlyMap<string, Date>;
   /** When each of those sleeps ended, by event id. A sleep that is not here is still open. */
   sleepEnds?: ReadonlyMap<string, Date>;
+  /**
+   * LUL-129: recent events already loaded at plan time (66 h window). Used to keep a planned
+   * post-bedtime feed when a non-deleted feed was logged in the same window on either of the
+   * last 2 nights. Deleted events are ignored.
+   */
+  events?: readonly PostBedtimeHistoryEvent[];
+}
+
+/** Local night date (YYYY-MM-DD): times before 05:00 belong to the previous evening's night. */
+function nightDateOf(atMs: number, timeZone: string): string {
+  const parts = localParts(new Date(atMs), timeZone);
+  return parts.hour < NIGHT_CLOSES_AT_HOUR ? addDays(parts.date, -1) : parts.date;
+}
+
+/** Start timestamp of the logged sleep that began `nightDate`, or null when none was logged. */
+function loggedNightBedtimeMs(
+  nightDate: string,
+  sleeps: readonly PostBedtimeHistoryEvent[],
+  dayStarts: readonly PostBedtimeHistoryEvent[],
+  now: Date,
+  timeZone: string,
+): number | null {
+  const noonMs = instantOfLocal(nightDate, 12, 0, timeZone).getTime();
+  const eveningMs = instantOfLocal(nightDate, 16, 0, timeZone).getTime();
+  const nightClosesMs = instantOfLocal(
+    addDays(nightDate, 1),
+    NIGHT_CLOSES_AT_HOUR,
+    0,
+    timeZone,
+  ).getTime();
+  const nowMs = now.getTime();
+  const startedAfterDayStart = (start: Date): boolean =>
+    localParts(start, timeZone).hour < NIGHT_CLOSES_AT_HOUR &&
+    dayStarts.some(
+      (ev) =>
+        ev.startAt.getTime() <= start.getTime() &&
+        start.getTime() - ev.startAt.getTime() < 12 * HOUR_MS,
+    );
+  let earliest: number | null = null;
+  for (const sleep of sleeps) {
+    const startMs = sleep.startAt.getTime();
+    if (startMs < noonMs || startMs >= nightClosesMs || startMs > nowMs) continue;
+    if (sleep.endAt !== null && sleep.endAt.getTime() - startMs < MIN_NAP_MS) continue;
+    const kind = sleep.plannedRow?.kind;
+    let qualifies = false;
+    if (kind === "bedtime") {
+      qualifies = startMs >= eveningMs && !startedAfterDayStart(sleep.startAt);
+    } else if (kind === "nap") {
+      qualifies = runsIntoTheNight(sleep.startAt, null, sleep.endAt ?? now, timeZone);
+    } else {
+      qualifies =
+        (!startedAfterDayStart(sleep.startAt) && opensNightByClock(sleep.startAt, null, timeZone)) ||
+        runsIntoTheNight(sleep.startAt, null, sleep.endAt ?? now, timeZone);
+    }
+    if (qualifies && (earliest === null || startMs < earliest)) {
+      earliest = startMs;
+    }
+  }
+  return earliest;
+}
+
+/**
+ * LUL-129: true when either of the 2 nights before `anchorNightDate` has a logged bedtime and
+ * at least one non-deleted milk feed starting strictly inside `(bedtime + 15 min, bedtime + windowEndOffsetMs)`.
+ */
+function hasRecentPostBedtimeFeed(
+  anchorNightDate: string,
+  windowEndOffsetMs: number,
+  events: readonly PostBedtimeHistoryEvent[],
+  now: Date,
+  timeZone: string,
+): boolean {
+  const nowMs = now.getTime();
+  const live = events.filter((ev) => ev.deletedAt === null && ev.startAt.getTime() <= nowMs);
+  const sleeps = live.filter((ev) => ev.type === "sleep");
+  const feeds = live.filter((ev) => ev.type === "feed_breast" || ev.type === "feed_bottle");
+  if (sleeps.length === 0 || feeds.length === 0) return false;
+  const dayStarts = live.filter((ev) => ev.type === "day_start");
+  for (const nightsAgo of [1, 2]) {
+    const priorDate = addDays(anchorNightDate, -nightsAgo);
+    const priorBedtimeMs = loggedNightBedtimeMs(priorDate, sleeps, dayStarts, now, timeZone);
+    if (priorBedtimeMs === null) continue;
+    const priorFrom = priorBedtimeMs + BEDTIME_FEED_SLACK_MS;
+    const priorTo = priorBedtimeMs + windowEndOffsetMs;
+    if (
+      feeds.some((feed) => {
+        const startMs = feed.startAt.getTime();
+        return startMs > priorFrom && startMs < priorTo;
+      })
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -638,10 +744,11 @@ export function dropPostBedtimeFeeds(
   options: PostBedtimeFeedOptions,
 ): PostBedtimeFeedDrop {
   if (typeof referenceAgeDays !== "number" || newbornFeedBand(referenceAgeDays) !== null) {
-    return { rows, dropped: [] };
+    return { rows, dropped: [], keptByHistory: [] };
   }
   const timeZone = options.timeZone ?? "UTC";
   const nowMs = options.now.getTime();
+  const currentNightDate = nightDateOf(nowMs, timeZone);
   const local = (at: number) => clock(new Date(at), timeZone);
   const bedtimes = rows
     .filter((row) => row.kind === "bedtime")
@@ -656,6 +763,7 @@ export function dropPostBedtimeFeeds(
     .filter((bedtime) => Number.isFinite(bedtime.at))
     .sort((a, b) => a.at - b.at);
   const dropped: PostBedtimeFeedDrop["dropped"] = [];
+  const keptByHistory: PostBedtimeFeedDrop["keptByHistory"] = [];
   for (const [index, bedtime] of bedtimes.entries()) {
     const nextBedtime = bedtimes[index + 1]?.at ?? Infinity;
     const dreamFeed = rows
@@ -670,9 +778,36 @@ export function dropPostBedtimeFeeds(
     const asleepFrom = bedtime.started ? bedtime.at : Math.max(bedtime.at, nowMs);
     const from = asleepFrom + BEDTIME_FEED_SLACK_MS;
     const to = Math.min(dreamFeed ?? bedtime.at + FIRST_NIGHT_FEED_AFTER_MS, nextBedtime);
+    const windowEndOffsetMs =
+      dreamFeed !== undefined ? dreamFeed - bedtime.at : FIRST_NIGHT_FEED_AFTER_MS;
+    const bedtimeNightDate = nightDateOf(bedtime.at, timeZone);
+    const anchorNightDate =
+      bedtimeNightDate < currentNightDate ? bedtimeNightDate : currentNightDate;
+    let matchedHistory: boolean | undefined;
     for (const row of rows) {
       const likely = Date.parse(row.likely);
       if (row.kind !== "feed" || !(likely > from && likely < to)) continue;
+      if (matchedHistory === undefined) {
+        matchedHistory =
+          options.events !== undefined &&
+          options.events.length > 0 &&
+          hasRecentPostBedtimeFeed(
+            anchorNightDate,
+            windowEndOffsetMs,
+            options.events,
+            options.now,
+            timeZone,
+          );
+      }
+      if (matchedHistory) {
+        keptByHistory.push({
+          rowId: row.id,
+          detail:
+            `${row.id} at ${local(likely)} kept after ${bedtime.id} at ` +
+            `${local(bedtime.at)} (feed logged in same window on last 2 nights)`,
+        });
+        continue;
+      }
       dropped.push({
         rowId: row.id,
         detail:
@@ -683,9 +818,9 @@ export function dropPostBedtimeFeeds(
       });
     }
   }
-  if (dropped.length === 0) return { rows, dropped };
+  if (dropped.length === 0) return { rows, dropped, keptByHistory };
   const ids = new Set(dropped.map((entry) => entry.rowId));
-  return { rows: rows.filter((row) => !ids.has(row.id)), dropped };
+  return { rows: rows.filter((row) => !ids.has(row.id)), dropped, keptByHistory };
 }
 
 /**

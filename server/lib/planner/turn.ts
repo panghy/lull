@@ -1403,7 +1403,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         sleepEnds: new Map(
           loggedSleeps.flatMap((row) => (row.endAt ? [[row.id, row.endAt] as const] : [])),
         ),
+        events: liveEvents,
       });
+      if (afterBedtime.keptByHistory.length > 0) {
+        console.info("planner kept regular feeds planned shortly after bedtime by recent night history", {
+          event: "kept_by_history",
+          turnId,
+          kept: afterBedtime.keptByHistory,
+        });
+        await appendCallValidation(
+          db,
+          lastCallId,
+          `kept_by_history: ${afterBedtime.keptByHistory.map((entry) => entry.detail).join("; ")}`,
+        );
+      }
       if (afterBedtime.dropped.length > 0) {
         console.warn("planner dropped regular feeds planned shortly after bedtime", {
           event: "post_bedtime_feed_dropped",
