@@ -253,7 +253,7 @@ import SwiftData
         let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
         XCTAssertTrue(card.isCurrent)
         XCTAssertTrue(card.canRemove, "no 'make another baby current first'")
-        XCTAssertEqual(card.currentNote, "Lull says he about Theo in its lines and alerts.")
+        XCTAssertEqual(card.currentNote, "Lull calls Theo \"he\" in its lines and alerts.")
         XCTAssertEqual(card.nextBaby?.id, mia.id)
         XCTAssertEqual(card.removeMessage, "His plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone. Lull then shows Mia.")
         // state of the baby on screen that must not carry over
