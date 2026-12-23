@@ -112,6 +112,23 @@ class FrameTests(unittest.TestCase):
         self.assertTrue(saw_empty, "expected at least one caption with an empty qualifier")
         self.assertTrue(saw_non_empty, "expected at least one caption with a non-empty qualifier")
 
+    def test_empty_qualifier_tightens_screen_top_offset(self):
+        raw = os.path.join(self.tmp, "raw.png")
+        for kind, (_, _, fam) in frame.KINDS.items():
+            for shot in range(1, 6):
+                _, _, q = frame.CAPTIONS[fam][shot]
+                _, _, doc = frame.html(kind, shot, raw)
+                match = re.search(r"\.s\{([^}]*)\}", doc)
+                self.assertIsNotNone(match, f"{kind} shot {shot} missing .s CSS rule")
+                rule = match.group(1)
+                if fam == "iphone":
+                    expected = "top:590px" if q == "" else "top:700px"
+                elif fam == "duo":
+                    expected = "top:390px" if q == "" else "top:460px"
+                else:  # ipad
+                    expected = "top:50%"
+                self.assertIn(expected, rule, f"{kind} shot {shot} (q={q!r}): expected {expected} in .s{{{rule}}}")
+
     def test_png_info_and_pixel_read_a_png(self):
         p = os.path.join(self.tmp, "raw.png"); write_png(p, 12, 34)
         self.assertEqual(frame.png_info(p), (12, 34, 8, 2))

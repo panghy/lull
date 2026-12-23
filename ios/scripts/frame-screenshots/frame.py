@@ -50,13 +50,14 @@ def html(kind, shot, raw):
         # laid out at 6.3" (1206 px); 6.9" is the same layout zoomed to 1320 px
         zoom = "" if kind == "iphone-6.3" else f"body{{zoom:{1320/1206:.6f}}}"
         pos = "-39px -1786px" if kind == "iphone-6.3" else "-34px -1849px"
+        top = 700 if q else 590
         css = fonts() + zoom + f""".c{{width:1206px;height:2622px;position:relative;overflow:hidden;font-family:Inter;color:#FBF4EA;
  background:radial-gradient(120% 60% at 50% 0%,#5A3B1E 0%,#2A1E14 45%,#1C1510 100%)}}
 .t{{position:absolute;top:150px;left:90px;right:90px;text-align:center}}
 h1{{font-size:118px;line-height:1.04;letter-spacing:-1.5px}}
 .cap{{font-size:50px;line-height:1.25;color:#E8DCCB;margin-top:34px;font-weight:500;text-wrap:balance}}
 .q{{font-size:40px;color:#D4C3AC;margin-top:24px;font-weight:500}}
-.s{{position:absolute;left:123px;top:700px;width:960px;border-radius:72px;overflow:hidden;box-shadow:0 0 0 3px rgba(255,236,210,.14),0 40px 120px rgba(0,0,0,.55)}}
+.s{{position:absolute;left:123px;top:{top}px;width:960px;border-radius:72px;overflow:hidden;box-shadow:0 0 0 3px rgba(255,236,210,.14),0 40px 120px rgba(0,0,0,.55)}}
 .s img{{display:block;width:100%}}
 .zoom{{position:absolute;left:40px;right:40px;top:2100px;height:272px;border-radius:44px;overflow:hidden;
  box-shadow:0 0 0 4px rgba(252,212,102,.55),0 30px 90px rgba(0,0,0,.7);background-image:url({img});background-size:1206px auto;background-position:{pos}}}"""
@@ -72,13 +73,14 @@ h1{{font-size:118px;line-height:1.04;letter-spacing:-2px}}
 .s img{{display:block;width:100%;margin-top:-52px}}"""
         zoomdiv = ""
     else:  # duo-outer
+        top = 460 if q else 390
         css = fonts() + f""".c{{width:1398px;height:2034px;position:relative;overflow:hidden;font-family:Inter;color:#FBF4EA;
  background:radial-gradient(110% 55% at 0% 0%,#5A3B1E 0%,#2A1E14 48%,#1C1510 100%)}}
 .t{{position:absolute;left:86px;top:110px;width:1060px;text-align:left}}
 h1{{font-size:96px;line-height:1.04;letter-spacing:-1.5px}}
 .cap{{font-size:42px;line-height:1.25;color:#E8DCCB;margin-top:26px;font-weight:500;text-wrap:balance}}
 .q{{font-size:34px;color:#D4C3AC;margin-top:20px;font-weight:500}}
-.s{{position:absolute;left:144px;top:460px;width:1110px;border-radius:72px;overflow:hidden;box-shadow:0 0 0 3px rgba(255,236,210,.14),0 40px 120px rgba(0,0,0,.55)}}
+.s{{position:absolute;left:144px;top:{top}px;width:1110px;border-radius:72px;overflow:hidden;box-shadow:0 0 0 3px rgba(255,236,210,.14),0 40px 120px rgba(0,0,0,.55)}}
 .s img{{display:block;width:100%}}
 .zoom{{position:absolute;left:149px;top:1540px;width:1100px;height:300px;border-radius:44px;overflow:hidden;background-repeat:no-repeat;
  box-shadow:0 0 0 4px rgba(252,212,102,.55),0 30px 90px rgba(0,0,0,.7);background-image:url({img});background-size:1398px auto;background-position:-14px -1388px}}"""
