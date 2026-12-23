@@ -55,8 +55,8 @@ describe("the invariant system prompt", () => {
     // No example of a card or a line for the parent has a bare time left.
     expect(SYSTEM_PROMPT).not.toContain("by 4:00 to");
     expect(babyNamingPrompt({ name: "Milo", pronoun: "he" })).toContain('"Wake <name> by 4:00 PM"');
-    // Short: LUL-99 added under 300 chars (14,164 before LUL-99), LUL-142 added 1 bullet (~297 chars), LUL-137 added ~451 chars in # Feeds.
-    expect(SYSTEM_PROMPT.length).toBeLessThan(14_164 + 1_150);
+    // Short: LUL-99 added under 300 chars (14,164 before LUL-99), LUL-142 added 1 bullet (~297 chars), LUL-137 added ~565 chars in # Feeds.
+    expect(SYSTEM_PROMPT.length).toBeLessThan(14_164 + 1_250);
   });
 
   it("tells the model to say the put-down time the app shows", () => {
@@ -184,19 +184,25 @@ describe("the invariant system prompt", () => {
     expect(SYSTEM_PROMPT).not.toMatch(/wait to feed/i);
   });
 
-  it("LUL-137: explains feedingTypes (breast, pumped, formula), mixed pattern, 3-bottle volume gate, and forbids Breast milk/Formula labels on predicted feeds", () => {
+  it("LUL-137: explains feedingTypes (breast, pumped, formula), breast-milk vs formula spacing, history override, mixed pattern, 3-bottle volume gate, and forbids alternate sides & Breast milk/Formula labels", () => {
     const feedsStart = SYSTEM_PROMPT.indexOf("# Feeds");
     const feedsEnd = SYSTEM_PROMPT.indexOf("# Sleep is a gradient");
     expect(feedsStart).toBeGreaterThan(-1);
     expect(feedsEnd).toBeGreaterThan(feedsStart);
     const feeds = SYSTEM_PROMPT.slice(feedsStart, feedsEnd);
 
-    expect(feeds).toMatch(/"breast"\s*=\s*nursing.*time-only.*never volumeMl.*alternate sides/i);
-    expect(feeds).toMatch(/"pumped"\s*=\s*breast milk by bottle.*breast-milk spacing.*method "bottle"/i);
-    expect(feeds).toMatch(/"formula".*longer spacing when formula-only.*method "bottle"/i);
+    expect(feeds).toContain('"breast" = nursing (method "breast", time-only, never volumeMl)');
+    expect(feeds).toMatch(/"pumped"\s*=\s*breast milk by bottle \(method "bottle"\)/i);
+    expect(feeds).toMatch(/"formula"\s*=\s*formula by bottle \(method "bottle"\)/i);
+    expect(feeds).toMatch(/Breast-milk spacing \(nursing or pumped\) is shorter; formula-only spacing is longer\./i);
+    expect(feeds).toContain(
+      "Once the baby's own feed history shows a pattern, follow it over these defaults.",
+    );
     expect(feeds).toMatch(/mixed babies.*method.*per feed.*logged pattern/i);
     expect(feeds).toMatch(/3 or more bottles.*last 7 days/i);
     expect(feeds).toMatch(/never label predicted feeds "Breast milk" or "Formula"/i);
+    // P&D LUL-136/137 guardrail: never tell the model to alternate sides (iOS owns start-side hint).
+    expect(SYSTEM_PROMPT).not.toMatch(/alternate sides/i);
     // Cross-family caching invariants preserved: zero gendered pronouns, zero raw model IDs.
     expect(feeds).not.toMatch(MALE);
     expect(feeds).not.toMatch(FEMALE);

@@ -805,7 +805,7 @@ describe("LUL-114: example timelines", () => {
     ];
     const own = [modelFeed("feed-1", "19:45", "The bottles have been about four hours apart.", "bottle")];
     ctx.openrouter.script(calls(plan([...sleeps, ...own], "Next nap around 5:15 PM, next bottle around 7:45 PM."), reply("Planned.")));
-    const pushed = await push(token, ["08:00", "12:00", "16:00"].map((time) => event("feed_bottle", at(time), { volumeMl: 110 })));
+    const pushed = await push(token, ["08:00", "12:00", "16:00"].map((time) => event("feed_bottle", at(time), { takenMl: 110 })));
     expect(pushed.status).toBe(200);
     expect(ctx.openrouter.chats).toHaveLength(1);
     const made = pushed.body.update.plan as PlanDto;
@@ -859,7 +859,7 @@ describe("LUL-114: a feed of the model that the server brings earlier", () => {
     });
     const bedtime = row("bedtime", "bedtime", at("20:45"), at("21:00"), at("21:30"), "Usual bedtime.", { durationMin: 570 });
     ctx.openrouter.script(calls(plan([row("nap-4", "nap", at("17:05"), at("17:15"), at("17:30"), "Nap."), bedtime, bottle], statusLine), reply("Planned.")));
-    const pushed = await push(token, ["08:00", "12:00", "16:00"].map((time) => event("feed_bottle", at(time), { volumeMl: 110 })));
+    const pushed = await push(token, ["08:00", "12:00", "16:00"].map((time) => event("feed_bottle", at(time), { takenMl: 110 })));
     expect(pushed.status).toBe(200);
     return pushed.body.update as { statusLine: string; plan: { status: string; rows: (Row & { why?: string; volumeMl?: unknown })[] } };
   }

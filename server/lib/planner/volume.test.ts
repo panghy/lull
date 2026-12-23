@@ -160,6 +160,18 @@ describe("LUL-137 planned bottle volume rounding, 3-in-7d gate, and estimation",
     const unlocked = [...events, ev("feed_bottle", -7 * DAY, { takenMl: 115 })];
     expect(countRecentBottles(unlocked, NOW)).toBe(3);
     expect(hasBottleVolumeHistory(unlocked, NOW)).toBe(true);
+
+    // Volumeless ({}) and offeredMl: 0 bottles do not count toward the 3-bottle gate (single source of truth with loggedBottleMl).
+    const withZeroOrEmpty = [
+      ev("feed_bottle", -6 * DAY, { takenMl: 110 }),
+      ev("feed_bottle", -2 * HOUR, { takenMl: 125 }),
+      ev("feed_bottle", -3 * HOUR, {}),
+      ev("feed_bottle", -4 * HOUR, { milk: "formula" }),
+      ev("feed_bottle", -5 * HOUR, { offeredMl: 0 }),
+    ];
+    expect(countRecentBottles(withZeroOrEmpty, NOW)).toBe(2);
+    expect(hasBottleVolumeHistory(withZeroOrEmpty, NOW)).toBe(false);
+    expect(estimateBottleVolumeMl(withZeroOrEmpty, NOW, "ml")).toBeUndefined();
   });
 
   it("estimates rounded bottle volume ranges from >= 3 bottles in 7d and returns undefined with < 3", () => {

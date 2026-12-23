@@ -5,6 +5,8 @@
  * summaries/totals convert to US fluid ounces (1 fl oz = 29.5735 ml) when `family.volumeUnit === "oz"`.
  */
 import type { VolumeUnit } from "../db/schema";
+import type { EventRow } from "../serialize";
+import type { FeedMethod } from "../tools/schemas";
 
 export const VOLUME_UNITS = ["ml", "oz"] as const satisfies readonly VolumeUnit[];
 
@@ -13,6 +15,12 @@ export const ML_PER_OZ = 29.5735;
 
 /** Maximum planned feed volume permitted by the `update_plan` schema and bounds guard (ml). */
 export const MAX_PLANNED_VOLUME_ML = 500;
+
+/** Lookback window for logged bottles used to unlock and estimate predicted bottle volumes (LUL-137). */
+export const BOTTLE_VOLUME_LOOKBACK_DAYS = 7;
+export const BOTTLE_VOLUME_LOOKBACK_MS = BOTTLE_VOLUME_LOOKBACK_DAYS * 24 * 60 * 60 * 1000;
+/** Minimum logged bottles in the last 7 days required before emitting `volumeMl` on predicted feeds. */
+export const MIN_BOTTLES_FOR_VOLUME = 3;
 
 /** Converts millilitres to US fluid ounces, rounded to the nearest 0.1 oz. */
 export function mlToOz(ml: number): number {
@@ -78,6 +86,12 @@ export function formatVolumeRange(minMl: number, maxMl: number, unit: VolumeUnit
   return minText === maxText ? `${minText} ml` : `${minText}–${maxText} ml`;
 }
 
+/** Snaps a millilitre volume to the nearest 5 ml step (LUL-137). */
+export function snapMlToFive(ml: number): number {
+  const rounded = Math.round(ml / 5) * 5;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 /** Snaps a millilitre volume to the nearest 0.5 oz step expressed in integer millilitres. */
 export function snapMlToHalfOz(ml: number): number {
   const halfOz = Math.round((ml / ML_PER_OZ) * 2) / 2;
@@ -85,17 +99,115 @@ export function snapMlToHalfOz(ml: number): number {
 }
 
 /**
- * Normalizes a planned feed `volumeMl` range for an `oz` family: snaps both bounds to clean
- * 0.5 oz steps and clamps AFTER snapping to `0 <= min <= max <= 500` (CISO Edit #4: e.g.
- * `500 ml -> 17 oz = 503 ml` is clamped back to `<= 500`).
+ * Normalizes a planned feed `volumeMl` range: snaps both bounds to clean 5 ml steps for `ml`
+ * families (LUL-137) or 0.5 oz steps for `oz` families (LUL-34), and clamps AFTER snapping to
+ * `0 <= min <= max <= 500` (CISO Edit #4: e.g. `500 ml -> 17 oz = 503 ml` is clamped back to `<= 500`).
  */
 export function normalizePlannedVolumeMl(
   range: { min: number; max: number },
   unit: VolumeUnit,
 ): { min: number; max: number } {
-  if (unit !== "oz") return range;
   const clamp = (value: number) => Math.max(0, Math.min(MAX_PLANNED_VOLUME_ML, value));
-  const max = clamp(snapMlToHalfOz(range.max));
-  const min = Math.min(max, clamp(snapMlToHalfOz(range.min)));
+  const snap = unit === "oz" ? snapMlToHalfOz : snapMlToFive;
+  const max = clamp(snap(range.max));
+  const min = Math.min(max, clamp(snap(range.min)));
   return { min, max };
+}
+
+/**
+ * Extracts a positive bottle amount in ml from a non-deleted `feed_bottle` event.
+ * Prefers `takenMl` when present; falls back to `offeredMl` only when `takenMl` is absent.
+ * Refused bottles (`followUp === "none"` or `takenMl <= 0`) return null.
+ */
+export function loggedBottleMl(
+  ev: Pick<EventRow, "type" | "deletedAt" | "payload">,
+): number | null {
+  if (ev.deletedAt !== null || ev.type !== "feed_bottle") return null;
+  if (ev.payload.followUp === "none") return null;
+  const { takenMl, offeredMl } = ev.payload;
+  if (typeof takenMl === "number" && Number.isFinite(takenMl)) {
+    return takenMl > 0 ? takenMl : null;
+  }
+  if (typeof offeredMl === "number" && Number.isFinite(offeredMl)) {
+    return offeredMl > 0 ? offeredMl : null;
+  }
+  return null;
+}
+
+/**
+ * Counts non-deleted `feed_bottle` events in `[now - 7d, now]` with a positive logged volume
+ * (`loggedBottleMl(ev) !== null`). Shares one source of truth with `estimateBottleVolumeMl` for
+ * the 3-bottles-in-7-days gate (LUL-137).
+ */
+export function countRecentBottles(events: readonly EventRow[], now: Date): number {
+  const nowMs = now.getTime();
+  const sinceMs = nowMs - BOTTLE_VOLUME_LOOKBACK_MS;
+  let count = 0;
+  for (const ev of events) {
+    const at = ev.startAt.getTime();
+    if (at < sinceMs || at > nowMs) continue;
+    if (loggedBottleMl(ev) === null) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/** True when at least 3 bottles have been logged in the last 7 days (`[now - 7d, now]`). */
+export function hasBottleVolumeHistory(events: readonly EventRow[], now: Date): boolean {
+  return countRecentBottles(events, now) >= MIN_BOTTLES_FOR_VOLUME;
+}
+
+function quantile(sorted: readonly number[], p: number): number {
+  const pos = (sorted.length - 1) * p;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo]!;
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
+}
+
+/**
+ * Estimates a baby's expected bottle volume range from logged `feed_bottle` events in
+ * `[now - 7d, now]`, using the interquartile range (`p25..p75`) rounded to the family's step
+ * (nearest 5 ml or 0.5 oz) and clamped to `0..500 ml`. Returns undefined until at least 3
+ * positive-volume bottles are logged in the last 7 days (LUL-137).
+ */
+export function estimateBottleVolumeMl(
+  events: readonly EventRow[],
+  now: Date,
+  unit: VolumeUnit = "ml",
+): { min: number; max: number } | undefined {
+  const nowMs = now.getTime();
+  const sinceMs = nowMs - BOTTLE_VOLUME_LOOKBACK_MS;
+  const volumes: number[] = [];
+  for (const ev of events) {
+    const at = ev.startAt.getTime();
+    if (at < sinceMs || at > nowMs) continue;
+    const ml = loggedBottleMl(ev);
+    if (ml !== null) volumes.push(ml);
+  }
+  if (volumes.length < MIN_BOTTLES_FOR_VOLUME) return undefined;
+  volumes.sort((a, b) => a - b);
+  const normalized = normalizePlannedVolumeMl(
+    { min: quantile(volumes, 0.25), max: quantile(volumes, 0.75) },
+    unit,
+  );
+  return normalized.max > 0 ? normalized : undefined;
+}
+
+/**
+ * Applies LUL-137 planned volume rules for a feed row:
+ * - Nursing rows (`method === "breast"`) are ALWAYS time-only (volumeMl stripped).
+ * - Predicted feeds carry no volumeMl until >= 3 bottles are logged in the last 7 days.
+ * - Otherwise rounds ml to nearest 5 ml (or 0.5 oz for oz families) and clamps 0..500.
+ */
+export function sanitizePlannedVolumeMl(options: {
+  method?: FeedMethod;
+  volumeMl?: { min: number; max: number };
+  unit: VolumeUnit;
+  hasBottleHistory: boolean;
+}): { min: number; max: number } | undefined {
+  if (!options.volumeMl) return undefined;
+  if (options.method === "breast") return undefined;
+  if (!options.hasBottleHistory) return undefined;
+  return normalizePlannedVolumeMl(options.volumeMl, options.unit);
 }

@@ -4,10 +4,12 @@
  * (including Watch allowlist), caregiver invites, planner context/prompt/tools/totals
  * (CISO Edit #4), and historical chat_message immutability.
  */
+import { randomUUID } from "node:crypto";
+
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
-import { chatMessage, family } from "@/lib/db/schema";
+import { chatMessage, event as eventTable, family } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
 import { volumeUnitPrompt } from "@/lib/planner/prompt";
 
@@ -204,6 +206,22 @@ describe("LUL-34 volume units (server)", () => {
       expect((await patchSettings(ozFam.token, { volumeUnit: "oz" })).status).toBe(200);
 
       ctx.setNow(utc("14:00"));
+      // Seed 2 prior-week bottles (4–5 days ago, outside today/24h/66h, inside 7d) to satisfy the
+      // LUL-137 3-bottles-in-7d gate alongside today's 4 oz bottle.
+      await ctx.db.insert(eventTable).values(
+        [4, 5].map((daysAgo) => {
+          const ts = new Date(utc("10:00", -daysAgo));
+          return {
+            id: randomUUID(),
+            babyId: ozFam.baby.id,
+            type: "feed_bottle" as const,
+            startAt: ts,
+            payload: { milk: "formula", offeredMl: 148, takenMl: 118 },
+            updatedAt: ts,
+            rev: 0,
+          };
+        }),
+      );
       // Seed night sleep, morning naps (so wake window is in bounds), and a 4 oz (118 ml) bottle.
       ctx.openrouter.script(say("Looks good."));
       await push(ozFam.token, [

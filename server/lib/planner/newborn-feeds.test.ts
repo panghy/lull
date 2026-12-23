@@ -1161,4 +1161,48 @@ describe("LUL-137: feedingTypes method, pumped breast-milk spacing, bottle volum
       expect(row.volumeMl).toBeUndefined();
     }
   });
+
+  it("recomputes server-synthesized row volumeMl when reusing a previous slot: drops when count falls to 2 and gains when a 3rd bottle unlocks", () => {
+    const threeBottles = [
+      bottleWith(-6 * DAY_MIN, 112),
+      bottleWith(-3 * DAY_MIN, 118),
+      bottleWith(-60, 123),
+    ];
+    const planWith3 = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["pumped"],
+      events: [threeBottles[2]!],
+      recentMilkFeeds: threeBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    const rowsWith3 = fillNewbornFeeds(EVENING, planWith3);
+    const firstSlotId = feeds(rowsWith3)[0]!.id;
+    expect(feeds(rowsWith3)[0]).toMatchObject({ method: "bottle", volumeMl: { min: 115, max: 120 } });
+
+    // (a) Count drops to 2 in 7d (e.g., oldest bottle aged out or deleted): reusing the same slot strips stale volumeMl.
+    const twoBottles = threeBottles.slice(1);
+    const planWith2 = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["pumped"],
+      events: [twoBottles[1]!],
+      recentMilkFeeds: twoBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    const rowsWith2 = fillNewbornFeeds(EVENING, planWith2, rowsWith3);
+    expect(feeds(rowsWith2)[0]!.id).toBe(firstSlotId);
+    expect(feeds(rowsWith2)[0]!.method).toBe("bottle");
+    expect(feeds(rowsWith2)[0]!.volumeMl).toBeUndefined();
+
+    // (b) A 3rd bottle unlocks (e.g., back-filled 4 days ago, keeping the same slot time): reusing the slot gains volumeMl.
+    const rowsUnlocked = fillNewbornFeeds(EVENING, planWith3, rowsWith2);
+    expect(feeds(rowsUnlocked)[0]!.id).toBe(firstSlotId);
+    expect(feeds(rowsUnlocked)[0]).toMatchObject({
+      method: "bottle",
+      volumeMl: { min: 115, max: 120 },
+    });
+  });
 });

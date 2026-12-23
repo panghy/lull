@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { llmCall, nudge, profileFact } from "@/lib/db/schema";
+import { event as eventTable, llmCall, nudge, profileFact } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
 import { replan } from "@/lib/planner";
 import { systemPrompt } from "@/lib/planner/prompt";
@@ -35,9 +37,27 @@ describe("planner feed predictions", () => {
     ...extra,
   });
 
+  const seedPriorBottles = async (babyId: string, count = 3) => {
+    await ctx.db.insert(eventTable).values(
+      Array.from({ length: count }, (_, i) => {
+        const ts = new Date(utc("10:00", -(i + 3)));
+        return {
+          id: randomUUID(),
+          babyId,
+          type: "feed_bottle" as const,
+          startAt: ts,
+          payload: { milk: "formula", takenMl: 120 },
+          updatedAt: ts,
+          rev: 0,
+        };
+      }),
+    );
+  };
+
   it("saves and serializes day and night feed rows via GET /api/plan and GET /api/sync with zero feed APNs nudges", async () => {
     const session = await ctx.signInReady();
     const token = session.token as string;
+    await seedPriorBottles(session.baby.id, 3);
     await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("11:00"));
 
@@ -800,6 +820,7 @@ describe("planner feed predictions", () => {
   it("keeps realistic day, post-nap (after canWakeFrom), night, and overdue dueNow feed rows through guards and serves them in GET /api/plan", async () => {
     const session = await ctx.signInReady();
     const token = session.token as string;
+    await seedPriorBottles(session.baby.id, 1);
     ctx.setNow(utc("11:00"));
 
     // Baby has milk feeds in the last 24 h.
@@ -966,6 +987,7 @@ describe("planner feed predictions", () => {
   it("keeps a scripted dream_feed inside the night sleep when baby.dreamFeed is 'open' and serves it without dueNow", async () => {
     const session = await ctx.signInReady();
     const token = session.token as string;
+    await seedPriorBottles(session.baby.id, 2);
     await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("19:35"));
 

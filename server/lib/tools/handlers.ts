@@ -23,7 +23,7 @@ import {
 import { HttpError } from "../http";
 import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
-import { eventForModel, type PlanningContext } from "../planner/context";
+import { eventForModel, mergeRecentMilkFeeds, type PlanningContext } from "../planner/context";
 import {
   decisionActionLabel,
   decisionPhrase,
@@ -45,7 +45,11 @@ import {
 import { dailySummary, dayState, isNightSleep, type DayState } from "../planner/summaries";
 import { computePlanTotals, type PlanTotals } from "../planner/totals";
 import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
-import { formatVolume, normalizePlannedVolumeMl } from "../planner/volume";
+import {
+  formatVolume,
+  hasBottleVolumeHistory,
+  sanitizePlannedVolumeMl,
+} from "../planner/volume";
 import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
@@ -366,6 +370,11 @@ function planFeedbackNotes(totals: PlanTotals): string[] {
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
   draft.planAttempted = true;
   const now = draft.context.now.getTime();
+  const unit = volumeUnitOf(draft.context);
+  const hasBottleHistory = hasBottleVolumeHistory(
+    mergeRecentMilkFeeds(draft.context, eventsOf(draft)),
+    draft.context.now,
+  );
   const seen = new Set<string>();
   const rows: PlanRow[] = [];
   for (const [index, row] of args.rows.entries()) {
@@ -406,9 +415,12 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
     }
     const sleepProblem = sleepEventProblem(draft, row.sleepEventId);
     if (sleepProblem) return fail(`${at}.${sleepProblem}`);
-    const volumeMl = row.volumeMl
-      ? normalizePlannedVolumeMl(row.volumeMl, volumeUnitOf(draft.context))
-      : undefined;
+    const volumeMl = sanitizePlannedVolumeMl({
+      method: row.method,
+      volumeMl: row.volumeMl,
+      unit,
+      hasBottleHistory,
+    });
     rows.push({
       id: row.id,
       kind: row.kind,
@@ -487,6 +499,11 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
   // whether a row has started decides what may change.
   const rows = linkOpenSleep(draft.rows, dayOf(draft).openSleep);
   const now = draft.context.now.getTime();
+  const unit = volumeUnitOf(draft.context);
+  const hasBottleHistory = hasBottleVolumeHistory(
+    mergeRecentMilkFeeds(draft.context, eventsOf(draft)),
+    draft.context.now,
+  );
   const local = (at: number) => clock(new Date(at), draft.context.timeZone);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const ids = rows.map((row) => row.id).join(", ");
@@ -534,15 +551,31 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
     if (edit.dueNow === true && row.kind !== "feed") {
       return fail(`${at}.dueNow: only a feed row may set dueNow`);
     }
-    const { dueNow: _dueNow, ...withoutDueNow } = row;
+    const { dueNow: _dueNow, volumeMl: _oldVol, ...withoutDueNowOrVol } = row;
+    const { volumeMl: _existingVol, ...withoutVol } = row;
+    const baseRow =
+      row.method === "breast" || !hasBottleHistory || edit.volumeMl !== undefined
+        ? edit.dueNow === false
+          ? withoutDueNowOrVol
+          : withoutVol
+        : edit.dueNow === false
+          ? { ...withoutDueNowOrVol, ...(row.volumeMl ? { volumeMl: row.volumeMl } : {}) }
+          : row;
+    const nextVolumeMl =
+      edit.volumeMl !== undefined
+        ? sanitizePlannedVolumeMl({
+            method: row.method,
+            volumeMl: edit.volumeMl,
+            unit,
+            hasBottleHistory,
+          })
+        : undefined;
     let next: PlanRow = {
-      ...(edit.dueNow === false ? withoutDueNow : row),
+      ...baseRow,
       ...(edit.earliest !== undefined ? { earliest: iso(edit.earliest) } : {}),
       ...(edit.likely !== undefined ? { likely: iso(edit.likely) } : {}),
       ...(edit.latest !== undefined ? { latest: iso(edit.latest) } : {}),
-      ...(edit.volumeMl
-        ? { volumeMl: normalizePlannedVolumeMl(edit.volumeMl, volumeUnitOf(draft.context)) }
-        : {}),
+      ...(nextVolumeMl ? { volumeMl: nextVolumeMl } : {}),
       ...(edit.why !== undefined ? { why: edit.why } : {}),
       ...(edit.dueNow === true ? { dueNow: true } : {}),
     };

@@ -5,10 +5,12 @@
  * change in a turn and no new statusLine is sent, the line comes from the reply; when none can
  * be made from it, the stored line is cleared, so the old one is never shown again.
  */
+import { randomUUID } from "node:crypto";
+
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { plannerState } from "@/lib/db/schema";
+import { event as eventTable, plannerState } from "@/lib/db/schema";
 
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
@@ -216,6 +218,20 @@ describe("LUL-82: the status line follows a chat edit of the plan", () => {
 
   it("12. a chat edit of a bottle's volume alone is a plan change (review of b4ccb60)", async () => {
     const session = await planned();
+    await ctx.db.insert(eventTable).values(
+      [3, 4].map((daysAgo) => {
+        const ts = new Date(utc("10:00", -daysAgo));
+        return {
+          id: randomUUID(),
+          babyId: session.baby.id,
+          type: "feed_bottle" as const,
+          startAt: ts,
+          payload: { milk: "formula", takenMl: 120 },
+          updatedAt: ts,
+          rev: 0,
+        };
+      }),
+    );
     ctx.openrouter.script(
       calls(tool("edit_plan_rows", { edits: [{ rowId: "feed-3", volumeMl: { min: 150, max: 150 } }] })),
       say("The next bottle is now 150 ml.\nSuggest: When is the next nap?"),
