@@ -22,7 +22,7 @@ final class Lul78EndCardUITests: XCTestCase {
     @MainActor private func launch(_ now: String = "2026-12-08T14:10", textSize: String? = nil) -> XCUIApplication {
         if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_UITEST_NO_ANIM": "1"]
         if let textSize { app.launchArguments = ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app

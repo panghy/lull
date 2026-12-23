@@ -98,15 +98,13 @@ final class ChatStreamUITests: XCTestCase {
         var checks = 0
         for p in [8, 14, 20, 26] {
             XCTAssertTrue(waitForText(app, containing: "Paragraph \(p):"))
-            usleep(300_000)
             XCTAssertTrue(bottomShowsSoon(app, bubble), "following the reply at paragraph \(p)")
             checks += 1
         }
         XCTAssertEqual(checks, 4)
         let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
         XCTAssertTrue(final.waitForExistence(timeout: 30), "the final message")
-        sleep(1)
-        XCTAssertTrue(bottomShowsSoon(app, final), "its last line shows")
+        XCTAssertTrue(bottomShowsSoon(app, final, timeout: 3), "its last line shows")
     }
 
     /// A full thread (the server keeps 300 messages) opens on its newest, and a long reply still streams, followed, in the same time:
@@ -130,7 +128,6 @@ final class ChatStreamUITests: XCTestCase {
         let bubble = el(app, "chatReplyStreaming")
         for p in [3, 14, 26] {
             XCTAssertTrue(waitForText(app, containing: "Paragraph \(p):"), "the reply streams to paragraph \(p)")
-            usleep(300_000)
             XCTAssertTrue(bottomShowsSoon(app, bubble), "following the reply at paragraph \(p)")
         }
         let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
@@ -160,8 +157,7 @@ final class ChatStreamUITests: XCTestCase {
         sleep(2)
         XCTAssertTrue(bottomShowsSoon(app, bubble) || bottomShowsSoon(app, final), "following again")
         XCTAssertTrue(final.waitForExistence(timeout: 30))
-        sleep(1)
-        XCTAssertTrue(bottomShowsSoon(app, final), "the final message's last line shows")
+        XCTAssertTrue(bottomShowsSoon(app, final, timeout: 3), "the final message's last line shows")
     }
 
     /// The long reply, drawn a paragraph at a time, is still one message: one element VoiceOver reads whole, from its first paragraph to

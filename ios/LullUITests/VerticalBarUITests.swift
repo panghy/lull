@@ -6,10 +6,12 @@ final class VerticalBarUITests: XCTestCase {
     @MainActor func launch() throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 20))
-        sleep(2)
+        XCTAssertTrue(app.buttons["logButton"].waitForExistence(timeout: 8))
+        app.buttons["btn.asleep"].waitForSettledFrame()
+        app.buttons["logButton"].waitForSettledFrame()
         return app
     }
     static let titles = ["home": "Home", "chat": "Chat", "history": "Log", "settings": "Settings"]
@@ -85,7 +87,9 @@ final class VerticalBarUITests: XCTestCase {
             .filter { $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame) }
     }
     @MainActor func assertOnePlus(_ app: XCUIApplication, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
-        sleep(1)
+        let plus = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logButton'")).firstMatch
+        _ = plus.waitForExistence(timeout: 2)
+        plus.waitForSettledFrame(interval: 0.15, timeout: 2)
         let found = plusButtons(app)
         XCTAssertEqual(found.count, 1, "exactly one + after \(when): \(found.map { "\($0.identifier)@\($0.frame)" })", file: file, line: line)
     }
@@ -137,10 +141,12 @@ final class VerticalBarUITests: XCTestCase {
         let app = try launch()
         defer { XCUIDevice.shared.orientation = .portrait }
         // one round: landscape, a tab, portrait, Home (LUL-62 P9: it was three; LayoutModeTests covers the layout rule)
-        XCUIDevice.shared.orientation = .landscapeLeft; sleep(2)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.windows.firstMatch.waitForSettledFrame(interval: 0.2, timeout: 3)
         assertOnePlus(app, "rotating to landscape")
         tab(app, "history").tap(); assertOnePlus(app, "a tab in landscape")
-        XCUIDevice.shared.orientation = .portrait; sleep(2)
+        XCUIDevice.shared.orientation = .portrait
+        app.windows.firstMatch.waitForSettledFrame(interval: 0.2, timeout: 3)
         assertOnePlus(app, "rotating back to portrait")
         tab(app, "home").tap(); assertOnePlus(app, "Home again")
     }

@@ -13,10 +13,11 @@ final class HomeFitUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the phone layout")
         let app = XCUIApplication()
         if let category { app.launchArguments = ["-UIPreferredContentSizeCategoryName", category] }
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 20))
-        sleep(2)
+        app.buttons["btn.asleep"].waitForSettledFrame()
+        el(app, "dayRing").waitForSettledFrame()
         return app
     }
     @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }

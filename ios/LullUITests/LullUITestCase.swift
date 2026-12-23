@@ -111,4 +111,53 @@ extension XCUIElement {
         let e = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: self)
         return XCTWaiter().wait(for: [e], timeout: timeout) == .completed
     }
+
+    /// Polls until `(try? snapshot())?.frame` is non-empty and matches across two reads `interval` seconds apart (within 0.5 pt), up to
+    /// `timeout` (LUL-84). Reads via `try? snapshot()` so a transiently unmounted element retries cleanly instead of throwing.
+    @MainActor @discardableResult func waitForSettledFrame(interval: TimeInterval = 0.15, timeout: TimeInterval = 5) -> CGRect {
+        func close(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) <= 0.5 && abs(a.minY - b.minY) <= 0.5
+                && abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5
+        }
+        var last: CGRect? = (try? snapshot())?.frame
+        if let l = last, l.isEmpty { last = nil }
+        let end = Date().addingTimeInterval(timeout)
+        let step = UInt32(max(50_000, Int(interval * 1_000_000)))
+        while Date() < end {
+            usleep(step)
+            guard let now = (try? snapshot())?.frame, !now.isEmpty else {
+                last = nil
+                continue
+            }
+            if let prev = last, close(now, prev) { return now }
+            last = now
+        }
+        return last ?? .zero
+    }
+}
+
+extension XCUIApplication {
+    /// Polls until the main window's aspect matches `landscape` (width > height) or portrait (height > width), matching
+    /// `ChatComposerUITests` (LUL-84).
+    @MainActor @discardableResult func waitForOrientation(landscape: Bool, timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            let f = windows.firstMatch.frame
+            if !f.isEmpty && (landscape ? f.width > f.height : f.height > f.width) { return true }
+            usleep(100_000)
+        }
+        let f = windows.firstMatch.frame
+        return !f.isEmpty && (landscape ? f.width > f.height : f.height > f.width)
+    }
+
+    /// Polls `condition` every `interval` seconds until it returns `true` or `timeout` elapses (LUL-84).
+    @MainActor @discardableResult func waitUntil(timeout: TimeInterval = 3, interval: TimeInterval = 0.1, _ condition: @MainActor () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        let step = UInt32(max(50_000, Int(interval * 1_000_000)))
+        while Date() < end {
+            if condition() { return true }
+            usleep(step)
+        }
+        return condition()
+    }
 }

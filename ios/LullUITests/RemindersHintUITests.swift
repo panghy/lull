@@ -143,9 +143,9 @@ final class RemindersHintUITests: LullUITestCase {
 
     /// The one line's sheet at the default text size: sized to its content, with the two buttons the full width.
     @MainActor func testTheSheetAtTheDefaultSizeIsFittedWithFullWidthButtons() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad shows the full card (below)")
         let app = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off"])
         let h = hint(app)
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad shows the full card (below)")
         openOptions(app, h)
         let turnOn = el(app, "remindersHint.sheet.turnOn"), notNow = el(app, "remindersHint.sheet.notNow")
         XCTAssertTrue(turnOn.waitForExistence(timeout: 5))

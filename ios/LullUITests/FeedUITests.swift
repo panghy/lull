@@ -29,7 +29,8 @@ final class FeedUITests: LullUITestCase {
         stirring.tap()
         let chip = app.buttons["stirDetail.crying"]
         XCTAssertTrue(chip.waitForExistence(timeout: 5))
-        sleep(1)   // the sheet has settled
+        chip.waitForSettledFrame()
+        app.buttons["stir.log"].waitForSettledFrame()
         XCTAssertGreaterThanOrEqual(chip.frame.height, 44, "a 44 pt tap target")
         XCTAssertLessThan(app.buttons["stir.log"].frame.maxY, window.maxY - clear)
     }

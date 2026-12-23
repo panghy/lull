@@ -8,7 +8,7 @@ final class BadgeEditorPlacementUITests: XCTestCase {
     @MainActor func launch(textSize: String?) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_EARLY_FEED": "1"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_EARLY_FEED": "1", "LULL_UITEST_NO_ANIM": "1"]
         if let textSize { app.launchArguments = ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app

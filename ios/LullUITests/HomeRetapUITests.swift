@@ -5,7 +5,7 @@ import XCTest
 final class HomeRetapUITests: XCTestCase {
     @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -39,7 +39,7 @@ final class HomeRetapUITests: XCTestCase {
         XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 5))
         home.tap()
         XCTAssertTrue(dots.waitForExistence(timeout: 5))
-        sleep(1)
+        dots.waitForSettledFrame(interval: 0.25)
         XCTAssertEqual(dots.label, "Page 3 of 3, today's feed", "coming back from Chat keeps the feed")
     }
 
@@ -56,8 +56,9 @@ final class HomeRetapUITests: XCTestCase {
         XCTAssertLessThan(ring.frame.minY, start - 100, "scrolled up: the ring from \(start) to \(ring.frame.minY)")
         XCTAssertLessThan(ring.frame.minY, top, "its top is above the page's top")
         app.buttons["tab.home"].tap()
-        sleep(2)   // the scroll back
+        app.waitUntil(timeout: 3) { ring.exists && ring.frame.minY >= top - 1 }
         XCTAssertTrue(ring.waitForExistence(timeout: 3))
+        ring.waitForSettledFrame()
         XCTAssertGreaterThanOrEqual(ring.frame.minY, top - 1, "back at the top: the ring \(ring.frame), the page's top \(top)")
         XCTAssertLessThan(ring.frame.maxY, scroll.frame.maxY, "the whole ring on screen")
     }
