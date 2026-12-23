@@ -445,7 +445,7 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
       return false;
     }
 
-    return isNightSleep(sleep.startAt, timeZone);
+    return isNightSleep(sleep.startAt, timeZone, liveEvents, sleep.id);
   };
 
   // Resolve active (in-progress or upcoming) sleep rows, strictly deduplicating finished sleeps

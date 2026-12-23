@@ -530,11 +530,12 @@ function triggerLine(
   night: Night | null,
   byTheClock: Night | null = night,
   volumeUnit: VolumeUnit = "ml",
+  events: EventRow[] = sleeps,
 ): string {
   const { event: row } = change;
   const at = (time: Date) => clock(time, timeZone);
   if (change.change === "deleted") {
-    return `Removed from the log: ${describeEvent(row, timeZone, volumeUnit)}.`;
+    return `Removed from the log: ${describeEvent(row, timeZone, volumeUnit, events)}.`;
   }
   const edited = change.change === "updated" ? " (edited)" : "";
   switch (row.type) {
@@ -554,7 +555,7 @@ function triggerLine(
       }
       // A sleep that ended a while ago was back-filled; it is not what just happened.
       if (now.getTime() - row.endAt.getTime() > RECENT_MS) {
-        return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit)}.`;
+        return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit, events)}.`;
       }
       const length = minutesBetween(row.startAt, row.endAt);
       // A sleep of the open night: the wake-up is the morning's from the night's close time.
@@ -574,7 +575,7 @@ function triggerLine(
       const morning = closeAt
         ? row.endAt.getTime() >= closeAt.getTime()
         : endedTheNight ||
-          (isNightSleep(row.startAt, timeZone) && !isNightSleep(row.endAt, timeZone));
+          (isNightSleep(row.startAt, timeZone, events, row.id) && !isNightSleep(row.endAt, timeZone));
       const early =
         closeAt !== null &&
         !morning &&
@@ -637,7 +638,7 @@ function triggerLine(
     case "cue":
       return `Cue at ${at(row.startAt)}: ${String(row.payload.kind).replaceAll("_", " ")}${edited}.`;
     default:
-      return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit)}.`;
+      return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit, events)}.`;
   }
 }
 
@@ -845,7 +846,8 @@ export function isMorningEventBatch(
       const morning = closeAt
         ? row.endAt.getTime() >= closeAt.getTime()
         : endedTheNight ||
-          (isNightSleep(row.startAt, context.timeZone) && !isNightSleep(row.endAt, context.timeZone));
+          (isNightSleep(row.startAt, context.timeZone, context.events, row.id) &&
+            !isNightSleep(row.endAt, context.timeZone));
       if (morning) return true;
     }
   }
@@ -884,6 +886,7 @@ async function eventTurn(
       night,
       byTheClock,
       context.volumeUnit,
+      context.events,
     ),
   );
   if (options.extraTriggerText) lines.push(options.extraTriggerText);

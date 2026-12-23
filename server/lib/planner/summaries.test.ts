@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EventRow } from "../serialize";
 
 import { dailySummary, dayState, isNightSleep } from "./summaries";
+import { describeEvent } from "../tools/handlers";
 
 const TZ = "America/New_York";
 /** A New York wall-clock time in December (UTC-5). */
@@ -366,5 +367,22 @@ describe("LUL-124: sleep within 30 min of pre-5:00 night waking (shared parity f
       napCount: 0,
       daySleepMin: 0,
     });
+  });
+
+  it("wires isNightSleep and describeEvent with neighboring events consistently", () => {
+    const waking = s1("04:50");
+    const post15 = ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00"));
+    const post30 = ev("sleep", ny("2026-12-08", "05:20"), ny("2026-12-08", "06:45"));
+    const post35 = ev("sleep", ny("2026-12-08", "05:25"), ny("2026-12-08", "06:45"));
+    const ds = ev("day_start", ny("2026-12-08", "04:55"));
+
+    expect(isNightSleep(post15.startAt, TZ, [waking, post15], post15.id)).toBe(true);
+    expect(isNightSleep(post30.startAt, TZ, [waking, post30], post30.id)).toBe(true);
+    expect(isNightSleep(post35.startAt, TZ, [waking, post35], post35.id)).toBe(false);
+    expect(isNightSleep(post15.startAt, TZ, [waking, ds, post15], post15.id)).toBe(false);
+    expect(isNightSleep(post15.startAt, TZ, [s1("04:50", true), post15], post15.id)).toBe(false);
+
+    expect(describeEvent(post15, TZ, "ml", [waking, post15])).toBe("night sleep 05:05–07:00");
+    expect(describeEvent(post35, TZ, "ml", [waking, post35])).toBe("nap 05:25–06:45");
   });
 });

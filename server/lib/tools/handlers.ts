@@ -894,6 +894,7 @@ export function describeEvent(
   row: EventRow,
   timeZone: string,
   volumeUnit: VolumeUnit = "ml",
+  events?: readonly EventRow[],
 ): string {
   const start = clock24(row.startAt, timeZone);
   const span =
@@ -903,7 +904,7 @@ export function describeEvent(
   const payload = row.payload;
   switch (row.type) {
     case "sleep": {
-      const name = isNightSleep(row.startAt, timeZone) ? "night sleep" : "nap";
+      const name = isNightSleep(row.startAt, timeZone, events, row.id) ? "night sleep" : "nap";
       return span ? `${name} ${span}` : `sleep from ${start}`;
     }
     case "feed_bottle": {
@@ -950,7 +951,7 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
   const volumeUnit = volumeUnitOf(context);
   if (twin) {
     return fail(
-      `This is already in the log as event ${twin.id} (${describeEvent(twin, context.timeZone, volumeUnit)}). ` +
+      `This is already in the log as event ${twin.id} (${describeEvent(twin, context.timeZone, volumeUnit, eventsOf(draft))}). ` +
         "Use edit_event to change it.",
     );
   }
@@ -987,7 +988,7 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
   draft.events.set(id, result.event);
   draft.planMayChange = true;
   draft.receipts.push({
-    text: `Logged ${describeEvent(result.event, context.timeZone, volumeUnit)}`,
+    text: `Logged ${describeEvent(result.event, context.timeZone, volumeUnit, eventsOf(draft))}`,
     undo: { op: "delete", eventId: id },
   });
   return done({
@@ -1029,7 +1030,7 @@ async function noteAutoClosed(draft: TurnDraft, autoClosed: AutoClosedSleep[]): 
   for (const closed of autoClosed) {
     draft.events.set(closed.event.id, closed.event);
     draft.receipts.push({
-      text: `Ended ${describeEvent(closed.event, context.timeZone, volumeUnitOf(context))} (the end is a guess)`,
+      text: `Ended ${describeEvent(closed.event, context.timeZone, volumeUnitOf(context), eventsOf(draft))} (the end is a guess)`,
     });
   }
   // A row tied to a sleep that turned out to be a false start is free again.
@@ -1109,8 +1110,9 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
     }
     const { timeZone } = draft.context;
     const volumeUnit = volumeUnitOf(draft.context);
+    const draftEvents = eventsOf(draft);
     draft.receipts.push({
-      text: `Changed ${describeEvent(updated, timeZone, volumeUnit)} (was ${describeEvent(old, timeZone, volumeUnit)})`,
+      text: `Changed ${describeEvent(updated, timeZone, volumeUnit, draftEvents)} (was ${describeEvent(old, timeZone, volumeUnit, draftEvents)})`,
       undo: { op: "restore", event: eventJson(old) },
     });
     return done({ changed: true, eventId, ...autoClosedResult(autoClosed, draft.context) });
@@ -1137,7 +1139,7 @@ async function removeEvent(draft: TurnDraft, args: ToolArgs<"delete_event">): Pr
     draft.planMayChange = true;
     await freeRows(draft);
     draft.receipts.push({
-      text: `Deleted ${describeEvent(old, draft.context.timeZone, volumeUnitOf(draft.context))}`,
+      text: `Deleted ${describeEvent(old, draft.context.timeZone, volumeUnitOf(draft.context), eventsOf(draft))}`,
       undo: { op: "restore", event: eventJson(old) },
     });
     return done({ deleted: true, eventId: args.eventId });
