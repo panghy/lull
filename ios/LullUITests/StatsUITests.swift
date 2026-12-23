@@ -5,7 +5,7 @@ import XCTest
 final class StatsUITests: XCTestCase {
     @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-15T14:15", "LULL_LAST_NIGHT": "1", "LULL_BABIES": "2", "LULL_STATS_RESET": "1"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-15T14:15", "LULL_LAST_NIGHT": "1", "LULL_BABIES": "2", "LULL_STATS_RESET": "1", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }

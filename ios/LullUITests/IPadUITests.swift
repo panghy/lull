@@ -12,7 +12,7 @@ final class IPadUITests: XCTestCase {
     @MainActor func launch(_ extra: [String: String] = [:]) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -286,13 +286,18 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         input.tap(); input.typeText("is he teething")
         XCUIDevice.shared.orientation = .portrait
-        sleep(3)
+        app.waitForOrientation(landscape: false)
+        app.windows.firstMatch.waitForSettledFrame()
+        app.waitUntil(timeout: 5) { app.textFields["chatInput"].exists || app.textViews["chatInput"].exists }
         let again = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
         XCTAssertTrue(again.waitForExistence(timeout: 8))
         XCTAssertEqual(again.value as? String, "is he teething", "the draft was not reset by the layout change")
         XCUIDevice.shared.orientation = .landscapeLeft
-        sleep(3)
+        app.waitForOrientation(landscape: true)
+        app.windows.firstMatch.waitForSettledFrame()
+        app.waitUntil(timeout: 5) { app.textFields["chatInput"].exists || app.textViews["chatInput"].exists }
         let back = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
         XCTAssertEqual(back.value as? String, "is he teething")
     }
 
@@ -326,8 +331,8 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["glance.asleep"].exists)
         XCTAssertTrue(app.textFields["chatInput"].exists || app.textViews["chatInput"].exists)
         XCUIDevice.shared.orientation = .portrait
-        sleep(3)
-        XCTAssertFalse(app.descendants(matching: .any)["chatGlance"].exists, "no glance panel in portrait")
+        app.waitForOrientation(landscape: false)
+        XCTAssertTrue(app.descendants(matching: .any)["chatGlance"].waitForNonExistence(timeout: 5), "no glance panel in portrait")
         app.buttons["tab.home"].tap()
         XCTAssertTrue(app.buttons["tab.home"].label == "Home" && app.staticTexts["Home"].waitForExistence(timeout: 5), "labels under the icons of the portrait bar")
     }
@@ -599,8 +604,11 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         for _ in 0..<2 {
             guard card.exists else { break }
+            let before = card.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|")
             card.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.2)))
-            sleep(1)
+            app.waitUntil(timeout: 3) {
+                !card.exists || card.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|") != before
+            }
         }
         XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.frame.minX >= -1, "the page never turned")
     }

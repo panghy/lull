@@ -6,7 +6,7 @@ import XCTest
 final class MarginAuditUITests: XCTestCase {
     @MainActor func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_BABIES": "2", "LULL_SAFE_AREA_PROBE": "1"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_BABIES": "2", "LULL_SAFE_AREA_PROBE": "1", "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         return app
     }
@@ -83,7 +83,8 @@ final class MarginAuditUITests: XCTestCase {
             let app = launch()
             let chip = app.buttons["babyChip"].firstMatch
             XCTAssertTrue(chip.waitForExistence(timeout: 10))
-            sleep(1)
+            XCTAssertTrue(el(app, "safeAreaProbe").waitForExistence(timeout: 5))
+            chip.waitForSettledFrame()
             let safe = try XCTUnwrap(safeArea(app), "the debug probe shows the safe area")
             let home = chip.frame
             // the phone (compact): 12 pt under the safe area, 24 pt from the edge. Beside the rail (the iPad, LUL-2): one tight margin shared
@@ -110,7 +111,7 @@ final class MarginAuditUITests: XCTestCase {
             openTab(app, "chat", title: "Chat")
             let title = app.staticTexts["Ask Lull"].firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 5))
-            sleep(1)
+            title.waitForSettledFrame()
             XCTAssertGreaterThanOrEqual(title.frame.minY - safe.minY, pad ? 1.5 : 11.5, "\(o.rawValue): Ask Lull clears the status bar: \(title.frame)")
             if pad { XCTAssertEqual(title.frame.minY, home.minY, accuracy: 14, "\(o.rawValue): Ask Lull's row on the chip's baseline") }
             XCTAssertEqual(title.frame.minX, home.minX, accuracy: 1, "the same side margin as Home's chip")

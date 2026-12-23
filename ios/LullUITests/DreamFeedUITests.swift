@@ -4,7 +4,7 @@ import XCTest
 final class DreamFeedUITests: XCTestCase {
     @MainActor func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_BABIES": "2", "LULL_SHEET": "settings"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_BABIES": "2", "LULL_SHEET": "settings", "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         return app
     }
@@ -101,7 +101,7 @@ final class DreamFeedUITests: XCTestCase {
 
     @MainActor func testFirstRunOnboardingHasNoDreamFeedRow() {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_ONBOARDING": "1"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_ONBOARDING": "1", "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         tap(app, "mockSignIn")
         XCTAssertTrue(app.textFields["babyName"].waitForExistence(timeout: 8))

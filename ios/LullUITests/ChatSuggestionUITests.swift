@@ -5,7 +5,7 @@ import XCTest
 final class ChatSuggestionUITests: XCTestCase {
     @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -33,16 +33,17 @@ final class ChatSuggestionUITests: XCTestCase {
     @MainActor func testTheRowKeepsItsHeightAtALargeTextSize() {
         let app = XCUIApplication()
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat", "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         XCTAssertTrue(chip(app).waitForExistence(timeout: 10))
         let input = app.textFields["chatInput"]
         input.tap()
-        sleep(1)
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        input.waitForSettledFrame()
         let shown = input.frame.minY
         input.typeText("he")
         XCTAssertTrue(chip(app).waitForNonExistence(timeout: 3))
-        sleep(1)
+        input.waitForSettledFrame()
         XCTAssertEqual(input.frame.minY, shown, accuracy: 1, "the composer stays put as the chip hides")
     }
 }

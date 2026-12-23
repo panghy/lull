@@ -6,7 +6,7 @@ final class LogPanelUITests: XCTestCase {
     @MainActor func launch(_ args: [String] = [], _ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = args
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -15,7 +15,7 @@ final class LogPanelUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 10)); plus.tap()
         let panel = app.descendants(matching: .any)["logMenu"].firstMatch
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
-        sleep(1)   // settled
+        panel.waitForSettledFrame()
         return panel
     }
     var tiles: [String] { ["tile.feed", "tile.sleep", "tile.diaper"] }
@@ -87,8 +87,7 @@ final class LogPanelUITests: XCTestCase {
                 XCTAssertTrue(backButton.waitForExistence(timeout: 5), "round \(round): \(entry.back) after \(entry.tile)")
                 backButton.tap()
                 XCTAssertTrue(app.buttons["tile.feed"].firstMatch.waitForExistence(timeout: 5), "round \(round): returned to log menu after \(entry.tile)")
-                usleep(600_000)   // settled
-                let currentMenu = app.descendants(matching: .any)["logMenu"].firstMatch.frame
+                let currentMenu = app.descendants(matching: .any)["logMenu"].firstMatch.waitForSettledFrame()
                 assertFrame(currentMenu, matches: initialMenu, "round \(round) after \(entry.tile): logMenu")
                 for (index, id) in tiles.enumerated() {
                     let currentTile = app.buttons[id].firstMatch.frame

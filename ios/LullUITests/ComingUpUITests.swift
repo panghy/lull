@@ -6,7 +6,7 @@ final class ComingUpUITests: XCTestCase {
     @MainActor func launch(_ extra: [String: String] = [:], size: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", size] }
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_FEED_PREDICTIONS": "1"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_FEED_PREDICTIONS": "1", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }

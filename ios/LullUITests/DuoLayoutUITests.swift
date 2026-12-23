@@ -14,7 +14,7 @@ final class DuoLayoutUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad simulator only (a window stands in for the Duo)")
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_WINDOW": window].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_WINDOW": window, "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -54,7 +54,8 @@ final class DuoLayoutUITests: XCTestCase {
         let app = try launch("669x951")
         let w = windowFrame(app, width: 669, height: 951)
         let ring = el(app, "dayRing"), status = el(app, "statusText"), scroll = el(app, "homeScroll")
-        XCTAssertTrue(ring.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5)); sleep(1)
+        XCTAssertTrue(ring.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5))
+        ring.waitForSettledFrame(); status.waitForSettledFrame()
         let above = ring.frame.minY - scroll.frame.minY, below = status.frame.minY - ring.frame.maxY
         print("DUO centre: scroll \(scroll.frame) ring \(ring.frame) status \(status.frame) above \(above) below \(below)")
         XCTAssertGreaterThanOrEqual(above, 10, "room above the ring")
@@ -78,7 +79,8 @@ final class DuoLayoutUITests: XCTestCase {
             let w = windowFrame(app, width: width, height: height)
             let plus = el(app, "logButton"), home = app.buttons["tab.home"], chip = app.buttons["babyChip"].firstMatch
             XCTAssertTrue(plus.waitForExistence(timeout: 10), window); XCTAssertTrue(chip.waitForExistence(timeout: 10), window)
-            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8)); sleep(1)
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8))
+            plus.waitForSettledFrame(); chip.waitForSettledFrame()
             let pillTop = home.frame.minY - 6   // the Home item sits 6 pt inside the pill
             let left = plus.frame.minX - w.minX, bottom = w.maxY - plus.frame.maxY
             print("DUO baseline \(window): pill top \(pillTop - w.minY) chip \(chip.frame.minY - w.minY) plus \(plus.frame) left \(left) bottom \(bottom)")
@@ -97,7 +99,8 @@ final class DuoLayoutUITests: XCTestCase {
         let app = try launch("951x669", landscape: true, extra: ["LULL_SAFE_TRAILING": "100", "LULL_VERTICAL_BAR_EDGE": "2"])
         let w = windowFrame(app, width: 951, height: 669)
         let ring = el(app, "dayRing"), asleep = el(app, "btn.asleep")
-        XCTAssertTrue(ring.waitForExistence(timeout: 15)); XCTAssertTrue(asleep.waitForExistence(timeout: 8)); sleep(1)
+        XCTAssertTrue(ring.waitForExistence(timeout: 15)); XCTAssertTrue(asleep.waitForExistence(timeout: 8))
+        ring.waitForSettledFrame(); asleep.waitForSettledFrame()
         // no rail: none of our rail's identified tab buttons is on screen at the left
         for t in ["home", "stats", "chat", "history", "settings"] {
             let own = app.buttons["tab.\(t)"]
@@ -118,10 +121,12 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThan(ring.frame.minX - w.minX, 60, "the ring starts near the left edge: no rail")
         XCTAssertGreaterThanOrEqual(ring.frame.width, 400, "a big ring (\(ring.frame.width))")
         // LUL-30: one + in the bar (not one per tab), after switching through all five tabs
-        for title in ["Settings", "Log", "Stats", "Chat", "Home"] {
+        for (title, probe) in [("Settings", "settingsForm"), ("Log", "logList"), ("Stats", "statsView"), ("Chat", "chatScroll"), ("Home", "dayRing")] {
             let tab = try XCTUnwrap(app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'shortcut.' OR identifier BEGINSWITH 'logButton')", title)).allElementsBoundByIndex
                 .first { $0.exists && !$0.frame.isEmpty }, "tab \(title) not found")
-            tab.tap(); sleep(1)
+            tab.tap()
+            XCTAssertTrue(el(app, probe).waitForExistence(timeout: 5), "tab \(title) opened")
+            el(app, "logButton").waitForSettledFrame()
             let plus = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logButton'")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
             XCTAssertEqual(plus.count, 1, "one + in the bar after \(title): \(plus.map { "\($0.identifier)@\($0.frame)" })")
         }
@@ -133,7 +138,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = try launch("951x669", landscape: true, extra: ["LULL_FORCE_PHONE_DOCK": "1"])
         let w = windowFrame(app, width: 951, height: 669)
         let plus = el(app, "logButton")
-        XCTAssertTrue(plus.waitForExistence(timeout: 15)); sleep(1)
+        XCTAssertTrue(plus.waitForExistence(timeout: 15)); plus.waitForSettledFrame()
         XCTAssertGreaterThan(plus.frame.minX, w.midX, "the + docks at the right")
         XCTAssertGreaterThan(plus.frame.minY, w.midY, "at the bottom")
         XCTAssertFalse(app.buttons["tab.home"].exists && app.buttons["tab.home"].frame.minX < w.minX + 60, "no rail at the left")
@@ -183,11 +188,11 @@ final class DuoLayoutUITests: XCTestCase {
         var frames: [String: CGRect] = [:], bounds: [String: (CGFloat, CGFloat)] = [:]
         XCTAssertTrue(el(app, "homeScroll").waitForExistence(timeout: 8))
         frames["home"] = el(app, "homeScroll").frame; bounds["home"] = contentBounds(app, railRight: railRight)
-        app.buttons["tab.chat"].tap(); XCTAssertTrue(el(app, "chatScroll").waitForExistence(timeout: 8)); sleep(1)
+        app.buttons["tab.chat"].tap(); XCTAssertTrue(el(app, "chatScroll").waitForExistence(timeout: 8)); el(app, "chatScroll").waitForSettledFrame()
         frames["chat"] = el(app, "chatScroll").frame; bounds["chat"] = contentBounds(app, railRight: railRight)
-        app.buttons["tab.history"].tap(); XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8)); sleep(1)
+        app.buttons["tab.history"].tap(); XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8)); el(app, "logList").waitForSettledFrame()
         frames["history"] = el(app, "logList").frame; bounds["history"] = contentBounds(app, railRight: railRight)
-        app.buttons["tab.settings"].tap(); XCTAssertTrue(el(app, "settingsForm").waitForExistence(timeout: 8)); sleep(1)
+        app.buttons["tab.settings"].tap(); XCTAssertTrue(el(app, "settingsForm").waitForExistence(timeout: 8)); el(app, "settingsForm").waitForSettledFrame()
         frames["settings"] = el(app, "settingsForm").frame; bounds["settings"] = contentBounds(app, railRight: railRight)
         // every tab's page is the same size and place
         let rights = frames.values.map(\.maxX)
@@ -233,7 +238,7 @@ final class DuoLayoutUITests: XCTestCase {
         app.buttons["tab.settings"].tap()
         let babies = el(app, "settingsPart.babies"), heading = el(app, "settingsHeading"), detail = el(app, "settingsDetailHeading")
         XCTAssertTrue(babies.waitForExistence(timeout: 8)); XCTAssertTrue(heading.waitForExistence(timeout: 5)); XCTAssertTrue(detail.waitForExistence(timeout: 5))
-        sleep(1)
+        babies.waitForSettledFrame(); detail.waitForSettledFrame()
         print("DUO settings: rail \(railRight) heading \(heading.frame) detail \(detail.frame) babies \(babies.frame)")
         XCTAssertLessThan(babies.frame.minX - railRight, 48, "the sections list is beside the rail, not a rail's width further in")
         XCTAssertLessThan(heading.frame.minX - railRight, 48, "and so is its heading")
@@ -274,7 +279,7 @@ final class DuoLayoutUITests: XCTestCase {
             let babies = el(app, "settingsPart.babies"), heading = el(app, "settingsHeading"), detail = el(app, "settingsDetailHeading")
             let form = el(app, "settingsForm")
             XCTAssertTrue(babies.waitForExistence(timeout: 8)); XCTAssertTrue(detail.waitForExistence(timeout: 5)); XCTAssertTrue(form.waitForExistence(timeout: 5))
-            sleep(1)
+            babies.waitForSettledFrame(); detail.waitForSettledFrame()
             let card = form.cells.firstMatch
             let rightEdge = card.exists ? card.frame.minX : detail.frame.minX
             print("DUO gutter \(extra): sidebar row \(babies.frame) detail card/heading \(rightEdge)")
@@ -301,7 +306,7 @@ final class DuoLayoutUITests: XCTestCase {
         let row = rows.firstMatch
         row.tap()
         XCTAssertTrue(el(app, "saveEvent").waitForExistence(timeout: 8), "the selected entry's editor beside the list")
-        sleep(1)
+        el(app, "saveEvent").waitForSettledFrame()
         return row
     }
     @MainActor func assertHistoryGutter(extra: [String: String]) throws {
@@ -345,16 +350,17 @@ final class DuoLayoutUITests: XCTestCase {
             let app = try launch(window, landscape: landscape)
             let chip = app.buttons["babyChip"]
             XCTAssertTrue(chip.waitForExistence(timeout: 10), window)
-            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8)); sleep(1)
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8)); chip.waitForSettledFrame()
             let home = try XCTUnwrap(shownChip(app), window).frame
             app.buttons["tab.stats"].tap()
-            XCTAssertTrue(el(app, "statsView").waitForExistence(timeout: 8), window); sleep(1)
+            XCTAssertTrue(el(app, "statsView").waitForExistence(timeout: 8), window); el(app, "statsView").waitForSettledFrame()
             let stats = try XCTUnwrap(shownChip(app), "\(window): a chip on Stats").frame
             print("DUO chip \(window): home \(home) stats \(stats)")
             XCTAssertEqual(stats.minX, home.minX, accuracy: 0.5, "\(window): the same x")
             XCTAssertEqual(stats.minY, home.minY, accuracy: 0.5, "\(window): the same y")
             // pinned: it stays put while the page scrolls
-            el(app, "statsView").swipeUp(); sleep(1)
+            el(app, "statsView").swipeUp()
+            if let pinned = shownChip(app) { pinned.waitForSettledFrame(interval: 0.2) }
             XCTAssertEqual(try XCTUnwrap(shownChip(app)).frame.minY, home.minY, accuracy: 0.5, "\(window): pinned above the scroll")
             app.terminate()
         }

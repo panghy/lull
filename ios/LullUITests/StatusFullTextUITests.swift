@@ -6,7 +6,7 @@ final class StatusFullTextUITests: XCTestCase {
     static let long = "Mostly on track, though the morning nap ran 20 minutes short, so the next nap may come a little early; watch for sleepy cues from about 3:15 and aim to have him down by 3:45 so bedtime can stay at 7:00."
     @MainActor func launch(_ line: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        var env = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+        var env = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"]
         if let line { env["LULL_STATUS_LINE"] = line }
         app.launchEnvironment = env
         app.launch()

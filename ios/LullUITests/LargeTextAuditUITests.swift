@@ -115,7 +115,7 @@ final class LargeTextAuditUITests: XCTestCase {
     @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", LargeTextAuditShots.ax2]
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_UITEST_NO_ANIM": "1"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -184,7 +184,7 @@ final class LargeTextAuditUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_FEED_PREDICTIONS": "1"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_FEED_PREDICTIONS": "1", "LULL_UITEST_NO_ANIM": "1"]
         app.launch()
         let title = app.staticTexts["stateTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
@@ -195,7 +195,8 @@ final class LargeTextAuditUITests: XCTestCase {
             XCTAssertTrue(card.waitForExistence(timeout: 5), "\(id): its card")
             print("AUDIT \(id) card \(card.frame) title \(title.frame)")
             XCTAssertFalse(card.frame.intersects(title.frame), "\(id): the card leaves the countdown clear: \(card.frame) vs \(title.frame)")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap(); sleep(1)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap()
+            XCTAssertTrue(card.waitForNonExistence(timeout: 3), "\(id): card dismissed")
         }
     }
 }

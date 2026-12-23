@@ -21,7 +21,7 @@ final class Lul81BottleFollowUpUITests: XCTestCase {
     }
     @MainActor private func launch(_ now: String = "2026-12-08T16:14", textSize: String? = nil, evening: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_BOTTLE_FOLLOWUP": "1"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now, "LULL_BOTTLE_FOLLOWUP": "1", "LULL_UITEST_NO_ANIM": "1"]
         if evening { app.launchEnvironment["LULL_EVENING"] = "1" }
         if let textSize { app.launchArguments = ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
