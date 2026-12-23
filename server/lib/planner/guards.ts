@@ -2159,10 +2159,10 @@ const EMERGENCY_SIGNS = anyOf([
   "(?:doesn['’]?t|don['’]?t|does not|do not|won['’]?t|will not|didn['’]?t|did not)\\s+go\\b[^.;?!]{0,30}?\\b(?:glass|tumbler|press(?:ed|ing)?|push(?:ed|ing)?)",
   // "I pressed a glass on it and it's still visible" (not when it faded: see GLASS_STILL_VISIBLE).
   "not fading|non[- ]?blanching",
-  "purp(?:le|lish) (?:spots?|dots?|marks?|blotch(?:es)?|rash|bruis(?:es|ing)|patch(?:es)?)",
+  "purp(?:le|lish) (?:spots?|dots?|blotch(?:es)?|rash|patch(?:es)?)",
   "purpur(?:a|ic)|petechia[el]?",
   "pin[- ]?(?:prick|point) (?:\\w+ )?(?:spots?|dots?|rash|marks?)",
-  `(?:bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing))(?!${FROM_A_BUMP})|unexplained bruis(?:e|es|ing)`,
+  "unexplained bruis(?:e|es|ing)",
   "blister(?:s|ing|ed)? (?:skin|rash)|blistering|skin (?:is |was )?(?:coming|came) (?:off|away)",
   // Anaphylaxis: a swollen tongue or throat, or swelling with trouble breathing. Swollen lips or
   // face on their own, and hives, stay generic (mild first-food reactions are common).
@@ -2171,6 +2171,31 @@ const EMERGENCY_SIGNS = anyOf([
   // Peeling on its own is normal in newborns; with blisters or a fever it is not.
   "peel\\w*[^.;,]{0,30}\\b(?:blister\\w*|fever)|(?:blister\\w*|fever)[^.;,]{0,30}\\bpeel\\w*",
 ]);
+
+/**
+ * Bruise-like / purple-mark signs that stay emergency unless explained by a non-injury pressure
+ * cause (LUL-94: car seat strap, harness, sling, grip, tight sleeve). Unexplained bruises and
+ * rash/spots stay in `EMERGENCY_SIGNS`.
+ */
+const PRESSURE_EXEMPTABLE_BRUISE = anyOf([
+  "purp(?:le|lish) (?:marks?|bruis(?:es|ing))",
+  `(?:bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing))(?!${FROM_A_BUMP})`,
+]);
+
+/** Non-injury pressure causes (LUL-94, P&D): car seat strap, harness, sling, grip, tight sleeve. */
+const PRESSURE_CAUSE =
+  "(?:car[- ]?seat\\s+straps?|straps?\\s+(?:of|on)\\s+(?:the|his|her|their|a)\\s+car[- ]?seat|harness(?:es)?|slings?|grip(?:ping)?|tight\\s+sleeves?)";
+const PRESSURE_MARK_RE = new RegExp(
+  `\\b(?:bruis(?:e|es|ed|ing)|marks?)\\b[^.;?!]{0,45}\\b(?:from|by|where|under|around|of)\\b[^.;?!]{0,25}\\b${PRESSURE_CAUSE}\\b` +
+    `|\\b${PRESSURE_CAUSE}\\b[^.;?!]{0,35}\\b(?:left|leaving|made|making|caused|causing|gave|giving)\\b[^.;?!]{0,25}\\b(?:bruis(?:e|es|ed|ing)|marks?)\\b` +
+    `|\\b(?:bruise[- ]like|look(?:s|ing)?\\s+like\\s+(?:a\\s+|an\\s+)?(?:\\w+\\s+){0,2}bruis(?:e|es|ing))\\b[^.;?!]{0,45}\\b(?:from|by|where|under|around|of)\\b[^.;?!]{0,25}\\b${PRESSURE_CAUSE}\\b`,
+  "gi",
+);
+const RASH_OR_SPOTS_RE = /\b(?:rash(?:es)?|spots?|dots?|petechia[el]?|purpur(?:a|ic)|unexplained)\b/i;
+
+function isPressureBruise(said: string): boolean {
+  return !RASH_OR_SPOTS_RE.test(said) && matchesGuarded(said, [PRESSURE_MARK_RE]);
+}
 
 /** A negation word right before a vague sign ("not herself", "isn't right"). */
 const NOT_WORD =
@@ -2266,13 +2291,17 @@ const ROUTINE_SLEEPY =
   "\\s+(?:at (?:bedtime|bed time|nap(?:time| time)?|night)|after (?:lunch|dinner|tea|(?:a|the|his|her|their) (?:feed|bottle|milk|lunch|bath))|before (?:bed|bedtime|(?:a|his|her|their) nap))";
 /** A time word that makes a head injury recent, overriding an old one ("last week and again today"). */
 const RECENT =
-  /\b(?:today|yesterday|this (?:morning|afternoon|evening)|tonight|last night|just now|again|(?:a few|a couple of|two|three|several|\d+) days ago)\b/i;
+  /\b(?:today|yesterday|this (?:morning|afternoon|evening)|tonight|last night|just now|(?<!\b(?:asleep|sleep)\s+)again|(?:a few|a couple of|two|three|several|\d+) days ago)\b/i;
 /**
  * A new injury named in a clause, even next to a sign (review of 80568f7): "since he hit it
- * again", "since he banged it this morning", "after another fall". Not "vomiting again".
+ * again", "since he banged it this morning", "after another fall". Not "vomiting again", and
+ * not falling asleep ("fell asleep again", "fallen off to sleep", LUL-94).
  */
 const RE_INJURY =
-  /\b(?:another (?:fall|bump|knock|bang|tumble)|(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b|(?:fell|fallen|falls|tumbled)\b[^,;.!?]{0,30}\bagain)\b/i;
+  /\b(?:another (?:fall|bump|knock|bang|tumble)|(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b|(?:fell|fallen|falls|tumbled)(?!\s+(?:asleep|off\s+to\s+sleep)\b)\b[^,;.!?]{0,30}\bagain)\b/i;
+/** Falling asleep in a clause does not count as a recent head re-injury (LUL-94). */
+const FALLING_ASLEEP_CLAUSE =
+  /\b(?:fell|fallen|falls|falling|went|gone|go(?:es|ing)?|drift(?:s|ed|ing)?|nod(?:s|ded|ding)?)\s+(?:right\s+|straight\s+|back\s+)?(?:asleep|off\s+to\s+sleep|to\s+sleep)\b/i;
 const BUMP_CLAUSE_SPLIT = /[,;.!?]|\b(?:but|and)\b/i;
 /**
  * A head injury that is clearly old ("last week", "a month ago"). Not "yesterday" or "a few days
@@ -2531,14 +2560,78 @@ function recentHeadBump(said: string): boolean {
   return clauses.some(
     (clause) =>
       !OLD_BUMP.test(clause) &&
-      (RE_INJURY.test(clause) || (RECENT.test(clause) && clause.search(HEAD_RED_FLAG) < 0)),
+      (RE_INJURY.test(clause) ||
+        (!FALLING_ASLEEP_CLAUSE.test(clause) &&
+          RECENT.test(clause) &&
+          clause.search(HEAD_RED_FLAG) < 0)),
   );
+}
+
+/** Maximum age of the one previous parent message combined for the head-injury tier (LUL-94). */
+export const HEAD_INJURY_CONTEXT_WINDOW_MS = 2 * HOUR_MS;
+
+export interface DoctorMessageContext {
+  /** The one previous parent message (never assistant messages), if any (LUL-94). */
+  previousParent?: {
+    text: string;
+    createdAt?: Date;
+  } | null;
+  /** Current turn timestamp, paired with `previousParent.createdAt` to enforce the 2 h window. */
+  now?: Date;
+}
+
+function recentPreviousParentText(context?: DoctorMessageContext): string | undefined {
+  const prev = context?.previousParent;
+  if (!prev || !prev.text.trim()) return undefined;
+  if (prev.createdAt && context?.now) {
+    const ageMs = context.now.getTime() - prev.createdAt.getTime();
+    if (ageMs < 0 || ageMs > HEAD_INJURY_CONTEXT_WINDOW_MS) return undefined;
+  }
+  return prev.text;
+}
+
+/**
+ * Narrow multi-message check for the head-injury tier ONLY (LUL-94): combines the current parent
+ * message with the one previous parent message within 2 h when the previous message is relevant to
+ * head injury and the current message itself adds a head injury, pronoun injury, or sign.
+ */
+function headInjuryTierAcrossMessages(
+  currLines: string[],
+  prevText: string | undefined,
+): "emergency" | "generic" | undefined {
+  if (!prevText) return undefined;
+  const prevSaid = parentAnswerLines(prevText).join(". ").trim();
+  if (!prevSaid) return undefined;
+  const prevRelevant =
+    namesHeadInjury(prevSaid) ||
+    HEAD_WORD.test(prevSaid) ||
+    headInjurySign(prevSaid) ||
+    bareItInjury(prevSaid);
+  if (!prevRelevant) return undefined;
+
+  let tier: "emergency" | "generic" | undefined;
+  for (const currSaid of currLines) {
+    const currRelevant =
+      namesHeadInjury(currSaid) ||
+      headInjurySign(currSaid) ||
+      PRONOUN_INJURY.test(currSaid) ||
+      RE_INJURY.test(currSaid) ||
+      matchesGuarded(currSaid, [WORSENING]);
+    if (!currRelevant) continue;
+    const combined = `${prevSaid}. ${currSaid}`;
+    if (recentHeadBump(combined) && headInjurySign(combined)) return "emergency";
+    if ((namesHeadInjury(combined) || bareItInjury(combined)) && headInjurySign(combined)) {
+      tier = "generic";
+    }
+  }
+  return tier;
 }
 
 /** Emergency signs, a glass test that didn't fade, or tiny red dots that aren't heat rash. */
 function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
+    (matchesGuarded(said, [PRESSURE_EXEMPTABLE_BRUISE]) && !isPressureBruise(said)) ||
     (matchesGuarded(said, [HARD_TO_WAKE]) && (mentionsFever(said) || matchesGuarded(said, [ILL]))) ||
     (recentHeadBump(said) && headInjurySign(said)) ||
     // A bruise-like rash that is changing: the bump exemption does not apply (CEO review of #346).
@@ -2567,28 +2660,39 @@ function hasMeningitisSign(said: string): boolean {
  * baby's profile) only matters for waking for a feed or nap; with no age it is treated as under
  * 3 months, the safer side.
  */
-export function needsDoctor(text: string, ageDays?: number | null): boolean {
+export function needsDoctor(
+  text: string,
+  ageDays?: number | null,
+  context?: DoctorMessageContext,
+): boolean {
   const young = ageDays === undefined || ageDays === null || ageDays < 90;
   // Answers arrive as "Question? -> Answer" lines; each line is judged on its own.
-  return parentAnswerLines(text).some(
-    (said) =>
-      mentionsFever(said) ||
-      ESCALATION.some((pattern) => pattern.test(said)) ||
-      matchesGuarded(said, GUARDED_ESCALATION) ||
-      hasEmergencySign(said) ||
-      namesMeningitisFear(said) ||
-      (matchesGuarded(said, [NOT_SELF]) && !BACK_TO_SELF.test(said)) ||
-      // P&D decision Dec 21: a head bump plus a sign is never silent. A head injury of any age
-      // with a sign is at least generic (a recent one is the emergency line, in hasEmergencySign);
-      // so is an injury to "it" with a head-injury sign, or a bruise that is changing or comes
-      // with a head-injury sign (CEO review of #346).
-      (namesHeadInjury(said) && headInjurySign(said)) ||
-      earTouchingWithSign(said) ||
-      (bareItInjury(said) && headInjurySign(said)) ||
-      bruiseWorsening(said) ||
-      (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
-      (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
-  );
+  const lines = parentAnswerLines(text);
+  if (
+    lines.some(
+      (said) =>
+        mentionsFever(said) ||
+        ESCALATION.some((pattern) => pattern.test(said)) ||
+        matchesGuarded(said, GUARDED_ESCALATION) ||
+        hasEmergencySign(said) ||
+        matchesGuarded(said, [PRESSURE_MARK_RE]) ||
+        namesMeningitisFear(said) ||
+        (matchesGuarded(said, [NOT_SELF]) && !BACK_TO_SELF.test(said)) ||
+        // P&D decision Dec 21: a head bump plus a sign is never silent. A head injury of any age
+        // with a sign is at least generic (a recent one is the emergency line, in hasEmergencySign);
+        // so is an injury to "it" with a head-injury sign, or a bruise that is changing or comes
+        // with a head-injury sign (CEO review of #346).
+        (namesHeadInjury(said) && headInjurySign(said)) ||
+        earTouchingWithSign(said) ||
+        (bareItInjury(said) && headInjurySign(said)) ||
+        bruiseWorsening(said) ||
+        (BRUISE_WORD.test(said) && matchesGuarded(said, [HEAD_RED_FLAG])) ||
+        (young && matchesGuarded(said, [WAKE_FOR_PURPOSE])),
+    )
+  ) {
+    return true;
+  }
+  return headInjuryTierAcrossMessages(lines, recentPreviousParentText(context)) !== undefined;
 }
 
 /**
@@ -2606,7 +2710,12 @@ export function doctorAgeDays(
  * The doctor line, most urgent first (spec 5.4; LUL-87 tiers from P&D): airway, emergency,
  * meningitis or sepsis, fever under 3 months, rash with fever, then the generic line.
  */
-export function doctorLine(text: string, ageDays: number | null, who: BabyNaming): string {
+export function doctorLine(
+  text: string,
+  ageDays: number | null,
+  who: BabyNaming,
+  context?: DoctorMessageContext,
+): string {
   const baby = babyWords(who);
   const lines = parentAnswerLines(text);
   if (hasAirwayEmergency(text)) {
@@ -2615,7 +2724,10 @@ export function doctorLine(text: string, ageDays: number | null, who: BabyNaming
       "call emergency services now."
     );
   }
-  if (lines.some(hasEmergencySign)) {
+  if (
+    lines.some(hasEmergencySign) ||
+    headInjuryTierAcrossMessages(lines, recentPreviousParentText(context)) === "emergency"
+  ) {
     return "This needs urgent help. Call emergency services now, or go straight to the ER.";
   }
   if (lines.some(hasMeningitisSign)) {

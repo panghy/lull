@@ -1307,11 +1307,8 @@ describe("doctor line refinements (LUL-94)", () => {
           now,
         }
       : undefined;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const needed = (needsDoctor as any)(text, ageDays, context);
-    if (!needed) return "none";
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const line: string = (doctorLine as any)(text, ageDays, milo, context);
+    if (!needsDoctor(text, ageDays, context)) return "none";
+    const line = doctorLine(text, ageDays, milo, context);
     return TIER_PREFIX.find(([, prefix]) => line.startsWith(prefix))?.[0] ?? "unknown";
   };
 

@@ -246,6 +246,26 @@ export async function rowsAfter(db: Db | Tx, babyId: string, seq: number): Promi
     .orderBy(asc(chatMessage.seq));
 }
 
+/**
+ * The most recent stored parent message for this baby (never assistant/model rows), used by
+ * LUL-94's 2-hour head-injury doctor-line check.
+ */
+export async function latestParentMessage(
+  db: Db | Tx,
+  babyId: string,
+): Promise<{ text: string; createdAt: Date } | null> {
+  const [row] = await db
+    .select({ content: chatMessage.content, createdAt: chatMessage.createdAt })
+    .from(chatMessage)
+    .where(and(eq(chatMessage.babyId, babyId), eq(chatMessage.kind, "parent")))
+    .orderBy(desc(chatMessage.seq))
+    .limit(1);
+  if (!row) return null;
+  const content = row.content as Record<string, unknown> | null;
+  const text = typeof content?.text === "string" ? content.text : "";
+  return text.length > 0 ? { text, createdAt: row.createdAt } : null;
+}
+
 /** One stored row as a message for the model, or undefined for rows the model does not need. */
 function modelMessage(row: ChatRow, timeZone: string): ModelMessage | undefined {
   const content = row.content as Record<string, unknown>;

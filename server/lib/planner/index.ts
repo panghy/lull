@@ -9,6 +9,7 @@ import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { babyNotFound } from "../account";
 import {
   insertChatRows,
+  latestParentMessage,
   toChatJson,
   type ChatMessageJson,
   type ChatRow,
@@ -1922,6 +1923,9 @@ export async function answerQuestion(
   const safetyOrigin: SafetyOrigin = onboarding ? "onboarding" : (surface ?? "home");
 
   const persistAnswersWithoutModel = async (): Promise<ChatTurnJson> => {
+    const at = now();
+    const previousParent = await latestParentMessage(db, babyId);
+    const doctorContext = { previousParent, now: at };
     const rows = await insertChatRows(
       db,
       babyId,
@@ -1941,7 +1945,7 @@ export async function answerQuestion(
               },
             ]
           : []),
-        ...(needsDoctor(said, doctorAgeDays(prepared.context.age))
+        ...(needsDoctor(said, doctorAgeDays(prepared.context.age), doctorContext)
           ? [
               {
                 kind: "model_text" as const,
@@ -1951,6 +1955,7 @@ export async function answerQuestion(
                     said,
                     doctorAgeDays(prepared.context.age),
                     prepared.context.baby,
+                    doctorContext,
                   ),
                   safety: "doctor",
                   byServer: true,
@@ -1960,7 +1965,7 @@ export async function answerQuestion(
             ]
           : []),
       ],
-      now(),
+      at,
     );
     await invalidateUndoCheckpoint(db, babyId);
     if (rows.length > 0 || outcome.dreamFeedUpdated !== undefined) {

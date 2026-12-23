@@ -23,6 +23,7 @@ import { findBabyById } from "../account";
 import {
   historyMessagesWithBoundary,
   insertChatRows,
+  latestParentMessage,
   rowsAfter,
   storable,
   STORED_RESULT_CHARS,
@@ -539,6 +540,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     input.purpose === "onboarding_questions"
       ? []
       : await rowsAfter(db, babyId, context.state?.summaryThroughSeq ?? 0);
+  const previousParent =
+    input.opening.from === "parent" ? await latestParentMessage(db, babyId) : null;
   const history = historyMessagesWithBoundary(stored, timeZone, tools.length > 0);
   const hasSummary = Boolean(context.state?.summary);
   // messages[0] = invariant SYSTEM_PROMPT, messages[1] = per-baby babyNamingPrompt (system priority,
@@ -1620,12 +1623,18 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         },
       });
     }
-    if (needsDoctor(input.opening.text, doctorAgeDays(context.age))) {
+    const doctorContext = { previousParent, now };
+    if (needsDoctor(input.opening.text, doctorAgeDays(context.age), doctorContext)) {
       rowsToAdd.push({
         kind: "model_text",
         visible: true,
         content: {
-          text: doctorLine(input.opening.text, doctorAgeDays(context.age), context.baby),
+          text: doctorLine(
+            input.opening.text,
+            doctorAgeDays(context.age),
+            context.baby,
+            doctorContext,
+          ),
           safety: "doctor",
           byServer: true,
           ...(input.safetyOrigin ? { origin: input.safetyOrigin } : {}),
