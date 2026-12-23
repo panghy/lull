@@ -821,4 +821,63 @@ import SwiftData
         let lock = try String(contentsOf: ios.appendingPathComponent("LullWidgets/LullLockScreenWidgets.swift"), encoding: .utf8)
         XCTAssertTrue(lock.contains(".supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])"))
     }
+
+    // MARK: LUL-156: Free-tier Widget & Live Activity parity
+
+    func testLul156WidgetAndLiveActivityMatchFreeTierNightRule() {
+        let info = BabyDTO(id: theo, name: "Theo", birthDate: "2026-05-12", dueDate: "2026-05-01", feedingTypes: ["bottle"])
+        func sleep(_ id: String, _ start: Date, _ end: Date?) -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: start, end: end, updatedAt: start)
+        }
+        func widget(_ events: [EventDTO], at now: Date) -> WidgetBabySnapshot {
+            WidgetSnapshotBuilder.baby(info: info, colorIndex: 0, events: events, plan: nil, now: now, calendar: cal, isFree: true)
+        }
+        func liveActivity(_ events: [EventDTO], at now: Date) -> LullActivityAttributes.ContentState? {
+            let home = HomeModel.make(events: events, plan: nil, now: now, calendar: cal)
+            return LiveActivityProjection.project(.init(babyName: info.name, colorIndex: 0, babyCount: 1, dreamFeedOn: false,
+                                                        plan: nil, events: events, now: now, isNight: home.isNight))
+        }
+
+        // 1) 18:40-19:15 catnap -> Widget is day mode with "1 nap today · 35m"
+        let catnap = [sleep("c", t(18, 40), t(19, 15))]
+        let wCatnap = widget(catnap, at: t(19, 15))
+        XCTAssertFalse(wCatnap.isNight)
+        XCTAssertEqual(wCatnap.phase, WidgetBabySnapshot.Phase.awake.rawValue)
+        XCTAssertEqual(wCatnap.daySummary, "1 nap today · 35m")
+
+        // 2) Open from 18:45 -> day at 19:00 (Widget day + Live Activity nap), night at 20:00 (Widget night + Live Activity calm nil)
+        let open1845 = [sleep("o", t(18, 45), nil)]
+        let w1900 = widget(open1845, at: t(19, 0))
+        XCTAssertFalse(w1900.isNight)
+        XCTAssertEqual(w1900.daySummary, "1 nap today · 15m")
+        XCTAssertEqual(liveActivity(open1845, at: t(19, 0))?.phaseKind, .nap)
+
+        let w2000 = widget(open1845, at: t(20, 0))
+        XCTAssertTrue(w2000.isNight)
+        XCTAssertNil(w2000.daySummary, "provisional night is not counted as a nap")
+        XCTAssertNil(liveActivity(open1845, at: t(20, 0)), "calm night has no nap Live Activity")
+
+        // 3) Open from 19:15 -> provisional night at 20:00, then ended at 20:15 -> back to day + 1 nap today
+        let open1915 = [sleep("o2", t(19, 15), nil)]
+        XCTAssertTrue(widget(open1915, at: t(20, 0)).isNight)
+        XCTAssertNil(liveActivity(open1915, at: t(20, 0)))
+        let ended1915 = [sleep("o2", t(19, 15), t(20, 15))]
+        let wEnded = widget(ended1915, at: t(20, 15))
+        XCTAssertFalse(wEnded.isNight)
+        XCTAssertEqual(wEnded.daySummary, "1 nap today · 1h")
+
+        // 4) Open from 17:30 -> day at 21:59 (nap card), night at 22:01 (calm night)
+        let open1730 = [sleep("o3", t(17, 30), nil)]
+        XCTAssertFalse(widget(open1730, at: t(21, 59)).isNight)
+        XCTAssertEqual(liveActivity(open1730, at: t(21, 59))?.phaseKind, .nap)
+        XCTAssertTrue(widget(open1730, at: t(22, 1)).isNight)
+        XCTAssertNil(widget(open1730, at: t(22, 1)).daySummary)
+        XCTAssertNil(liveActivity(open1730, at: t(22, 1)))
+
+        // 5) Continuation: 19:00-20:40 + 21:00-21:45 -> both night, 0 naps today
+        let cont = [sleep("n1", t(19, 0), t(20, 40)), sleep("n2", t(21, 0), t(21, 45))]
+        let wCont = widget(cont, at: t(22, 30))
+        XCTAssertTrue(wCont.isNight)
+        XCTAssertNil(wCont.daySummary)
+    }
 }

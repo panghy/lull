@@ -255,4 +255,61 @@ import XCTest
         XCTAssertNil(d(0, 120)); XCTAssertNil(d(20, -200))
         XCTAssertNil(d(60, 40)); XCTAssertNil(d(-60, 45))
     }
+
+    // MARK: LUL-156: History & Stats parity for evening catnaps and continuations
+
+    func testLul156HistoryDayCountsMatchStatsForEveningCatnapAndContinuation() {
+        let c = cal(firstWeekday: 1)
+        func at(_ d: Int, _ h: Int, _ m: Int) -> Date { day(2026, 12, d, h, m, c) }
+        func sleep(_ a: Date, _ b: Date?, id: String) -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: a, end: b, updatedAt: a)
+        }
+
+        // Case 1: 18:40-19:15 catnap -> History says 2 naps (0 night wakings), matching Stats napCount == 2
+        let d12 = at(12, 0, 0)
+        let catnap = [sleep(at(12, 9, 30), at(12, 10, 30), id: "n1"), sleep(at(12, 18, 40), at(12, 19, 15), id: "catnap")]
+        let catnapStats = StatsEngine.day(
+            StatsEngine.window(containing: at(12, 12, 0), boundary: .midnight, events: catnap, calendar: c),
+            events: catnap, now: at(13, 12, 0), calendar: c
+        )
+        XCTAssertEqual(catnapStats.napCount, 2)
+        XCTAssertEqual(catnapStats.night, 0)
+        XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d12, in: catnap, calendar: c), day: d12, allEvents: catnap, plan: nil, calendar: c), "2 naps")
+        XCTAssertEqual(HistoryDay.nightWakings(on: d12, in: catnap, plan: nil, calendar: c), 0)
+
+        // Case 2: 19:00-20:40 (100 min, night by A.2) + 21:00-21:45 (45 min, continuation by A.3) -> 0 naps, 2 night wakings in History & 0 naps in Stats
+        let cont = [sleep(at(12, 19, 0), at(12, 20, 40), id: "night1"), sleep(at(12, 21, 0), at(12, 21, 45), id: "night2")]
+        let contStats = StatsEngine.day(
+            StatsEngine.window(containing: at(12, 12, 0), boundary: .midnight, events: cont, calendar: c),
+            events: cont, now: at(13, 12, 0), calendar: c
+        )
+        XCTAssertEqual(contStats.napCount, 0)
+        XCTAssertEqual(contStats.night, 145 * 60, accuracy: 0.5)
+        XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d12, in: cont, calendar: c), day: d12, allEvents: cont, plan: nil, calendar: c), "2 night wakings")
+        XCTAssertEqual(HistoryDay.nightWakings(on: d12, in: cont, plan: nil, calendar: c), 2)
+
+        // Case 3: day_start at 20:50 ends night1 as morning wake and breaks continuation so 21:00-21:45 is a nap in BOTH History and Stats
+        let broken = cont + [EventDTO(id: "up", type: EventKind.dayStart, start: at(12, 20, 50), updatedAt: at(12, 20, 50))]
+        let brokenStats = StatsEngine.day(
+            StatsEngine.window(containing: at(12, 12, 0), boundary: .midnight, events: broken, calendar: c),
+            events: broken, now: at(13, 12, 0), calendar: c
+        )
+        XCTAssertEqual(brokenStats.napCount, 1)
+        XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d12, in: broken, calendar: c), day: d12, allEvents: broken, plan: nil, calendar: c), "1 nap")
+        XCTAssertEqual(HistoryDay.nightWakings(on: d12, in: broken, plan: nil, calendar: c), 0)
+
+        // Case 4: overnight + 03:00-04:00 (night) + 05:30-06:15 (morning nap) on the 13th
+        let d13 = at(13, 0, 0)
+        let overnight = [
+            sleep(at(12, 19, 0), at(13, 2, 0), id: "n1"),
+            sleep(at(13, 3, 0), at(13, 4, 0), id: "n2"),
+            sleep(at(13, 5, 30), at(13, 6, 15), id: "nap1"),
+        ]
+        let d13Stats = StatsEngine.day(
+            StatsEngine.window(containing: at(13, 12, 0), boundary: .midnight, events: overnight, calendar: c),
+            events: overnight, now: at(14, 12, 0), calendar: c
+        )
+        XCTAssertEqual(d13Stats.napCount, 1)
+        XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d13, in: overnight, calendar: c), day: d13, allEvents: overnight, plan: nil, calendar: c), "1 nap · 2 night wakings")
+    }
 }
