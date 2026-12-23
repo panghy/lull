@@ -141,4 +141,47 @@ describe("prompt cache breakpoints", () => {
     expect(Array.isArray(out[6]!.content)).toBe(true);
     expect(typeof out[7]!.content).toBe("string");
   });
+
+  it("places all 4 breakpoints [BP0, BP1, stableHistoryEnd, historyEnd] within MAX_CACHE_BREAKPOINTS for explicit providers and 0 for automatic providers", () => {
+    const messages: ChatMessage[] = [
+      { role: "system", content: "Invariant system prompt" },
+      { role: "system", content: "Per-baby naming prompt" },
+      { role: "user", content: "Parent (13:00): Explain bedtime." },
+      { role: "assistant", content: "Bedtime is around 7:30." },
+      { role: "user", content: "[13:30] Logged bottle.\nLull then: update_plan ()" },
+      { role: "user", content: "[14:00] Logged diaper wet." },
+      { role: "assistant", content: "Plan stays the same." },
+      { role: "user", content: "Dynamic opening" },
+    ];
+
+    for (const model of ["anthropic/claude-sonnet-5.5", "google/gemini-3.8-flash"]) {
+      const out = applyCacheBreakpoints(messages, [0, 1, 4, 6], { model });
+      expect(countCacheBreakpoints(out), model).toBe(MAX_CACHE_BREAKPOINTS);
+      expect(out[0]!.content).toEqual([
+        { type: "text", text: "Invariant system prompt", cache_control: EPHEMERAL_CACHE },
+      ]);
+      expect(out[1]!.content).toEqual([
+        { type: "text", text: "Per-baby naming prompt", cache_control: EPHEMERAL_CACHE },
+      ]);
+      expect(out[4]!.content).toEqual([
+        {
+          type: "text",
+          text: "[13:30] Logged bottle.\nLull then: update_plan ()",
+          cache_control: EPHEMERAL_CACHE,
+        },
+      ]);
+      // Target 6 is assistant -> walks back to user at index 5.
+      expect(out[5]!.content).toEqual([
+        { type: "text", text: "[14:00] Logged diaper wet.", cache_control: EPHEMERAL_CACHE },
+      ]);
+      expect(typeof out[6]!.content).toBe("string");
+      expect(typeof out[7]!.content).toBe("string");
+    }
+
+    for (const model of ["openai/gpt-6.1-sol", "deepseek/deepseek-r1"]) {
+      const out = applyCacheBreakpoints(messages, [0, 1, 4, 6], { model });
+      expect(countCacheBreakpoints(out), model).toBe(0);
+      expect(out).toEqual(messages);
+    }
+  });
 });
