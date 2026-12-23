@@ -9,6 +9,7 @@
     test_gate.py area-classes FILE "AREA ..."                         the UI classes of these areas (--tier change)
     test_gate.py smoke FILE SUITE                                     the smoke set's tests for phone or pad (--tier full)
     test_gate.py serial-batches SRC_DIR FILTER ...                    serial UI batches with ConnectHardwareKeyboard resets (LUL-102)
+    test_gate.py phone-skip-classes                                   iPad-only and opt-in shot-only classes skipped on phone (LUL-84 Z4)
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
 ("suite os exit t0 t1") and <suite>-<os>.xcresult. The last line is "RESULT: PASS" only if every expected job reported, exited 0,
@@ -403,6 +404,92 @@ def serial_ui_batches(filters, all_classes=(), keyboard_classes=KEYBOARD_DEPENDE
     return batches
 
 
+# --- Z1 + Z4 gate-script speedups (LUL-84 / LUL-62) ---------------------------------------------------------------------------
+DEFAULT_SETTLE_MAX = 90          # primary / default pass settle cap (s); lowered from 480 s (Z1)
+DEFAULT_SMOKE_SETTLE_MAX = 45    # secondary smoke pass (--tier full, os != primary) settle cap (s) (Z1)
+DEFAULT_SETTLE_POLL = 3          # settle load-poll interval (s); lowered from 10 s (Z1)
+DEFAULT_STAGGER = 30             # primary / default suite stagger (s)
+DEFAULT_SMOKE_STAGGER = 5        # secondary smoke pass suite stagger (s) (Z4)
+DEFAULT_UNIT_STAGGER = 0         # unit suite starts with 0 s stagger delay (Z4)
+
+# iPad-only and opt-in shot-only LullUITests classes skipped by default on the full-suite phone filter (when --only is NOT
+# passed and --include-device-tier is NOT passed). All of them still run in pad (IPadUITests, DuoLayoutUITests) or when
+# explicitly targeted via --only / --tier change.
+PHONE_SKIP_CLASSES = (
+    "IPadUITests",
+    "DuoLayoutUITests",
+    "AppStoreScreenshotTests",
+    "LiveActivityUITests",
+    "Lul55ShotsUITests",
+    "LargeTextAuditShots",
+)
+
+
+def _parse_positive_int(raw, name):
+    s = str(raw)
+    if not re.fullmatch(r"[1-9][0-9]*", s):
+        raise ValueError(f"{name} must be a positive whole number of seconds: {raw!r}")
+    return int(s)
+
+
+def _parse_nonneg_int(raw, name):
+    s = str(raw)
+    if not re.fullmatch(r"0|[1-9][0-9]*", s):
+        raise ValueError(f"{name} must be a whole number of seconds: {raw!r}")
+    return int(s)
+
+
+def _parse_positive_number(raw, name):
+    s = str(raw)
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", s) or not re.search(r"[1-9]", s):
+        raise ValueError(f"{name} must be a number of seconds over 0: {raw!r}")
+    return float(s)
+
+
+def settle_cap(is_smoke=False, override="", smoke_override=""):
+    """Resolves the settle cap (s): 90 s primary / 45 s smoke by default, overridable via env."""
+    if is_smoke and smoke_override not in (None, ""):
+        return _parse_positive_int(smoke_override, "LULL_GATE_SMOKE_SETTLE_MAX")
+    if override not in (None, ""):
+        return _parse_positive_int(override, "LULL_GATE_SETTLE_MAX")
+    return DEFAULT_SMOKE_SETTLE_MAX if is_smoke else DEFAULT_SETTLE_MAX
+
+
+def settle_poll(poll_override="", step_override=""):
+    """Resolves the settle load-poll interval (s): 3 s default, LULL_GATE_SETTLE_POLL > LULL_GATE_SETTLE_STEP."""
+    if poll_override not in (None, ""):
+        return _parse_positive_number(poll_override, "LULL_GATE_SETTLE_POLL")
+    if step_override not in (None, ""):
+        return _parse_positive_number(step_override, "LULL_GATE_SETTLE_STEP")
+    return float(DEFAULT_SETTLE_POLL)
+
+
+def stagger_seconds(suite, is_smoke=False, override="", smoke_override="", unit_override=""):
+    """Resolves suite start stagger (s): unit=0, smoke=5, primary=30 by default, overridable via env."""
+    if suite == "unit":
+        if unit_override not in (None, ""):
+            return _parse_nonneg_int(unit_override, "LULL_GATE_UNIT_STAGGER")
+        if override not in (None, ""):
+            return _parse_nonneg_int(override, "LULL_GATE_STAGGER")
+        return DEFAULT_UNIT_STAGGER
+    if is_smoke:
+        if smoke_override not in (None, ""):
+            return _parse_nonneg_int(smoke_override, "LULL_GATE_SMOKE_STAGGER")
+        if override not in (None, ""):
+            return _parse_nonneg_int(override, "LULL_GATE_STAGGER")
+        return DEFAULT_SMOKE_STAGGER
+    if override not in (None, ""):
+        return _parse_nonneg_int(override, "LULL_GATE_STAGGER")
+    return DEFAULT_STAGGER
+
+
+def phone_skip_flags(suite, only="", tier="", is_smoke=False, include_device_tier=False):
+    """Returns -skip-testing flags for iPad-only and opt-in shot-only classes on the full-suite phone default filter only."""
+    if suite != "phone" or only or tier == "change" or is_smoke or include_device_tier:
+        return []
+    return [f"-skip-testing:LullUITests/{c}" for c in PHONE_SKIP_CLASSES]
+
+
 def _cli_rows(read, path):
     try:
         return read(open(path).read())
@@ -446,6 +533,8 @@ def main(argv):
         all_classes = sorted(ui_test_methods(argv[2]))
         for reset, targets in serial_ui_batches(argv[3:], all_classes=all_classes):
             print(f"{'reset' if reset else 'keep'}\t{' '.join(targets)}")
+    elif cmd == "phone-skip-classes":  # phone-skip-classes: one class per line (LUL-84 Z4)
+        print("\n".join(PHONE_SKIP_CLASSES))
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))

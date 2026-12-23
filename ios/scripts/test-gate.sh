@@ -33,8 +33,10 @@
 #   --swap-limit-gb N           memory guard: stop the run if swap passes N GB (default 10)
 #   --min-free-pct N            memory guard: stop the run if free memory (memory_pressure) is under N% twice in a row (default 10)
 #
-# The iPhone UI suite is every LullUITests class (the iPad-only ones skip themselves in ~0.2 s). The iPad UI suite is the iPad classes
-# plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests are not run on the iPad.
+# The iPhone UI suite is every LullUITests class except the iPad-only and opt-in shot-only classes (LUL-84 Z4: skipped via
+# -skip-testing on the default full-suite filter so iPhone does not pay ~76 runtime skips; they still run in pad or with --only).
+# The iPad UI suite is the iPad classes plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests
+# are not run on the iPad.
 # The device tier (LUL-84, gate/device-tier.tsv) is left out of both: tests whose subject needs a device the gate does not run (an
 # iPad mini, an iPhone SE); on the gate's devices they launch and then skip. The run prints
 # each with its device and reason; --include-device-tier runs them, as does naming one in --only.
@@ -47,9 +49,10 @@
 #
 # Every suite's attachments (screenshots a test keeps with lifetime .keepAlways, e.g. the layout tests') are exported next to its
 # result bundle: <suite>-<os>-attachments/ (xcresulttool export attachments; its manifest.json maps the files to the tests).
-# The suites start one after the other (LUL-80): each later one waits LULL_GATE_STAGGER s (30), then for the load to settle again
-# (as after the boots) for at most LULL_GATE_STAGGER_SETTLE_MAX s, unless every earlier suite has finished. Its default is 0, the
-# stagger only: in TF43 the running phone suite kept the load at 60-176 and every later settle hit a 120 s cap for nothing.
+# The suites start one after the other (LUL-80 / LUL-84 Z4): each later UI/watch suite waits LULL_GATE_STAGGER s (30 s primary,
+# 5 s on the secondary smoke pass via LULL_GATE_SMOKE_STAGGER), while unit starts with 0 s stagger (LULL_GATE_UNIT_STAGGER), then
+# for the load to settle again (as after the boots) for at most LULL_GATE_STAGGER_SETTLE_MAX s, unless every earlier suite has finished.
+# Its default is 0, the stagger only: in TF43 the running phone suite kept the load at 60-176 and every later settle hit a 120 s cap for nothing.
 # starts.log and the summary give each suite's start and the load then.
 #
 # Simulators: the script creates fresh ones named lull-gate-<pid>-* and deletes them when it ends, and deletes any lull-gate-<pid>-*
@@ -102,6 +105,7 @@ GATE_PY="$(cd "$(dirname "$0")" && pwd)/test_gate.py"
 DEVICE_TIER_FILE="$(dirname "$GATE_PY")/gate/device-tier.tsv"
 # read (and checked) before any work: a row it cannot read stops the gate, it never leaves a test in or out by accident
 DEVICE_TIER="$(python3 "$GATE_PY" device-tier "$DEVICE_TIER_FILE")" || exit 2
+PHONE_SKIP_CLASSES="$(python3 "$GATE_PY" phone-skip-classes)" || exit 2
 # the tiers (LUL-84): checked before any work; a bad combination is refused, never read as the default gate
 AREAS_FILE="$(dirname "$GATE_PY")/gate/areas.tsv"
 SMOKE_FILE="$(dirname "$GATE_PY")/gate/smoke.tsv"
@@ -141,10 +145,15 @@ if [ "$TIER" = full ]; then
 fi
 python3 "$GATE_PY" number "$SWAP_LIMIT_GB" || { echo "--swap-limit-gb must be a number (GB, decimals allowed): $SWAP_LIMIT_GB" >&2; exit 2; }
 python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a number: $MIN_FREE_PCT" >&2; exit 2; }
-# the settle cap (s) and the stagger between suite starts (s, LUL-80): whole numbers, checked before any work (an empty value is the
-# default); a typo is never read as no wait or as the default
-SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-480}"
+# the settle cap (s), settle poll (s), and the stagger between suite starts (s, LUL-80 / LUL-84 Z1+Z4): checked before any work
+# (an empty value is the default); a typo is never read as no wait or as the default
+SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-90}"
 case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a positive whole number of seconds: \"$SETTLE_MAX\"" >&2; exit 2 ;; esac
+SMOKE_SETTLE_MAX="${LULL_GATE_SMOKE_SETTLE_MAX:-${LULL_GATE_SETTLE_MAX:-45}}"
+case "$SMOKE_SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SMOKE_SETTLE_MAX must be a positive whole number of seconds: \"$SMOKE_SETTLE_MAX\"" >&2; exit 2 ;; esac
+SETTLE_STEP="${LULL_GATE_SETTLE_POLL:-${LULL_GATE_SETTLE_STEP:-3}}"
+python3 "$GATE_PY" number "$SETTLE_STEP" && case "$SETTLE_STEP" in *[1-9]*) true ;; *) false ;; esac \
+  || { echo "LULL_GATE_SETTLE_POLL must be a number of seconds over 0: \"$SETTLE_STEP\"" >&2; exit 2; }
 STAGGER_SETTLE_MAX="${LULL_GATE_STAGGER_SETTLE_MAX:-0}"   # 0: no settle before a later suite, the stagger only
 case "$STAGGER_SETTLE_MAX" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER_SETTLE_MAX must be a whole number of seconds: \"$STAGGER_SETTLE_MAX\"" >&2; exit 2 ;; esac
 STAGGER="${LULL_GATE_STAGGER:-30}"
@@ -155,6 +164,10 @@ python3 "$GATE_PY" number "$POLL" && case "$POLL" in *[1-9]*) true ;; *) false ;
   || { echo "LULL_GATE_POLL must be a number of seconds over 0: \"$POLL\"" >&2; exit 2; }
 # 0 is allowed (no stagger); a leading zero is not ("08" is a bad octal number in bash arithmetic)
 case "$STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_STAGGER must be a whole number of seconds: \"$STAGGER\"" >&2; exit 2 ;; esac
+SMOKE_STAGGER="${LULL_GATE_SMOKE_STAGGER:-${LULL_GATE_STAGGER:-5}}"
+case "$SMOKE_STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_SMOKE_STAGGER must be a whole number of seconds: \"$SMOKE_STAGGER\"" >&2; exit 2 ;; esac
+UNIT_STAGGER="${LULL_GATE_UNIT_STAGGER:-${LULL_GATE_STAGGER:-0}}"
+case "$UNIT_STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_UNIT_STAGGER must be a whole number of seconds: \"$UNIT_STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do
   case "$s" in phone|pad|unit|watch) ;; *) echo "unknown suite $s (phone, pad, unit, watch)" >&2; exit 2 ;; esac
 done
@@ -296,11 +309,13 @@ if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad; }; then
     echo "device tier, not run: $t ($device): $reason"
   done <<< "$DEVICE_TIER"
 fi
+is_smoke_pass() { [ "$TIER" = full ] && [ "$1" != "$PRIMARY_OS" ]; }
 in_area() { local c; for c in $AREA_CLASSES; do [ "$c" = "$1" ] && return 0; done; return 1; }
-filters_for() { # suite os -> FILTERS: the -only-testing selection (empty: this suite has nothing to run on this version)
+filters_for() { # suite os -> FILTERS (and PHONE_SKIPS for full-suite phone): empty FILTERS means nothing to run on this version
   local suite="$1" os="$2" t
   FILTERS=()
-  if [ "$TIER" = full ] && [ "$os" != "$PRIMARY_OS" ]; then
+  PHONE_SKIPS=()
+  if is_smoke_pass "$os"; then
     if [ "$suite" = phone ]; then for t in $SMOKE_PHONE; do FILTERS+=("-only-testing:LullUITests/$t"); done
     else for t in $SMOKE_PAD; do FILTERS+=("-only-testing:LullUITests/$t"); done; fi
   elif [ -n "$ONLY" ]; then
@@ -310,6 +325,9 @@ filters_for() { # suite os -> FILTERS: the -only-testing selection (empty: this 
     else for t in $PAD_TESTS; do in_area "${t%%/*}" && FILTERS+=("-only-testing:LullUITests/$t"); done; fi
   elif [ "$suite" = phone ]; then
     FILTERS+=("-only-testing:LullUITests")
+    if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
+      for t in $PHONE_SKIP_CLASSES; do PHONE_SKIPS+=("-skip-testing:LullUITests/$t"); done
+    fi
   else
     for t in $PAD_TESTS; do FILTERS+=("-only-testing:LullUITests/$t"); done
   fi
@@ -358,7 +376,7 @@ run_job() { # suite os udid rundir
         [ "$mode" = reset ] && reset_hardware_keyboard
         args=(-xctestrun "$IOS_XCTESTRUN")
         for t in $batch_targets; do args+=("-only-testing:$t"); done
-        args+=(${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"} -parallel-testing-enabled NO)
+        args+=(${PHONE_SKIPS[@]+"${PHONE_SKIPS[@]}"} ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"} -parallel-testing-enabled NO)
         if [ "$n" -eq 1 ]; then rb="$rd/$suite-$os.xcresult"; else rb="$rd/$suite-$os.part-$i.xcresult"; fi
         brc=0
         if [ "$i" -eq 1 ]; then
@@ -389,7 +407,7 @@ run_job() { # suite os udid rundir
   fi
   case "$suite" in
     phone) filters_for phone "$os"
-           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
+           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${PHONE_SKIPS[@]+"${PHONE_SKIPS[@]}"} ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
            [ "$PHONE_WORKERS" -gt 1 ] && args+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PHONE_WORKERS")
            [ "$PHONE_WORKERS" -le 1 ] && args+=(-parallel-testing-enabled NO) ;;
     pad)   filters_for pad "$os"
@@ -469,9 +487,10 @@ stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours
 
 # After the boots, the fresh simulators' first-boot work drives the load far past the cores (LUL-62 full10: 1-min load ~650 on 20
 # cores for 8-10 min from each version's start), and a UI test launched into it can wait ~100 s for the app to idle and time out.
-# So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (480). An unreadable load does
-# not hold the run. Prints the wait and the last load; the test-phase wall time leaves the wait out. It also stops waiting once the
-# memory guard has fired (RD/memory-guard), so that a stop is never held up by a wait. settle [CAP]: CAP s instead of SETTLE_MAX.
+# So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (90 s primary, 45 s smoke,
+# polled every LULL_GATE_SETTLE_POLL s = 3 s). An unreadable load does not hold the run. Prints the wait and the last load; the
+# test-phase wall time leaves the wait out. It also stops waiting once the memory guard has fired (RD/memory-guard), so that a
+# stop is never held up by a wait. settle [CAP]: CAP s instead of SETTLE_MAX.
 load_limit() { # 2x the cores (10 cores if unreadable)
   local cores; cores="$(sysctl -n hw.ncpu 2>/dev/null || true)"; case "$cores" in ''|*[!0-9]*) cores=10 ;; esac
   echo $((2 * cores))
@@ -488,7 +507,7 @@ settle() {
     sampler_check
     [ ! -f "$RD/memory-guard" ] || return 0
     [ "$(date +%s)" -lt "$end" ] || { SETTLE_LOAD="$SETTLE_LOAD, still over it at the cap"; return 0; }
-    sleep "${LULL_GATE_SETTLE_STEP:-10}"
+    sleep "$SETTLE_STEP"
   done
 }
 
@@ -504,7 +523,8 @@ sampler_check() {
 # to 113-340 for ~6 min, and load-sensitive tests timed out in it). Once every earlier suite has finished nothing of ours drives the load: no wait then. Stops
 # at once if the memory guard fires. These waits are in the test phase: the earlier suites are running through them.
 stagger() {
-  local end=$(( $(date +%s) + STAGGER ))
+  local secs="${1:-$STAGGER}"
+  local end=$(( $(date +%s) + secs ))
   while [ "$(date +%s)" -lt "$end" ] && [ ! -f "$RD/memory-guard" ] && jobs_running; do sampler_check; sleep "$POLL"; done
   if [ "$STAGGER_SETTLE_MAX" = 0 ]; then
     SETTLE_LOAD="$(load_now)"
@@ -567,7 +587,7 @@ for k in $(seq 1 "$REPEAT"); do
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done
     T_BOOTED="$(now)"
-    settle
+    if is_smoke_pass "$os"; then settle "$SMOKE_SETTLE_MAX"; else settle "$SETTLE_MAX"; fi
     T_SETTLED="$(now)"
     FIRST_SETTLE_LOAD="$SETTLE_LOAD"
     JOB_PIDS=()
@@ -576,7 +596,13 @@ for k in $(seq 1 "$REPEAT"); do
     for j in "${JOBS[@]}"; do
       set -- $j
       if [ "$first_job" = 0 ]; then
-        stagger
+        job_stagger="$STAGGER"
+        if [ "$1" = unit ]; then
+          job_stagger="$UNIT_STAGGER"
+        elif is_smoke_pass "$os"; then
+          job_stagger="$SMOKE_STAGGER"
+        fi
+        stagger "$job_stagger"
         # the memory guard fired while waiting: start nothing more (a suite that never started fails the summary as unreported)
         [ ! -f "$RD/memory-guard" ] || break
       fi
