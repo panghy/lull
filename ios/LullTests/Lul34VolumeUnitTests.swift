@@ -20,13 +20,16 @@ import SwiftData
 
     func at(_ h: Int, _ m: Int = 0, day: Int = 15) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))! }
 
-    func make(caregiver: Bool = false, container: ModelContainer? = nil, mock existing: MockAPIClient? = nil, pull: Bool = true) async throws -> (AppStore, MockAPIClient) {
-        let mock = existing ?? MockAPIClient(clock: { self.clockNow })
-        mock.calendar = cal; mock.baby = theo
+    func make(caregiver: Bool = false, container: ModelContainer? = nil, mock existing: MockAPIClient? = nil, pull: Bool = true,
+              clock: (() -> Date)? = nil, calendar: Calendar? = nil) async throws -> (AppStore, MockAPIClient) {
+        let storeClock: () -> Date = clock ?? { self.clockNow }
+        let storeCal: Calendar = calendar ?? cal
+        let mock = existing ?? MockAPIClient(clock: storeClock, calendar: storeCal)
+        mock.calendar = storeCal; mock.baby = theo
         if caregiver { mock.becomeCaregiver(owner: "Jordan") }
         let c = try container ?? LullSchema.container(inMemory: true); containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t1"
-        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: storeClock, calendar: storeCal)
         store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.lul34.\(UUID().uuidString)")!)
         let account = caregiver ? AccountDTO(member: me, members: [owner, me])
                                 : AccountDTO(member: MemberDTO(id: "m-me", displayName: "Clement", role: .owner), members: [MemberDTO(id: "m-me", displayName: "Clement", role: .owner)])
@@ -173,23 +176,30 @@ import SwiftData
     }
 
     func testAPredictedBottleOffersAHalfOunceAmount() async throws {
-        let mock = MockAPIClient(clock: { self.clockNow })
-        mock.calendar = cal
-        mock.seedHistory(days: 3)   // LUL-137: >= 3 live bottles in the last 7 days so predicted bottle volumes show
-        var row = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: clockNow.addingTimeInterval(600), likely: clockNow.addingTimeInterval(1500), latest: clockNow.addingTimeInterval(2400))
-        row.method = "bottle"; row.volumeMl = VolumeRange(min: 110, max: 130)
-        mock.usePlan(PlanDTO(rows: [row], dayStart: at(7), createdAt: clockNow.addingTimeInterval(-3600)))
-        let (store, _) = try await make(mock: mock)
-        XCTAssertEqual(store.feedPredictions.first?.amountMl, 120)
-        store.applyVolumeUnit(.oz)
-        let p = try XCTUnwrap(store.feedPredictions.first)
-        XCTAssertEqual(p.amountMl, 118)
-        let card = PredictedFeedCard(prediction: p, now: clockNow, suggestedSide: nil, calendar: cal)
-        XCTAssertTrue(card.summary.contains("for ~4 oz"), card.summary)
-        XCTAssertTrue(card.voiceOver.contains("about 4 fluid ounces"), card.voiceOver)
-        XCTAssertFalse(card.summary.contains(" ml"))
-        let e = try XCTUnwrap(store.logPredicted(p))
-        XCTAssertEqual(e.payload["takenMl"], .number(118), "still whole ml")
+        // LUL-91: pin `now` and pass the test calendar into MockAPIClient at init (with seed: false so no default-timezone
+        // seed-bottle from Calendar.current can supersede feed-1 after plan.createdAt), and exercise SGT, UTC and a US zone.
+        for tzID in ["Asia/Singapore", "UTC", "America/Los_Angeles"] {
+            var tzCal = Calendar(identifier: .gregorian)
+            tzCal.timeZone = try XCTUnwrap(TimeZone(identifier: tzID))
+            let pinnedNow = try XCTUnwrap(tzCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 14, minute: 15)))
+            let dayStart = try XCTUnwrap(tzCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 7, minute: 0)))
+            let mock = MockAPIClient(clock: { pinnedNow }, seed: false, calendar: tzCal)
+            mock.seedHistory(days: 3)   // LUL-137: >= 3 live bottles in the last 7 days so predicted bottle volumes show
+            var row = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: pinnedNow.addingTimeInterval(600), likely: pinnedNow.addingTimeInterval(1500), latest: pinnedNow.addingTimeInterval(2400))
+            row.method = "bottle"; row.volumeMl = VolumeRange(min: 110, max: 130)
+            mock.usePlan(PlanDTO(rows: [row], dayStart: dayStart, createdAt: pinnedNow.addingTimeInterval(-3600)))
+            let (store, _) = try await make(mock: mock, clock: { pinnedNow }, calendar: tzCal)
+            XCTAssertEqual(store.feedPredictions.first?.amountMl, 120, tzID)
+            store.applyVolumeUnit(.oz)
+            let p = try XCTUnwrap(store.feedPredictions.first, tzID)
+            XCTAssertEqual(p.amountMl, 118, tzID)
+            let card = PredictedFeedCard(prediction: p, now: pinnedNow, suggestedSide: nil, calendar: tzCal)
+            XCTAssertTrue(card.summary.contains("for ~4 oz"), "\(tzID): \(card.summary)")
+            XCTAssertTrue(card.voiceOver.contains("about 4 fluid ounces"), "\(tzID): \(card.voiceOver)")
+            XCTAssertFalse(card.summary.contains(" ml"), "\(tzID): \(card.summary)")
+            let e = try XCTUnwrap(store.logPredicted(p), tzID)
+            XCTAssertEqual(e.payload["takenMl"], .number(118), "still whole ml (\(tzID))")
+        }
     }
 
     // MARK: Home, History, Stats

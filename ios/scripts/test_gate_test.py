@@ -445,5 +445,194 @@ class SmokeTests(unittest.TestCase):
         """The test above checks the labels are there, not that a test really covers its area: a person does."""
         self.assertIn("reviewed by hand", SMOKE.read_text())
 
+
+class SerialHardwareKeyboardResetTests(unittest.TestCase):
+    """LUL-102: serial phone runs (--phone-workers 1) disable ConnectHardwareKeyboard before boot and before keyboard-dependent classes."""
+
+    def test_keyboard_reset_command_disables_connect_hardware_keyboard(self):
+        self.assertEqual(
+            test_gate.KEYBOARD_RESET_CMD,
+            ("defaults", "write", "com.apple.iphonesimulator", "ConnectHardwareKeyboard", "-bool", "false"),
+        )
+
+    def test_every_keyboard_dependent_class_exists_and_includes_chat_ui_tests(self):
+        found = test_gate.ui_test_methods(IOS / "LullUITests")
+        self.assertTrue({"ChatComposerUITests", "ChatUITests", "OnboardingUITests", "SettingsUITests"}
+                        .issubset(test_gate.KEYBOARD_DEPENDENT_CLASSES))
+        for cls in test_gate.KEYBOARD_DEPENDENT_CLASSES:
+            self.assertIn(cls, found, f"{cls} is not a LullUITests class")
+
+    def test_serial_batches_resets_before_chat_ui_tests_after_chat_stream(self):
+        batches = test_gate.serial_ui_batches(["LullUITests/ChatStreamUITests", "LullUITests/ChatUITests"])
+        self.assertEqual(batches, [
+            (False, ["LullUITests/ChatStreamUITests"]),
+            (True, ["LullUITests/ChatUITests"]),
+        ])
+
+    def test_serial_batches_whole_suite_expands_and_resets_before_every_keyboard_class(self):
+        found = sorted(test_gate.ui_test_methods(IOS / "LullUITests"))
+        batches = test_gate.serial_ui_batches(["LullUITests"], all_classes=found)
+        flattened = [t for _, targets in batches for t in targets]
+        self.assertEqual(flattened, [f"LullUITests/{c}" for c in found], "every UI class is still run, once")
+        reset_first_classes = [targets[0].split("/")[1] for reset, targets in batches if reset]
+        self.assertEqual(reset_first_classes, sorted(test_gate.KEYBOARD_DEPENDENT_CLASSES),
+                         "every keyboard-dependent class starts its own reset batch first (no prior class in that batch)")
+        for reset, targets in batches:
+            classes = [t.split("/")[1] for t in targets]
+            if reset:
+                self.assertIn(classes[0], test_gate.KEYBOARD_DEPENDENT_CLASSES)
+                self.assertEqual(classes, sorted(classes), "xcodebuild alphabetical order keeps the keyboard class first")
+                self.assertFalse(set(classes[1:]) & test_gate.KEYBOARD_DEPENDENT_CLASSES,
+                                 "a second keyboard-dependent class must start its own reset batch")
+            else:
+                self.assertFalse(set(classes) & test_gate.KEYBOARD_DEPENDENT_CLASSES)
+
+    def test_serial_batches_groups_same_keyboard_class_methods_and_splits_adjacent_keyboard_classes(self):
+        batches = test_gate.serial_ui_batches([
+            "LullUITests/ChatComposerUITests/testA",
+            "LullUITests/ChatUITests/testOne",
+            "LullUITests/ChatUITests/testTwo",
+            "LullUITests/HomeUITests/testHome",
+        ])
+        self.assertEqual(batches, [
+            (True, ["LullUITests/ChatComposerUITests/testA"]),
+            (True, ["LullUITests/ChatUITests/testOne", "LullUITests/ChatUITests/testTwo", "LullUITests/HomeUITests/testHome"]),
+        ])
+        self.assertEqual(
+            test_gate.serial_ui_batches(["LullUITests/HomeUITests", "LullUITests/NightUITests"]),
+            [(False, ["LullUITests/HomeUITests", "LullUITests/NightUITests"])],
+            "non-keyboard classes stay in one batch",
+        )
+
+    def test_serial_batches_sorts_out_of_order_filters_so_prior_typing_class_cannot_precede_keyboard_class(self):
+        batches = test_gate.serial_ui_batches(["LullUITests/ChatUITests", "LullUITests/BabiesUITests"])
+        self.assertEqual(batches, [
+            (False, ["LullUITests/BabiesUITests"]),
+            (True, ["LullUITests/ChatUITests"]),
+        ])
+
+    def test_serial_batches_cli_prints_reset_and_keep_lines(self):
+        out = gate_cli("serial-batches", IOS / "LullUITests", "LullUITests/ChatStreamUITests", "LullUITests/ChatUITests")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), [
+            "keep\tLullUITests/ChatStreamUITests",
+            "reset\tLullUITests/ChatUITests",
+        ])
+
+    def test_multi_part_serial_bundles_aggregate_in_summary_and_green_jobs(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "expected").write_text("phone 26.5\n")
+            (p / "phone-26.5.time").write_text("phone 26.5 0 100.0 220.0\n")
+            (p / "mem.log").write_text("t swap=1200.00M free_pct=70 load=1\n")
+            (p / "phone-26.5.part-1.xcresult").mkdir()
+            (p / "phone-26.5.part-2.xcresult").mkdir()
+            stub = {
+                "phone-26.5.part-1.xcresult": summary(4, 0, skipped=1),
+                "phone-26.5.part-2.xcresult": summary(5, 0, skipped=0),
+            }
+            text = test_gate.summary_text(d, 100.0, 220.0, load_summary=lambda b: stub[os.path.basename(b)])
+            self.assertIn("9 pass, 0 fail, 1 skip", text)
+            self.assertTrue(text.endswith("RESULT: PASS"), text)
+            self.assertEqual(test_gate.green_jobs(d, lambda b: stub[os.path.basename(b)]), [("phone", "26.5")])
+            # a failing part fails the combined suite and keeps it out of green_jobs
+            stub["phone-26.5.part-2.xcresult"] = summary(4, 1, failures=["ChatUITests/testKeyboard()"])
+            text_fail = test_gate.summary_text(d, 100.0, 220.0, load_summary=lambda b: stub[os.path.basename(b)])
+            self.assertIn("8 pass, 1 fail, 1 skip", text_fail)
+            self.assertIn("ChatUITests/testKeyboard()", text_fail)
+            self.assertTrue(text_fail.endswith("RESULT: FAIL"), text_fail)
+            self.assertEqual(test_gate.green_jobs(d, lambda b: stub[os.path.basename(b)]), [])
+
+    def test_serial_phone_gate_run_resets_hardware_keyboard_before_boot_and_before_keyboard_classes(self):
+        """End-to-end with stubbed macOS tools: --phone-workers 1 disables ConnectHardwareKeyboard before simctl boot
+        AND resets it again after ChatStreamUITests before running ChatUITests."""
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            bin_dir = root / "bin"
+            state_dir = root / "state"
+            out_dir = root / "out"
+            bin_dir.mkdir()
+            state_dir.mkdir()
+            (out_dir / "dd/Build/Products").mkdir(parents=True)
+            (out_dir / "dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun").touch()
+
+            def write_exe(name, body):
+                fp = bin_dir / name
+                fp.write_text("#!/usr/bin/env bash\n" + body)
+                fp.chmod(0o755)
+
+            write_exe("defaults", 'echo "defaults $*" >> "$FAKE_STATE/events"\n')
+            write_exe("xcrun", '''
+case "$1 $2" in
+  "simctl list")
+    if [ "$3" = runtimes ]; then
+      echo '{"runtimes":[{"isAvailable":true,"platform":"iOS","version":"26.5","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5"}]}'
+    else
+      echo '{"devices":{"r":[]}}'
+    fi ;;
+  "simctl create") echo "11111111-0000-0000-0000-000000000001" ;;
+  "simctl boot") echo "boot $3" >> "$FAKE_STATE/events" ;;
+  "simctl bootstatus") echo "bootstatus $3" >> "$FAKE_STATE/events" ;;
+  "xcresulttool get") echo '{"passedTests":3,"failedTests":0,"skippedTests":0,"testFailures":[]}' ;;
+  "xcresulttool export")
+    while [ $# -gt 0 ]; do case "$1" in --output-path) o="$2"; shift ;; esac; shift; done
+    mkdir -p "$o"; echo '[]' > "$o/manifest.json" ;;
+esac
+''')
+            write_exe("xcodebuild", '''
+prev=""
+for a in "$@"; do
+  case "$prev" in -resultBundlePath) mkdir -p "$a" ;; esac
+  prev="$a"
+done
+echo "xcodebuild $*" >> "$FAKE_STATE/events"
+''')
+            write_exe("memory_pressure", 'echo "System-wide memory free percentage: 70%"\n')
+            write_exe("sysctl", '''
+case "$2" in
+  vm.swapusage) echo "total = 2048.00M  used = 1000.00M  free = 1000.00M  (encrypted)" ;;
+  vm.loadavg) echo "{ 1.00 1.00 1.00 }" ;;
+  hw.ncpu) echo 4 ;;
+esac
+''')
+            write_exe("xcodegen", "exit 0\n")
+
+            env = os.environ.copy()
+            env.update({
+                "PATH": f"{bin_dir}:{env['PATH']}",
+                "FAKE_STATE": str(state_dir),
+                "LULL_GATE_SAMPLE_SECONDS": "0.2",
+                "LULL_GATE_POLL": "0.1",
+                "LULL_GATE_STAGGER": "0",
+            })
+            proc = subprocess.run(
+                ["bash", str(HERE / "test-gate.sh"),
+                 "--skip-build", "--os", "26.5", "--suites", "phone", "--phone-workers", "1",
+                 "--only", "ChatStreamUITests ChatUITests", str(out_dir)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertEqual(proc.returncode, 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+            self.assertIn("6 pass, 0 fail, 0 skip", proc.stdout)
+            self.assertIn("RESULT: PASS", proc.stdout)
+
+            events = (state_dir / "events").read_text().splitlines()
+            reset_line = "defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false"
+            reset_idxs = [i for i, e in enumerate(events) if e == reset_line]
+            boot_idxs = [i for i, e in enumerate(events) if e.startswith("boot ")]
+            stream_idxs = [i for i, e in enumerate(events) if e.startswith("xcodebuild ") and "-only-testing:LullUITests/ChatStreamUITests" in e]
+            chat_idxs = [i for i, e in enumerate(events) if e.startswith("xcodebuild ") and "-only-testing:LullUITests/ChatUITests" in e]
+
+            self.assertEqual(len(boot_idxs), 1, events)
+            self.assertEqual(len(stream_idxs), 1, events)
+            self.assertEqual(len(chat_idxs), 1, events)
+            self.assertNotEqual(stream_idxs[0], chat_idxs[0], f"ChatStreamUITests and ChatUITests must be split in serial mode: {events}")
+            self.assertIn("-parallel-testing-enabled NO", events[stream_idxs[0]])
+            self.assertIn("-parallel-testing-enabled NO", events[chat_idxs[0]])
+            self.assertTrue(any(r < boot_idxs[0] for r in reset_idxs),
+                            f"ConnectHardwareKeyboard must be disabled before simctl boot: {events}")
+            self.assertTrue(any(stream_idxs[0] < r < chat_idxs[0] for r in reset_idxs),
+                            f"ConnectHardwareKeyboard must be reset between ChatStreamUITests and ChatUITests: {events}")
+
+
 if __name__ == "__main__":
     unittest.main()

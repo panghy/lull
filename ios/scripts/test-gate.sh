@@ -331,8 +331,62 @@ case "$TIER" in
   full)   echo "tier full: everything on iOS $PRIMARY_OS; the unit suite and the smoke set ($(echo "$SMOKE_PHONE" | wc -w | tr -d ' ') iPhone, $(echo "$SMOKE_PAD" | wc -w | tr -d ' ') iPad tests) on${OSES#"$PRIMARY_OS"}" ;;
 esac
 
+reset_hardware_keyboard() { # LUL-102: keep the Simulator's software keyboard enabled (typeText in serial runs can flip hardware keyboard on)
+  defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false >/dev/null 2>&1 || true
+}
+
 run_job() { # suite os udid rundir
   local suite="$1" os="$2" udid="$3" rd="$4" args=()
+  local t0 t1 rc=0
+  t0="$(now)"
+  if [ "$suite" = phone ] && [ "$PHONE_WORKERS" -le 1 ]; then
+    filters_for phone "$os"
+    local targets=() f
+    for f in "${FILTERS[@]}"; do targets+=("${f#-only-testing:}"); done
+    local batches=() line
+    while IFS= read -r line; do
+      [ -n "$line" ] && batches+=("$line")
+    done < <(python3 "$GATE_PY" serial-batches "$IOS_DIR/LullUITests" "${targets[@]}")
+    local n="${#batches[@]}" i=0 mode batch_targets t brc rb
+    if [ "$n" -eq 0 ]; then
+      rc=1
+    else
+      for line in "${batches[@]}"; do
+        [ ! -f "$rd/memory-guard" ] || { rc=143; break; }
+        i=$((i + 1))
+        IFS=$'\t' read -r mode batch_targets <<< "$line"
+        [ "$mode" = reset ] && reset_hardware_keyboard
+        args=(-xctestrun "$IOS_XCTESTRUN")
+        for t in $batch_targets; do args+=("-only-testing:$t"); done
+        args+=(${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"} -parallel-testing-enabled NO)
+        if [ "$n" -eq 1 ]; then rb="$rd/$suite-$os.xcresult"; else rb="$rd/$suite-$os.part-$i.xcresult"; fi
+        brc=0
+        if [ "$i" -eq 1 ]; then
+          xcodebuild test-without-building "${args[@]}" -destination "id=$udid" \
+            -resultBundlePath "$rb" > "$rd/$suite-$os.log" 2>&1 || brc=$?
+        else
+          xcodebuild test-without-building "${args[@]}" -destination "id=$udid" \
+            -resultBundlePath "$rb" >> "$rd/$suite-$os.log" 2>&1 || brc=$?
+        fi
+        [ "$brc" -eq 0 ] || [ "$rc" -ne 0 ] || rc=$brc
+      done
+    fi
+    t1="$(now)"
+    # the result first: the export below never holds up or changes the suite's verdict, and the wall time leaves it out
+    echo "$suite $os $rc $t0 $t1" > "$rd/$suite-$os.time"
+    if [ "$n" -eq 1 ]; then
+      xcrun xcresulttool export attachments --path "$rd/$suite-$os.xcresult" --output-path "$rd/$suite-$os-attachments" \
+        > "$rd/$suite-$os-attachments.log" 2>&1 || echo "attachments export failed (exit $?)" >> "$rd/$suite-$os-attachments.log"
+    elif [ "$n" -gt 1 ]; then
+      : > "$rd/$suite-$os-attachments.log"
+      for i in $(seq 1 "$n"); do
+        [ -d "$rd/$suite-$os.part-$i.xcresult" ] || continue
+        xcrun xcresulttool export attachments --path "$rd/$suite-$os.part-$i.xcresult" --output-path "$rd/$suite-$os-attachments/part-$i" \
+          >> "$rd/$suite-$os-attachments.log" 2>&1 || echo "attachments export part-$i failed (exit $?)" >> "$rd/$suite-$os-attachments.log"
+      done
+    fi
+    return 0
+  fi
   case "$suite" in
     phone) filters_for phone "$os"
            args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
@@ -345,8 +399,6 @@ run_job() { # suite os udid rundir
     unit)  args=(-xctestrun "$IOS_XCTESTRUN" -only-testing:LullTests -parallel-testing-enabled NO) ;;
     watch) args=(-xctestrun "$WATCH_XCTESTRUN" -parallel-testing-enabled NO) ;;
   esac
-  local t0 t1 rc=0
-  t0="$(now)"
   xcodebuild test-without-building "${args[@]}" -destination "id=$udid" \
     -resultBundlePath "$rd/$suite-$os.xcresult" > "$rd/$suite-$os.log" 2>&1 || rc=$?
   t1="$(now)"
@@ -498,7 +550,7 @@ for k in $(seq 1 "$REPEAT"); do
     [ "${#JOBS[@]}" -gt 0 ] || continue
     if [ -n "$KEEP" ]; then
       # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
-      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
+      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.part-"*.xcresult "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
       rm -f "$RD/memory-guard" "$RD/memory-guard-at-end" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
@@ -509,6 +561,8 @@ for k in $(seq 1 "$REPEAT"); do
     MEM_PID=$!
     { [ -z "$KEEP" ] || printf "%s\n" "$KEEP"; printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}'; } > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
+    # LUL-102: disable Simulator hardware keyboard before booting UI simulators so the on-screen keyboard stays up
+    for j in "${JOBS[@]}"; do set -- $j; case "$1" in phone|pad) reset_hardware_keyboard; break ;; esac; done
     # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done

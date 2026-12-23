@@ -26,6 +26,7 @@ case "$1 $2" in
     fi ;;
   "simctl create") u="$(printf '%08X-0000-0000-0000-%012d' $RANDOM $RANDOM)"; echo "$3" > "$state/sim-$u"; echo "$u" ;;
   "simctl delete") rm -f "$state/sim-$3"; echo "deleted $3" >> "$state/log" ;;
+  "simctl boot") echo "boot $3" >> "$state/kbd" ;;
   "simctl "*) ;;
   "xcresulttool get") echo '{"passedTests":3,"failedTests":0,"skippedTests":0,"testFailures":[]}' ;;
   "xcresulttool export")   # export attachments --path X --output-path Y
@@ -45,6 +46,7 @@ fi
 for a in "$@"; do case "$prev" in -resultBundlePath) mkdir -p "$a"; rb="${a##*/}" ;; esac; prev="$a"; done
 echo "xcodebuild $$" >> "$FAKE_STATE/log"
 echo "${rb%.xcresult} $*" >> "$FAKE_STATE/args"   # what each test job was asked to run (LUL-84): "<suite>-<os> <args>"
+echo "xcodebuild $*" >> "$FAKE_STATE/kbd"
 # a test runner that drives the load up once it starts (its clones' first boot), as in the TF42 gate
 [ -n "${FAKE_LOAD_AFTER_START:-}" ] && echo "$FAKE_LOAD_AFTER_START" > "$FAKE_STATE/load"
 [ "${FAKE_IGNORE_TERM:-0}" = 1 ] && trap '' TERM   # a test runner that does not stop on TERM
@@ -72,6 +74,7 @@ case "$2" in
 esac
 FAKE
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/xcodegen"
+printf '#!/usr/bin/env bash\necho "defaults $*" >> "$FAKE_STATE/kbd"\n' > "$tmp/bin/defaults"
 chmod +x "$tmp/bin/"*
 
 run_gate() { # out_dir, then env assignments; prints the gate's output, returns its exit code
@@ -606,5 +609,29 @@ rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECO
 rm -f "$tmp/state/swap"
 [ "$rc" -eq 0 ] && echo "$out" | grep -q "^memory guard: limit 12.5 GB of swap, free memory 10% at least$" \
   || fail "22: under a 12.5 GB limit it passes and says so: $out"
+
+# 23. LUL-102: serial phone runs (--phone-workers 1) disable ConnectHardwareKeyboard before boot AND before keyboard-dependent classes
+: > "$tmp/state/kbd"; : > "$tmp/state/args"
+mkdir -p "$tmp/serial/dd/Build/Products"; touch "$tmp/serial/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites phone --phone-workers 1 --only "ChatStreamUITests ChatUITests" "$tmp/serial" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "23: serial phone run passes: $out"
+echo "$out" | grep -q "6 pass, 0 fail, 0 skip" || fail "23: both parts' counts aggregate: $out"
+echo "$out" | grep -q "^RESULT: PASS" || fail "23: RESULT PASS: $out"
+reset_cmd="defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false"
+awk -v r="$reset_cmd" '
+  $0 == r { resets[++nr] = NR }
+  /^boot / && !boot { boot = NR }
+  /^xcodebuild / && index($0, "-only-testing:LullUITests/ChatStreamUITests") { stream = NR }
+  /^xcodebuild / && index($0, "-only-testing:LullUITests/ChatUITests") { chat = NR }
+  END {
+    pre = 0; mid = 0
+    for (i = 1; i <= nr; i++) {
+      if (boot && resets[i] < boot) pre = 1
+      if (stream && chat && resets[i] > stream && resets[i] < chat) mid = 1
+    }
+    exit !(boot && stream && chat && stream < chat && pre && mid)
+  }
+' "$tmp/state/kbd" || fail "23: ConnectHardwareKeyboard must reset before boot and between ChatStreamUITests and ChatUITests: $(cat "$tmp/state/kbd")"
 
 echo "test-gate.test.sh: all passed"
