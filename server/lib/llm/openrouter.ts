@@ -101,6 +101,8 @@ export interface ChatResult {
   /** OpenRouter's generation id, to look the call up later. */
   id: string | null;
   model: string | null;
+  /** Upstream provider reported by OpenRouter (for server-side usage logging only). */
+  provider?: string | null;
   message: AssistantChatMessage;
   finishReason: string | null;
   usage: ChatUsage;
@@ -454,6 +456,11 @@ function isTimeout(error: unknown): boolean {
 const numberOrNull = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const nonEmptyTrimmedOrNull = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
 const wholeOrNull = (value: unknown): number | null =>
   typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 2_000_000_000
     ? value
@@ -642,6 +649,7 @@ function parseChatBody(body: Record<string, unknown>): ChatResult {
   return {
     id: textOrNull(body.id),
     model: textOrNull(body.model),
+    provider: nonEmptyTrimmedOrNull(body.provider),
     message: {
       role: "assistant",
       content: typeof raw.content === "string" ? raw.content : null,
@@ -912,6 +920,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
 
     let id: string | null = null;
     let model: string | null = null;
+    let provider: string | null = null;
     let finishReason: string | null = null;
     let content: string | null = null;
     let sawChoice = false;
@@ -1012,6 +1021,8 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
 
       if (id === null) id = textOrNull(chunk.id);
       if (model === null) model = textOrNull(chunk.model);
+      const chunkProvider = nonEmptyTrimmedOrNull(chunk.provider);
+      if (chunkProvider !== null) provider = chunkProvider;
       if (chunk.usage && typeof chunk.usage === "object") {
         usage = parseUsage(chunk.usage);
       }
@@ -1193,6 +1204,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     return {
       id,
       model,
+      provider,
       message: {
         role: "assistant",
         content,

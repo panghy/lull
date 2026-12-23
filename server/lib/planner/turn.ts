@@ -618,6 +618,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let staleStatusDropped = false;
   let firstCallStarted: number | undefined;
   let correctionFromFinishedStep = false;
+  /** Cumulative non-reply write actions that succeeded in non-correction steps across this turn. */
+  let totalActed = 0;
   const startedAt = performance.now();
   const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
@@ -906,6 +908,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (input.signal?.aborted) {
       await logCall(db, {
         ...record,
+        provider: result.provider ?? null,
         usage: result.usage,
         latencyMs,
         outcome: "ok",
@@ -1123,7 +1126,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           correctionFromFinishedStep =
             draft.reply !== undefined ||
             (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
-            (input.purpose === "plan" && acted > 1);
+            (input.purpose === "plan" &&
+              (acted > 1 || (totalActed + acted > 1 && draft.statusLine !== undefined)));
           draft.correctionPending = true;
           // A note is added to what a call returned (totals, notes, an event id), never put
           // in its place.
@@ -1176,6 +1180,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         }
       }
 
+      if (!askedCorrection) totalActed += acted;
+
       for (const [index, call] of calls.entries()) {
         const content = answers[index]!;
         messages.push({ role: "tool", tool_call_id: call.id, content });
@@ -1199,6 +1205,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
     lastCallId = await logCall(db, {
       ...record,
+      provider: result.provider ?? null,
       usage: result.usage,
       latencyMs,
       outcome: "ok",
@@ -1236,14 +1243,16 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       continue;
     }
     // A chat turn ends with the model's words for the parent. A re-plan also ends without
-    // them when one step held several changes (a plan with its zones, say): the model has
-    // sent its work in one go, and a closing call would only cost time. A step with a single
-    // change gets one more step: a model that sends one call at a time still has the zones
-    // and its reply to send.
-    // The step that answers a correction ends the turn once it has fixed something, when the
-    // step that got the check had already finished it: the edits are the whole answer, and a
-    // reply comes only when the times it named changed. Otherwise the usual rule applies (the
-    // zones and the reply may still be to come). A chat turn ends with its words, next step.
+    // them when one step held several changes (a plan with its zones, say), or once more than
+    // one non-reply write action has succeeded across steps AND a statusLine is already set
+    // (e.g. Step 1 update_plan with statusLine -> Step 2 set_sleep_gradient): a closing reply
+    // would be ignored and only cost time. When no statusLine has been sent yet, a single-call
+    // step still gets another step so the model can send its zones and reply.
+    // The step that answers a correction ends the turn once it has fixed something on that
+    // step, when the step that got the check had already finished it: the edits are the whole
+    // answer, and a reply comes only when the times it named changed. Otherwise the usual rule
+    // applies (the zones and the reply may still be to come). A chat turn ends with its words,
+    // next step.
     const answeredCorrection =
       stepRetryReason === "bounds" &&
       correctionFromFinishedStep &&
@@ -1252,7 +1261,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const finished =
       draft.reply !== undefined ||
       (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
-      (input.purpose === "plan" && acted > 1) ||
+      (input.purpose === "plan" &&
+        (acted > 1 || (totalActed > 1 && draft.statusLine !== undefined))) ||
       answeredCorrection;
     if (finished && !mustContinue) {
       if (gate && draft.reply === undefined) emitGate(gate.reset());
