@@ -1367,10 +1367,9 @@ export function markupCutIndex(text: string): number {
   let spanIdx = spans.length - 1;
   for (let cutPos = hold; cutPos > lastBreak; cutPos -= 1) {
     const prevChar = text[cutPos - 1]!;
-    // Never cut inside or after an ASCII/Latin/digit token: only right after CJK/Thai text.
+    // Never cut inside or after an ASCII/Latin/digit token: only right after a BMP CJK/Thai char
+    // (testing a single UTF-16 code unit also ensures we never cut on a lone surrogate).
     if (!SPACELESS_SCRIPT_RE.test(prevChar)) continue;
-    const prevCode = prevChar.charCodeAt(0);
-    if (prevCode >= 0xd800 && prevCode <= 0xdbff) continue;
     if (cutPos < text.length) {
       if (COMBINING_MARK_RE.test(text[cutPos]!)) continue;
     } else if (THAI_CHAR_RE.test(prevChar)) {
@@ -2228,7 +2227,7 @@ const EMERGENCY_SIGNS = anyOf([
  * rash/spots stay in `EMERGENCY_SIGNS`.
  */
 const PRESSURE_EXEMPTABLE_BRUISE = anyOf([
-  "purp(?:le|lish) (?:marks?|bruis(?:es|ing))",
+  "purp(?:le|lish) (?:marks?|bruis(?:e|es|ing))",
   `(?:bruise[- ]like|look(?:s|ing)? like (?:a |an )?(?:\\w+ ){0,2}bruis(?:e|es|ing))(?!${FROM_A_BUMP})`,
 ]);
 
@@ -2242,9 +2241,37 @@ const PRESSURE_MARK_RE = new RegExp(
   "gi",
 );
 const RASH_OR_SPOTS_RE = /\b(?:rash(?:es)?|spots?|dots?|petechia[el]?|purpur(?:a|ic)|unexplained)\b/i;
+/** Negation inside a matched pressure-cause phrase ("the car seat strap hasn't left a mark"). */
+const INNER_NEGATION_RE =
+  /\b(?:no|not|never|without|hasn['’]?t|haven['’]?t|hadn['’]?t|didn['’]?t|doesn['’]?t|don['’]?t|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|won['’]?t)\b/i;
 
-function isPressureBruise(said: string): boolean {
-  return !RASH_OR_SPOTS_RE.test(said) && matchesGuarded(said, [PRESSURE_MARK_RE]);
+function matchesPressureMark(said: string): boolean {
+  for (const clause of said.split(GUARDED_CLAUSE_SPLIT)) {
+    for (const match of clause.matchAll(PRESSURE_MARK_RE)) {
+      const before = clause.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index);
+      if (SYMPTOM_NEGATION_BEFORE.test(before) || INNER_NEGATION_RE.test(match[0])) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPressureBruise(clause: string): boolean {
+  return !RASH_OR_SPOTS_RE.test(clause) && matchesPressureMark(clause);
+}
+
+/**
+ * Evaluates `PRESSURE_EXEMPTABLE_BRUISE` per clause so a pressure mark in one clause never
+ * suppresses an unrelated purple/bruise-like mark in another clause, and worsening signs always
+ * keep emergency status for both purple bruises/marks and bruise-like marks (LUL-94 r2).
+ */
+function hasUnexplainedPurpleOrBruiseLike(said: string): boolean {
+  const worsening = matchesGuarded(said, [WORSENING]);
+  for (const clause of said.split(GUARDED_CLAUSE_SPLIT)) {
+    if (!matchesGuarded(clause, [PRESSURE_EXEMPTABLE_BRUISE])) continue;
+    if (worsening || !isPressureBruise(clause)) return true;
+  }
+  return false;
 }
 
 /** A negation word right before a vague sign ("not herself", "isn't right"). */
@@ -2345,13 +2372,13 @@ const RECENT =
 /**
  * A new injury named in a clause, even next to a sign (review of 80568f7): "since he hit it
  * again", "since he banged it this morning", "after another fall". Not "vomiting again", and
- * not falling asleep ("fell asleep again", "fallen off to sleep", LUL-94).
+ * not falling asleep ("fell asleep again", "fell back asleep again", "fallen off to sleep", LUL-94).
  */
 const RE_INJURY =
-  /\b(?:another (?:fall|bump|knock|bang|tumble)|(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b|(?:fell|fallen|falls|tumbled)(?!\s+(?:asleep|off\s+to\s+sleep)\b)\b[^,;.!?]{0,30}\bagain)\b/i;
+  /\b(?:another (?:fall|bump|knock|bang|tumble)|(?:(?:bump|bang|bash|knock|whack)(?:ed|s|ing)?|hit(?:s|ting)?)\s+it\b|(?:fell|fallen|falls|tumbled)(?!\s+(?:(?:right|straight|back|fast)\s+)?(?:asleep|off\s+to\s+sleep|to\s+sleep)\b)\b[^,;.!?]{0,30}\bagain)\b/i;
 /** Falling asleep in a clause does not count as a recent head re-injury (LUL-94). */
 const FALLING_ASLEEP_CLAUSE =
-  /\b(?:fell|fallen|falls|falling|went|gone|go(?:es|ing)?|drift(?:s|ed|ing)?|nod(?:s|ded|ding)?)\s+(?:right\s+|straight\s+|back\s+)?(?:asleep|off\s+to\s+sleep|to\s+sleep)\b/i;
+  /\b(?:fell|fallen|falls|falling|went|gone|go(?:es|ing)?|drift(?:s|ed|ing)?|nod(?:s|ded|ding)?)\s+(?:right\s+|straight\s+|back\s+|fast\s+)?(?:asleep|off\s+to\s+sleep|to\s+sleep)\b/i;
 const BUMP_CLAUSE_SPLIT = /[,;.!?]|\b(?:but|and)\b/i;
 /**
  * A head injury that is clearly old ("last week", "a month ago"). Not "yesterday" or "a few days
@@ -2681,7 +2708,7 @@ function headInjuryTierAcrossMessages(
 function hasEmergencySign(said: string): boolean {
   return (
     matchesGuarded(said, [EMERGENCY_SIGNS]) ||
-    (matchesGuarded(said, [PRESSURE_EXEMPTABLE_BRUISE]) && !isPressureBruise(said)) ||
+    hasUnexplainedPurpleOrBruiseLike(said) ||
     (matchesGuarded(said, [HARD_TO_WAKE]) && (mentionsFever(said) || matchesGuarded(said, [ILL]))) ||
     (recentHeadBump(said) && headInjurySign(said)) ||
     // A bruise-like rash that is changing: the bump exemption does not apply (CEO review of #346).
@@ -2725,7 +2752,7 @@ export function needsDoctor(
         ESCALATION.some((pattern) => pattern.test(said)) ||
         matchesGuarded(said, GUARDED_ESCALATION) ||
         hasEmergencySign(said) ||
-        matchesGuarded(said, [PRESSURE_MARK_RE]) ||
+        matchesPressureMark(said) ||
         namesMeningitisFear(said) ||
         (matchesGuarded(said, [NOT_SELF]) && !BACK_TO_SELF.test(said)) ||
         // P&D decision Dec 21: a head bump plus a sign is never silent. A head injury of any age

@@ -133,6 +133,8 @@ export interface StreamTextGate {
 }
 
 const DEFAULT_MAX_CHARS = 4_000;
+const SPACELESS_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 
 /**
  * Cuts `text` to at most `budget` chars on a whitespace boundary (or, when no whitespace exists
@@ -151,11 +153,8 @@ function cutAtSafeBoundary(text: string, budget: number): string {
   }
   for (let cutPos = budget; cutPos > 0; cutPos -= 1) {
     const prevChar = text[cutPos - 1]!;
-    if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(prevChar)) {
-      continue;
-    }
-    const prevCode = prevChar.charCodeAt(0);
-    if (prevCode >= 0xd800 && prevCode <= 0xdbff) continue;
+    // Matching on a single UTF-16 code unit guarantees a BMP CJK/Thai char (never a surrogate).
+    if (!SPACELESS_SCRIPT_RE.test(prevChar)) continue;
     if (cutPos < text.length && /\p{M}/u.test(text[cutPos]!)) continue;
     return text.slice(0, cutPos);
   }
@@ -202,13 +201,13 @@ const SAFETY_LOOKBACK_CHARS = 320;
  * negation like "Never put ...") without reverting to quadratic full-text scans.
  */
 const MAX_CLAUSE_LOOKBACK_CHARS = 1_024;
-/** Maximum extra walk-back to avoid slicing the look-back window mid-token when no clause ends. */
-const MAX_TOKEN_ALIGN_BACK = 64;
 
 /**
  * Computes the incremental window (`emitted` suffix + `addition`) checked on each release.
  * Always covers at least `minLookback` chars of `emitted`, preferring a hard clause boundary
  * within `MAX_CLAUSE_LOOKBACK_CHARS` so long negated clauses keep their negation prefix.
+ * ASCII punctuation (`.`, `?`, `;`, `!`) only counts when followed by whitespace so URLs
+ * (`https://example.com/help?babyId=123`) are never sliced mid-token.
  */
 function incrementalCheckWindow(emitted: string, addition: string, minLookback: number): string {
   if (emitted.length <= minLookback) return emitted + addition;
@@ -216,29 +215,27 @@ function incrementalCheckWindow(emitted: string, addition: string, minLookback: 
   const scanFloor = Math.max(0, emitted.length - MAX_CLAUSE_LOOKBACK_CHARS);
   for (let i = target; i >= scanFloor; i -= 1) {
     const ch = emitted[i]!;
-    if (
-      ch === "\n" ||
-      ch === ";" ||
-      ch === "?" ||
-      ch === "。" ||
-      ch === "！" ||
-      ch === "？" ||
-      ch === "；" ||
-      (ch === "!" && emitted[i - 1] !== "<")
-    ) {
+    if (ch === "\n" || ch === "。" || ch === "！" || ch === "？" || ch === "；") {
       return emitted.slice(i + 1) + addition;
     }
-    if (ch === "." && i + 1 < emitted.length && /\s/.test(emitted[i + 1]!)) {
+    if (
+      (ch === "." || ch === "?" || ch === ";" || ch === "!") &&
+      i + 1 < emitted.length &&
+      /\s/.test(emitted[i + 1]!)
+    ) {
       return emitted.slice(i + 1) + addition;
     }
   }
   if (emitted.length <= MAX_CLAUSE_LOOKBACK_CHARS) return emitted + addition;
-  // No hard clause boundary in range: snap back to whitespace so tokens/tags are not split.
-  const alignFloor = Math.max(0, target - MAX_TOKEN_ALIGN_BACK);
-  for (let i = target; i >= alignFloor; i -= 1) {
-    if (/\s/.test(emitted[i]!)) return emitted.slice(i + 1) + addition;
+  // No hard clause boundary in range: walk all the way back to whitespace (or a spaceless CJK/Thai
+  // boundary) so long URLs/tokens (>64 chars) are never sliced mid-token.
+  for (let i = target; i >= 0; i -= 1) {
+    const ch = emitted[i]!;
+    if (/\s/.test(ch) || SPACELESS_SCRIPT_RE.test(ch)) {
+      return emitted.slice(i + 1) + addition;
+    }
   }
-  return emitted.slice(target) + addition;
+  return emitted + addition;
 }
 
 /**
@@ -525,16 +522,19 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
 
       const budget = maxChars - emitted.length;
       if (budget <= 0) {
+        if (isDisallowed(emitted)) return trip();
         capped = true;
         pending = "";
         lastHeldLeakCheckLen = 0;
         return [];
       }
       if (fullReleasable.length > budget) {
+        const safeSlice = cutAtSafeBoundary(fullReleasable, budget);
+        // Full-text backstop before capping so capped streams never skip full-text validation.
+        if (isDisallowed(emitted + safeSlice)) return trip();
         capped = true;
         pending = "";
         lastHeldLeakCheckLen = 0;
-        const safeSlice = cutAtSafeBoundary(fullReleasable, budget);
         if (safeSlice.length === 0) return [];
         emitted += safeSlice;
         emittedAny = true;
@@ -560,9 +560,12 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
       if (emitted.length === 0) tail = tail.trimStart();
       pending = "";
       lastHeldLeakCheckLen = 0;
-      if (tail.length === 0) return [];
+      if (emitted.length === 0 && tail.length === 0) return [];
 
+      // Full-text backstop always runs in flush(), even when push() already released all text
+      // (tail.length === 0), catching clauses longer than MAX_CLAUSE_LOOKBACK_CHARS.
       if (isDisallowed(emitted + tail)) return trip();
+      if (tail.length === 0) return [];
 
       const budget = maxChars - emitted.length;
       if (budget <= 0) {
