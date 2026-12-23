@@ -10,6 +10,7 @@ import { DECLARED_KEYS, issueShapes, parseArguments } from "../tools/handlers";
 import { refusalLogLine, toolRuleField } from "./refusal-log";
 
 const SENTINEL = "SENTINELzq7x";
+const LOWER_SENTINEL = "mayaSentinelzq7x";
 
 describe("parseArguments: issue shapes", () => {
   it("gives the path, code and received type of each schema issue, never the value", () => {
@@ -129,6 +130,21 @@ describe("toolRuleField", () => {
   ])("names no field for %j", (error) => {
     expect(toolRuleField(error)).toBeUndefined();
   });
+
+  it.each([
+    [`${LOWER_SENTINEL}: parent word echoed as leading segment`],
+    [`rows.${LOWER_SENTINEL}: known then unknown segment`],
+    [`rows.3.${LOWER_SENTINEL}: known, index, then unknown segment`],
+    [`rows.3.${SENTINEL}: uppercase unknown segment after index`],
+    [`${LOWER_SENTINEL}.dueNow: unknown then known segment`],
+    [`${LOWER_SENTINEL}.3.dueNow: unknown, index, then known segment`],
+    ["rows.01.dueNow: leading-zero numeric segment"],
+  ])("returns ? when any path segment is not in DECLARED_KEYS or a valid index: %j", (error) => {
+    const field = toolRuleField(error);
+    expect(field).toBe("?");
+    expect(field).not.toContain(LOWER_SENTINEL);
+    expect(field).not.toContain(SENTINEL);
+  });
 });
 
 describe("refusalLogLine", () => {
@@ -169,6 +185,30 @@ describe("refusalLogLine", () => {
       kind: "tool",
       field: "eventId",
     });
+  });
+
+  it("logs ? and never leaks a sentinel word in a tool refusal field path", () => {
+    for (const error of [
+      `${LOWER_SENTINEL}: leaked leading parent word`,
+      `rows.3.${LOWER_SENTINEL}: leaked trailing parent word`,
+      `${LOWER_SENTINEL}.dueNow: leaked prefix before known key`,
+    ]) {
+      const line = refusalLogLine({
+        ...base,
+        outcome: "repair",
+        refusal: { kind: "tool", error },
+      });
+      expect(line).toEqual({
+        event: "tool_refused",
+        turnId: "t-1",
+        step: 2,
+        tool: "log_event",
+        outcome: "repair",
+        kind: "tool",
+        field: "?",
+      });
+      expect(JSON.stringify(line)).not.toContain(LOWER_SENTINEL);
+    }
   });
 
   it.each(["json", "unstorable", "placeholder", "unsafe", "leak"] as const)(

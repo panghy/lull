@@ -771,31 +771,29 @@ export async function deleteBabyById(
       throw new HttpError(409, "last_baby", "You cannot remove the only baby in the family.");
     }
 
-    const [pendingNudges, pendingLaJobs, activeTokens] = await Promise.all([
-      tx
-        .select({ qstashId: nudge.qstashId })
-        .from(nudge)
-        .where(and(eq(nudge.babyId, id), eq(nudge.status, "pending"), isNotNull(nudge.qstashId))),
-      tx
-        .select({ qstashId: liveActivityJob.qstashId })
-        .from(liveActivityJob)
-        .where(
-          and(
-            eq(liveActivityJob.babyId, id),
-            eq(liveActivityJob.status, "pending"),
-            isNotNull(liveActivityJob.qstashId),
-          ),
+    const pendingNudges = await tx
+      .select({ qstashId: nudge.qstashId })
+      .from(nudge)
+      .where(and(eq(nudge.babyId, id), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)));
+    const pendingLaJobs = await tx
+      .select({ qstashId: liveActivityJob.qstashId })
+      .from(liveActivityJob)
+      .where(
+        and(
+          eq(liveActivityJob.babyId, id),
+          eq(liveActivityJob.status, "pending"),
+          isNotNull(liveActivityJob.qstashId),
         ),
-      tx
-        .select({
-          deviceId: liveActivityToken.deviceId,
-          pushToken: liveActivityToken.pushToken,
-          apnsEnvironment: liveActivityToken.apnsEnvironment,
-          lastPushTimestamp: liveActivityToken.lastPushTimestamp,
-        })
-        .from(liveActivityToken)
-        .where(eq(liveActivityToken.babyId, id)),
-    ]);
+      );
+    const activeTokens = await tx
+      .select({
+        deviceId: liveActivityToken.deviceId,
+        pushToken: liveActivityToken.pushToken,
+        apnsEnvironment: liveActivityToken.apnsEnvironment,
+        lastPushTimestamp: liveActivityToken.lastPushTimestamp,
+      })
+      .from(liveActivityToken)
+      .where(eq(liveActivityToken.babyId, id));
 
     const ids = [
       ...pendingNudges.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
