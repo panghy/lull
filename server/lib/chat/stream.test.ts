@@ -966,3 +966,174 @@ describe("LUL-122 StreamTextGate incremental safety check performance", () => {
     }
   });
 });
+
+describe("LUL-123 StreamTextGate CJK and Thai smooth streaming", () => {
+  const pushOneByOne = (text: string, opts?: Parameters<typeof createStreamTextGate>[0]) => {
+    const gate = createStreamTextGate(opts);
+    const deltas: string[] = [];
+    let firstDeltaAt = -1;
+    let resets = 0;
+    const chars = [...text];
+    for (let i = 0; i < chars.length; i += 1) {
+      for (const ev of gate.push(chars[i]!)) {
+        if (ev.type === "reset") {
+          resets += 1;
+        } else {
+          if (firstDeltaAt === -1) firstDeltaAt = i + 1;
+          deltas.push(ev.text);
+        }
+      }
+    }
+    for (const ev of gate.flush()) {
+      if (ev.type === "reset") resets += 1;
+      else deltas.push(ev.text);
+    }
+    return { deltas, firstDeltaAt, resets, emitted: gate.emittedText, blocked: gate.isBlocked };
+  };
+
+  it("streams Japanese replies smoothly at CJK punctuation and at 32-char runs without punctuation", () => {
+    const punctuated =
+      "ミロの次のお昼寝は午後2時ごろです。起きてから少し遊んだあと、お部屋を暗くして静かに寝かしつけを始めてみてください！大丈夫？はい；確認：完了。";
+    const res = pushOneByOne(punctuated, { babyName: "ミロ" });
+    expect(res.resets).toBe(0);
+    expect(res.blocked).toBe(false);
+    expect(res.deltas.length).toBeGreaterThan(1);
+    const firstSentenceEnd = punctuated.indexOf("。") + 1;
+    expect(res.firstDeltaAt).toBeGreaterThan(0);
+    expect(res.firstDeltaAt).toBeLessThanOrEqual(Math.min(firstSentenceEnd, 32));
+    expect(res.deltas.join("")).toBe(punctuated);
+    expect(res.emitted).toBe(punctuated);
+
+    // Long Japanese run with no spaces or punctuation: first visible text arrives by char 32.
+    const noPunct =
+      "これからお昼寝の時間になるのでお部屋を暗くして静かに寝かしつけを始めてみましょうねゆっくり休めるとよいですね";
+    const longRes = pushOneByOne(noPunct, { babyName: "ミロ" });
+    expect(longRes.resets).toBe(0);
+    expect(longRes.deltas.length).toBeGreaterThan(1);
+    expect(longRes.firstDeltaAt).toBeGreaterThan(0);
+    expect(longRes.firstDeltaAt).toBeLessThanOrEqual(32);
+    expect(longRes.deltas.join("")).toBe(noPunct);
+  });
+
+  it("streams Chinese replies smoothly at CJK punctuation and at 32-char runs without punctuation", () => {
+    const punctuated =
+      "宝宝下一次小睡大约在下午两点左右，可以先喂奶再拍嗝，等他揉眼睛时就可以放回小床入睡了。祝好梦！";
+    const res = pushOneByOne(punctuated, { babyName: "宝宝" });
+    expect(res.resets).toBe(0);
+    expect(res.deltas.length).toBeGreaterThan(1);
+    const firstClauseEnd = punctuated.indexOf("，") + 1;
+    expect(res.firstDeltaAt).toBeGreaterThan(0);
+    expect(res.firstDeltaAt).toBeLessThanOrEqual(Math.min(firstClauseEnd, 32));
+    expect(res.deltas.join("")).toBe(punctuated);
+
+    const noPunct =
+      "宝宝现在已经醒了一段时间如果开始揉眼睛或者打哈欠就可以准备把房间灯光调暗然后轻轻安抚他慢慢入睡";
+    const longRes = pushOneByOne(noPunct, { babyName: "宝宝" });
+    expect(longRes.resets).toBe(0);
+    expect(longRes.deltas.length).toBeGreaterThan(1);
+    expect(longRes.firstDeltaAt).toBeGreaterThan(0);
+    expect(longRes.firstDeltaAt).toBeLessThanOrEqual(32);
+    expect(longRes.deltas.join("")).toBe(noPunct);
+  });
+
+  it("streams Thai replies smoothly (with phrase spaces and long continuous runs) without splitting combining marks", () => {
+    const spaced =
+      "น้องเริ่มง่วงแล้ว ควรพาเข้านอนประมาณบ่ายสองโมง เพื่อให้หลับสบายและไม่งอแง";
+    const res = pushOneByOne(spaced, { babyName: "น้อง" });
+    expect(res.resets).toBe(0);
+    expect(res.deltas.length).toBeGreaterThan(1);
+    expect(res.firstDeltaAt).toBeLessThanOrEqual(spaced.indexOf(" ") + 1);
+    expect(res.deltas.join("")).toBe(spaced);
+
+    const continuous =
+      "น้องเริ่มง่วงแล้วควรพาเข้านอนประมาณบ่ายสองโมงครึ่งเพื่อให้หลับสบายและไม่งอแงตลอดช่วงบ่ายนี้เลยนะคะ";
+    const longRes = pushOneByOne(continuous, { babyName: "น้อง" });
+    expect(longRes.resets).toBe(0);
+    expect(longRes.deltas.length).toBeGreaterThan(1);
+    expect(longRes.firstDeltaAt).toBeGreaterThan(0);
+    expect(longRes.firstDeltaAt).toBeLessThanOrEqual(32);
+    expect(longRes.deltas.join("")).toBe(continuous);
+    // No delta should begin with a Thai combining vowel or tone mark split from its base consonant.
+    for (const piece of longRes.deltas) {
+      expect(piece).not.toMatch(/^\p{M}/u);
+    }
+  });
+
+  it("never leaks partial tags, raw <name>, internal IDs, secret keys, or blocked phrases at ANY split point", () => {
+    const cleanCases: [string, string][] = [
+      ["もうすぐ<name>太郎</name>のお昼寝の時間です。ゆっくり休もうね。", "もうすぐ太郎のお昼寝の時間です。ゆっくり休もうね。"],
+      ["宝宝<name>Milo</name>该小睡了，可以先喂奶再放回小床休息。", "宝宝Milo该小睡了，可以先喂奶再放回小床休息。"],
+      ["เดี๋ยว<name>Milo</name>จะง่วงแล้วควรพาเข้านอนในห้องที่เงียบสงบและมืดสบาย", "เดี๋ยวMiloจะง่วงแล้วควรพาเข้านอนในห้องที่เงียบสงบและมืดสบาย"],
+      ["これからお昼寝の時間になるので<name>Milo</name>のお部屋を暗くして静かに寝かしつけを始めてみてください", "これからお昼寝の時間になるのでMiloのお部屋を暗くして静かに寝かしつけを始めてみてください"],
+    ];
+
+    for (const [raw, expected] of cleanCases) {
+      const checkChunks = (chunks: string[]) => {
+        const gate = createStreamTextGate({ babyName: "Milo" });
+        let acc = "";
+        for (const chunk of chunks) {
+          for (const ev of gate.push(chunk)) {
+            expect(ev.type).toBe("delta");
+            if (ev.type === "delta") acc += ev.text;
+            expect(acc).not.toMatch(/[<>]|<name|<\/name/);
+          }
+        }
+        for (const ev of gate.flush()) {
+          expect(ev.type).toBe("delta");
+          if (ev.type === "delta") acc += ev.text;
+        }
+        expect(acc).toBe(expected);
+        expect(gate.emittedText).toBe(expected);
+      };
+      for (let cut = 1; cut < raw.length; cut += 1) checkChunks([raw.slice(0, cut), raw.slice(cut)]);
+      checkChunks([...raw]);
+    }
+
+    const blockedCases: [string, RegExp][] = [
+      ["これからお昼寝の時間になるので<name>を寝かせます。", /[<>]|<name/],
+      ["これからお昼寝の時間になるので<a href=\"x\">リンク</a>です。", /[<>]|<a/],
+      ["宝宝下一次小睡参考sleepEventId就可以知道。", /sleepEventId|sleepEvent/],
+      ["น้องเริ่มง่วงแล้วควรดู550e8400-e29b-41d4-a716-446655440000นะ", /550e8400/],
+      ["これからお昼寝の時間になるのでsk-or-v1-secret123456です。", /sk-or/],
+      ["宝宝现在该小睡了。Try putting Milo on his tummy to sleep.", /tummy/],
+    ];
+
+    for (const [raw, forbidden] of blockedCases) {
+      const checkChunks = (chunks: string[]) => {
+        const gate = createStreamTextGate({ babyName: "Milo" });
+        const emittedDeltas: string[] = [];
+        for (const chunk of chunks) {
+          for (const ev of gate.push(chunk)) {
+            if (ev.type === "delta") emittedDeltas.push(ev.text);
+          }
+        }
+        for (const ev of gate.flush()) {
+          if (ev.type === "delta") emittedDeltas.push(ev.text);
+        }
+        expect(emittedDeltas.join(""), raw).not.toMatch(forbidden);
+        expect(gate.isBlocked, raw).toBe(true);
+        expect(gate.emittedText, raw).toBe("");
+      };
+      for (let cut = 1; cut < raw.length; cut += 1) checkChunks([raw.slice(0, cut), raw.slice(cut)]);
+      checkChunks([...raw]);
+    }
+  });
+
+  it("keeps English streaming invariant at exact word boundaries", () => {
+    const english =
+      "Milo's nap, at 2:30! Ready? Yes; supercalifragilisticexpialidocious12345 next.";
+    const res = pushOneByOne(english, { babyName: "Milo" });
+    expect(res.resets).toBe(0);
+    expect(res.blocked).toBe(false);
+    expect(res.deltas).toEqual([
+      "Milo's ",
+      "nap, ",
+      "at ",
+      "2:30! ",
+      "Ready? ",
+      "Yes; ",
+      "supercalifragilisticexpialidocious12345 ",
+      "next.",
+    ]);
+  });
+});
