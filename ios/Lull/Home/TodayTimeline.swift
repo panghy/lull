@@ -7,8 +7,8 @@ import SwiftUI
 ///   ("600 ml taken · breast 35 min · 2 diapers").
 /// At night, after "Earlier tonight" (from when the night began), the day the night belongs to, from its midnight until the night began:
 /// "Earlier today" before midnight, "Yesterday" after, with its own summary.
-/// When the view asks (`nowRow`), a Now row pinned first in Coming up: "Awake now · since 1:25 PM · 2h 05m" (LUL-70). An empty section is
-/// left out. Plain words only.
+/// When the view asks (`nowRow`), a separate "Now" section sits above Coming up: "Awake now · since 1:25 PM · 2h 05m" (LUL-70, LUL-159).
+/// An empty section is left out. Plain words only.
 enum TodayTimeline {
     struct Entry: Identifiable, Equatable {
         enum Kind: Equatable { case wake, feed, diaper, sleep, decision, planned, predicted, now }
@@ -41,10 +41,10 @@ enum TodayTimeline {
     }
 
     struct Section: Identifiable, Equatable {
-        enum ID: String { case comingUp, earlier, day }
+        enum ID: String { case now, comingUp, earlier, day }
         var id: ID
         var title: String
-        /// "600 ml taken · breast 35 min · 2 diapers" (not on Coming up), nil when there is nothing to add up.
+        /// "600 ml taken · breast 35 min · 2 diapers" (not on Now or Coming up), nil when there is nothing to add up.
         var summary: String?
         var entries: [Entry]
     }
@@ -120,22 +120,11 @@ enum TodayTimeline {
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
         up.sort { $0.time < $1.time }
-        // LUL-70: how long awake or asleep, pinned first
-        if nowRow, let n = nowEntry(home: h, now: now, calendar: calendar) { up.insert(n, at: 0) }
+        // LUL-70, LUL-159: how long awake or asleep, in its own "Now" section above Coming up
+        let pinnedNow = nowRow ? nowEntry(home: h, now: now, calendar: calendar, account: account) : nil
+        let pinnedOpenSleepID = pinnedNow?.eventIDs.first
 
         // MARK: Earlier
-        func footnote(_ e: EventDTO, answered: Bool = false) -> String? {
-            let by = LoggedBy.text(memberId: e.memberId, account: account)
-            let note = EventText.note(e).map { "“\($0)”" }
-            let parts = [by, note].compactMap { $0 }
-            return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        }
-        func spokenFootnote(_ e: EventDTO, answered: Bool = false) -> String? {
-            let by = LoggedBy.text(memberId: e.memberId, account: account).map { LoggedBy.spoken($0, answered: answered) }
-            let note = EventText.note(e).map { "note: \($0)" }
-            let parts = [by, note].compactMap { $0 }
-            return parts.isEmpty ? nil : parts.joined(separator: ", ")
-        }
         /// What happened from `start` until (not including) `end`, newest first, with its summary. `nightOnly`: every sleep in it is
         /// the night's. `wake`: the wake-up row to add, when it is inside the window.
         func earlier(from start: Date, until end: Date, nightOnly: Bool, wake: Date?) -> (entries: [Entry], summary: String?) {
@@ -148,10 +137,12 @@ enum TodayTimeline {
                     let row = RingEntryText.row(entry, calendar: calendar, unit: unit)
                     let isDiaper = e.type == EventKind.diaper
                     past.append(Entry(id: (isDiaper ? "diaper-" : "feed-") + e.id, kind: isDiaper ? .diaper : .feed, time: e.start, title: isDiaper ? "Diaper" : row.title,
-                                      detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "), footnote: footnote(e), spokenFootnote: spokenFootnote(e),
+                                      detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "),
+                                      footnote: footnote(e, account: account), spokenFootnote: spokenFootnote(e, account: account),
                                       symbol: .glyph(entry.kind), isFuture: false, eventIDs: [e.id]))
                 case EventKind.sleep:
-                    let location = e.text("location").map { " · " + $0.replacingOccurrences(of: "_", with: " ").lowercased() } ?? ""
+                    if e.id == pinnedOpenSleepID { continue }
+                    let location = sleepLocation(e).map { " · " + $0 } ?? ""
                     let night = nightOnly || HomeModel.isNightSleep(e, plan: plan, events: events, now: now, calendar: calendar)
                     let title: String, detail: String, trailing: String
                     if let end = e.end {
@@ -163,11 +154,13 @@ enum TodayTimeline {
                         detail = "since \(clock(e.start))" + location
                         trailing = shortDuration(now.timeIntervalSince(e.start)) + " so far"
                     }
-                    past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail, footnote: footnote(e), spokenFootnote: spokenFootnote(e), trailing: trailing,
+                    past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail,
+                                      footnote: footnote(e, account: account), spokenFootnote: spokenFootnote(e, account: account), trailing: trailing,
                                       symbol: .sleep, isFuture: false, eventIDs: [e.id], sortTime: e.end ?? now))
                 case EventKind.decision:
                     past.append(Entry(id: "decision-\(e.id)", kind: .decision, time: e.start, title: DecisionText.question(e, baby: baby),
-                                      detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby), footnote: footnote(e, answered: true), spokenFootnote: spokenFootnote(e, answered: true),
+                                      detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby),
+                                      footnote: footnote(e, account: account), spokenFootnote: spokenFootnote(e, account: account, answered: true),
                                       symbol: .decision, isFuture: false, eventIDs: [e.id]))
                 default: break
                 }
@@ -190,6 +183,7 @@ enum TodayTimeline {
         }
 
         var out: [Section] = []
+        if let n = pinnedNow { out.append(Section(id: .now, title: "Now", summary: nil, entries: [n])) }
         if !up.isEmpty { out.append(Section(id: .comingUp, title: "Coming up", summary: nil, entries: up)) }
         if g.isNight {
             // tonight, then the day the night belongs to: from its midnight until the night began ("Earlier today" before midnight,
@@ -210,15 +204,44 @@ enum TodayTimeline {
         return out
     }
 
-    /// The pinned Now row (LUL-70): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM", "2h 05m". Not tappable, and
-    /// not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long (`HomeModel.elapsed`).
-    static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar) -> Entry? {
+    private static func sleepLocation(_ e: EventDTO) -> String? {
+        guard let raw = e.text("location")?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        return raw.replacingOccurrences(of: "_", with: " ").lowercased()
+    }
+
+    private static func footnote(_ e: EventDTO, account: AccountDTO?) -> String? {
+        let by = LoggedBy.text(memberId: e.memberId, account: account)
+        let note = EventText.note(e).map { "“\($0)”" }
+        let parts = [by, note].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func spokenFootnote(_ e: EventDTO, account: AccountDTO?, answered: Bool = false) -> String? {
+        let by = LoggedBy.text(memberId: e.memberId, account: account).map { LoggedBy.spoken($0, answered: answered) }
+        let note = EventText.note(e).map { "note: \($0)" }
+        let parts = [by, note].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// The pinned Now row (LUL-70, LUL-159): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM" (with location when
+    /// asleep), "2h 05m". When asleep, carries the open sleep's event ID, location, and footnote so tapping it opens the sleep editor;
+    /// when awake, not tappable. Not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long
+    /// (`HomeModel.elapsed`).
+    static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar, account: AccountDTO? = nil) -> Entry? {
         guard let e = h.elapsed(now: now) else { return nil }
         let title = h.phase == .awake ? "Awake now" : (h.isNight ? "Asleep now" : "Napping now")
         let since = Fmt.clockAmPm(e.since, calendar: calendar), length = now.timeIntervalSince(e.since)
-        return Entry(id: "now", kind: .now, time: now, title: title, detail: "since \(since)", trailing: Fmt.elapsedHM(length),
-                     symbol: h.phase == .awake ? .wake : .sleep, isFuture: false,
-                     spoken: "\(title), since \(since), \(HomeModel.spoken(HomeModel.durationText(length)))")
+        let open = h.phase == .asleep ? h.openSleep : nil
+        let location = open.flatMap(sleepLocation)
+        let detail = location.map { "since \(since) · \($0)" } ?? "since \(since)"
+        let note = open.flatMap { footnote($0, account: account) }
+        let spokenNote = open.flatMap { spokenFootnote($0, account: account) }
+        let spokenParts = [title, "since \(since)", location, HomeModel.spoken(HomeModel.durationText(length)), spokenNote]
+            .compactMap { $0 }
+        return Entry(id: "now", kind: .now, time: now, title: title, detail: detail, footnote: note, spokenFootnote: spokenNote,
+                     trailing: Fmt.elapsedHM(length), symbol: h.phase == .awake ? .wake : .sleep, isFuture: false,
+                     eventIDs: open.map { [$0.id] } ?? [],
+                     spoken: spokenParts.joined(separator: ", "))
     }
 
     /// The midnight that starts the day a night belongs to. Usually the night's own date; a night that began after midnight (down at

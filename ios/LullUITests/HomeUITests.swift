@@ -267,9 +267,14 @@ final class HomeUITests: LullUITestCase {
             XCTAssertLessThan(tonight.frame.minY, day.frame.minY, "tonight first")
             let summaries = app.staticTexts.matching(identifier: "timeline.summary").allElementsBoundByIndex.map(\.label)
             XCTAssertTrue(summaries.contains("210 ml taken · breast 15 min · 2 diapers"), "\(summaries)")
-            // nothing planned before the morning: Coming up holds only the pinned Now row (LUL-70)
+            // nothing planned before the morning: the pinned Now row sits in its own Now section, with no Coming up section (LUL-159)
+            let nowHeading = app.descendants(matching: .any)["timeline.heading.now"].firstMatch
             let nowRow = app.descendants(matching: .any)["timeline.now"].firstMatch
+            XCTAssertTrue(nowHeading.exists, "the Now heading"); XCTAssertEqual(nowHeading.label.uppercased(), "NOW")
             XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Asleep now, since "), nowRow.label)
+            XCTAssertLessThan(nowHeading.frame.minY, nowRow.frame.minY, "Now row under Now heading")
+            XCTAssertLessThan(nowRow.frame.minY, tonight.frame.minY, "Now section above Earlier tonight")
+            XCTAssertFalse(app.descendants(matching: .any)["timeline.heading.comingUp"].firstMatch.exists, "no Coming up section when nothing is planned before morning")
             let planned = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'timeline.plan-' OR identifier BEGINSWITH 'timeline.predicted-'"))
             XCTAssertEqual(planned.count, 0, "nothing planned before the morning")
             app.terminate()
@@ -286,17 +291,20 @@ final class HomeUITests: LullUITestCase {
         app.swipeLeft()
         let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
         XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable)
-        // Coming up (the Now row pinned first, LUL-70), then Earlier today with its summary, the wake-up last
+        // Now section first (LUL-159), then Coming up, then Earlier today with its summary, the wake-up last
+        let nowHeading = app.descendants(matching: .any)["timeline.heading.now"].firstMatch
         let up = app.descendants(matching: .any)["timeline.heading.comingUp"].firstMatch
         let earlier = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
         let wake = app.descendants(matching: .any)["timeline.wake"].firstMatch
+        XCTAssertTrue(nowHeading.exists, "Now"); XCTAssertEqual(nowHeading.label.uppercased(), "NOW")
         XCTAssertTrue(up.exists, "Coming up"); XCTAssertTrue(earlier.exists, "Earlier today")
         XCTAssertEqual(earlier.label.uppercased(), "EARLIER TODAY")
         XCTAssertTrue(app.staticTexts["timeline.summary"].exists, "the day's summary")
         let nowRow = app.descendants(matching: .any)["timeline.now"].firstMatch
         XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Awake now, since 1:25 PM, "), nowRow.label)
-        XCTAssertLessThan(up.frame.minY, nowRow.frame.minY); XCTAssertLessThan(nowRow.frame.minY, earlier.frame.minY, "first in Coming up")
-        XCTAssertLessThan(up.frame.minY, earlier.frame.minY, "Coming up first")
+        XCTAssertLessThan(nowHeading.frame.minY, nowRow.frame.minY, "Now row under Now heading")
+        XCTAssertLessThan(nowRow.frame.minY, up.frame.minY, "Now section above Coming up")
+        XCTAssertLessThan(up.frame.minY, earlier.frame.minY, "Coming up above Earlier today")
         if !wake.exists { feed.swipeUp() }
         XCTAssertTrue(wake.waitForExistence(timeout: 3), "wake row")
         XCTAssertLessThan(earlier.frame.minY, wake.frame.minY, "the wake-up is in Earlier today")

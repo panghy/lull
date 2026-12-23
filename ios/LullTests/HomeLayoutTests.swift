@@ -391,9 +391,9 @@ import XCTest
             let store = try await mockStore()
             let h = try LayoutHarness(HomeFeedPage(store: store), device: device)
             harness = h
-            let settled = await h.settle(["timeline.heading.comingUp", "timeline.heading.earlier"])
+            let settled = await h.settle(["timeline.heading.now", "timeline.heading.comingUp", "timeline.heading.earlier"])
             XCTAssertTrue(settled, "\(device.name): timeline headings settled: \(h.frames.keys.sorted())")
-            let firstTop = min(h.frame("timeline.heading.comingUp").minY, h.frame("timeline.heading.earlier").minY)
+            let firstTop = min(h.frame("timeline.heading.now").minY, min(h.frame("timeline.heading.comingUp").minY, h.frame("timeline.heading.earlier").minY))
             XCTAssertGreaterThanOrEqual(
                 firstTop - h.safeArea.top,
                 HomeFeedPage.topInset - 1,
