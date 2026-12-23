@@ -286,37 +286,36 @@ a:hover {
 }
 
 .lull-watch-visual {
-  flex: 1 1 320px;
+  flex: 1 1 360px;
   min-width: 0;
-  padding: 0 10px;
+  padding: 8px 14px 20px;
   display: flex;
-  flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  gap: 18px;
+  position: relative;
 }
 
 .lull-watch-case {
   position: relative;
-  width: 248px;
+  flex: none;
+  width: 236px;
   max-width: 100%;
-  aspect-ratio: 248 / 298;
-  padding: 12px;
-  border-radius: 56px;
+  padding: 11px;
+  border-radius: 52px;
   background: linear-gradient(145deg, #27273b 0%, #141422 52%, #0c0c18 100%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(255, 255, 255, 0.12),
     0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
 .lull-watch-case::before {
   content: "";
   position: absolute;
-  top: 66px;
+  top: 23%;
   right: -6px;
   width: 6px;
-  height: 46px;
+  height: 44px;
   border-radius: 0 4px 4px 0;
   background: linear-gradient(180deg, #353552 0%, #1d1d30 50%, #353552 100%);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.16);
@@ -325,34 +324,38 @@ a:hover {
 .lull-watch-case::after {
   content: "";
   position: absolute;
-  top: 130px;
+  top: 46%;
   right: -5px;
   width: 5px;
-  height: 58px;
+  height: 54px;
   border-radius: 0 3px 3px 0;
   background: linear-gradient(180deg, #27273d 0%, #161626 100%);
 }
 
-.lull-watch-screen {
-  width: 100%;
-  height: 100%;
-  border-radius: 44px;
-  background: radial-gradient(circle at 50% 38%, #15142b 0%, #05060e 72%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 14px 16px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  overflow: hidden;
+.lull-watch-front {
+  z-index: 1;
 }
 
-.lull-watch-complications {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  max-width: 100%;
+.lull-watch-back {
+  width: 208px;
+  padding: 10px;
+  border-radius: 46px;
+  margin-right: -68px;
+  transform: translateY(16px) rotate(-6deg);
+  opacity: 0.72;
+}
+
+.lull-watch-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 410 / 502;
+  border-radius: 41px;
+  background: #000000;
+}
+
+.lull-watch-back .lull-watch-screen {
+  border-radius: 36px;
 }
 
 .lull-watch-link {
@@ -396,6 +399,10 @@ a:hover {
   background: var(--night-card-hi);
   border-color: var(--night-line-strong);
   color: inherit;
+}
+
+.lull-compare-title {
+  color: var(--accent);
 }
 
 .lull-compare-card:hover .lull-compare-title {
@@ -541,14 +548,23 @@ a:hover {
     gap: 36px;
   }
 
-  .lull-watch-case {
+  .lull-watch-visual {
+    flex-basis: 100%;
+    padding: 4px 12px;
+  }
+
+  .lull-watch-back {
+    display: none;
+  }
+
+  .lull-watch-front {
     width: 224px;
-    border-radius: 50px;
+    border-radius: 48px;
     padding: 10px;
   }
 
-  .lull-watch-screen {
-    border-radius: 40px;
+  .lull-watch-front .lull-watch-screen {
+    border-radius: 38px;
   }
 
   .lull-how-visual {

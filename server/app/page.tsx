@@ -873,192 +873,27 @@ export default function HomePage() {
             </div>
 
             <div className="lull-watch-visual" aria-hidden="true">
-              <div className="lull-watch-case">
-                <div className="lull-watch-screen">
-                  <div
-                    style={{
-                      width: "100%",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: "var(--night-dim)",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    <span style={{ color: "var(--accent)" }}>Lull</span>
-                    <span>2:40</span>
-                  </div>
-
-                  <div
-                    style={{
-                      position: "relative",
-                      width: 144,
-                      height: 144,
-                      maxWidth: "100%",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <svg
-                      viewBox="0 0 144 144"
-                      width="144"
-                      height="144"
-                      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
-                    >
-                      <circle
-                        cx="72"
-                        cy="72"
-                        r="56"
-                        fill="none"
-                        stroke="rgba(255, 255, 255, 0.08)"
-                        strokeWidth="12"
-                      />
-                      <circle
-                        cx="72"
-                        cy="72"
-                        r="56"
-                        fill="none"
-                        stroke="var(--ring-night)"
-                        strokeWidth="12"
-                        strokeLinecap="round"
-                        strokeDasharray="132 220"
-                        transform="rotate(-90 72 72)"
-                      />
-                      <circle
-                        cx="72"
-                        cy="72"
-                        r="56"
-                        fill="none"
-                        stroke="var(--accent)"
-                        strokeWidth="12"
-                        strokeLinecap="round"
-                        strokeDasharray="68 284"
-                        transform="rotate(42 72 72)"
-                      />
-                      <circle cx="112" cy="34" r="4.5" fill="var(--ring-feed)" />
-                      <circle cx="30" cy="108" r="4" fill="var(--ring-diaper)" />
-                    </svg>
-                    <div
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
-                        gap: 2,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          letterSpacing: 0.8,
-                          textTransform: "uppercase",
-                          color: "var(--night-dim)",
-                        }}
-                      >
-                        Asleep
-                      </span>
-                      <span
-                        style={{
-                          fontFamily: "var(--font-display)",
-                          fontWeight: 600,
-                          fontSize: 22,
-                          lineHeight: 1.1,
-                          color: "var(--night-text)",
-                          fontVariantNumeric: "tabular-nums",
-                        }}
-                      >
-                        1h 42m
-                      </span>
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      width: "100%",
-                      display: "flex",
-                      gap: 8,
-                      justifyContent: "center",
-                    }}
-                  >
-                    <span
-                      style={{
-                        flex: 1,
-                        textAlign: "center",
-                        padding: "8px 10px",
-                        borderRadius: 9999,
-                        background: "var(--lavender-solid)",
-                        color: "#ffffff",
-                        fontWeight: 600,
-                        fontSize: 12,
-                        lineHeight: 1,
-                      }}
-                    >
-                      Woke up
-                    </span>
-                    <span
-                      style={{
-                        padding: "8px 12px",
-                        borderRadius: 9999,
-                        background: "var(--night-card-hi)",
-                        border: "1px solid var(--night-line-strong)",
-                        color: "var(--night-text)",
-                        fontWeight: 500,
-                        fontSize: 12,
-                        lineHeight: 1,
-                      }}
-                    >
-                      Log
-                    </span>
-                  </div>
-                </div>
+              <div className="lull-watch-case lull-watch-back">
+                <img
+                  src="/screenshots/watch-nursing.webp"
+                  alt="Lull Apple Watch nursing timer showing 8:06 elapsed on the left side with Switch to right and Done buttons"
+                  width={410}
+                  height={502}
+                  className="lull-watch-screen"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
-
-              <div className="lull-watch-complications">
-                <div
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    padding: "8px 12px",
-                    borderRadius: 9999,
-                    background: "var(--night-card)",
-                    border: "1px solid var(--night-line)",
-                    fontSize: 13,
-                    color: "var(--night-text)",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: 9999,
-                      background: "var(--accent)",
-                      display: "inline-block",
-                    }}
-                  />
-                  <span>Awake · 1h 18m</span>
-                </div>
-                <div
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    padding: "8px 12px",
-                    borderRadius: 9999,
-                    background: "var(--night-card)",
-                    border: "1px solid var(--night-line)",
-                    fontSize: 13,
-                    color: "var(--night-dim)",
-                  }}
-                >
-                  <span style={{ color: "var(--sun)" }}>✓</span>
-                  <span>Logged</span>
-                  <span style={{ fontWeight: 600, color: "var(--accent)" }}>Undo</span>
-                </div>
+              <div className="lull-watch-case lull-watch-front">
+                <img
+                  src="/screenshots/watch-awake.webp"
+                  alt="Lull Apple Watch home screen showing awake duration, next nap countdown, Asleep button, and Bottle, Breast, and Diaper quick logging"
+                  width={410}
+                  height={502}
+                  className="lull-watch-screen"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
             </div>
           </div>
@@ -1569,7 +1404,6 @@ export default function HomePage() {
                       fontWeight: 600,
                       fontSize: 21,
                       lineHeight: 1.3,
-                      color: "var(--accent)",
                     }}
                   >
                     {post.title}
