@@ -985,7 +985,8 @@ export function unsafeAdvice(
   const clauses = splitSafetyClauses(composed, clauseSplit);
 
   for (const clause of clauses) {
-    if (!clause.trim()) continue;
+    // Every safety rule requires at least one 2+ letter English word (unit, verb, or noun).
+    if (!/[a-zA-Z]{2}/.test(clause)) continue;
     const negMatch = NEGATION_PREFIX.exec(clause);
     const hasCarveOut = CARVE_OUT.test(clause);
     for (const { pattern, rule } of rules) {
@@ -1581,10 +1582,16 @@ export function findInternalLeak(text: string): string | undefined {
   // LUL-115: a tag the server could not take out is not a text for the parent either.
   const tag = findTag(text);
   if (tag) return tag;
-  const { masked: withoutUrls } = maskTokens(text, isUrlOrEmailCore);
+  const withoutUrls =
+    text.includes("://") || text.includes("@") || text.includes("?")
+      ? maskTokens(text, isUrlOrEmailCore).masked
+      : text;
   const idOrField = UUID_TEST.exec(withoutUrls)?.[0] ?? INTERNAL_FIELD_TEST.exec(withoutUrls)?.[0];
   if (idOrField) return idOrField;
-  const { masked: withoutQuery } = maskTokens(withoutUrls, isQueryParamCore);
+  if (!withoutUrls.includes("_")) return undefined;
+  const withoutQuery = withoutUrls.includes("=")
+    ? maskTokens(withoutUrls, isQueryParamCore).masked
+    : withoutUrls;
   return SNAKE_KEY_TEST.exec(withoutQuery)?.[0];
 }
 

@@ -178,6 +178,46 @@ function classifySuggestLinePrefix(rawPrefix: string): "match" | "prefix" | "no"
 
 /** A held-back piece longer than this is read for a leak before more of it is waited for. */
 const MAX_HELD_BEFORE_LEAK_CHECK = 256;
+/**
+ * LUL-122: minimum look-back window into already-emitted text for incremental per-release
+ * safety/leak checks. Larger than `OPEN_TAG_MAX` (256), UUIDs (36), internal keys, and the
+ * longest span of any `unsafeAdvice` rule.
+ */
+const SAFETY_LOOKBACK_CHARS = 320;
+/**
+ * Maximum backward scan to preserve the start of an active sentence/clause (e.g. a leading
+ * negation like "Never put ...") without reverting to quadratic full-text scans.
+ */
+const MAX_CLAUSE_LOOKBACK_CHARS = 1_024;
+/** Maximum extra walk-back to avoid slicing the look-back window mid-token when no clause ends. */
+const MAX_TOKEN_ALIGN_BACK = 64;
+
+/**
+ * Computes the incremental window (`emitted` suffix + `addition`) checked on each release.
+ * Always covers at least `minLookback` chars of `emitted`, preferring a hard clause boundary
+ * within `MAX_CLAUSE_LOOKBACK_CHARS` so long negated clauses keep their negation prefix.
+ */
+function incrementalCheckWindow(emitted: string, addition: string, minLookback: number): string {
+  if (emitted.length <= minLookback) return emitted + addition;
+  const target = emitted.length - minLookback;
+  const scanFloor = Math.max(0, emitted.length - MAX_CLAUSE_LOOKBACK_CHARS);
+  for (let i = target; i >= scanFloor; i -= 1) {
+    const ch = emitted[i]!;
+    if (ch === "\n" || ch === ";" || ch === "?" || (ch === "!" && emitted[i - 1] !== "<")) {
+      return emitted.slice(i + 1) + addition;
+    }
+    if (ch === "." && i + 1 < emitted.length && /\s/.test(emitted[i + 1]!)) {
+      return emitted.slice(i + 1) + addition;
+    }
+  }
+  if (emitted.length <= MAX_CLAUSE_LOOKBACK_CHARS) return emitted + addition;
+  // No hard clause boundary in range: snap back to whitespace so tokens/tags are not split.
+  const alignFloor = Math.max(0, target - MAX_TOKEN_ALIGN_BACK);
+  for (let i = target; i >= alignFloor; i -= 1) {
+    if (/\s/.test(emitted[i]!)) return emitted.slice(i + 1) + addition;
+  }
+  return emitted.slice(target) + addition;
+}
 
 /**
  * Hold-back buffer that gates streamed reply text through Lull's leak and safety checks.
@@ -291,8 +331,10 @@ function timesInHourCycle(gate: StreamTextGate, cycle: HourCycle): StreamTextGat
 
 function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
+  const minLookback = Math.max(SAFETY_LOOKBACK_CHARS, (options.secretKey?.length ?? 0) + 32);
   let emitted = "";
   let pending = "";
+  let lastHeldLeakCheckLen = 0;
   let blocked = false;
   let capped = false;
   let emittedAny = false;
@@ -391,6 +433,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
   const trip = (): TextGateOutput[] => {
     blocked = true;
     pending = "";
+    lastHeldLeakCheckLen = 0;
     resetLineFilter();
     if (!emittedAny) {
       emitted = "";
@@ -429,14 +472,17 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
       if (findRunawayTag(pending) !== undefined) return trip();
       const lastWs = markupCutIndex(pending) - 1;
       if (lastWs === -1) {
-        // Nothing to release yet. A long piece with no space outside its tags is not kept
-        // growing when a whole tag in it is a leak already ("x<a b=1 c>y" again and again).
-        if (
-          pending.length > MAX_HELD_BEFORE_LEAK_CHECK &&
-          findInternalLeak(stripParentMarkup(pending.slice(0, markupHoldIndex(pending)))) !==
+        // Nothing to release yet. A long piece with no space outside its tags is checked once
+        // per `MAX_HELD_BEFORE_LEAK_CHECK` new chars so a whole tag in it ("x<a b=1 c>y")
+        // trips without scanning on every character push.
+        if (pending.length - lastHeldLeakCheckLen >= MAX_HELD_BEFORE_LEAK_CHECK) {
+          lastHeldLeakCheckLen = pending.length;
+          if (
+            findInternalLeak(stripParentMarkup(pending.slice(0, markupHoldIndex(pending)))) !==
             undefined
-        ) {
-          return trip();
+          ) {
+            return trip();
+          }
         }
         return [];
       }
@@ -446,22 +492,26 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
       if (emitted.length === 0) fullReleasable = fullReleasable.trimStart();
       if (fullReleasable.length === 0) {
         pending = remainder;
+        lastHeldLeakCheckLen = 0;
         return [];
       }
 
-      // Always run leak & safety checks on the complete tokens before applying maxChars so a
-      // disallowed token straddling the cap is caught and never emitted even partially.
-      if (isDisallowed(emitted + fullReleasable)) return trip();
+      // LUL-122: incremental check over the look-back window + newly releasable text (before
+      // applying maxChars so a disallowed token straddling the cap is caught). `flush()` keeps
+      // the full-text `isDisallowed(emitted + tail)` backstop.
+      if (isDisallowed(incrementalCheckWindow(emitted, fullReleasable, minLookback))) return trip();
 
       const budget = maxChars - emitted.length;
       if (budget <= 0) {
         capped = true;
         pending = "";
+        lastHeldLeakCheckLen = 0;
         return [];
       }
       if (fullReleasable.length > budget) {
         capped = true;
         pending = "";
+        lastHeldLeakCheckLen = 0;
         const safeSlice = cutAtWhitespace(fullReleasable, budget);
         if (safeSlice.length === 0) return [];
         emitted += safeSlice;
@@ -471,6 +521,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
 
       emitted += fullReleasable;
       pending = remainder;
+      lastHeldLeakCheckLen = 0;
       emittedAny = true;
       return [{ type: "delta", text: fullReleasable }];
     },
@@ -478,6 +529,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
     flush(): TextGateOutput[] {
       if (blocked || capped) {
         pending = "";
+        lastHeldLeakCheckLen = 0;
         resetLineFilter();
         return [];
       }
@@ -485,6 +537,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
       let tail = stripParentMarkup(pending).trimEnd();
       if (emitted.length === 0) tail = tail.trimStart();
       pending = "";
+      lastHeldLeakCheckLen = 0;
       if (tail.length === 0) return [];
 
       if (isDisallowed(emitted + tail)) return trip();
@@ -507,6 +560,7 @@ function createCheckedTextGate(options: StreamTextGateOptions): StreamTextGate {
 
     reset(): TextGateOutput[] {
       pending = "";
+      lastHeldLeakCheckLen = 0;
       resetLineFilter();
       blocked = false;
       capped = false;
