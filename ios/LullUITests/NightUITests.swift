@@ -3,16 +3,29 @@ import XCTest
 final class NightUITests: LullUITestCase {
     /// A stir is a moment: Home stays asleep, the status card says "Stirred at 1:26 AM" with Back asleep, which logs the settle.
     @MainActor func testAfterAStirBackAsleepLogsTheSettle() {
+        let started = Date()
         let app = launch(now: "2026-12-08T01:26", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        // LUL-97 (LUL-92 pattern): LULL_NOW starts the app's clock at 1:26 AM, and it keeps running (base + uptime). Under load the
+        // launch's wait for idle can cross 60 s so the stir or settle lands in the next minute ("1:27 AM"). So "now" is any minute
+        // from 1:26 to 1:26 plus the whole minutes this test has run (the app started after `started`). This still catches any time
+        // that is not "now". (LULL_SCREENSHOT=1 would stop the clock, but it also stills the ambient motion and the horizon wave.)
+        func minutesNow() -> [String] {
+            let ran = max(0, Int(Date().timeIntervalSince(started) / 60))
+            return (0...min(ran, 33)).map { "1:\(26 + $0) AM" }
+        }
         tap(app, "btn.stirring")
         tap(app, "stir.log")
         let line = app.staticTexts["nightLine"]
         XCTAssertTrue(line.waitForExistence(timeout: 8))
-        XCTAssertEqual(line.label, "Stirred at 1:26 AM")
+        let stirNow = minutesNow()
+        XCTAssertTrue(stirNow.map { "Stirred at \($0)" }.contains(line.label),
+                      "at the time it is now (\(stirNow.joined(separator: " – "))): \(line.label)")
         XCTAssertTrue(app.buttons["btn.stirring"].exists && app.buttons["btn.awake"].exists, "still asleep: Stirring and the wake button")
         tap(app, "backAsleep")
         XCTAssertTrue(app.otherElements["card.settled"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["settled.log"].label, "Back asleep · 1:26 AM")
+        let settleNow = minutesNow()
+        XCTAssertTrue(settleNow.map { "Back asleep · \($0)" }.contains(app.buttons["settled.log"].label),
+                      "at the time it is now (\(settleNow.joined(separator: " – "))): \(app.buttons["settled.log"].label)")
         tap(app, "settled.log")
         XCTAssertTrue(app.staticTexts["nightLine"].waitForNonExistence(timeout: 3), "back asleep: the line goes")
         XCTAssertFalse(app.staticTexts["nightLine"].waitForExistence(timeout: 1), "and it does not come back")
