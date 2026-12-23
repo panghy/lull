@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { applyCacheBreakpoints, countCacheBreakpoints, EPHEMERAL_CACHE } from "../llm/cache";
 import {
   FULL_TURNS,
   historyMessages,
+  historyMessagesWithBoundary,
   MAX_UNCOMPACTED_TURNS,
   splitTurns,
   storable,
@@ -372,6 +374,243 @@ describe("the stored thread as model messages", () => {
     expect(historyMessages(turn, "America/New_York", false)).toEqual([
       { role: "user", content: "Parent (15:30): he napped 2:10 to 3:05" },
     ]);
+  });
+
+  it("advances stablePrefixCount past an older pinned full parent turn and subsequent records before the rolling FULL_TURNS tail", () => {
+    const olderParent = [
+      chatRow("parent", { text: "How were naps yesterday?" }, "2026-12-08T17:00:00Z"),
+      chatRow("model_text", { text: "Three short naps." }),
+    ];
+    const pinnedParent = [
+      chatRow("parent", { text: "Walk me through bedtime soothing." }, "2026-12-08T18:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("g1", "get_events", { hours: 12 })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "g1", name: "get_events", content: '{"events":[]}' }),
+      chatRow("model_text", { text: "Pause, shush, and place a steady hand on chest." }),
+    ];
+    const trigger1 = [
+      chatRow("trigger", { text: "Logged bottle 120 ml." }, "2026-12-08T18:30:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p1", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p1", name: "update_plan", content: '{"saved":true}' }),
+    ];
+    const trigger2 = [
+      chatRow("trigger", { text: "Logged diaper wet." }, "2026-12-08T19:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p2", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p2", name: "update_plan", content: '{"saved":true}' }),
+    ];
+    const trigger3 = [
+      chatRow("trigger", { text: "Logged nap end." }, "2026-12-08T19:30:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p3", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p3", name: "update_plan", content: '{"saved":true}' }),
+    ];
+    const trigger4 = [
+      chatRow("trigger", { text: "Logged cue yawning." }, "2026-12-08T20:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p4", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p4", name: "update_plan", content: '{"saved":true}' }),
+    ];
+
+    const beforeNextPlan = historyMessagesWithBoundary(
+      [...olderParent, ...pinnedParent, ...trigger1, ...trigger2, ...trigger3],
+      "America/New_York",
+    );
+    // 1 (olderParent record) + 4 (pinnedParent full) + 1 (trigger1 record) + 1 (trigger2 record) = 7
+    // strictly before the rolling FULL_TURNS=1 tail (trigger3: 3 messages).
+    expect(beforeNextPlan.stablePrefixCount).toBe(7);
+    expect(beforeNextPlan.messages).toHaveLength(10);
+    expect(beforeNextPlan.messages[beforeNextPlan.stablePrefixCount - 1]).toEqual({
+      role: "user",
+      content: "[14:00] Logged diaper wet.\nLull then: update_plan ()",
+    });
+
+    // After trigger4 is stored (next plan turn), the entire prefix up through the previous
+    // stablePrefixCount remains 100% byte-identical and stablePrefixCount grows by 1 (trigger3 record).
+    const afterNextPlan = historyMessagesWithBoundary(
+      [...olderParent, ...pinnedParent, ...trigger1, ...trigger2, ...trigger3, ...trigger4],
+      "America/New_York",
+    );
+    expect(afterNextPlan.stablePrefixCount).toBe(8);
+    expect(JSON.stringify(afterNextPlan.messages.slice(0, beforeNextPlan.stablePrefixCount))).toBe(
+      JSON.stringify(beforeNextPlan.messages.slice(0, beforeNextPlan.stablePrefixCount)),
+    );
+
+    // Without tools, stablePrefixCount still matches the emitted messages before tailFullStart
+    // (1 record + 2 msgs of pinnedParent + 1 trigger1 record + 1 trigger2 record = 5).
+    const withoutTools = historyMessagesWithBoundary(
+      [...olderParent, ...pinnedParent, ...trigger1, ...trigger2, ...trigger3],
+      "America/New_York",
+      false,
+    );
+    expect(withoutTools.stablePrefixCount).toBe(5);
+  });
+
+  it("handles a pinned parent turn sitting immediately before tailFullStart so BP2 walks back cleanly without colliding with BP1", () => {
+    const rows = [
+      chatRow("trigger", { text: "Logged bottle 100 ml." }, "2026-12-08T18:00:00Z"),
+      chatRow("model_text", { text: "Plan refreshed." }),
+      // Pinned parent turn sits at index 1 === tailFullStart - 1 and ends on assistant.
+      chatRow("parent", { text: "Explain the evening plan." }, "2026-12-08T19:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("g2", "get_events", { hours: 12 })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "g2", name: "get_events", content: '{"events":[]}' }),
+      chatRow("model_text", { text: "Bedtime stays around 7:30." }),
+      // Rolling FULL_TURNS=1 tail at index 2.
+      chatRow("trigger", { text: "Logged diaper wet." }, "2026-12-08T19:30:00Z"),
+      chatRow("model_text", { text: "No change needed." }),
+    ];
+
+    const history = historyMessagesWithBoundary(rows, "America/New_York");
+    // 1 (trigger record) + 4 (pinned parent full) = 5.
+    expect(history.stablePrefixCount).toBe(5);
+
+    const historyStart = 2;
+    const stableHistoryEnd = historyStart + history.stablePrefixCount - 1; // index 6 (assistant reply)
+    const historyEnd = historyStart + history.messages.length - 1; // index 8 (tail assistant reply)
+    const fullMessages = [
+      { role: "system" as const, content: "Static prompt" },
+      { role: "system" as const, content: "Baby naming" },
+      ...history.messages,
+      { role: "user" as const, content: "Opening context" },
+    ];
+    const marked = applyCacheBreakpoints(
+      fullMessages,
+      [0, 1, stableHistoryEnd, historyEnd],
+      { model: "anthropic/claude-sonnet-5.5" },
+    );
+
+    expect(countCacheBreakpoints(marked)).toBe(4);
+    // BP0 on messages[0], BP1 on messages[1], BP2 walks back from index 6 (assistant) to index 3
+    // (pinned parent user message, no collision with BP1 at 1), BP3 walks back to index 7 (tail user).
+    expect(marked[0]!.content).toEqual([
+      { type: "text", text: "Static prompt", cache_control: EPHEMERAL_CACHE },
+    ]);
+    expect(marked[1]!.content).toEqual([
+      { type: "text", text: "Baby naming", cache_control: EPHEMERAL_CACHE },
+    ]);
+    expect(marked[3]!.content).toEqual([
+      {
+        type: "text",
+        text: "Parent (14:00): Explain the evening plan.",
+        cache_control: EPHEMERAL_CACHE,
+      },
+    ]);
+    expect(marked[7]!.content).toEqual([
+      { type: "text", text: "[14:30] Logged diaper wet.", cache_control: EPHEMERAL_CACHE },
+    ]);
+  });
+
+  it("keeps stablePrefixCount at 0 for 0-turn and 1-turn histories", () => {
+    expect(historyMessagesWithBoundary([], "UTC").stablePrefixCount).toBe(0);
+    expect(historyMessagesWithBoundary(turn, "America/New_York").stablePrefixCount).toBe(0);
+  });
+
+  it("LUL-160: advances stablePrefixCount across 20+ subsequent recordOfTurn rows after an older pinned parent chat turn (25 turns total)", () => {
+    const rows: ChatRow[] = [
+      // Turn 1: older trigger record (1 message).
+      chatRow("trigger", { text: "Logged wake up." }, "2026-12-08T12:00:00Z"),
+      chatRow("model_text", { text: "Morning plan ready." }),
+      // Turn 2: newest parent-initiated chat turn, 23 turns back (>= 20) — stays full (4 messages).
+      chatRow("parent", { text: "How should we handle short naps today?" }, "2026-12-08T12:30:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p_old", "get_profile", {})],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p_old", name: "get_profile", content: '{"ok":true}' }),
+      chatRow("model_text", { text: "Keep wake windows slightly shorter after any nap under 45 min." }),
+    ];
+
+    // Turns 3..24: 22 subsequent trigger turns -> 22 recordOfTurn rows before the rolling FULL_TURNS tail.
+    for (let t = 3; t <= 24; t += 1) {
+      const ts = new Date(Date.parse("2026-12-08T13:00:00Z") + (t - 3) * 15 * 60_000).toISOString();
+      rows.push(
+        chatRow("trigger", { text: `Plan trigger ${t}` }, ts),
+        chatRow("tool_call", {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [call(`t${t}`, "update_plan", { rows: [] })],
+          },
+        }),
+        chatRow("tool_result", { toolCallId: `t${t}`, name: "update_plan", content: '{"saved":true}' }),
+      );
+    }
+
+    // Turn 25: rolling FULL_TURNS=1 tail (3 messages).
+    rows.push(
+      chatRow("trigger", { text: "Plan trigger 25" }, "2026-12-08T19:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("t25", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "t25", name: "update_plan", content: '{"saved":true}' }),
+    );
+
+    const beforeNext = historyMessagesWithBoundary(rows, "America/New_York");
+    // 1 (turn 1 record) + 4 (turn 2 pinned parent full) + 22 (turns 3..24 records) = 27.
+    expect(beforeNext.stablePrefixCount).toBe(27);
+    expect(beforeNext.messages).toHaveLength(30);
+    expect(beforeNext.messages[beforeNext.stablePrefixCount - 1]).toEqual({
+      role: "user",
+      content: expect.stringContaining("Plan trigger 24"),
+    });
+
+    // Appending turn 26 keeps the entire 27-message prefix byte-identical and advances stablePrefixCount to 28.
+    const nextRows = [
+      ...rows,
+      chatRow("trigger", { text: "Plan trigger 26" }, "2026-12-08T19:15:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("t26", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "t26", name: "update_plan", content: '{"saved":true}' }),
+    ];
+    const afterNext = historyMessagesWithBoundary(nextRows, "America/New_York");
+    expect(afterNext.stablePrefixCount).toBe(28);
+    expect(JSON.stringify(afterNext.messages.slice(0, beforeNext.stablePrefixCount))).toBe(
+      JSON.stringify(beforeNext.messages.slice(0, beforeNext.stablePrefixCount)),
+    );
   });
 
   it("groups rows into turns that start at a parent or non-check trigger row", () => {

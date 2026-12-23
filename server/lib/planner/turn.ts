@@ -544,8 +544,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     input.opening.from === "parent" ? await latestParentMessage(db, babyId) : null;
   const history = historyMessagesWithBoundary(stored, timeZone, tools.length > 0);
   const hasSummary = Boolean(context.state?.summary);
-  // messages[0] = invariant SYSTEM_PROMPT, messages[1] = per-baby babyNamingPrompt (system priority,
-  // stable per baby and cached with BP1), messages[2]? = rolling summary, then history, then opening.
+  // messages[0] = invariant SYSTEM_PROMPT (cross-family static prefix, cached with BP0),
+  // messages[1] = per-baby babyNamingPrompt + volumeUnitPrompt (system priority, stable per baby,
+  // cached with BP1), messages[2]? = rolling summary, then history, then opening.
   const historyStart = hasSummary ? 3 : 2;
   const historyEnd = historyStart + history.messages.length - 1;
   const stableHistoryEnd =
@@ -554,7 +555,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       : hasSummary
         ? 2
         : -1;
-  const breakpointTargets = [1];
+  const breakpointTargets = [0, 1];
   if (stableHistoryEnd > 1) breakpointTargets.push(stableHistoryEnd);
   if (history.messages.length > 0 && historyEnd !== stableHistoryEnd) {
     breakpointTargets.push(historyEnd);
