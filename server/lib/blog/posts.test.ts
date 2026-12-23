@@ -159,3 +159,35 @@ describe("published post: iPad baby nap and bedtime planners with free trials", 
     for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
   });
 });
+
+describe("published post: free shared baby tracker apps for parents and a babysitter", () => {
+  const SHARED = "best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter";
+
+  // Pins the article text: the 2026-12-23 agency download plus a final newline, with exactly the
+  // two standard edits: `utm_source=openai` stripped from the 9 links that had it (keeping
+  // `?scrollTo=true` on the Huckleberry pricing link), and "Lull: Nap Planner" renamed to
+  // "Lull: Baby Sleep & Nap Tracker" (the live App Store name).
+  it("keeps the agency article text as supplied, apart from the two standard edits", () => {
+    const source = POST_SOURCES[SHARED] ?? "";
+    expect(createHash("sha256").update(source).digest("hex")).toBe(
+      "45d82d2eaf3cb28faf4dcd30b23a7dd863c01f003a1b356fc08c54d6bfbdd9a8",
+    );
+    expect(source).not.toMatch(/utm_[a-z]+=/);
+    expect(source).not.toContain("Lull: Nap Planner");
+    expect(source).toContain("| **Lull: Baby Sleep & Nap Tracker** |");
+    expect(source).toContain("[Lull: Baby Sleep & Nap Tracker](https://lull.family/)");
+    expect(source).toContain("https://huckleberrycare.com/pricing?scrollTo=true)");
+  });
+
+  it("parses with its title, date, table, and only https or site links", () => {
+    const post = getPost(SHARED);
+    expect(post).toBeDefined();
+    expect(post!.title).toBe("Best Free Shared Baby Tracker Apps for Parents and a Babysitter");
+    expect(post!.date).toBe("2026-12-19");
+    expect(post!.blocks.map((block) => block.type)).toContain("table");
+
+    const hrefs = links(post!.blocks);
+    expect(hrefs.length).toBeGreaterThan(15);
+    for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
+  });
+});

@@ -19,9 +19,10 @@ describe("/blog pages", () => {
         { slug: SLUG },
         { slug: "best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared" },
         { slug: "best-baby-nap-and-bedtime-planners-for-i-pad-with-free-trials" },
+        { slug: "best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter" },
       ]),
     );
-    expect(generateStaticParams()).toHaveLength(3);
+    expect(generateStaticParams()).toHaveLength(4);
   });
 
   it("gives the post a share image for its large-image card (child openGraph replaces the root's)", async () => {
@@ -60,5 +61,18 @@ describe("/blog pages", () => {
   it("lists the post on the /blog index", () => {
     const html = renderToStaticMarkup(BlogIndexPage());
     expect(html).toContain(`href="/blog/${SLUG}"`);
+    expect(html).toContain('href="/blog/best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter"');
+  });
+
+  it("renders the babysitter shared-tracker post with safe links and its comparison table", async () => {
+    const slug = "best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter";
+    const metadata = await generateMetadata(params(slug));
+    expect(metadata.alternates?.canonical).toBe(`/blog/${slug}`);
+
+    const html = renderToStaticMarkup(await BlogPostPage(params(slug)));
+    expect(html).toContain("Best Free Shared Baby Tracker Apps for Parents and a Babysitter");
+    expect(html).toContain("<table");
+    expect(html).not.toMatch(/<script|<iframe|\son[a-z]+=/i);
+    expect(html).not.toContain("utm_source=openai");
   });
 });
