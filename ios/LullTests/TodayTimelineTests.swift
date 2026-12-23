@@ -3,8 +3,8 @@ import SwiftUI
 @testable import Lull
 
 /// The Today feed (the iPhone's second page, the iPad's right column): "Coming up" (predicted feeds, the next nap, bedtime), soonest
-/// first, then "Earlier today" (or "Earlier tonight"), newest first, with a quiet summary. LUL-70: the view asks for a Now row pinned
-/// first in Coming up ("Awake now · since 12:38 PM · 42m", `nowRow`); the model's sections have none unless asked.
+/// first, then "Earlier today" ("Earlier tonight" at night), newest first, with a quiet summary. LUL-70/LUL-159: when asked (`nowRow`),
+/// a separate "Now" section sits above Coming up ("Awake now · since 12:38 PM · 42m"); the model's sections have none unless asked.
 @MainActor final class TodayTimelineTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     let baby = BabyRef(name: "Arden", pronoun: .he)
@@ -414,31 +414,43 @@ import SwiftUI
     }
 }
 
-// MARK: LUL-70: the pinned Now row
+// MARK: LUL-70 / LUL-159: the pinned Now section
 
 extension TodayTimelineTests {
-    func testComingUpPinsANowRow() throws {
-        func up(_ ev: [EventDTO], now: Date, usePlan: Bool = true) -> [TodayTimeline.Entry] {
+    func testNowRowAddsASeparateNowSectionAboveComingUp() throws {
+        func secs(_ ev: [EventDTO], now: Date, usePlan: Bool = true) -> [TodayTimeline.Section] {
             TodayTimeline.sections(events: ev, plan: usePlan ? plan() : nil, now: now, calendar: cal, baby: baby, account: account, nowRow: true)
-                .first { $0.id == .comingUp }?.entries ?? []
         }
-        // awake since the nap ended at 12:38
-        let awake = try XCTUnwrap(up([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).first)
+        // awake since the nap ended at 12:38: Now section above Coming up
+        let day = secs([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20))
+        XCTAssertEqual(day.map(\.id.rawValue), ["now", "comingUp", "earlier"])
+        XCTAssertEqual(day[0].title, "Now"); XCTAssertNil(day[0].summary)
+        let awake = try XCTUnwrap(day[0].entries.first)
+        XCTAssertEqual(day[0].entries.map(\.id), ["now"])
         XCTAssertEqual(awake.id, "now"); XCTAssertEqual(awake.kind, .now)
         XCTAssertEqual(awake.title, "Awake now"); XCTAssertEqual(awake.detail, "since 12:38 PM"); XCTAssertEqual(awake.trailing, "42m")
         XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
         XCTAssertTrue(awake.eventIDs.isEmpty, "not tappable"); XCTAssertFalse(awake.isFuture); XCTAssertNil(awake.role)
-        XCTAssertEqual(up([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).dropFirst().map(\.title), ["Next nap", "Bedtime"], "then the rest")
-        // a nap: "Napping now"
-        let nap = try XCTUnwrap(up([sleep("s1", t(12, 5), nil)], now: t(12, 47)).first)
+        XCTAssertEqual(day[1].entries.map(\.title), ["Next nap", "Bedtime"], "Coming up holds only upcoming items")
+        // a nap: "Napping now" in its own Now section
+        let napSecs = secs([sleep("s1", t(12, 5), nil)], now: t(12, 47))
+        XCTAssertEqual(napSecs.first?.id.rawValue, "now")
+        let nap = try XCTUnwrap(napSecs.first?.entries.first)
         XCTAssertEqual(nap.title, "Napping now"); XCTAssertEqual(nap.detail, "since 12:05 PM"); XCTAssertEqual(nap.trailing, "42m")
         XCTAssertEqual(nap.spoken, "Napping now, since 12:05 PM, 42 minutes")
-        // the night's sleep: "Asleep now", and Coming up shows for it alone (nothing else before the morning)
-        let night = up([sleep("n", t(19, 10), nil)], now: t(21, 15))
-        XCTAssertEqual(night.map(\.id), ["now"])
-        XCTAssertEqual(night.first?.title, "Asleep now"); XCTAssertEqual(night.first?.trailing, "2h 05m")
-        // nothing says when the day began: no Now row
-        XCTAssertTrue(up([], now: t(13), usePlan: false).isEmpty)
+        XCTAssertEqual(napSecs.first { $0.id == .comingUp }?.entries.map(\.title), ["Next nap", "Bedtime"])
+        // the night's sleep: "Asleep now" in Now; nothing before the morning so Coming up is omitted
+        let nightSecs = secs([sleep("n", t(19, 10), nil)], now: t(21, 15))
+        XCTAssertEqual(nightSecs.map(\.id.rawValue), ["now"])
+        XCTAssertEqual(nightSecs[0].title, "Now")
+        XCTAssertEqual(nightSecs[0].entries.map(\.id), ["now"])
+        XCTAssertEqual(nightSecs[0].entries.first?.title, "Asleep now"); XCTAssertEqual(nightSecs[0].entries.first?.trailing, "2h 05m")
+        XCTAssertNil(nightSecs.first { $0.id == .comingUp }, "Coming up is omitted when nothing is planned")
+        // free tier (no plan, no predicted feeds): Now + Earlier today, no empty Coming up
+        let freeDay = secs([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20), usePlan: false)
+        XCTAssertEqual(freeDay.map(\.id.rawValue), ["now", "earlier"], "free tier omits Coming up")
+        // nothing says when the day began: no Now section
+        XCTAssertTrue(secs([], now: t(13), usePlan: false).isEmpty)
         // not asked (the default): none, as before
         XCTAssertFalse(build([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).flatMap(\.entries).contains { $0.kind == .now })
     }
@@ -462,7 +474,8 @@ extension TodayTimelineTests {
     func testNightOpenSleepWithNowRowPinsSingleTappableRowAndHidesEmptyEarlierTonight() throws {
         let openNight = sleep("night", t(19, 27), nil, location: "crib", note: "Down smoothly", by: "m-sam")
         let onlyNight = TodayTimeline.sections(events: [openNight], plan: nil, now: t(21, 32), calendar: cal, baby: baby, account: account, nowRow: true)
-        XCTAssertEqual(onlyNight.map(\.id), [.comingUp], "Earlier tonight is omitted when no other tonight events exist")
+        XCTAssertEqual(onlyNight.map(\.id.rawValue), ["now"], "Only the Now section shows when nothing is coming up and no other tonight events exist")
+        XCTAssertEqual(onlyNight[0].title, "Now"); XCTAssertNil(onlyNight[0].summary)
         XCTAssertEqual(onlyNight[0].entries.map(\.id), ["now"])
         let pinned = try XCTUnwrap(onlyNight[0].entries.first)
         XCTAssertEqual(pinned.kind, .now)
@@ -474,10 +487,11 @@ extension TodayTimelineTests {
         XCTAssertEqual(pinned.eventIDs, ["night"], "tapping Asleep now opens the open sleep editor")
         XCTAssertEqual(pinned.spoken, "Asleep now, since 7:27 PM, crib, 2 hours 5 minutes, Logged by Sam, note: Down smoothly")
 
-        // with earlier daytime events and no other tonight events: Coming up + Earlier today, no empty Earlier tonight
+        // with earlier daytime events and no other tonight events: Now + Earlier today, no empty Coming up or Earlier tonight
         let dayAndNight = Array(dayThenNight().prefix(7)) + [openNight]
         let withDay = TodayTimeline.sections(events: dayAndNight, plan: nil, now: t(21, 32), calendar: cal, baby: baby, account: account, nowRow: true)
-        XCTAssertEqual(withDay.map(\.id), [.comingUp, .day])
+        XCTAssertEqual(withDay.map(\.id.rawValue), ["now", "day"])
+        XCTAssertEqual(withDay[0].title, "Now")
         XCTAssertEqual(withDay[1].title, "Earlier today")
         XCTAssertEqual(withDay[1].entries.map(\.id), dayIDs)
         XCTAssertEqual(withDay[1].summary, "240 ml taken · 2 diapers")
@@ -488,7 +502,9 @@ extension TodayTimelineTests {
         let ev = [sleep("s1", t(8, 56), t(9, 50)), bottle("f1", t(10, 30)),
                   sleep("s2", t(12, 5), nil, location: "car_seat", note: "Fell asleep on the drive", by: "m-sam")]
         let s = TodayTimeline.sections(events: ev, plan: plan(), now: t(12, 47), calendar: cal, baby: baby, account: account, nowRow: true)
-        XCTAssertEqual(s.map(\.id), [.comingUp, .earlier])
+        XCTAssertEqual(s.map(\.id.rawValue), ["now", "comingUp", "earlier"])
+        XCTAssertEqual(s[0].title, "Now"); XCTAssertNil(s[0].summary)
+        XCTAssertEqual(s[0].entries.map(\.id), ["now"])
         let pinned = try XCTUnwrap(s[0].entries.first)
         XCTAssertEqual(pinned.id, "now")
         XCTAssertEqual(pinned.kind, .now)
@@ -500,9 +516,13 @@ extension TodayTimelineTests {
         XCTAssertEqual(pinned.eventIDs, ["s2"])
         XCTAssertEqual(pinned.spoken, "Napping now, since 12:05 PM, car seat, 42 minutes, Logged by Sam, note: Fell asleep on the drive")
 
-        XCTAssertEqual(s[1].title, "Earlier today")
-        XCTAssertEqual(s[1].entries.map(\.id), ["feed-f1", "sleep-s1", "wake"], "open nap omitted; prior nap, feed and wake remain")
-        XCTAssertEqual(s[1].summary, "120 ml taken")
+        XCTAssertEqual(s[1].title, "Coming up")
+        XCTAssertEqual(s[1].entries.map(\.title), ["Next nap", "Bedtime"], "Coming up holds only upcoming items")
+        XCTAssertFalse(s[1].entries.contains { $0.kind == .now })
+
+        XCTAssertEqual(s[2].title, "Earlier today")
+        XCTAssertEqual(s[2].entries.map(\.id), ["feed-f1", "sleep-s1", "wake"], "open nap omitted; prior nap, feed and wake remain")
+        XCTAssertEqual(s[2].summary, "120 ml taken")
         XCTAssertEqual(s.flatMap(\.entries).filter { $0.eventIDs.contains("s2") }.count, 1)
     }
 
@@ -510,7 +530,8 @@ extension TodayTimelineTests {
         var ev = dayThenNight()
         ev[7] = sleep("night", t(19, 10), nil, location: "crib", note: "Quiet put-down", by: "m-me")
         let s = TodayTimeline.sections(events: ev, plan: nil, now: t(21), calendar: cal, baby: baby, account: account, nowRow: true)
-        XCTAssertEqual(s.map(\.id), [.comingUp, .earlier, .day])
+        XCTAssertEqual(s.map(\.id.rawValue), ["now", "earlier", "day"], "no Coming up section when nothing is planned before morning")
+        XCTAssertEqual(s[0].title, "Now"); XCTAssertNil(s[0].summary)
         let pinned = try XCTUnwrap(s[0].entries.first)
         XCTAssertEqual(s[0].entries.map(\.id), ["now"])
         XCTAssertEqual(pinned.title, "Asleep now")
@@ -531,7 +552,9 @@ extension TodayTimelineTests {
     func testAwakeNowRemainsNonTappableAndWithoutOpenSleepMetadata() throws {
         let ev = [sleep("s1", t(11, 4), t(12, 38), location: "crib", note: "Good nap", by: "m-sam")]
         let s = TodayTimeline.sections(events: ev, plan: plan(), now: t(13, 20), calendar: cal, baby: baby, account: account, nowRow: true)
-        let awake = try XCTUnwrap(s.first { $0.id == .comingUp }?.entries.first)
+        XCTAssertEqual(s.map(\.id.rawValue), ["now", "comingUp", "earlier"])
+        XCTAssertEqual(s[0].title, "Now")
+        let awake = try XCTUnwrap(s[0].entries.first)
         XCTAssertEqual(awake.id, "now")
         XCTAssertEqual(awake.title, "Awake now")
         XCTAssertEqual(awake.detail, "since 12:38 PM")
@@ -539,6 +562,7 @@ extension TodayTimelineTests {
         XCTAssertNil(awake.spokenFootnote)
         XCTAssertTrue(awake.eventIDs.isEmpty, "Awake now stays non-tappable")
         XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
+        XCTAssertEqual(s[1].entries.map(\.title), ["Next nap", "Bedtime"])
 
         let finished = try XCTUnwrap(s.first { $0.id == .earlier }?.entries.first { $0.id == "sleep-s1" })
         XCTAssertEqual(finished.detail, "11:04 AM – 12:38 PM · crib")
@@ -582,14 +606,24 @@ extension TodayTimelineTests {
         let multiNapPlan = PlanDTO(rows: [nap2, nap3, bed], dayStart: t(7, 5), createdAt: t(7))
         let openNap = sleep("s2", t(12, 5), nil, location: "crib")
 
-        let up = try XCTUnwrap(TodayTimeline.sections(events: [openNap], plan: multiNapPlan, now: t(12, 47), calendar: cal, baby: baby, account: account, nowRow: true)
-            .first { $0.id == .comingUp }?.entries)
-        XCTAssertEqual(up.map(\.id), ["now", "plan-n2", "plan-n3", "plan-bed"])
-        XCTAssertEqual(up[0].eventIDs, ["s2"], "pinned Now row is tappable")
-        XCTAssertEqual(ComingUp.rows(up, expanded: false).map(\.id), ["now", "plan-n2", "plan-bed"], "pinned Now row stays visible when collapsed")
+        let sections = TodayTimeline.sections(events: [openNap], plan: multiNapPlan, now: t(12, 47), calendar: cal, baby: baby, account: account, nowRow: true)
+        XCTAssertEqual(sections.map(\.id.rawValue), ["now", "comingUp", "earlier"])
+        let pinnedNow = try XCTUnwrap(sections[0].entries.first)
+        XCTAssertEqual(pinnedNow.id, "now")
+        XCTAssertEqual(pinnedNow.eventIDs, ["s2"], "pinned Now row is tappable")
+
+        let up = sections[1].entries
+        XCTAssertEqual(up.map(\.id), ["plan-n2", "plan-n3", "plan-bed"], "Coming up holds strictly upcoming rows")
+        XCTAssertEqual(ComingUp.rows(up, expanded: false).map(\.id), ["plan-n2", "plan-bed"])
         XCTAssertEqual(ComingUp.hiddenCount(up), 1)
-        XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.header, "Show all 3", "counts planned events only")
+        XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.header, "Show all 3")
         XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.footer, "1 more planned")
         XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.spoken, "Show all 3 planned events")
+
+        // defensive: ComingUp still ignores a tappable .now row if passed directly
+        let combined = [pinnedNow] + up
+        XCTAssertEqual(ComingUp.rows(combined, expanded: false).map(\.id), ["now", "plan-n2", "plan-bed"])
+        XCTAssertEqual(ComingUp.hiddenCount(combined), 1)
+        XCTAssertEqual(ComingUp.toggle(combined, expanded: false)?.header, "Show all 3")
     }
 }
