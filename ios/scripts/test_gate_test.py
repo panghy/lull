@@ -634,5 +634,100 @@ esac
                             f"ConnectHardwareKeyboard must be reset between ChatStreamUITests and ChatUITests: {events}")
 
 
+class GateSpeedupTests(unittest.TestCase):
+    """LUL-84 / LUL-62 Z1 + Z4: settle cap/poll defaults, smoke/unit stagger, and phone skip classes."""
+
+    EXPECTED_PHONE_SKIPS = (
+        "IPadUITests",
+        "DuoLayoutUITests",
+        "AppStoreScreenshotTests",
+        "LiveActivityUITests",
+        "Lul55ShotsUITests",
+        "LargeTextAuditShots",
+    )
+
+    def test_z1_settle_defaults_and_overrides(self):
+        self.assertEqual(test_gate.DEFAULT_SETTLE_MAX, 90)
+        self.assertEqual(test_gate.DEFAULT_SMOKE_SETTLE_MAX, 45)
+        self.assertEqual(test_gate.DEFAULT_SETTLE_POLL, 3)
+
+        self.assertEqual(test_gate.settle_cap(is_smoke=False), 90)
+        self.assertEqual(test_gate.settle_cap(is_smoke=True), 45)
+        # Explicit LULL_GATE_SETTLE_MAX overrides both primary and smoke defaults
+        self.assertEqual(test_gate.settle_cap(is_smoke=False, override="120"), 120)
+        self.assertEqual(test_gate.settle_cap(is_smoke=True, override="120"), 120)
+        # Explicit smoke override wins on smoke pass without affecting primary
+        self.assertEqual(test_gate.settle_cap(is_smoke=True, override="120", smoke_override="30"), 30)
+        self.assertEqual(test_gate.settle_cap(is_smoke=False, override="120", smoke_override="30"), 120)
+        for bad in ("0", "08", "-5", "4.5", "abc"):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.settle_cap(is_smoke=False, override=bad)
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.settle_cap(is_smoke=True, smoke_override=bad)
+
+    def test_z1_settle_poll_defaults_and_overrides(self):
+        self.assertEqual(test_gate.settle_poll(), 3.0)
+        self.assertEqual(test_gate.settle_poll(poll_override="1.5"), 1.5)
+        self.assertEqual(test_gate.settle_poll(step_override="2"), 2.0)
+        self.assertEqual(test_gate.settle_poll(poll_override="1", step_override="5"), 1.0)
+        for bad in ("0", "0.0", "-1", "abc"):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.settle_poll(poll_override=bad)
+
+    def test_z4_stagger_defaults_and_overrides(self):
+        self.assertEqual(test_gate.DEFAULT_STAGGER, 30)
+        self.assertEqual(test_gate.DEFAULT_SMOKE_STAGGER, 5)
+        self.assertEqual(test_gate.DEFAULT_UNIT_STAGGER, 0)
+
+        self.assertEqual(test_gate.stagger_seconds("phone", is_smoke=False), 30)
+        self.assertEqual(test_gate.stagger_seconds("pad", is_smoke=False), 30)
+        self.assertEqual(test_gate.stagger_seconds("pad", is_smoke=True), 5)
+        self.assertEqual(test_gate.stagger_seconds("watch", is_smoke=True), 5)
+        self.assertEqual(test_gate.stagger_seconds("unit", is_smoke=False), 0)
+        self.assertEqual(test_gate.stagger_seconds("unit", is_smoke=True), 0)
+        # Explicit overrides
+        self.assertEqual(test_gate.stagger_seconds("pad", is_smoke=True, smoke_override="8"), 8)
+        self.assertEqual(test_gate.stagger_seconds("pad", is_smoke=True, override="0"), 0)
+        self.assertEqual(test_gate.stagger_seconds("unit", is_smoke=False, override="2"), 2)
+        self.assertEqual(test_gate.stagger_seconds("unit", is_smoke=False, override="10", unit_override="0"), 0)
+        for bad in ("08", "-1", "1.5", "abc"):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.stagger_seconds("pad", is_smoke=True, smoke_override=bad)
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.stagger_seconds("unit", unit_override=bad)
+
+    def test_z4_phone_skip_classes_exist_and_never_overlap_keyboard_classes(self):
+        self.assertEqual(test_gate.PHONE_SKIP_CLASSES, self.EXPECTED_PHONE_SKIPS)
+        found = test_gate.ui_test_methods(IOS / "LullUITests")
+        for cls in test_gate.PHONE_SKIP_CLASSES:
+            self.assertIn(cls, found, f"{cls} is not a LullUITests class")
+        self.assertFalse(set(test_gate.PHONE_SKIP_CLASSES) & test_gate.KEYBOARD_DEPENDENT_CLASSES,
+                         "phone-skipped classes must not overlap keyboard-dependent classes")
+
+    def test_z4_phone_skip_flags_apply_only_to_full_suite_phone(self):
+        want = [f"-skip-testing:LullUITests/{c}" for c in self.EXPECTED_PHONE_SKIPS]
+        self.assertEqual(test_gate.phone_skip_flags("phone"), want)
+        self.assertEqual(test_gate.phone_skip_flags("phone", tier="full", is_smoke=False), want)
+        # Never applied to pad, --only, smoke pass, --tier change, or --include-device-tier
+        self.assertEqual(test_gate.phone_skip_flags("pad"), [])
+        self.assertEqual(test_gate.phone_skip_flags("phone", only="IPadUITests"), [])
+        self.assertEqual(test_gate.phone_skip_flags("phone", tier="full", is_smoke=True), [])
+        self.assertEqual(test_gate.phone_skip_flags("phone", tier="change"), [])
+        self.assertEqual(test_gate.phone_skip_flags("phone", include_device_tier=True), [])
+
+    def test_z4_phone_skip_classes_cli(self):
+        out = gate_cli("phone-skip-classes")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), list(self.EXPECTED_PHONE_SKIPS))
+
+    def test_shell_script_defaults_match_python_constants(self):
+        script = (HERE / "test-gate.sh").read_text()
+        self.assertIn('SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-90}"', script)
+        self.assertIn('SMOKE_SETTLE_MAX="${LULL_GATE_SMOKE_SETTLE_MAX:-${LULL_GATE_SETTLE_MAX:-45}}"', script)
+        self.assertIn('SETTLE_STEP="${LULL_GATE_SETTLE_POLL:-${LULL_GATE_SETTLE_STEP:-3}}"', script)
+        self.assertIn('SMOKE_STAGGER="${LULL_GATE_SMOKE_STAGGER:-${LULL_GATE_STAGGER:-5}}"', script)
+        self.assertIn('UNIT_STAGGER="${LULL_GATE_UNIT_STAGGER:-${LULL_GATE_STAGGER:-0}}"', script)
+
+
 if __name__ == "__main__":
     unittest.main()
