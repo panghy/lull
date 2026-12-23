@@ -4,7 +4,7 @@
  * the logs. It never holds a value the model sent or a validator message: both can carry
  * what the parent wrote.
  */
-import type { IssueShape } from "../tools/handlers";
+import { DECLARED_KEYS, type IssueShape } from "../tools/handlers";
 import type { ToolName } from "../tools/schemas";
 
 /**
@@ -24,15 +24,26 @@ export interface Refusal {
 
 /** A dotted path of field names and indexes ("rows.3.dueNow"), at most 80 characters. */
 const FIELD_PATH = /^([a-z][A-Za-z0-9_]{0,39}(?:\.(?:\d{1,3}|[A-Za-z][A-Za-z0-9_]{0,39}))*): /;
+/** A canonical non-negative integer array index ("0", "3", "12"). */
+const INDEX_SEGMENT = /^(?:0|[1-9]\d*)$/;
 
 /**
  * The field a tool's own rule names at the start of its error ("rows.3.dueNow: only a feed
- * row ..."). Errors that start with anything else (words, an id) name no field.
+ * row ..."). Every dot-separated segment must be in `DECLARED_KEYS` or a non-negative integer
+ * index (matching `issueShapes`); if any segment fails validation, returns `"?"` so raw user or
+ * model text never reaches the log. Errors that start with anything else (words, an id) name no
+ * field.
  */
 export function toolRuleField(error: string): string | undefined {
   const match = FIELD_PATH.exec(error);
   if (!match || match[1]!.length > 80) return undefined;
-  return match[1];
+  const field = match[1]!;
+  for (const segment of field.split(".")) {
+    if (!INDEX_SEGMENT.test(segment) && !DECLARED_KEYS.has(segment)) {
+      return "?";
+    }
+  }
+  return field;
 }
 
 export interface RefusalLogLine {
