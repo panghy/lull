@@ -69,7 +69,13 @@ cat > "$tmp/bin/sysctl" <<'FAKE'
 case "$2" in
   vm.swapusage) u="${FAKE_SWAP_RAW:-${FAKE_SWAP_MB:-1000.00}M}"; [ -f "$FAKE_STATE/swap" ] && u="$(cat "$FAKE_STATE/swap")"
                 echo "total = 2048.00M  used = $u  free = 1000.00M  (encrypted)" ;;
-  vm.loadavg) l="${FAKE_LOAD:-1.00}"; [ -f "$FAKE_STATE/load" ] && l="$(cat "$FAKE_STATE/load")"; echo "{ $l 1.00 1.00 }" ;;
+  vm.loadavg)
+    if [ -n "${FAKE_LOAD_DROP_AT:-}" ] && [ "$(date +%s)" -ge "$FAKE_LOAD_DROP_AT" ]; then
+      l="1.00"
+    else
+      l="${FAKE_LOAD:-1.00}"; [ -f "$FAKE_STATE/load" ] && l="$(cat "$FAKE_STATE/load")"
+    fi
+    echo "{ $l 1.00 1.00 }" ;;
   hw.ncpu) echo 4 ;;
 esac
 FAKE
@@ -633,5 +639,115 @@ awk -v r="$reset_cmd" '
     exit !(boot && stream && chat && stream < chat && pre && mid)
   }
 ' "$tmp/state/kbd" || fail "23: ConnectHardwareKeyboard must reset before boot and between ChatStreamUITests and ChatUITests: $(cat "$tmp/state/kbd")"
+
+# 24. Z1 (LUL-84): faster default settle poll (3 s instead of 10 s), LULL_GATE_SETTLE_POLL override, and separate smoke settle cap
+rm -rf "$tmp/z1poll"; mkdir -p "$tmp/z1poll/dd/Build/Products"
+start=$(date +%s)
+drop_at=$((start + 2))
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 \
+  FAKE_LOAD=50.00 FAKE_LOAD_DROP_AT="$drop_at" LULL_GATE_SETTLE_MAX=20 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/z1poll" 2>&1)" || rc=$?
+took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] || fail "24: settle with 3 s default poll passes: $out"
+[ "$took" -ge 2 ] && [ "$took" -lt 7 ] || fail "24: default settle poll must be ~3 s, not 10 s (took ${took}s): $out"
+# LULL_GATE_SETTLE_POLL override and invalid value refusal
+rm -rf "$tmp/z1poll2"; mkdir -p "$tmp/z1poll2/dd/Build/Products"
+start=$(date +%s)
+drop_at=$((start + 2))
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 \
+  FAKE_LOAD=50.00 FAKE_LOAD_DROP_AT="$drop_at" LULL_GATE_SETTLE_MAX=20 LULL_GATE_SETTLE_POLL=0.5 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/z1poll2" 2>&1)" || rc=$?
+took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] && [ "$took" -lt 5 ] || fail "24: LULL_GATE_SETTLE_POLL=0.5 overrides poll (took ${took}s, rc=$rc): $out"
+for bad in 0 0.0 abc; do
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SETTLE_POLL="$bad" \
+    bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badz1" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_SETTLE_POLL must be a number of seconds over 0" \
+    || fail "24: bad LULL_GATE_SETTLE_POLL=$bad refused (rc=$rc): $out"
+done
+# LULL_GATE_SMOKE_SETTLE_MAX caps secondary smoke pass independently of primary LULL_GATE_SETTLE_MAX
+rm -rf "$tmp/z1smoke"; mkdir -p "$tmp/z1smoke/dd/Build/Products"
+touch "$tmp/z1smoke/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 \
+  FAKE_LOAD=50.00 LULL_GATE_SETTLE_MAX=4 LULL_GATE_SMOKE_SETTLE_MAX=1 LULL_GATE_SETTLE_POLL=0.5 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --tier full --suites "phone unit" "$tmp/z1smoke" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "24: smoke settle cap run passes: $out"
+grep -q "^settle: 0.1 min, load 50.00 (limit 8), still over it at the cap" "$tmp/z1smoke/run-1/27.3/summary.txt" \
+  || fail "24: primary used LULL_GATE_SETTLE_MAX=4: $(cat "$tmp/z1smoke/run-1/27.3/summary.txt")"
+grep -q "^settle: 0.0 min, load 50.00 (limit 8), still over it at the cap" "$tmp/z1smoke/run-1/26.5/summary.txt" \
+  || fail "24: smoke pass used LULL_GATE_SMOKE_SETTLE_MAX=1: $(cat "$tmp/z1smoke/run-1/26.5/summary.txt")"
+for bad in 0 08 abc; do
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SMOKE_SETTLE_MAX="$bad" \
+    bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badz1" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_SMOKE_SETTLE_MAX must be a positive whole number of seconds" \
+    || fail "24: bad LULL_GATE_SMOKE_SETTLE_MAX=$bad refused (rc=$rc): $out"
+done
+
+# 25. Z4 (LUL-84): smoke pass uses 5 s default stagger (not 30 s) and unit starts with 0 s stagger (no unnecessary delay)
+rm -rf "$tmp/z4stagger"; mkdir -p "$tmp/z4stagger/dd/Build/Products"
+touch "$tmp/z4stagger/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env -u LULL_GATE_STAGGER -u LULL_GATE_SMOKE_STAGGER -u LULL_GATE_UNIT_STAGGER \
+  PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 \
+  FAKE_TEST_SECONDS_phone=7 FAKE_TEST_SECONDS_pad=0.2 FAKE_TEST_SECONDS_unit=0.2 \
+  bash "$here/test-gate.sh" --skip-build --tier full --suites "phone pad unit" "$tmp/z4stagger" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "25: Z4 stagger run passes: $out"
+# Primary (27.3): pad +0s (finishes in 0.2s), phone starts right away, unit starts with 0s stagger beside running phone
+p27_phone="$(sed -n 's/^start phone 27.3 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/27.3/starts.log")"
+p27_unit="$(sed -n 's/^start unit 27.3 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/27.3/starts.log")"
+[ -n "$p27_phone" ] && [ -n "$p27_unit" ] && [ $((p27_unit - p27_phone)) -le 1 ] \
+  || fail "25: primary unit must not pay 30 s stagger after phone: $(cat "$tmp/z4stagger/run-1/27.3/starts.log")"
+# Smoke (26.5): phone +0s (runs 7s), pad waits default 5 s smoke stagger (not 30 s), unit waits 0 s after pad
+s26_pad="$(sed -n 's/^start pad 26.5 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/26.5/starts.log")"
+s26_unit="$(sed -n 's/^start unit 26.5 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/26.5/starts.log")"
+[ "${s26_pad:-0}" -ge 4 ] && [ "${s26_pad:-99}" -le 9 ] \
+  || fail "25: smoke pass pad must use ~5 s stagger, not 30 s (+${s26_pad}s): $(cat "$tmp/z4stagger/run-1/26.5/starts.log")"
+[ -n "$s26_unit" ] && [ $((s26_unit - s26_pad)) -le 1 ] \
+  || fail "25: smoke pass unit must pay 0 s stagger (+${s26_unit}s vs pad +${s26_pad}s): $(cat "$tmp/z4stagger/run-1/26.5/starts.log")"
+for bad in abc 08; do
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SMOKE_STAGGER="$bad" \
+    bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badz4" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_SMOKE_STAGGER must be a whole number of seconds" \
+    || fail "25: bad LULL_GATE_SMOKE_STAGGER=$bad refused (rc=$rc): $out"
+  rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_UNIT_STAGGER="$bad" \
+    bash "$here/test-gate.sh" --skip-build --os 26.5 --suites unit "$tmp/badz4" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] && echo "$out" | grep -q "LULL_GATE_UNIT_STAGGER must be a whole number of seconds" \
+    || fail "25: bad LULL_GATE_UNIT_STAGGER=$bad refused (rc=$rc): $out"
+done
+
+# 26. Z4 (LUL-84): full-suite phone skips iPad-only and opt-in shot-only classes; pad and --only still run them; serial mode keeps LUL-102
+PHONE_SKIP_LIST="IPadUITests DuoLayoutUITests AppStoreScreenshotTests LiveActivityUITests Lul55ShotsUITests LargeTextAuditShots"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/z4skip" --tier full)" || rc=$?
+[ "$rc" -eq 0 ] || fail "26: full run passes: $out"
+for cls in $PHONE_SKIP_LIST; do
+  args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/$cls\( \|$\)" \
+    || fail "26: primary phone must skip $cls: $(args_of phone-27.3)"
+  args_of pad-27.3 | grep -q -- "-skip-testing:LullUITests/$cls\( \|$\)" \
+    && fail "26: pad must NOT skip $cls: $(args_of pad-27.3)"
+  args_of phone-26.5 | grep -q -- "-skip-testing:LullUITests/$cls\( \|$\)" \
+    && fail "26: smoke phone selects explicit tests and must NOT add class skips: $(args_of phone-26.5)"
+done
+args_of pad-27.3 | grep -q -- "-only-testing:LullUITests/IPadUITests\( \|$\)" || fail "26: pad runs IPadUITests"
+args_of pad-27.3 | grep -q -- "-only-testing:LullUITests/DuoLayoutUITests\( \|$\)" || fail "26: pad runs DuoLayoutUITests"
+# --only explicitly targeting a phone-skipped class must NOT skip it
+: > "$tmp/state/args"
+rc=0; out="$(tier_gate "$tmp/z4only" --only "IPadUITests AppStoreScreenshotTests")" || rc=$?
+[ "$rc" -eq 0 ] || fail "26: --only run passes: $out"
+for cls in IPadUITests AppStoreScreenshotTests; do
+  args_of phone-26.5 | grep -q -- "-skip-testing:LullUITests/$cls\( \|$\)" \
+    && fail "26: --only must NOT skip $cls: $(args_of phone-26.5)"
+done
+# --phone-workers 1 full-suite phone also passes class skips while keeping LUL-102 keyboard resets
+: > "$tmp/state/args"; : > "$tmp/state/kbd"
+mkdir -p "$tmp/z4serial/dd/Build/Products"; touch "$tmp/z4serial/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.1 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites phone --phone-workers 1 "$tmp/z4serial" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "26: serial full-suite phone passes: $out"
+for cls in $PHONE_SKIP_LIST; do
+  grep -q -- "-skip-testing:LullUITests/$cls\( \|$\)" "$tmp/state/args" \
+    || fail "26: serial full-suite phone must skip $cls: $(head -n 2 "$tmp/state/args")"
+done
+[ "$(grep -c '^defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false$' "$tmp/state/kbd")" -ge 5 ] \
+  || fail "26: LUL-102 serial keyboard resets preserved (pre-boot + 4 keyboard classes): $(grep -c '^defaults ' "$tmp/state/kbd")"
 
 echo "test-gate.test.sh: all passed"
