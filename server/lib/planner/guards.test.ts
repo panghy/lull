@@ -2058,6 +2058,161 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
     expect(term.referenceAgeDays).toBe(70);
     expect(kept(rows, term.referenceAgeDays)).toEqual(["bedtime"]);
   });
+
+  describe("LUL-129: keep post-bedtime planned feed when logged in same window on either of last 2 nights", () => {
+    type HistoryEvent = {
+      id: string;
+      type: "sleep" | "feed_bottle" | "feed_breast" | "day_start";
+      startAt: Date;
+      endAt: Date | null;
+      deletedAt: Date | null;
+    };
+    const ev = (
+      id: string,
+      type: HistoryEvent["type"],
+      day: number,
+      startHhmm: string,
+      end?: { day: number; hhmm: string } | null,
+      deletedAt: Date | null = null,
+    ): HistoryEvent => ({
+      id,
+      type,
+      startAt: new Date(iso(startHhmm, day)),
+      endAt: end ? new Date(iso(end.hhmm, end.day)) : null,
+      deletedAt,
+    });
+    const runWithHistory = (
+      rows: PlanRow[],
+      events: HistoryEvent[],
+      ageDays: number | null = WEEKS_17,
+      now: Date = BEFORE_BEDTIME,
+    ) =>
+      dropPostBedtimeFeeds(rows, ageDays, {
+        now,
+        timeZone: TIME_ZONE,
+        sleepStarts: openAtLikely(rows),
+        events,
+      } as Parameters<typeof dropPostBedtimeFeeds>[2]);
+
+    it("1. logged feed at bedtime + 1h45 last night keeps tonight's feed and records keptByHistory", () => {
+      const rows = [bedtime, feed("feed-4", "20:15"), feed("feed-n1", "03:30", 9)];
+      const events = [
+        ev("sleep-y", "sleep", 7, "19:00", { day: 8, hhmm: "06:30" }),
+        ev("feed-y", "feed_bottle", 7, "20:45", { day: 7, hhmm: "20:55" }),
+      ];
+      const result = runWithHistory(rows, events) as ReturnType<typeof dropPostBedtimeFeeds> & {
+        keptByHistory?: { rowId: string; detail: string }[];
+      };
+      expect(result.rows.map((r) => r.id)).toEqual(["bedtime", "feed-4", "feed-n1"]);
+      expect(result.dropped).toEqual([]);
+      expect(result.keptByHistory).toEqual([
+        { rowId: "feed-4", detail: expect.stringMatching(/feed-4 at 20:15/) },
+      ]);
+    });
+
+    it("2. logged feed two nights ago only keeps tonight's feed", () => {
+      const rows = [bedtime, feed("feed-4", "20:15"), feed("feed-n1", "03:30", 9)];
+      const events = [
+        ev("sleep-2n", "sleep", 6, "19:30", { day: 7, hhmm: "06:30" }),
+        ev("feed-2n", "feed_breast", 6, "21:00", { day: 6, hhmm: "21:15" }),
+        ev("sleep-y", "sleep", 7, "19:15", { day: 8, hhmm: "06:30" }),
+      ];
+      const result = runWithHistory(rows, events) as ReturnType<typeof dropPostBedtimeFeeds> & {
+        keptByHistory?: { rowId: string; detail: string }[];
+      };
+      expect(result.rows.map((r) => r.id)).toEqual(["bedtime", "feed-4", "feed-n1"]);
+      expect(result.dropped).toEqual([]);
+      expect(result.keptByHistory).toHaveLength(1);
+    });
+
+    it("3. logged feed three nights ago only is still dropped", () => {
+      const rows = [bedtime, feed("feed-4", "20:15"), feed("feed-n1", "03:30", 9)];
+      const events = [
+        ev("sleep-3n", "sleep", 5, "19:15", { day: 6, hhmm: "06:30" }),
+        ev("feed-3n", "feed_bottle", 5, "21:00", { day: 5, hhmm: "21:10" }),
+      ];
+      const result = runWithHistory(rows, events);
+      expect(result.rows.map((r) => r.id)).toEqual(["bedtime", "feed-n1"]);
+      expect(result.dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+    });
+
+    it("4. no logs keeps existing LUL-117 drop behavior", () => {
+      const rows = [bedtime, feed("feed-4", "20:15")];
+      const result = runWithHistory(rows, []);
+      expect(result.rows.map((r) => r.id)).toEqual(["bedtime"]);
+      expect(result.dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+    });
+
+    it("5. deleted feed in window on last night does not count and tonight's feed is dropped", () => {
+      const rows = [bedtime, feed("feed-4", "20:15")];
+      const events = [
+        ev("sleep-y", "sleep", 7, "19:00", { day: 8, hhmm: "06:30" }),
+        ev("feed-y-del", "feed_bottle", 7, "20:45", { day: 7, hhmm: "20:55" }, new Date(iso("20:56", 7))),
+      ];
+      const result = runWithHistory(rows, events);
+      expect(result.rows.map((r) => r.id)).toEqual(["bedtime"]);
+      expect(result.dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+    });
+
+    it("6. feed just outside window (bedtime + 10 min or bedtime + 2h05 with no dream feed) is dropped", () => {
+      const rows = [bedtime, feed("feed-4", "20:15")];
+      const tooEarly = [
+        ev("sleep-y", "sleep", 7, "19:00", { day: 8, hhmm: "06:30" }),
+        ev("feed-early", "feed_bottle", 7, "19:10", { day: 7, hhmm: "19:20" }),
+      ];
+      expect(runWithHistory(rows, tooEarly).dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+
+      const tooLate = [
+        ev("sleep-y", "sleep", 7, "19:00", { day: 8, hhmm: "06:30" }),
+        ev("feed-late", "feed_bottle", 7, "21:05", { day: 7, hhmm: "21:15" }),
+      ];
+      expect(runWithHistory(rows, tooLate).dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+    });
+
+    it("7. night with no logged bedtime does not count", () => {
+      const rows = [bedtime, feed("feed-4", "20:15")];
+      const events = [
+        // Daytime nap only, no night bedtime sleep on Dec 7.
+        ev("nap-y", "sleep", 7, "14:00", { day: 7, hhmm: "15:15" }),
+        ev("feed-y", "feed_bottle", 7, "20:45", { day: 7, hhmm: "20:55" }),
+      ];
+      const result = runWithHistory(rows, events);
+      expect(result.rows.map((r) => r.id)).toEqual(["bedtime"]);
+      expect(result.dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+    });
+
+    it("with a dream feed within 5h, matches the bedtime + 15m to dream feed window on prior nights", () => {
+      // Tonight bedtime 19:15, dream feed 22:30 (+3h15). Planned regular feed at 21:45 is inside.
+      const rows = [bedtime, feed("feed-4", "21:45"), dreamFeed];
+      // Last night bedtime 19:00, feed logged at 21:30 (+2h30: > 2h, but < 3h15 dream-feed span) -> kept!
+      const withFeed = [
+        ev("sleep-y", "sleep", 7, "19:00", { day: 8, hhmm: "06:30" }),
+        ev("feed-y", "feed_bottle", 7, "21:30", { day: 7, hhmm: "21:40" }),
+      ];
+      const keptResult = runWithHistory(rows, withFeed);
+      expect(keptResult.rows.map((r) => r.id)).toEqual(["bedtime", "feed-4", "dream-feed"]);
+      expect(keptResult.dropped).toEqual([]);
+
+      // Last night only had the dream feed itself at 22:15 (+3h15 = exact boundary) -> does NOT count -> dropped!
+      const dreamOnly = [
+        ev("sleep-y", "sleep", 7, "19:00", { day: 8, hhmm: "06:30" }),
+        ev("feed-df", "feed_bottle", 7, "22:15", { day: 7, hhmm: "22:25" }),
+      ];
+      const droppedResult = runWithHistory(rows, dreamOnly);
+      expect(droppedResult.rows.map((r) => r.id)).toEqual(["bedtime", "dream-feed"]);
+      expect(droppedResult.dropped.map((d) => d.rowId)).toEqual(["feed-4"]);
+    });
+
+    it("newborn path (<= 56 days) stays completely unchanged", () => {
+      const rows = [bedtime, feed("feed-4", "20:15")];
+      const result = runWithHistory(rows, [], 56) as ReturnType<typeof dropPostBedtimeFeeds> & {
+        keptByHistory?: { rowId: string; detail: string }[];
+      };
+      expect(result.rows).toBe(rows);
+      expect(result.dropped).toEqual([]);
+      expect(result.keptByHistory).toEqual([]);
+    });
+  });
 });
 
 describe("LUL-137 internal field leak guard", () => {

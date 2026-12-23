@@ -15,7 +15,7 @@
  * day, the server asks it once and then repairs the plan itself.
  */
 import { and, eq, isNull } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { event as eventTable, llmCall } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
@@ -931,6 +931,54 @@ describe("LUL-121 case 8: a 10-week-old asleep at 22:00, no dream feed", () => {
       ["feed-n1", utc("03:30")],
     ]);
     expect((await validations(ctx, session.family.id)).join(";")).not.toMatch(/post_bedtime_feed_dropped/);
+  });
+
+  it("LUL-129: keeps post-bedtime planned feed when a feed was logged at bedtime + 1h45 last night, logging kept_by_history only", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const session = await ctx.signInReady({ birthDate: bornDaysAgo(119) });
+      // Last night (day -2): bedtime 19:00 -> 06:30, bottle logged at 20:45 (bedtime + 1h45).
+      const lastNightSleep = event("sleep", at("19:00", -2), {}, at("06:30", -1));
+      const lastNightFeed = event(
+        "feed_bottle",
+        at("20:45", -2),
+        { milk: "formula", offeredMl: 120, takenMl: 120 },
+        at("20:55", -2),
+      );
+      // Tonight (day -1): asleep at 19:15; model plans a regular feed at 20:15 (bedtime + 1h).
+      const tonightSleep = event("sleep", at("19:15", -1), {}, null);
+      const rows = [
+        nightRow(tonightSleep),
+        row("feed-4", "feed", at("20:00", -1), at("20:15", -1), at("20:30", -1), "Regular evening top-up."),
+        row("feed-n1", "feed", at("03:15"), at("03:30"), at("03:45"), "Usual night feed."),
+        ...NEXT_DAY,
+      ];
+      const line = "Asleep since 7:15 PM. Next feed around 8:15 PM.";
+      const { plan: made } = await backfill(
+        ctx,
+        session.token,
+        utc("19:40", -1),
+        [lastNightSleep, lastNightFeed, tonightSleep],
+        [calls(plan(rows, line), gradient("bedtime", MORNING), reply(line))],
+      );
+
+      expect(made.status).toBe("fresh");
+      expect(made.rows.map((r) => r.id)).toContain("feed-4");
+      const allValidations = (await validations(ctx, session.family.id)).join(";");
+      expect(allValidations).toMatch(/kept_by_history: feed-4 /);
+      expect(allValidations).not.toMatch(/post_bedtime_feed_dropped/);
+
+      const infoText = JSON.stringify(info.mock.calls);
+      expect(infoText).toContain("kept_by_history");
+      expect(infoText).toContain("feed-4");
+      expect(infoText).not.toContain(session.baby.name);
+      expect(infoText).not.toContain(session.family.id);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("post_bedtime_feed_dropped");
+    } finally {
+      info.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
 
