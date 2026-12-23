@@ -30,14 +30,15 @@
  * The age is the one the reference ranges are read for: the corrected age for a baby born more
  * than 3 weeks early (age.ts), the age from birth otherwise.
  */
-import type { FeedingType } from "../db/schema";
+import type { FeedingType, VolumeUnit } from "../db/schema";
 import { pronounForms, type Pronoun } from "../pronoun";
 import type { EventRow } from "../serialize";
 import { localParts } from "../time";
-import { MAX_PLAN_ROWS } from "../tools/schemas";
+import { MAX_PLAN_ROWS, type FeedMethod } from "../tools/schemas";
 
 import type { AgeReferenceRow } from "./age";
 import type { PlanRow } from "./types";
+import { BOTTLE_VOLUME_LOOKBACK_MS, estimateBottleVolumeMl } from "./volume";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -112,6 +113,14 @@ export interface NewbornFeedPlan {
   /** The baby's name, or null when none is given, and the family's time zone: for a reason a parent reads. */
   babyName: string | null;
   timeZone: string;
+  /** Baby's feeding types (LUL-137: drives method and volume on server-synthesized rows). */
+  feedingTypes: readonly FeedingType[];
+  /** Family's volume display unit for rounding synthesized bottle volumes (LUL-137). */
+  volumeUnit: VolumeUnit;
+  /** Estimated bottle volume range from >= 3 bottles in the last 7 days, or undefined (LUL-137). */
+  bottleVolumeMl?: { min: number; max: number };
+  /** Non-deleted milk feeds logged in `[now - 7d, now]` for mixed-baby pattern inference (LUL-137). */
+  recentMilkFeeds: readonly EventRow[];
 }
 
 const isMilkFeed = (ev: EventRow) =>
@@ -152,11 +161,14 @@ export function newbornFeedPlan(input: {
   reference: Pick<AgeReferenceRow, "napLengthMin" | "nightSleepHours"> | null | undefined;
   feedingTypes: readonly FeedingType[];
   events: EventRow[];
+  /** Non-deleted milk feeds from `[now - 7d, now]`; defaults to `input.events`. */
+  recentMilkFeeds?: readonly EventRow[];
   now: Date;
   /** When the plan in force was made. Null or left out: no plan is in force. */
   planMadeAt?: Date | null;
   babyName?: string | null;
   timeZone?: string;
+  volumeUnit?: VolumeUnit;
 }): NewbornFeedPlan | null {
   const band = newbornFeedBand(input.referenceAgeDays);
   if (!band || !input.reference) return null;
@@ -182,6 +194,13 @@ export function newbornFeedPlan(input: {
     const entered = (ev as { createdAt?: unknown }).createdAt;
     return ev.startAt.getTime() > at || (entered instanceof Date && entered.getTime() > at);
   };
+  const volumeUnit = input.volumeUnit ?? "ml";
+  const nowMs = input.now.getTime();
+  const since7d = nowMs - BOTTLE_VOLUME_LOOKBACK_MS;
+  const recentMilkFeeds = (input.recentMilkFeeds ?? input.events).filter(
+    (ev) => isMilkFeed(ev) && ev.startAt.getTime() >= since7d && ev.startAt.getTime() <= nowMs,
+  );
+  const bottleVolumeMl = estimateBottleVolumeMl(recentMilkFeeds, input.now, volumeUnit);
   return {
     band,
     now: input.now,
@@ -193,6 +212,10 @@ export function newbornFeedPlan(input: {
     keepTimes: madeMs !== null && !input.events.some((ev) => isMilkFeed(ev) && loggedAfter(ev, madeMs)),
     babyName: input.babyName?.trim() || null,
     timeZone: input.timeZone ?? "UTC",
+    feedingTypes: [...input.feedingTypes],
+    volumeUnit,
+    ...(bottleVolumeMl ? { bottleVolumeMl } : {}),
+    recentMilkFeeds,
   };
 }
 
@@ -392,6 +415,72 @@ function napSpans(rows: PlanRow[], plan: NewbornFeedPlan): Span[] {
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
 
+/** Local minute-of-day (0..1439) for an instant in `timeZone`. */
+function localMinuteOfDay(ms: number, timeZone: string): number {
+  const parts = localParts(new Date(ms), timeZone);
+  return parts.hour * 60 + parts.minute;
+}
+
+/**
+ * Determines the `method` (`"breast"` | `"bottle"` | undefined) for a server-synthesized newborn
+ * feed at `at` (LUL-137):
+ * - Nursing-only (`breast` without `pumped` or `formula`): `"breast"` (always time-only).
+ * - Bottle-only (`pumped` / `formula` without `breast`): `"bottle"`.
+ * - Mixed (`breast` plus `pumped` / `formula`): infers from logged milk feeds in the same
+ *   day/night bucket, falling back to unanimous history when the target bucket has no logs.
+ */
+function methodForNewbornFeed(
+  plan: NewbornFeedPlan,
+  at: number,
+  night: { from: number; to: number } | null,
+): FeedMethod | undefined {
+  const hasBreast = plan.feedingTypes.includes("breast");
+  const hasBottle = plan.feedingTypes.includes("pumped") || plan.feedingTypes.includes("formula");
+  if (hasBreast && !hasBottle) return "breast";
+  if (hasBottle && !hasBreast) return "bottle";
+  if (!hasBreast || !hasBottle || plan.recentMilkFeeds.length === 0) return undefined;
+
+  const targetInNight =
+    night !== null
+      ? at > night.from && at <= night.to
+      : (() => {
+          const hour = localParts(new Date(at), plan.timeZone).hour;
+          return hour >= 20 || hour < 6;
+        })();
+
+  const evInNight = (ev: EventRow): boolean => {
+    if (night !== null) {
+      const fromMin = localMinuteOfDay(night.from, plan.timeZone);
+      const toMin = localMinuteOfDay(night.to, plan.timeZone);
+      const evMin = localMinuteOfDay(ev.startAt.getTime(), plan.timeZone);
+      return fromMin > toMin ? evMin >= fromMin || evMin <= toMin : evMin >= fromMin && evMin <= toMin;
+    }
+    const hour = localParts(ev.startAt, plan.timeZone).hour;
+    return hour >= 20 || hour < 6;
+  };
+
+  let bucketBreast = 0;
+  let bucketBottle = 0;
+  let totalBreast = 0;
+  let totalBottle = 0;
+  for (const ev of plan.recentMilkFeeds) {
+    const isBottle = ev.type === "feed_bottle";
+    if (isBottle) totalBottle += 1;
+    else totalBreast += 1;
+    if (evInNight(ev) === targetInNight) {
+      if (isBottle) bucketBottle += 1;
+      else bucketBreast += 1;
+    }
+  }
+  if (bucketBreast > bucketBottle) return "breast";
+  if (bucketBottle > bucketBreast) return "bottle";
+  if (bucketBreast === 0 && bucketBottle === 0) {
+    if (totalBreast > 0 && totalBottle === 0) return "breast";
+    if (totalBottle > 0 && totalBreast === 0) return "bottle";
+  }
+  return undefined;
+}
+
 /**
  * Plans the feeds a newborn's plan is missing for the 24 h from now: one every `spacingMs`
  * by day and every `nightSpacingMs` in the night, from the last logged feed (from now when none
@@ -464,17 +553,36 @@ export function fillNewbornFeeds(
     to > nowMs && (row.kind !== "dream_feed" || inNight(to) || !inNight(Date.parse(row.likely)));
   /** `row`, a feed of the model, planned earlier: at `to`, with its window, method and amount. */
   const moveEarlier = (row: PlanRow, to: number): void => {
-    const delta = to - Date.parse(row.likely);
-    const { dueAt: _dueAt, ...rest } = row;
+    const current = moved.get(row.id) ?? row;
+    const delta = to - Date.parse(current.likely);
+    const { dueAt: _dueAt, ...rest } = current;
     moved.set(row.id, {
       ...rest,
-      earliest: new Date(Math.max(nowMs, Date.parse(row.earliest) + delta)).toISOString(),
+      earliest: new Date(Math.max(nowMs, Date.parse(current.earliest) + delta)).toISOString(),
       likely: new Date(to).toISOString(),
-      latest: new Date(Date.parse(row.latest) + delta).toISOString(),
+      latest: new Date(Date.parse(current.latest) + delta).toISOString(),
       why: movedFeedWhy(band, inNight(to)),
     });
   };
   const moved = new Map<string, PlanRow>();
+  // LUL-137: nursing rows (method === "breast") are always time-only; strip any volumeMl defensively.
+  for (const row of rows) {
+    if (isAnyFeed(row) && row.method === "breast" && row.volumeMl !== undefined) {
+      const { volumeMl: _stripped, ...clean } = row;
+      moved.set(row.id, clean);
+    }
+  }
+  const feedFieldsAt = (at: number): Pick<PlanRow, "method" | "volumeMl"> => {
+    const method = methodForNewbornFeed(plan, at, night);
+    if (method === "breast") return { method: "breast" };
+    if (method === "bottle") {
+      return {
+        method: "bottle",
+        ...(plan.bottleVolumeMl ? { volumeMl: plan.bottleVolumeMl } : {}),
+      };
+    }
+    return {};
+  };
 
   const ids = new Set(rows.map((row) => row.id));
   /**
@@ -504,6 +612,23 @@ export function fillNewbornFeeds(
     const was = before.find((row) => !ids.has(row.id) && Math.abs(dueMs(row) - at) < SAME_SLOT_MS);
     if (was) {
       ids.add(was.id);
+      if (isServerFeed(was)) {
+        const { method: _oldMethod, volumeMl: _oldVolume, ...rest } = was;
+        const nextFields = feedFieldsAt(at);
+        const sameMethod = was.method === nextFields.method;
+        const sameVolume =
+          was.volumeMl === nextFields.volumeMl ||
+          (was.volumeMl !== undefined &&
+            nextFields.volumeMl !== undefined &&
+            was.volumeMl.min === nextFields.volumeMl.min &&
+            was.volumeMl.max === nextFields.volumeMl.max);
+        if (sameMethod && sameVolume) return was;
+        return { ...rest, ...nextFields };
+      }
+      if ((was.method === "breast" || !plan.bottleVolumeMl) && was.volumeMl !== undefined) {
+        const { volumeMl: _stripped, ...clean } = was;
+        return clean;
+      }
       return was;
     }
     return {
@@ -512,6 +637,7 @@ export function fillNewbornFeeds(
       earliest: new Date(at > nowMs ? Math.max(nowMs, at - WINDOW_MS) : at - WINDOW_MS).toISOString(),
       likely: new Date(at).toISOString(),
       latest: new Date(at + WINDOW_MS).toISOString(),
+      ...feedFieldsAt(at),
       why: NEWBORN_FEED_WHY,
       confidence: plan.basis === "logged_feeds" ? "medium" : "low",
     };
@@ -572,7 +698,7 @@ export function fillNewbornFeeds(
       const at = dueMs(row);
       if (!isFeed(row) || isOverdueFeed(row) || answered(row)) continue;
       if (!(row.dueNow === true || at <= nowMs) || at < saidTimes[0]! - SAME_SLOT_MS) continue;
-      moved.set(row.id, { ...row, why: overdueFeedWhy(plan, inNight(at)) });
+      moved.set(row.id, { ...(moved.get(row.id) ?? row), why: overdueFeedWhy(plan, inNight(at)) });
     }
   }
   /** What the feeds are counted from: the last logged feed, or the feed said once since. */
@@ -605,6 +731,7 @@ export function fillNewbornFeeds(
     earliest: new Date(nowMs).toISOString(),
     likely: new Date(nowMs).toISOString(),
     latest: new Date(nowMs + WINDOW_MS).toISOString(),
+    ...feedFieldsAt(nowMs),
     why: overdueFeedWhy(plan, inNight(nowMs)),
     confidence: "medium",
   });

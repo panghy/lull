@@ -2059,3 +2059,13 @@ describe("LUL-117: no regular awake feed between bedtime and the first night fee
     expect(kept(rows, term.referenceAgeDays)).toEqual(["bedtime"]);
   });
 });
+
+describe("LUL-137 internal field leak guard", () => {
+  it("catches bottleHistoryLast7d, estimatedVolumeMl, and estimatedVolumeOz in parent-facing text", () => {
+    expect(findInternalLeak("Based on bottleHistoryLast7d, offer a bottle.")).toBe(
+      "bottleHistoryLast7d",
+    );
+    expect(findInternalLeak("Her estimatedVolumeMl is 115 to 120.")).toBe("estimatedVolumeMl");
+    expect(findInternalLeak("Her estimatedVolumeOz is 4 oz.")).toBe("estimatedVolumeOz");
+  });
+});

@@ -1,6 +1,8 @@
 /**
  * Regression tests for the findings of the review of PR #6. Each `describe` names the finding.
  */
+import { randomUUID } from "node:crypto";
+
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
@@ -518,8 +520,9 @@ describe("S7: the replayed history stays small", () => {
     const last = requests.at(-1)!;
     // The reviewer measured 101 KB at the 40th call. It must stay far below that. (LUL-82: the
     // statusLine rule took the request just past 40 000 bytes; LUL-142: wakeWindows/feedGaps
-    // totals and prompt bullet took it to ~40 900 bytes.)
-    expect(bytes(last)).toBeLessThan(41_500);
+    // totals and prompt bullet took it to ~40 900 bytes; LUL-137: feedingTypes/volume prompt
+    // rules and bottleHistoryLast7d took it to ~41 500 bytes.)
+    expect(bytes(last)).toBeLessThan(42_100);
     // Only the single newest turn still carries tool calls...
     const withCalls = last.filter((m) => m.tool_calls !== undefined);
     expect(withCalls).toHaveLength(1);
@@ -1183,6 +1186,20 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
   it("sends confidence as one of three words and volumeMl as a pair of numbers", async () => {
     // The app once decoded both as plain numbers; this pins what goes over the wire.
     const session = await ctx.signInReady();
+    await ctx.db.insert(eventTable).values(
+      [3, 4, 5].map((daysAgo) => {
+        const ts = new Date(utc("10:00", -daysAgo));
+        return {
+          id: randomUUID(),
+          babyId: session.baby.id,
+          type: "feed_bottle" as const,
+          startAt: ts,
+          payload: { milk: "formula", takenMl: 120 },
+          updatedAt: ts,
+          rev: 0,
+        };
+      }),
+    );
     await request("PATCH", "/api/baby", { token: session.token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(
@@ -1212,7 +1229,8 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
         undefined,
         undefined,
         undefined,
-        { min: 90, max: 130.5 },
+        // LUL-137: ml volumes round to the nearest 5 ml while remaining a { min, max } pair.
+        { min: 90, max: 130 },
       ]);
     }
     // Anything else is refused before it can reach the app.

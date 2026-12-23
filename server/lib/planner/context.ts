@@ -3,7 +3,7 @@
  * 24 hours in full, yesterday's summary and the current plan. The model pulls older data
  * with the read tools.
  */
-import { and, asc, desc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
 
 import { babyNotFound, findBabyById, findFamily } from "../account";
 import type { Db } from "../db/client";
@@ -29,7 +29,14 @@ import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
 import type { DecisionRecord, PlanRow } from "./types";
-import { formatVolume, formatVolumeRange, mlToOz } from "./volume";
+import {
+  BOTTLE_VOLUME_LOOKBACK_MS,
+  countRecentBottles,
+  estimateBottleVolumeMl,
+  formatVolume,
+  formatVolumeRange,
+  mlToOz,
+} from "./volume";
 
 /** Events are loaded this far back: enough for yesterday's summary and its night before. */
 const LOAD_HOURS = 66;
@@ -45,6 +52,8 @@ export interface PlanningContext {
   reference: { row: AgeReferenceRow; next4Weeks: AgeReferenceRow[] } | null;
   /** Events of the last days, deleted ones left out, oldest first. */
   events: EventRow[];
+  /** Non-deleted milk feeds (`feed_bottle` / `feed_breast`) in `[now - 7d, now]`, oldest first (LUL-137). */
+  recentMilkFeeds?: EventRow[];
   /** Highest event `rev` of this baby (including edits and deletions) when this context was read. */
   logRev: number;
   /**
@@ -96,6 +105,20 @@ export async function loadContext(
       ),
     )
     .orderBy(asc(event.startAt));
+  const sevenDaysAgo = new Date(now.getTime() - BOTTLE_VOLUME_LOOKBACK_MS);
+  const recentMilkFeeds = await db
+    .select()
+    .from(event)
+    .where(
+      and(
+        eq(event.babyId, babyRow.id),
+        inArray(event.type, ["feed_bottle", "feed_breast"]),
+        isNull(event.deletedAt),
+        gte(event.startAt, sevenDaysAgo),
+        lte(event.startAt, now),
+      ),
+    )
+    .orderBy(asc(event.startAt));
   const activeStatuses = await db
     .select()
     .from(event)
@@ -135,6 +158,7 @@ export async function loadContext(
     age,
     reference: age ? ageReference(age.referenceAgeDays) : null,
     events,
+    recentMilkFeeds,
     logRev: latestRev?.rev ?? 0,
     night: effectiveNight,
     day: dayState(events, now, timeZone, effectiveNight),
@@ -296,6 +320,34 @@ export function dreamFeedContextLine(preference: DreamFeedPreference | null): st
 }
 
 /**
+ * Merges 7-day milk feed history from `context.recentMilkFeeds` (falling back to `context.events`
+ * for unit tests without `recentMilkFeeds`) with any live events written/deleted during a turn.
+ */
+export function mergeRecentMilkFeeds(
+  context: Pick<PlanningContext, "events" | "recentMilkFeeds">,
+  liveEvents?: readonly EventRow[],
+): EventRow[] {
+  const base = context.recentMilkFeeds ?? context.events;
+  if (!liveEvents || liveEvents === context.events) {
+    return base.filter(
+      (ev) => ev.deletedAt === null && (ev.type === "feed_bottle" || ev.type === "feed_breast"),
+    );
+  }
+  const byId = new Map<string, EventRow>();
+  for (const ev of base) {
+    if (ev.type === "feed_bottle" || ev.type === "feed_breast") byId.set(ev.id, ev);
+  }
+  for (const ev of liveEvents) {
+    if (ev.type === "feed_bottle" || ev.type === "feed_breast" || byId.has(ev.id)) {
+      byId.set(ev.id, ev);
+    }
+  }
+  return [...byId.values()]
+    .filter((ev) => ev.deletedAt === null && (ev.type === "feed_bottle" || ev.type === "feed_breast"))
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+}
+
+/**
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
  */
@@ -310,10 +362,12 @@ export function newbornFeedPlanOf(
     reference: context.reference?.row,
     feedingTypes: context.baby.feedingTypes,
     events,
+    recentMilkFeeds: mergeRecentMilkFeeds(context, events),
     now,
     planMadeAt: context.plan?.createdAt ?? null,
     babyName: context.baby.name,
     timeZone: context.timeZone,
+    volumeUnit: context.volumeUnit ?? context.family?.volumeUnit ?? "ml",
   });
 }
 
@@ -323,6 +377,9 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
   const local = localParts(now, timeZone);
   const dayAgo = now.getTime() - 24 * 3_600_000;
   const newborn = newbornFeedPlanOf(context, context.events, now);
+  const recentMilk = mergeRecentMilkFeeds(context);
+  const recentBottleCount = countRecentBottles(recentMilk, now);
+  const estimatedBottleVolume = estimateBottleVolumeMl(recentMilk, now, volumeUnit);
   const recent = context.events.filter(
     (row) => row.startAt.getTime() >= dayAgo || row.endAt === null || row.endAt.getTime() >= dayAgo,
   );
@@ -363,6 +420,27 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     // LUL-114: only for a baby of up to 8 weeks. Older babies' context is as it was.
     ...(newborn ? { newbornFeeds: newbornFeedsForModel(newborn) } : {}),
     volumeUnit,
+    bottleHistoryLast7d: {
+      count: recentBottleCount,
+      ...(estimatedBottleVolume
+        ? {
+            estimatedVolumeMl: estimatedBottleVolume,
+            ...(volumeUnit === "oz"
+              ? {
+                  estimatedVolumeOz: {
+                    min: mlToOz(estimatedBottleVolume.min),
+                    max: mlToOz(estimatedBottleVolume.max),
+                  },
+                  estimatedVolume: formatVolumeRange(
+                    estimatedBottleVolume.min,
+                    estimatedBottleVolume.max,
+                    "oz",
+                  ),
+                }
+              : {}),
+          }
+        : {}),
+    },
     profile: {
       facts: context.facts,
       activeStatuses: context.activeStatuses.map((status) => ({

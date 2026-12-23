@@ -1006,3 +1006,203 @@ describe("P&D's conditions: the hour after a feed comes due, and the handover at
     }
   });
 });
+
+describe("LUL-137: feedingTypes method, pumped breast-milk spacing, bottle volumes, and mixed patterns", () => {
+  const DAY_MIN = 24 * 60;
+  const bottleWith = (minutes: number, takenMl: number): EventRow =>
+    logged("feed_bottle", minutes, { payload: { takenMl } });
+  const breastAt = (minutes: number): EventRow =>
+    logged("feed_breast", minutes, { payload: { sides: ["left"] } });
+
+  it("pumped-only newborn gets breast-milk spacing (low) + method: bottle + rounded volumeMl only once >= 3 bottles in 7d", () => {
+    const twoBottles = [bottleWith(-4 * DAY_MIN, 112), bottleWith(-60, 118)];
+    const planUnder = newbornFeedPlan({
+      referenceAgeDays: 5,
+      reference: referenceRow(5),
+      feedingTypes: ["pumped"],
+      events: twoBottles,
+      recentMilkFeeds: twoBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    expect(planUnder.spacingMs).toBe(120 * MIN);
+    const rowsUnder = fillNewbornFeeds(EVENING, planUnder);
+    expect(feeds(rowsUnder).length).toBeGreaterThan(0);
+    for (const row of feeds(rowsUnder)) {
+      expect(row.method).toBe("bottle");
+      expect(row.volumeMl).toBeUndefined();
+      expect(row.why ?? "").not.toMatch(/breast milk|formula/i);
+    }
+
+    const threeBottles = [
+      bottleWith(-6 * DAY_MIN, 112),
+      bottleWith(-3 * DAY_MIN, 118),
+      bottleWith(-60, 123),
+    ];
+    const planReady = newbornFeedPlan({
+      referenceAgeDays: 40,
+      reference: referenceRow(40),
+      feedingTypes: ["pumped"],
+      events: [threeBottles[2]!],
+      recentMilkFeeds: threeBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    expect(planReady.spacingMs).toBe(150 * MIN);
+    const rowsReady = fillNewbornFeeds(EVENING, planReady);
+    for (const row of feeds(rowsReady)) {
+      expect(row.method).toBe("bottle");
+      expect(row.volumeMl).toEqual({ min: 115, max: 120 });
+      expect(row.why ?? "").not.toMatch(/breast milk|formula/i);
+    }
+  });
+
+  it("formula-only newborn gets longer spacing (high) + method: bottle + 0.5 oz snapped volumeMl in oz mode", () => {
+    const threeOz = [
+      bottleWith(-5 * DAY_MIN, 118),
+      bottleWith(-2 * DAY_MIN, 133),
+      bottleWith(-60, 148),
+    ];
+    const plan = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["formula"],
+      events: [threeOz[2]!],
+      recentMilkFeeds: threeOz,
+      now: NOW,
+      volumeUnit: "oz",
+    })!;
+    expect(plan.spacingMs).toBe(180 * MIN);
+    const rows = fillNewbornFeeds(EVENING, plan);
+    for (const row of feeds(rows)) {
+      expect(row.method).toBe("bottle");
+      expect(row.volumeMl).toEqual({ min: 118, max: 148 });
+      expect(row.why ?? "").not.toMatch(/breast milk|formula/i);
+    }
+  });
+
+  it("nursing-only newborn gets breast-milk spacing (low) + method: breast + NO volumeMl even if bottles exist, and strips volumeMl on model breast rows", () => {
+    const threeBottles = [bottleWith(-300, 110), bottleWith(-160, 115), bottleWith(-20, 120)];
+    const plan = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["breast"],
+      events: threeBottles,
+      recentMilkFeeds: threeBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    // Logged history median still wins once >= 3 feeds logged in 24 h.
+    expect(plan.spacingMs).toBe(140 * MIN);
+    expect(plan.basis).toBe("logged_feeds");
+
+    const modelBreastWithBadVol = feed("feed-model", 120, {
+      method: "breast",
+      volumeMl: { min: 100, max: 120 },
+    });
+    const rows = fillNewbornFeeds([...EVENING, modelBreastWithBadVol], plan);
+    for (const row of feeds(rows)) {
+      expect(row.method).toBe("breast");
+      expect(row.volumeMl).toBeUndefined();
+    }
+  });
+
+  it("mixed baby follows logged day/night pattern (nursing by day, bottle at night) and preserves model method", () => {
+    // NOW is 2026-12-09T00:00Z = 19:00 America/New_York.
+    // EVENING bedtime is at +210 min (22:30 NY) to +690 min (06:30 NY).
+    // Log nursing during the day (09:00, 12:00, 15:00 NY = -600, -420, -240 min)
+    // and bottles at night (yesterday 23:00, 02:00, 05:00 NY = -1200, -1020, -840 min).
+    const history = [
+      bottleWith(-1200, 110),
+      bottleWith(-1020, 115),
+      bottleWith(-840, 120),
+      breastAt(-600),
+      breastAt(-420),
+      breastAt(-240),
+    ];
+    const plan = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["breast", "formula"],
+      events: history,
+      recentMilkFeeds: history,
+      now: NOW,
+      timeZone: "America/New_York",
+      volumeUnit: "ml",
+    })!;
+    const rows = fillNewbornFeeds(EVENING, plan);
+    const dayFeeds = feeds(rows).filter((r) => !r.id.startsWith("feed-n"));
+    const nightFeeds = feeds(rows).filter((r) => r.id.startsWith("feed-n"));
+    expect(dayFeeds.length).toBeGreaterThan(0);
+    expect(nightFeeds.length).toBeGreaterThan(0);
+    for (const row of dayFeeds) {
+      expect(row.method).toBe("breast");
+      expect(row.volumeMl).toBeUndefined();
+    }
+    for (const row of nightFeeds) {
+      expect(row.method).toBe("bottle");
+      expect(row.volumeMl).toEqual({ min: 115, max: 120 });
+    }
+  });
+
+  it("mixed baby with no logged pattern leaves method undefined and preserves model-planned method", () => {
+    const plan = newbornFeedPlan({
+      referenceAgeDays: 5,
+      reference: referenceRow(5),
+      feedingTypes: ["breast", "pumped"],
+      events: [],
+      now: NOW,
+    })!;
+    const modelRow = feed("feed-model", 120, { method: "bottle" });
+    const rows = fillNewbornFeeds([...EVENING, modelRow], plan);
+    expect(feeds(rows).find((r) => r.id === "feed-model")?.method).toBe("bottle");
+    for (const row of feeds(rows).filter((r) => r.id !== "feed-model")) {
+      expect(row.method).toBeUndefined();
+      expect(row.volumeMl).toBeUndefined();
+    }
+  });
+
+  it("recomputes server-synthesized row volumeMl when reusing a previous slot: drops when count falls to 2 and gains when a 3rd bottle unlocks", () => {
+    const threeBottles = [
+      bottleWith(-6 * DAY_MIN, 112),
+      bottleWith(-3 * DAY_MIN, 118),
+      bottleWith(-60, 123),
+    ];
+    const planWith3 = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["pumped"],
+      events: [threeBottles[2]!],
+      recentMilkFeeds: threeBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    const rowsWith3 = fillNewbornFeeds(EVENING, planWith3);
+    const firstSlotId = feeds(rowsWith3)[0]!.id;
+    expect(feeds(rowsWith3)[0]).toMatchObject({ method: "bottle", volumeMl: { min: 115, max: 120 } });
+
+    // (a) Count drops to 2 in 7d (e.g., oldest bottle aged out or deleted): reusing the same slot strips stale volumeMl.
+    const twoBottles = threeBottles.slice(1);
+    const planWith2 = newbornFeedPlan({
+      referenceAgeDays: 20,
+      reference: referenceRow(20),
+      feedingTypes: ["pumped"],
+      events: [twoBottles[1]!],
+      recentMilkFeeds: twoBottles,
+      now: NOW,
+      volumeUnit: "ml",
+    })!;
+    const rowsWith2 = fillNewbornFeeds(EVENING, planWith2, rowsWith3);
+    expect(feeds(rowsWith2)[0]!.id).toBe(firstSlotId);
+    expect(feeds(rowsWith2)[0]!.method).toBe("bottle");
+    expect(feeds(rowsWith2)[0]!.volumeMl).toBeUndefined();
+
+    // (b) A 3rd bottle unlocks (e.g., back-filled 4 days ago, keeping the same slot time): reusing the slot gains volumeMl.
+    const rowsUnlocked = fillNewbornFeeds(EVENING, planWith3, rowsWith2);
+    expect(feeds(rowsUnlocked)[0]!.id).toBe(firstSlotId);
+    expect(feeds(rowsUnlocked)[0]).toMatchObject({
+      method: "bottle",
+      volumeMl: { min: 115, max: 120 },
+    });
+  });
+});
