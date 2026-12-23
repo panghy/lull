@@ -6,7 +6,11 @@ import type { VolumeUnit } from "../db/schema";
 import type { EventRow } from "../serialize";
 import { addDays, instantOfLocal, localParts, minutesBetween } from "../time";
 
-import type { Night } from "./night";
+import {
+  isPostWakingNightSleep,
+  POST_WAKING_NIGHT_WINDOW_MS,
+  type Night,
+} from "./night";
 import { formatOz, sumMlAsOz } from "./volume";
 
 /** A sleep that starts from this local hour, or before `NIGHT_ENDS_HOUR`, is night sleep. */
@@ -16,9 +20,18 @@ const NIGHT_ENDS_HOUR = 5;
 /** A finished sleep shorter than this is a failed attempt, not a sleep. */
 export const MIN_SLEEP_MS = 20 * 60_000;
 
-export function isNightSleep(start: Date, timeZone: string): boolean {
+export function isNightSleep(
+  start: Date,
+  timeZone: string,
+  events?: readonly EventRow[],
+  excludeSleepId?: string,
+): boolean {
   const { hour } = localParts(start, timeZone);
-  return hour >= NIGHT_STARTS_HOUR || hour < NIGHT_ENDS_HOUR;
+  if (hour >= NIGHT_STARTS_HOUR || hour < NIGHT_ENDS_HOUR) return true;
+  if (events && events.length > 0) {
+    return isPostWakingNightSleep(start, events, timeZone, excludeSleepId);
+  }
+  return false;
 }
 
 const live = (events: EventRow[]) => events.filter((event) => event.deletedAt === null);
@@ -70,7 +83,7 @@ export function dayState(
     .reverse()
     .find(
       (sleep) =>
-        isNightSleep(sleep.startAt, timeZone) &&
+        isNightSleep(sleep.startAt, timeZone, allLive, sleep.id) &&
         !isNightSleep(sleep.endAt!, timeZone) &&
         now.getTime() - sleep.endAt!.getTime() <= 18 * 3_600_000 &&
         (openNightStartMs === null || sleep.startAt.getTime() < openNightStartMs) &&
@@ -108,7 +121,7 @@ export function dayState(
         // even when the day started before 05:00.
         return localParts(sleep.startAt, timeZone).hour < NIGHT_STARTS_HOUR;
       }
-      return !isNightSleep(sleep.startAt, timeZone);
+      return !isNightSleep(sleep.startAt, timeZone, allLive, sleep.id);
     }),
   };
 }
@@ -157,12 +170,23 @@ export function dailySummary(
     event.startAt.getTime() >= from && event.startAt.getTime() < to;
   const length = (sleep: EventRow) => minutesBetween(sleep.startAt, sleep.endAt!);
 
-  const naps = sleeps.filter((sleep) => startsIn(sleep, dayOpens, nightOpens));
-  const night = sleeps.filter((sleep) => startsIn(sleep, nightOpens, nightCloses));
+  const isPostWakingForMorning = (sleep: EventRow, morningMs: number) =>
+    sleep.startAt.getTime() >= morningMs &&
+    sleep.startAt.getTime() <= morningMs + POST_WAKING_NIGHT_WINDOW_MS &&
+    isPostWakingNightSleep(sleep.startAt, all, timeZone, sleep.id);
+
+  const naps = sleeps.filter(
+    (sleep) => startsIn(sleep, dayOpens, nightOpens) && !isPostWakingForMorning(sleep, dayOpens),
+  );
+  const night = sleeps.filter(
+    (sleep) =>
+      startsIn(sleep, nightOpens, nightCloses) || isPostWakingForMorning(sleep, nightCloses),
+  );
   // The night before, for the morning wake-up that opens the first wake window.
   const nightBefore = sleeps.filter(
     (sleep) =>
-      sleep.startAt.getTime() < dayOpens && sleep.endAt!.getTime() > dayOpens - 6 * 3_600_000,
+      (sleep.startAt.getTime() < dayOpens && sleep.endAt!.getTime() > dayOpens - 6 * 3_600_000) ||
+      isPostWakingForMorning(sleep, dayOpens),
   );
 
   const wakeWindowsMin: number[] = [];

@@ -120,6 +120,11 @@ export const NIGHT_OPENS_AT = { hour: 18, minute: 30 };
 const NIGHT_BY_THE_HOUR_FROM = 20;
 /** Without a can-wake time in the plan: the night ends with a wake-up from this hour on. */
 export const NIGHT_CLOSES_AT_HOUR = 5;
+/**
+ * Maximum gap after a pre-05:00 night waking for a subsequent sleep to still count as night
+ * sleep (LUL-124, inclusive: `0 <= sleep.start - prevEnd <= 30 min`).
+ */
+export const POST_WAKING_NIGHT_WINDOW_MS = 30 * MINUTE;
 /** The model's "this is the night" is taken for a sleep that starts from this local hour on. */
 const EVENING_FROM_HOUR = 16;
 /** A first sleep shorter than this was a failed attempt, not the start of the night. */
@@ -136,6 +141,74 @@ function nextMorning(after: Date, timeZone: string): number {
   const local = localParts(after, timeZone);
   const date = local.hour < NIGHT_CLOSES_AT_HOUR ? local.date : addDays(local.date, 1);
   return instantOfLocal(date, NIGHT_CLOSES_AT_HOUR, 0, timeZone).getTime();
+}
+
+/**
+ * Finds the preceding live finished night sleep that ended strictly before 05:00 local time
+ * within `POST_WAKING_NIGHT_WINDOW_MS` (30 min, inclusive) before `start`, with no explicit
+ * `day_start` closing the night in between (LUL-124).
+ *
+ * Returns that preceding night sleep when the rule applies, or `null` otherwise.
+ */
+export function postWakingNightPredecessor(
+  start: Date,
+  events: readonly EventRow[],
+  timeZone: string,
+  excludeSleepId?: string,
+): EventRow | null {
+  const startMs = start.getTime();
+  const live = events.filter(
+    (ev) => ev.deletedAt === null && ev.startAt.getTime() <= startMs,
+  );
+  let prev: EventRow | null = null;
+  for (const ev of live) {
+    if (ev.type !== "sleep" || ev.endAt === null) continue;
+    if (excludeSleepId && ev.id === excludeSleepId) continue;
+    const endMs = ev.endAt.getTime();
+    if (endMs <= ev.startAt.getTime() || endMs > startMs) continue;
+    if (!prev || endMs > prev.endAt!.getTime()) {
+      prev = ev;
+    }
+  }
+  if (!prev || !prev.endAt) return null;
+
+  const gapMs = startMs - prev.endAt.getTime();
+  if (gapMs < 0 || gapMs > POST_WAKING_NIGHT_WINDOW_MS) return null;
+
+  const endLocal = localParts(prev.endAt, timeZone);
+  if (endLocal.hour >= NIGHT_CLOSES_AT_HOUR) return null;
+
+  const prevStartMs = prev.startAt.getTime();
+  const closedByDayStart = live.some(
+    (ev) =>
+      ev.type === "day_start" &&
+      ev.startAt.getTime() > prevStartMs &&
+      ev.startAt.getTime() <= startMs,
+  );
+  if (closedByDayStart) return null;
+
+  if (localParts(prev.startAt, timeZone).hour < NIGHT_CLOSES_AT_HOUR) {
+    const morningStartMs = instantOfLocal(endLocal.date, 0, 0, timeZone).getTime();
+    const prevAfterDayStart = live.some(
+      (ev) =>
+        ev.type === "day_start" &&
+        ev.startAt.getTime() >= morningStartMs &&
+        ev.startAt.getTime() <= prevStartMs,
+    );
+    if (prevAfterDayStart) return null;
+  }
+
+  return prev;
+}
+
+/** True when a sleep starting at `start` falls within 30 min of a pre-05:00 night waking (LUL-124). */
+export function isPostWakingNightSleep(
+  start: Date,
+  events: readonly EventRow[],
+  timeZone: string,
+  excludeSleepId?: string,
+): boolean {
+  return postWakingNightPredecessor(start, events, timeZone, excludeSleepId) !== null;
 }
 
 /**
@@ -323,6 +396,7 @@ export function decideNight(input: NightInput): NightState {
       (ev) =>
         ev.startAt.getTime() <= start.getTime() && start.getTime() - ev.startAt.getTime() < 12 * HOUR,
     );
+  const nightEvents: EventRow[] = [...sleeps, ...dayStarts];
   const open = sleeps.filter((sleep) => sleep.endAt === null).at(-1);
   // The plan a sleep began under: this turn may have moved the bedtime.
   const startPlan = (sleep: EventRow) => plannedFor(sleep, input.rowsBefore ?? input.rows);
@@ -365,6 +439,31 @@ export function decideNight(input: NightInput): NightState {
       closedBy = undefined;
     }
   }
+
+  // Anchor sleep for a pre-05:00 night waking (LUL-124): earliest valid non-ruled-out sleep of that night.
+  const anchorForPredecessor = (prevNight: EventRow): EventRow | null => {
+    const closeMs = nextMorning(prevNight.startAt, timeZone);
+    const prevEndMs = prevNight.endAt!.getTime();
+    const candidates = sleeps.filter((s) => {
+      if (!s.endAt) return false;
+      const startMs = s.startAt.getTime();
+      if (startMs > prevNight.startAt.getTime()) return false;
+      if (closeMs - startMs > NIGHT_LASTS_MS) return false;
+      if (s.endAt.getTime() - startMs < MIN_SLEEP_MS) return false;
+      if (
+        dayStarts.some(
+          (ev) => ev.startAt.getTime() > startMs && ev.startAt.getTime() <= prevEndMs,
+        )
+      ) {
+        return false;
+      }
+      return (
+        (!ruledOut.has(s.id) && opensNightByClock(s.startAt, startPlan(s), timeZone)) ||
+        wentPastBedtime(s, s.endAt)
+      );
+    });
+    return candidates[0] ?? null;
+  };
 
   if (night && !night.endedAt) {
     const first = sleeps.find((sleep) => sleep.id === night!.sleepEventId);
@@ -449,24 +548,51 @@ export function decideNight(input: NightInput): NightState {
     const local = localParts(open.startAt, timeZone);
     const evening = local.hour >= EVENING_FROM_HOUR || local.hour < NIGHT_CLOSES_AT_HOUR;
     const afterDayStart = startedAfterDayStart(open.startAt);
-    // The model's tie to the bedtime row, the clock rule, or a sleep that has run into the
-    // night: any of the three opens it. The last one also brings back a night that the
-    // model's nap row has just dropped above: past bedtime the row of a sleep in progress
-    // says nothing (the model keeps that row), and to keep such a sleep a nap the model
-    // moves the bedtime row later.
-    const isNight =
-      (modelTies.get(open.id) === "bedtime" && evening && !afterDayStart) ||
-      (!ruledOut.has(open.id) &&
-        !afterDayStart &&
-        opensNightByClock(open.startAt, startPlan(open), timeZone)) ||
-      ranInto;
-    if (isNight) {
-      night = { sleepEventId: open.id, startedAt: open.startAt.toISOString() };
-      closedBy = undefined;
-      ruledOut.delete(open.id);
-    } else if (recent.has(open.id)) {
-      // Judged by its start, once.
-      ruledOut.add(open.id);
+    const prevNight =
+      !ruledOut.has(open.id) && !afterDayStart
+        ? postWakingNightPredecessor(open.startAt, nightEvents, timeZone, open.id)
+        : null;
+    // The model's tie to the bedtime row, the clock rule, a sleep within 30 min of a pre-5:00
+    // night waking (LUL-124), or a sleep that has run into the night: any opens/continues it.
+    // The last one also brings back a night that the model's nap row has just dropped above:
+    // past bedtime the row of a sleep in progress says nothing (the model keeps that row), and
+    // to keep such a sleep a nap the model moves the bedtime row later.
+    let continued = false;
+    if (prevNight && modelTies.get(open.id) !== "nap") {
+      if (
+        night?.endedAt &&
+        closedBy !== "day_start" &&
+        Date.parse(night.endedAt) === prevNight.endAt!.getTime()
+      ) {
+        night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+        closedBy = undefined;
+        ruledOut.delete(open.id);
+        continued = true;
+      } else {
+        const anchor = anchorForPredecessor(prevNight);
+        if (anchor) {
+          night = { sleepEventId: anchor.id, startedAt: anchor.startAt.toISOString() };
+          closedBy = undefined;
+          ruledOut.delete(open.id);
+          continued = true;
+        }
+      }
+    }
+    if (!continued) {
+      const isNight =
+        (modelTies.get(open.id) === "bedtime" && evening && !afterDayStart) ||
+        (!ruledOut.has(open.id) &&
+          !afterDayStart &&
+          opensNightByClock(open.startAt, startPlan(open), timeZone)) ||
+        ranInto;
+      if (isNight) {
+        night = { sleepEventId: open.id, startedAt: open.startAt.toISOString() };
+        closedBy = undefined;
+        ruledOut.delete(open.id);
+      } else if (recent.has(open.id)) {
+        // Judged by its start, once.
+        ruledOut.add(open.id);
+      }
     }
   }
 
@@ -481,16 +607,43 @@ export function decideNight(input: NightInput): NightState {
   ) {
     const lasted = last.endAt.getTime() - last.startAt.getTime() >= MIN_SLEEP_MS;
     const afterDayStart = startedAfterDayStart(last.startAt);
-    const isNight =
-      lasted &&
-      ((!ruledOut.has(last.id) &&
-        !afterDayStart &&
-        opensNightByClock(last.startAt, startPlan(last), timeZone)) ||
-        wentPastBedtime(last, last.endAt));
-    if (isNight) {
-      night = { sleepEventId: last.id, startedAt: last.startAt.toISOString() };
-      closedBy = undefined;
-      ruledOut.delete(last.id);
+    const prevNight =
+      !ruledOut.has(last.id) && !afterDayStart
+        ? postWakingNightPredecessor(last.startAt, nightEvents, timeZone, last.id)
+        : null;
+    let continued = false;
+    if (prevNight && modelTies.get(last.id) !== "nap") {
+      if (
+        night?.endedAt &&
+        closedBy !== "day_start" &&
+        Date.parse(night.endedAt) === prevNight.endAt!.getTime()
+      ) {
+        night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+        closedBy = undefined;
+        ruledOut.delete(last.id);
+        continued = true;
+      } else if (lasted) {
+        const anchor = anchorForPredecessor(prevNight);
+        if (anchor) {
+          night = { sleepEventId: anchor.id, startedAt: anchor.startAt.toISOString() };
+          closedBy = undefined;
+          ruledOut.delete(last.id);
+          continued = true;
+        }
+      }
+    }
+    if (!continued) {
+      const isNight =
+        lasted &&
+        ((!ruledOut.has(last.id) &&
+          !afterDayStart &&
+          opensNightByClock(last.startAt, startPlan(last), timeZone)) ||
+          wentPastBedtime(last, last.endAt));
+      if (isNight) {
+        night = { sleepEventId: last.id, startedAt: last.startAt.toISOString() };
+        closedBy = undefined;
+        ruledOut.delete(last.id);
+      }
     }
   }
 
@@ -502,11 +655,7 @@ export function decideNight(input: NightInput): NightState {
     if (ds) {
       night = { ...night, endedAt: ds.startAt.toISOString() };
       closedBy = "day_start";
-    } else if (!open) {
-      const last = sleeps
-        .filter((sleep) => sleep.endAt !== null && sleep.startAt.getTime() >= started)
-        .sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime())
-        .at(-1);
+    } else {
       const closeAt = nightCloseTime(
         night,
         input.rows,
@@ -514,11 +663,44 @@ export function decideNight(input: NightInput): NightState {
         timeZone,
         input.modelCanWake,
       ).getTime();
-      // Awake at or after that time: the wake-up came then, or came before it and the baby is
-      // still up. Either way the night ended with that wake-up.
-      if (last && now.getTime() >= closeAt) {
-        night = { ...night, endedAt: last.endAt!.toISOString() };
-        closedBy = last.endAt!.getTime() >= closeAt ? "wake" : "clock";
+      const nightFinishedSleeps = (beforeMs?: number) => {
+        const result: EventRow[] = [];
+        for (const sleep of sleeps) {
+          if (sleep.endAt === null) continue;
+          const startMs = sleep.startAt.getTime();
+          if (startMs < started) continue;
+          if (beforeMs !== undefined && startMs >= beforeMs) continue;
+          const belongs =
+            sleep.id === night!.sleepEventId ||
+            startMs < closeAt ||
+            postWakingNightPredecessor(sleep.startAt, nightEvents, timeZone, sleep.id) !== null;
+          if (!belongs) break;
+          result.push(sleep);
+        }
+        return result.sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime());
+      };
+      if (open) {
+        // If the baby fell asleep at or after `closeAt`, they were awake when `closeAt` passed:
+        // only keep the night open if this sleep continues a pre-5:00 night waking within 30 min.
+        if (
+          open.id !== night.sleepEventId &&
+          open.startAt.getTime() >= closeAt &&
+          postWakingNightPredecessor(open.startAt, nightEvents, timeZone, open.id) === null
+        ) {
+          const lastBeforeOpen = nightFinishedSleeps(open.startAt.getTime()).at(-1);
+          if (lastBeforeOpen) {
+            night = { ...night, endedAt: lastBeforeOpen.endAt!.toISOString() };
+            closedBy = lastBeforeOpen.endAt!.getTime() >= closeAt ? "wake" : "clock";
+          }
+        }
+      } else {
+        const lastOfNight = nightFinishedSleeps().at(-1);
+        // Awake at or after that time: the wake-up came then, or came before it and the baby is
+        // still up. Either way the night ended with that wake-up.
+        if (lastOfNight && now.getTime() >= closeAt) {
+          night = { ...night, endedAt: lastOfNight.endAt!.toISOString() };
+          closedBy = lastOfNight.endAt!.getTime() >= closeAt ? "wake" : "clock";
+        }
       }
     }
   }

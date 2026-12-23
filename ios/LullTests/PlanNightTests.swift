@@ -329,5 +329,10 @@ import XCTest
         let late = ev("b", d(12, 5, 10), nil)
         XCTAssertFalse(isNight([first, late], nil, d(12, 5, 30)), "free tier: 5:10 after waking at 2:00 is past the 5:00 close")
         XCTAssertTrue(isNight([first, late], PlanDTO(rows: [], createdAt: d(11, 14, 0)), d(12, 5, 30)), "paid tier unchanged")
+        // LUL-124: sleep starting <= 30 min after a pre-05:00 waking (04:50 -> 05:05 / 05:20) continues the night on free tier too; > 30 min (05:25) is a nap
+        let preFiveWake = ev("a2", d(11, 19, 30), d(12, 4, 50))
+        XCTAssertTrue(isNight([preFiveWake, ev("b15", d(12, 5, 5), nil)], nil, d(12, 5, 15)), "free tier (LUL-124): 04:50 -> 05:05 (15 min) is night")
+        XCTAssertTrue(isNight([preFiveWake, ev("b30", d(12, 5, 20), nil)], nil, d(12, 5, 25)), "free tier (LUL-124): 04:50 -> 05:20 (30 min) is night")
+        XCTAssertFalse(isNight([preFiveWake, ev("b35", d(12, 5, 25), nil)], nil, d(12, 5, 30)), "free tier (LUL-124): 04:50 -> 05:25 (35 min) is nap")
     }
 }

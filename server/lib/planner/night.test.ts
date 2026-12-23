@@ -1677,23 +1677,305 @@ describe("around 5:00 with no plan (LUL-121)", () => {
     expect(dayState(up, new Date(t("07:05")), ZONE, morning.night).dayStart?.toISOString()).toBe(t("07:00"));
   });
 
-  it("(b) but the summaries go by the start of a sleep: they count the 5:05 sleep as a nap", () => {
+  it("(b) LUL-124: summaries and dayState count the 5:05 sleep (<= 30 min after 4:50 waking) as night sleep", () => {
     const awake = decide({ ...noPlan, sleeps: [first("04:50")], now: t("04:55") });
     const sleeps = [first("04:50"), sleep("s2", t("05:05"))];
-    // While it goes on, the day state lists it with today's naps though the night is open.
+    // Standalone start time at 05:05 without context is still daytime.
     expect(isNightSleep(new Date(t("05:05")), ZONE)).toBe(false);
-    expect(dayState(sleeps, new Date(t("05:10")), ZONE, awake.night).napsToday.map((nap) => nap.id)).toEqual(["s2"]);
-    // After the 7:00 wake the daily summaries have it as a nap of the 8th, not as night sleep.
+    // With the 04:50 night waking in the event stream, dayState does NOT count 05:05 as a nap.
+    expect(dayState(sleeps, new Date(t("05:10")), ZONE, awake.night).napsToday).toEqual([]);
+    // After the 7:00 wake the daily summaries count 05:05-07:00 as night sleep of the 7th, not a nap of the 8th.
     const up = [first("04:50"), sleep("s2", t("05:05"), t("07:00"))];
-    expect(dailySummary(up, "2026-12-07", ZONE)).toMatchObject({ nightSleepMin: 530, nightWakings: 0 });
-    expect(dailySummary(up, "2026-12-08", ZONE)).toMatchObject({ napCount: 1, daySleepMin: 115 });
+    expect(dailySummary(up, "2026-12-07", ZONE)).toMatchObject({
+      nightSleepMin: 530 + 115,
+      nightWakings: 1,
+    });
+    expect(dailySummary(up, "2026-12-08", ZONE)).toMatchObject({ napCount: 0, daySleepMin: 0 });
   });
 
-  it("(b) with nobody looking between 4:50 and 5:05, the 5:05 sleep is judged by its start: no night", () => {
-    // No read and no plan at 4:55: the first look finds a sleep in progress since 5:05.
+  it("(b) LUL-124: even with nobody looking between 4:50 and 5:05, the 5:05 sleep continues the night", () => {
+    // No read and no plan at 4:55: the first look finds a sleep in progress since 5:05 (15 min after 4:50 waking).
     const sleeps = [first("04:50"), sleep("s2", t("05:05"))];
     const late = decide({ ...noPlan, sleeps, now: t("05:10") });
-    expect(late.night).toBeNull();
-    expect(late.ruledOut).toEqual(["s2"]);
+    expect(late.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7) });
+    expect(late.ruledOut).toEqual([]);
+
+    // When s2 ends at 07:00, the night closes at 07:00 (not next day's 05:00!).
+    const finished = decide({
+      ...noPlan,
+      before: late,
+      sleeps: [first("04:50"), sleep("s2", t("05:05"), t("07:00"))],
+      now: t("07:05"),
+    });
+    expect(finished.night).toEqual({
+      sleepEventId: "s1",
+      startedAt: t("20:00", 7),
+      endedAt: t("07:00"),
+    });
+    expect(finished.closedBy).toBe("wake");
+  });
+});
+
+describe("LUL-124: sleep within 30 min of pre-5:00 night waking counts as night", () => {
+  const noPlan = { rows: null, rowsBefore: null };
+  const paidPlan = {
+    rows: [planRow("bedtime", "bedtime", t("19:30", 7))],
+    rowsBefore: [planRow("bedtime", "bedtime", t("19:30", 7))],
+  };
+  const night1 = (end: string, overrides: Partial<EventRow> = {}) => ({
+    ...sleep("s1", t("20:00", 7), t(end)),
+    ...overrides,
+  });
+  const dayStartEv = (id: string, at: string): EventRow => ({
+    id,
+    babyId: "b",
+    type: "day_start",
+    startAt: new Date(at),
+    endAt: null,
+    payload: {},
+    source: "tap",
+    importJobId: null,
+    memberId: null,
+    createdAt: new Date(at),
+    updatedAt: new Date(at),
+    clientUpdatedAt: null,
+    deletedAt: null,
+    plannedRow: null,
+    rev: 1,
+  });
+
+  it("treats 04:50 -> 05:05 (15 min) and 04:50 -> 05:20 (30 min inclusive) as night on both free and paid tiers", () => {
+    for (const tier of [noPlan, paidPlan]) {
+      for (const nextStart of ["05:05", "05:20"]) {
+        // Nobody looked between 04:50 and nextStart
+        const openDecided = decide({
+          ...tier,
+          sleeps: [night1("04:50"), sleep("s2", t(nextStart))],
+          now: t("05:22"),
+        });
+        expect(openDecided.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7) });
+        expect(openDecided.ruledOut).toEqual([]);
+
+        // Polled at 05:02 while awake (clock closed night at 04:50), then baby fell back asleep at nextStart
+        const closedAt502 = decide({
+          ...tier,
+          before: { night: { sleepEventId: "s1", startedAt: t("20:00", 7) }, ruledOut: [] },
+          sleeps: [night1("04:50")],
+          now: t("05:02"),
+        });
+        expect(closedAt502.night?.endedAt).toBe(t("04:50"));
+        expect(closedAt502.closedBy).toBe("clock");
+
+        const reopened = decide({
+          ...tier,
+          before: closedAt502,
+          sleeps: [night1("04:50"), sleep("s2", t(nextStart))],
+          now: t("05:22"),
+        });
+        expect(reopened.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7) });
+        expect(reopened.closedBy).toBeUndefined();
+
+        // Finished 05:05/05:20 -> 07:00 closes cleanly at 07:00
+        const closedMorning = decide({
+          ...tier,
+          before: reopened,
+          sleeps: [night1("04:50"), sleep("s2", t(nextStart), t("07:00"))],
+          now: t("07:05"),
+        });
+        expect(closedMorning.night).toEqual({
+          sleepEventId: "s1",
+          startedAt: t("20:00", 7),
+          endedAt: t("07:00"),
+        });
+        expect(closedMorning.closedBy).toBe("wake");
+      }
+    }
+  });
+
+  it("treats 04:50 -> 05:25 (35 min gap) as a nap and closes an unpolled open night at 04:50", () => {
+    for (const tier of [noPlan, paidPlan]) {
+      // Nobody looked at all
+      const cold = decide({
+        ...tier,
+        sleeps: [night1("04:50"), sleep("s2", t("05:25"))],
+        now: t("05:30"),
+      });
+      expect(cold.night).toBeNull();
+      expect(cold.ruledOut).toEqual(["s2"]);
+
+      // Open night at 04:55, then nobody looked until 05:30 while baby started nap at 05:25
+      const openAt455 = decide({ ...tier, sleeps: [night1("04:50")], now: t("04:55") });
+      expect(openAt455.night?.endedAt).toBeUndefined();
+      const afterNapStart = decide({
+        ...tier,
+        before: openAt455,
+        sleeps: [night1("04:50"), sleep("s2", t("05:25"))],
+        now: t("05:30"),
+      });
+      expect(afterNapStart.night).toEqual({
+        sleepEventId: "s1",
+        startedAt: t("20:00", 7),
+        endedAt: t("04:50"),
+      });
+      expect(afterNapStart.closedBy).toBe("clock");
+    }
+  });
+
+  it("treats waking at 05:00 or 05:10 (>= 05:00) followed by 05:15 sleep as a nap", () => {
+    for (const wakeEnd of ["05:00", "05:10"]) {
+      const openAt455 = { night: { sleepEventId: "s1", startedAt: t("20:00", 7) }, ruledOut: [] };
+      const cold = decide({
+        ...noPlan,
+        sleeps: [night1(wakeEnd), sleep("s2", t("05:15"))],
+        now: t("05:20"),
+      });
+      expect(cold.night).toBeNull();
+      expect(cold.ruledOut).toEqual(["s2"]);
+
+      const fromOpen = decide({
+        ...noPlan,
+        before: openAt455,
+        sleeps: [night1(wakeEnd), sleep("s2", t("05:15"))],
+        now: t("05:20"),
+      });
+      expect(fromOpen.night).toEqual({
+        sleepEventId: "s1",
+        startedAt: t("20:00", 7),
+        endedAt: t(wakeEnd),
+      });
+      expect(fromOpen.closedBy).toBe("wake");
+    }
+  });
+
+  it("ignores a deleted pre-5:00 night waking so 05:05 is a nap", () => {
+    const deleted = night1("04:50", { deletedAt: new Date(t("04:52")) });
+    const res = decide({
+      ...noPlan,
+      sleeps: [deleted, sleep("s2", t("05:05"))],
+      now: t("05:10"),
+    });
+    expect(res.night).toBeNull();
+    expect(res.ruledOut).toEqual(["s2"]);
+  });
+
+  it("respects day_start between 04:50 waking and 05:05 sleep so 05:05 is a nap", () => {
+    const ds = dayStartEv("ds1", t("04:55"));
+    const cold = decide({
+      ...noPlan,
+      sleeps: [night1("04:50"), sleep("s2", t("05:05"))],
+      dayStarts: [ds],
+      now: t("05:10"),
+    });
+    expect(cold.night).toBeNull();
+    expect(cold.ruledOut).toEqual(["s2"]);
+
+    const closedByDs = decide({
+      ...noPlan,
+      before: { night: { sleepEventId: "s1", startedAt: t("20:00", 7) }, ruledOut: [] },
+      sleeps: [night1("04:50"), sleep("s2", t("05:05"))],
+      dayStarts: [ds],
+      now: t("05:10"),
+    });
+    expect(closedByDs.night).toEqual({
+      sleepEventId: "s1",
+      startedAt: t("20:00", 7),
+      endedAt: t("04:55"),
+    });
+    expect(closedByDs.closedBy).toBe("day_start");
+  });
+
+  it("does not chain another sleep after a post-waking sleep that ended >= 05:00", () => {
+    const sleeps = [
+      night1("04:50"),
+      sleep("s2", t("05:05"), t("05:25")),
+      sleep("s3", t("05:40")),
+    ];
+    const openAt510 = decide({ ...noPlan, sleeps: sleeps.slice(0, 2), now: t("05:26") });
+    expect(openAt510.night).toEqual({
+      sleepEventId: "s1",
+      startedAt: t("20:00", 7),
+      endedAt: t("05:25"),
+    });
+    const afterS3 = decide({ ...noPlan, before: openAt510, sleeps, now: t("05:45") });
+    expect(afterS3.night).toEqual(openAt510.night);
+    expect(afterS3.ruledOut).toEqual(["s3"]);
+  });
+
+  it("regression (MUST #1): a <20 min failed attempt after midnight does not block the next real night sleep from opening the night", () => {
+    // s1 = 00:30-00:40 (10 min failed start) -> s2 = 00:55 (15 min later)
+    const fail1 = sleep("s1", t("00:30", 8), t("00:40", 8));
+    // Open s2 (clock rule)
+    const openClock = decide({
+      ...noPlan,
+      sleeps: [fail1, sleep("s2", t("00:55", 8))],
+      now: t("01:05", 8),
+    });
+    expect(openClock.night).toEqual({ sleepEventId: "s2", startedAt: t("00:55", 8) });
+
+    // Open s2 (model bedtime tie)
+    const openTied = decide({
+      ...paidPlan,
+      sleeps: [fail1, sleep("s2", t("00:55", 8))],
+      modelTies: new Map([["s2", "bedtime"]]),
+      now: t("01:05", 8),
+    });
+    expect(openTied.night).toEqual({ sleepEventId: "s2", startedAt: t("00:55", 8) });
+
+    // Finished s2 (00:55-07:00)
+    const finished = decide({
+      ...noPlan,
+      sleeps: [fail1, sleep("s2", t("00:55", 8), t("07:00", 8))],
+      now: t("07:05", 8),
+    });
+    expect(finished.night).toEqual({
+      sleepEventId: "s2",
+      startedAt: t("00:55", 8),
+      endedAt: t("07:00", 8),
+    });
+    expect(finished.closedBy).toBe("wake");
+
+    // s1 = 04:30-04:40 (10 min failed start) -> s2 = 04:55 (open & finished)
+    const fail430 = sleep("s1", t("04:30", 8), t("04:40", 8));
+    const open455 = decide({
+      ...noPlan,
+      sleeps: [fail430, sleep("s2", t("04:55", 8))],
+      now: t("05:00", 8),
+    });
+    expect(open455.night).toEqual({ sleepEventId: "s2", startedAt: t("04:55", 8) });
+
+    const fin455 = decide({
+      ...noPlan,
+      sleeps: [fail430, sleep("s2", t("04:55", 8), t("07:00", 8))],
+      now: t("07:05", 8),
+    });
+    expect(fin455.night).toEqual({
+      sleepEventId: "s2",
+      startedAt: t("04:55", 8),
+      endedAt: t("07:00", 8),
+    });
+  });
+
+  it("regression (SHOULD #1): anchorForPredecessor skips ruled-out evening catnaps and anchors to the real night sleep", () => {
+    const catnap = sleep("catnap", t("18:40", 7), t("19:15", 7));
+    const realNight = night1("04:50");
+    const postWake = sleep("s2", t("05:05", 8));
+
+    // catnap already in before.ruledOut
+    const withPriorRuledOut = decide({
+      ...noPlan,
+      before: { night: null, ruledOut: ["catnap"] },
+      sleeps: [catnap, realNight, postWake],
+      now: t("05:10", 8),
+    });
+    expect(withPriorRuledOut.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7) });
+
+    // catnap ruled out in this turn via modelTies
+    const withModelNapTie = decide({
+      ...paidPlan,
+      sleeps: [catnap, realNight, postWake],
+      modelTies: new Map([["catnap", "nap"]]),
+      now: t("05:10", 8),
+    });
+    expect(withModelNapTie.night).toEqual({ sleepEventId: "s1", startedAt: t("20:00", 7) });
   });
 });

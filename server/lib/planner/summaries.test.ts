@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EventRow } from "../serialize";
 
 import { dailySummary, dayState, isNightSleep } from "./summaries";
+import { describeEvent } from "../tools/handlers";
 
 const TZ = "America/New_York";
 /** A New York wall-clock time in December (UTC-5). */
@@ -221,5 +222,167 @@ describe("the state of the day", () => {
     expect(dayState([earlyWaking], ny("2026-12-08", "06:05"), TZ, closedNight).dayStart).toEqual(
       ny("2026-12-08", "04:40"),
     );
+  });
+});
+
+describe("LUL-124: sleep within 30 min of pre-5:00 night waking (shared parity fixtures)", () => {
+  const s1 = (end: string, deleted = false): EventRow => ({
+    ...ev("sleep", ny("2026-12-07", "20:00"), ny("2026-12-08", end)),
+    ...(deleted ? { deletedAt: ny("2026-12-08", "04:52") } : {}),
+  });
+
+  it.each([
+    {
+      label: "04:50 -> 05:05 (15 min gap) = night",
+      events: () => [s1("04:50"), ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00"))],
+      expectNight: true,
+      expectedNightMin: 530 + 115,
+      expectedNightWakings: 1,
+      expectedDayNapCount: 0,
+      expectedDaySleepMin: 0,
+    },
+    {
+      label: "04:50 -> 05:20 (30 min gap, inclusive) = night",
+      events: () => [s1("04:50"), ev("sleep", ny("2026-12-08", "05:20"), ny("2026-12-08", "06:45"))],
+      expectNight: true,
+      expectedNightMin: 530 + 85,
+      expectedNightWakings: 1,
+      expectedDayNapCount: 0,
+      expectedDaySleepMin: 0,
+    },
+    {
+      label: "04:50 -> 05:25 (35 min gap) = nap",
+      events: () => [s1("04:50"), ev("sleep", ny("2026-12-08", "05:25"), ny("2026-12-08", "06:45"))],
+      expectNight: false,
+      expectedNightMin: 530,
+      expectedNightWakings: 0,
+      expectedDayNapCount: 1,
+      expectedDaySleepMin: 80,
+    },
+    {
+      label: "05:00 -> 05:15 (waking at 05:00 >= 05:00) = nap",
+      events: () => [s1("05:00"), ev("sleep", ny("2026-12-08", "05:15"), ny("2026-12-08", "06:30"))],
+      expectNight: false,
+      expectedNightMin: 540,
+      expectedNightWakings: 0,
+      expectedDayNapCount: 1,
+      expectedDaySleepMin: 75,
+    },
+    {
+      label: "05:10 -> 05:15 (5 min gap, waking >= 05:00) = nap",
+      events: () => [s1("05:10"), ev("sleep", ny("2026-12-08", "05:15"), ny("2026-12-08", "06:30"))],
+      expectNight: false,
+      expectedNightMin: 550,
+      expectedNightWakings: 0,
+      expectedDayNapCount: 1,
+      expectedDaySleepMin: 75,
+    },
+    {
+      label: "deleted 04:50 waking -> 05:05 = nap",
+      events: () => [
+        s1("04:50", true),
+        ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00")),
+      ],
+      expectNight: false,
+      expectedNightMin: 0,
+      expectedNightWakings: 0,
+      expectedDayNapCount: 1,
+      expectedDaySleepMin: 115,
+    },
+    {
+      label: "day_start at 04:55 between 04:50 waking and 05:05 sleep = nap",
+      events: () => [
+        s1("04:50"),
+        ev("day_start", ny("2026-12-08", "04:55")),
+        ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00")),
+      ],
+      expectNight: false,
+      expectedNightMin: 530,
+      expectedNightWakings: 0,
+      expectedDayNapCount: 1,
+      expectedDaySleepMin: 115,
+    },
+  ])("$label", (c) => {
+    const events = c.events();
+    const d7 = dailySummary(events, "2026-12-07", TZ);
+    const d8 = dailySummary(events, "2026-12-08", TZ);
+    expect(d7.nightSleepMin).toBe(c.expectedNightMin);
+    expect(d7.nightWakings).toBe(c.expectedNightWakings);
+    expect(d8.napCount).toBe(c.expectedDayNapCount);
+    expect(d8.daySleepMin).toBe(c.expectedDaySleepMin);
+
+    // Check dayState after morning wake (08:00): post-waking night sleep is NOT in napsToday
+    const state = dayState(events, ny("2026-12-08", "08:00"), TZ);
+    expect(state.napsToday).toHaveLength(c.expectedDayNapCount);
+    if (c.expectNight) {
+      expect(state.dayStart).toEqual(events.at(-1)!.endAt);
+    }
+  });
+
+  it("opens the first morning wake window from the end of the post-waking night sleep and does not chain past 05:00", () => {
+    const events = [
+      s1("04:50"),
+      ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00")),
+      ev("sleep", ny("2026-12-08", "09:00"), ny("2026-12-08", "10:00")),
+    ];
+    const d8 = dailySummary(events, "2026-12-08", TZ);
+    expect(d8.napCount).toBe(1);
+    expect(d8.daySleepMin).toBe(60);
+    // First wake window is 07:00 -> 09:00 = 120 min (not 04:50 -> 09:00 = 250 min)
+    expect(d8.wakeWindowsMin).toEqual([120]);
+
+    // No chaining: 05:05-05:25 is night, 05:40-06:30 (15 min after 05:25 >= 05:00) is a nap
+    const chain = [
+      s1("04:50"),
+      ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "05:25")),
+      ev("sleep", ny("2026-12-08", "05:40"), ny("2026-12-08", "06:30")),
+    ];
+    expect(dailySummary(chain, "2026-12-07", TZ)).toMatchObject({
+      nightSleepMin: 530 + 20,
+      nightWakings: 1,
+    });
+    expect(dailySummary(chain, "2026-12-08", TZ)).toMatchObject({
+      napCount: 1,
+      daySleepMin: 50,
+    });
+  });
+
+  it("handles exact 30m01s gap as a nap and second pre-5:00 waking (04:35-04:50 -> 05:05) as night", () => {
+    const overBy1s = [
+      s1("04:50"),
+      ev("sleep", new Date(ny("2026-12-08", "05:20").getTime() + 1000), ny("2026-12-08", "06:30")),
+    ];
+    expect(dailySummary(overBy1s, "2026-12-08", TZ).napCount).toBe(1);
+
+    const secondWaking = [
+      s1("04:30"),
+      ev("sleep", ny("2026-12-08", "04:35"), ny("2026-12-08", "04:50")),
+      ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00")),
+    ];
+    expect(dailySummary(secondWaking, "2026-12-07", TZ)).toMatchObject({
+      nightSleepMin: 510 + 15 + 115,
+      nightWakings: 2,
+    });
+    expect(dailySummary(secondWaking, "2026-12-08", TZ)).toMatchObject({
+      napCount: 0,
+      daySleepMin: 0,
+    });
+  });
+
+  it("wires isNightSleep and describeEvent with neighboring events consistently", () => {
+    const waking = s1("04:50");
+    const post15 = ev("sleep", ny("2026-12-08", "05:05"), ny("2026-12-08", "07:00"));
+    const post30 = ev("sleep", ny("2026-12-08", "05:20"), ny("2026-12-08", "06:45"));
+    const post35 = ev("sleep", ny("2026-12-08", "05:25"), ny("2026-12-08", "06:45"));
+    const ds = ev("day_start", ny("2026-12-08", "04:55"));
+
+    expect(isNightSleep(post15.startAt, TZ, [waking, post15], post15.id)).toBe(true);
+    expect(isNightSleep(post30.startAt, TZ, [waking, post30], post30.id)).toBe(true);
+    expect(isNightSleep(post35.startAt, TZ, [waking, post35], post35.id)).toBe(false);
+    expect(isNightSleep(post15.startAt, TZ, [waking, ds, post15], post15.id)).toBe(false);
+    expect(isNightSleep(post15.startAt, TZ, [s1("04:50", true), post15], post15.id)).toBe(false);
+
+    expect(describeEvent(post15, TZ, "ml", [waking, post15])).toBe("night sleep 05:05–07:00");
+    expect(describeEvent(post35, TZ, "ml", [waking, post35])).toBe("nap 05:25–06:45");
   });
 });

@@ -880,4 +880,47 @@ import SwiftData
         XCTAssertTrue(wCont.isNight)
         XCTAssertNil(wCont.daySummary)
     }
+
+    // MARK: LUL-124: Widget daySummary parity for post-pre-5:00-waking night sleep (free + paid)
+
+    func testLul124WidgetDaySummaryCountsPostPreFiveWakingAsNightBothTiers() {
+        func d10(_ h: Int, _ m: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: h, minute: m))! }
+        func d11(_ h: Int, _ m: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m))! }
+        func sl(_ id: String, _ start: Date, _ end: Date, deleted: Bool = false) -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: start, end: end, updatedAt: start, deleted: deleted)
+        }
+        let paidPlan = PlanDTO(
+            rows: [PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: d10(19, 15), likely: d10(19, 30), latest: d10(19, 45))],
+            dayStart: nil,
+            createdAt: d10(14, 0)
+        )
+        let evalNow = d11(9, 0)
+
+        for (label, p) in [("free", nil as PlanDTO?), ("paid", paidPlan)] {
+            // 04:50 -> 05:05-07:00 (15 min) -> night (0 naps today)
+            let e15 = [sl("s1", d10(20, 0), d11(4, 50)), sl("s2", d11(5, 5), d11(7, 0))]
+            XCTAssertNil(WidgetSnapshotBuilder.daySummary(events: e15, plan: p, now: evalNow, calendar: cal), "\(label): 15 min gap is night")
+
+            // 04:50 -> 05:20-06:45 (30 min) -> night (0 naps today)
+            let e30 = [sl("s1", d10(20, 0), d11(4, 50)), sl("s2", d11(5, 20), d11(6, 45))]
+            XCTAssertNil(WidgetSnapshotBuilder.daySummary(events: e30, plan: p, now: evalNow, calendar: cal), "\(label): 30 min gap is night")
+
+            // 04:50 -> 05:25-06:45 (35 min) -> 1 nap today · 1h 20m
+            let e35 = [sl("s1", d10(20, 0), d11(4, 50)), sl("s2", d11(5, 25), d11(6, 45))]
+            XCTAssertEqual(WidgetSnapshotBuilder.daySummary(events: e35, plan: p, now: evalNow, calendar: cal), "1 nap today · 1h 20m", "\(label): 35 min gap is nap")
+
+            // 05:10 -> 05:15-06:30 -> 1 nap today · 1h 15m
+            let eLate = [sl("s1", d10(20, 0), d11(5, 10)), sl("s2", d11(5, 15), d11(6, 30))]
+            XCTAssertEqual(WidgetSnapshotBuilder.daySummary(events: eLate, plan: p, now: evalNow, calendar: cal), "1 nap today · 1h 15m", "\(label): 05:10 waking -> nap")
+
+            // Deleted 04:50 waking -> 05:05-07:00 -> 1 nap today · 1h 55m
+            let eDel = [sl("s1", d10(20, 0), d11(4, 50), deleted: true), sl("s2", d11(5, 5), d11(7, 0))]
+            XCTAssertEqual(WidgetSnapshotBuilder.daySummary(events: eDel, plan: p, now: evalNow, calendar: cal), "1 nap today · 1h 55m", "\(label): deleted waking ignored")
+
+            // day_start at 04:55 -> 05:05-07:00 -> 1 nap today · 1h 55m
+            let ds = EventDTO(id: "ds1", type: EventKind.dayStart, start: d11(4, 55), updatedAt: d11(4, 55))
+            let eDs = [sl("s1", d10(20, 0), d11(4, 50)), ds, sl("s2", d11(5, 5), d11(7, 0))]
+            XCTAssertEqual(WidgetSnapshotBuilder.daySummary(events: eDs, plan: p, now: evalNow, calendar: cal), "1 nap today · 1h 55m", "\(label): day_start breaks continuation")
+        }
+    }
 }

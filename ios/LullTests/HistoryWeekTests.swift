@@ -338,4 +338,56 @@ import XCTest
         XCTAssertEqual(HistoryDay.counts(s1730, day: d12, allEvents: s1730, plan: nil, calendar: c, now: at(21, 59)), "1 nap")
         XCTAssertEqual(HistoryDay.counts(s1730, day: d12, allEvents: s1730, plan: nil, calendar: c, now: at(22, 1)), "")
     }
+
+    // MARK: LUL-124: Post-pre-5:00-waking night sleep in History (free + paid tiers)
+
+    func testLul124HistoryCountsAndNightWakingsBothTiers() {
+        let c = cal(firstWeekday: 1, tz: "America/New_York")
+        func d7(_ h: Int, _ m: Int) -> Date { day(2026, 12, 7, h, m, c) }
+        func d8(_ h: Int, _ m: Int) -> Date { day(2026, 12, 8, h, m, c) }
+        func sl(_ id: String, _ start: Date, _ end: Date, deleted: Bool = false) -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: start, end: end, updatedAt: start, deleted: deleted)
+        }
+        let d8Mid = d8(0, 0)
+        let paidPlan = PlanDTO(
+            rows: [PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: d7(19, 15), likely: d7(19, 30), latest: d7(19, 45))],
+            dayStart: nil,
+            createdAt: d7(14, 0)
+        )
+
+        for (label, p) in [("free", nil as PlanDTO?), ("paid", paidPlan)] {
+            // 04:50 -> 05:05-07:00 (15 min): 0 naps, 1 night waking (04:50 only; 07:00 is morning wake, NOT a 2nd waking)
+            let e15 = [sl("s1", d7(20, 0), d8(4, 50)), sl("s2", d8(5, 5), d8(7, 0))]
+            XCTAssertEqual(HistoryDay.nightWakings(on: d8Mid, in: e15, plan: p, calendar: c), 1, "\(label): 15 min gap")
+            XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d8Mid, in: e15, calendar: c), day: d8Mid, allEvents: e15, plan: p, calendar: c),
+                           "1 night waking", "\(label): 05:05 is night, not a nap")
+
+            // 04:50 -> 05:20-06:45 (30 min inclusive): 0 naps, 1 night waking
+            let e30 = [sl("s1", d7(20, 0), d8(4, 50)), sl("s2", d8(5, 20), d8(6, 45))]
+            XCTAssertEqual(HistoryDay.nightWakings(on: d8Mid, in: e30, plan: p, calendar: c), 1, "\(label): 30 min gap")
+            XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d8Mid, in: e30, calendar: c), day: d8Mid, allEvents: e30, plan: p, calendar: c),
+                           "1 night waking", "\(label): 05:20 is night")
+
+            // 04:50 -> 05:25-06:45 (35 min): 1 nap + 1 night waking
+            let e35 = [sl("s1", d7(20, 0), d8(4, 50)), sl("s2", d8(5, 25), d8(6, 45))]
+            XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d8Mid, in: e35, calendar: c), day: d8Mid, allEvents: e35, plan: p, calendar: c),
+                           "1 nap · 1 night waking", "\(label): 05:25 is a nap")
+
+            // 05:10 -> 05:15-06:30 (waking >= 05:00): 1 nap, 0 night wakings
+            let eLate = [sl("s1", d7(20, 0), d8(5, 10)), sl("s2", d8(5, 15), d8(6, 30))]
+            XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d8Mid, in: eLate, calendar: c), day: d8Mid, allEvents: eLate, plan: p, calendar: c),
+                           "1 nap", "\(label): 05:10 waking -> 05:15 is a nap")
+
+            // Deleted 04:50 waking -> 05:05-07:00: 1 nap, 0 night wakings
+            let eDel = [sl("s1", d7(20, 0), d8(4, 50), deleted: true), sl("s2", d8(5, 5), d8(7, 0))]
+            XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d8Mid, in: eDel, calendar: c), day: d8Mid, allEvents: eDel, plan: p, calendar: c),
+                           "1 nap", "\(label): deleted waking ignored")
+
+            // day_start at 04:55 between 04:50 and 05:05: 1 nap, 0 night wakings
+            let ds = EventDTO(id: "ds1", type: EventKind.dayStart, start: d8(4, 55), updatedAt: d8(4, 55))
+            let eDs = [sl("s1", d7(20, 0), d8(4, 50)), ds, sl("s2", d8(5, 5), d8(7, 0))]
+            XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d8Mid, in: eDs, calendar: c), day: d8Mid, allEvents: eDs, plan: p, calendar: c),
+                           "1 nap", "\(label): day_start breaks continuation")
+        }
+    }
 }
