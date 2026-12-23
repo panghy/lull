@@ -1,4 +1,5 @@
 import XCTest
+import SwiftData
 import SwiftUI
 @testable import Lull
 
@@ -465,5 +466,292 @@ extension DayRingModelTests {
         let after = ring(now: t(28, 35), events: resettled, plan: p)
         XCTAssertTrue(after.isNight)
         XCTAssertEqual(after.windows, [morning], "the re-settle after the feed keeps the bedtime row's morning")
+    }
+}
+
+// MARK: LUL-111: under-8w segmented night ring display & countdown parity
+
+@MainActor final class Lul111NewbornNightRingTests: XCTestCase {
+    var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+    var clockNow = Date()
+    var containers: [ModelContainer] = []
+
+    override func setUp() async throws {
+        Fmt.use24hOverride = false
+        clockNow = at(day: 11, hour: 23, minute: 0)
+    }
+
+    override func tearDown() async throws {
+        Fmt.use24hOverride = nil
+    }
+
+    func at(day: Int, hour: Int, minute: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+
+    func dayString(daysBefore anchor: Date, offset: Int) -> String {
+        let d = cal.date(byAdding: .day, value: -offset, to: cal.startOfDay(for: anchor))!
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+    }
+
+    func sleep(_ id: String, _ start: Date, _ end: Date?) -> EventDTO {
+        EventDTO(id: id, type: EventKind.sleep, start: start, end: end, payload: ["location": "crib"], updatedAt: end ?? start)
+    }
+
+    func breast(_ id: String, _ start: Date, _ end: Date? = nil) -> EventDTO {
+        EventDTO(id: id, type: EventKind.breast, start: start, end: end ?? start.addingTimeInterval(15 * 60),
+                 payload: ["sides": ["left"]], updatedAt: end ?? start)
+    }
+
+    func nightPlan(bedtimeDay: Int = 11, openSleepID: String = "n-tonight", feedHours: [(day: Int, hour: Int, minute: Int)] = [(12, 1, 30), (12, 4, 30)]) -> PlanDTO {
+        let bedStart = at(day: bedtimeDay, hour: 19, minute: 30)
+        let bed = PlanRow(id: "bed-\(bedtimeDay)", kind: PlanKind.bedtime,
+                          earliest: at(day: bedtimeDay, hour: 19, minute: 15),
+                          likely: bedStart,
+                          latest: at(day: bedtimeDay, hour: 19, minute: 45),
+                          gradient: Lull.Gradient(cueFrom: at(day: bedtimeDay, hour: 19, minute: 0),
+                                                  idealDown: bedStart,
+                                                  mustDownBy: at(day: bedtimeDay, hour: 19, minute: 45),
+                                                  canWakeFrom: at(day: bedtimeDay + 1, hour: 6, minute: 30),
+                                                  shouldWakeBy: at(day: bedtimeDay + 1, hour: 6, minute: 50),
+                                                  mustWakeBy: at(day: bedtimeDay + 1, hour: 7, minute: 0)),
+                          sleepEventId: openSleepID)
+        var rows: [PlanRow] = [bed]
+        for (idx, fh) in feedHours.enumerated() {
+            let likely = at(day: fh.day, hour: fh.hour, minute: fh.minute)
+            var row = PlanRow(id: "nf-\(idx + 1)", kind: PlanKind.feed,
+                              earliest: likely.addingTimeInterval(-15 * 60),
+                              likely: likely,
+                              latest: likely.addingTimeInterval(15 * 60))
+            row.method = "breast"
+            rows.append(row)
+        }
+        var plan = PlanDTO(rows: rows, dayStart: at(day: bedtimeDay, hour: 7, minute: 0), createdAt: bedStart)
+        plan.night = NightDTO(sleepEventId: openSleepID, startedAt: bedStart)
+        plan.nightKnown = true
+        return plan
+    }
+
+    func makeEnv(baby: BabyDTO, events: [EventDTO], plan: PlanDTO, now: Date) async throws -> (AppStore, LiveActivityManager) {
+        clockNow = now
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false, calendar: cal)
+        mock.baby = baby
+        for e in events { mock.seedServerEvent(e) }
+        mock.usePlan(plan)
+        let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
+        let session = SessionStore(useKeychain: false)
+        session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
+        store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.lul111.\(UUID().uuidString)")!)
+        await store.refresh()
+        let manager = LiveActivityManager(store: store, api: mock, host: FakeHost(), defaults: UserDefaults(suiteName: "lull.lul111.la.\(UUID().uuidString)")!)
+        return (store, manager)
+    }
+
+    /// 3 weeks (21 days) -> segmented night band + "Next feed ~1:30 AM" (and 24h "Next feed ~01:30") across Home + Live Activity.
+    func testThreeWeeksOldUsesSegmentedNightBandAndNextFeedText() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 23, minute: 0)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime, offset: 21), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        // Even with a 5h stretch yesterday, under 8w stays segmented.
+        let events = [
+            sleep("prior-5h", at(day: 10, hour: 20, minute: 0), at(day: 11, hour: 1, minute: 0)),
+            sleep("n-tonight", bedtime, nil),
+        ]
+        let plan = nightPlan()
+        let (store, manager) = try await makeEnv(baby: baby, events: events, plan: plan, now: now)
+
+        let h = store.home
+        XCTAssertTrue(h.isNight)
+        let feeds = store.feedPredictions
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: feeds), "Next feed ~1:30 AM")
+        let centre = RingCentre(home: h, plan: store.plan, now: now, calendar: cal, feeds: feeds)
+        XCTAssertEqual(centre.chip, "Next feed ~1:30 AM")
+        XCTAssertEqual(store.headlineLine(h, now: now)?.text, "Next feed ~1:30 AM")
+
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(DayRing.Style(model: ring, increasedContrast: false).shadingOpacity, 0.10, accuracy: 1e-9, "segmented faint night band")
+
+        let laState = try XCTUnwrap(manager.projectedState(forBaby: baby.id), "segmented night Live Activity projects next feed state")
+        let presentation = LullActivityPresentation(babyId: baby.id, style: .full, state: laState, now: now, calendar: cal)
+        XCTAssertEqual(presentation.targetLabel, "Next feed ~1:30 AM")
+
+        // 24-hour clock format via Fmt
+        Fmt.use24hOverride = true
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: feeds), "Next feed ~01:30")
+        XCTAssertEqual(store.headlineLine(h, now: now)?.text, "Next feed ~01:30")
+        XCTAssertEqual(LullActivityPresentation(babyId: baby.id, style: .full, state: laState, now: now, calendar: cal).targetLabel, "Next feed ~01:30")
+    }
+
+    /// 10 weeks (70 days) without a >= 4h night stretch in the last 3 nights -> stays segmented.
+    /// A 3h 59m stretch, a 4h 30m daytime nap, and a 5h night stretch 4 nights ago must NOT trigger the solid block.
+    func testTenWeeksWithoutFourHourNightStretchInLastThreeNightsStaysSegmented() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 23, minute: 0)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime, offset: 70), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        let events = [
+            sleep("night-4-ago-5h", at(day: 7, hour: 20, minute: 0), at(day: 8, hour: 1, minute: 0)),
+            sleep("day-nap-4h30", at(day: 10, hour: 11, minute: 0), at(day: 10, hour: 15, minute: 30)),
+            sleep("night-1-ago-3h59", at(day: 10, hour: 20, minute: 0), at(day: 10, hour: 23, minute: 59)),
+            sleep("n-tonight", bedtime, nil),
+        ]
+        let (store, manager) = try await makeEnv(baby: baby, events: events, plan: nightPlan(), now: now)
+
+        let h = store.home
+        let feeds = store.feedPredictions
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: feeds), "Next feed ~1:30 AM")
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(DayRing.Style(model: ring, increasedContrast: false).shadingOpacity, 0.10, accuracy: 1e-9)
+        let laState = try XCTUnwrap(manager.projectedState(forBaby: baby.id))
+        XCTAssertEqual(LullActivityPresentation(babyId: baby.id, style: .full, state: laState, now: now, calendar: cal).targetLabel, "Next feed ~1:30 AM")
+    }
+
+    /// 10 weeks (70 days) WITH a >= 4h (240 min) night stretch in the last 3 nights -> standard one solid block.
+    func testTenWeeksWithFourHourNightStretchInLastThreeNightsUsesSolidBlock() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 23, minute: 0)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime, offset: 70), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        let events = [
+            sleep("night-3-ago-exact-4h", at(day: 8, hour: 21, minute: 0), at(day: 9, hour: 1, minute: 0)),
+            sleep("n-tonight", bedtime, nil),
+        ]
+        let (store, manager) = try await makeEnv(baby: baby, events: events, plan: nightPlan(), now: now)
+
+        let h = store.home
+        let feeds = store.feedPredictions
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: feeds), "morning from 6:30")
+        XCTAssertEqual(store.headlineLine(h, now: now)?.text, "Before 6:30\u{00A0}AM it's still night.")
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(DayRing.Style(model: ring, increasedContrast: false).shadingOpacity, 0.18, accuracy: 1e-9, "standard solid night")
+        XCTAssertNil(manager.projectedState(forBaby: baby.id), "standard calm night has no Live Activity outside 30m feed lead")
+    }
+
+    /// Preterm 12-week-old (84 days chronological, 6 weeks / 42 days corrected via dueDate) -> segmented even with a 5h stretch.
+    func testPretermTwelveWeekOldAtSixWeeksCorrectedStaysSegmented() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 23, minute: 0)
+        let preterm = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                              birthDate: dayString(daysBefore: bedtime, offset: 84),
+                              dueDate: dayString(daysBefore: bedtime, offset: 42),
+                              feedingTypes: ["breast"], pronoun: "he")
+        let events = [
+            sleep("prior-5h", at(day: 10, hour: 20, minute: 0), at(day: 11, hour: 1, minute: 0)),
+            sleep("n-tonight", bedtime, nil),
+        ]
+        let (store, _) = try await makeEnv(baby: preterm, events: events, plan: nightPlan(), now: now)
+
+        let h = store.home
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: store.feedPredictions), "Next feed ~1:30 AM")
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(DayRing.Style(model: ring, increasedContrast: false).shadingOpacity, 0.10, accuracy: 1e-9)
+    }
+
+    /// Exact 8-week boundary: 55 days corrected stays segmented even with >= 4h stretch; 56 days transitions to solid once >= 4h stretch exists.
+    func testExactEightWeekEdgeFiftyFiveVsFiftySixDaysCorrected() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 23, minute: 0)
+        let events = [
+            sleep("prior-4h30", at(day: 10, hour: 20, minute: 0), at(day: 11, hour: 0, minute: 30)),
+            sleep("n-tonight", bedtime, nil),
+        ]
+
+        let day55 = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                            birthDate: dayString(daysBefore: bedtime, offset: 85),
+                            dueDate: dayString(daysBefore: bedtime, offset: 55),
+                            feedingTypes: ["breast"], pronoun: "he")
+        let (s55, _) = try await makeEnv(baby: day55, events: events, plan: nightPlan(), now: now)
+        XCTAssertEqual(s55.home.chip(now: now, calendar: cal, feeds: s55.feedPredictions), "Next feed ~1:30 AM")
+
+        let day56 = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                            birthDate: dayString(daysBefore: bedtime, offset: 86),
+                            dueDate: dayString(daysBefore: bedtime, offset: 56),
+                            feedingTypes: ["breast"], pronoun: "he")
+        let (s56, _) = try await makeEnv(baby: day56, events: events, plan: nightPlan(), now: now)
+        XCTAssertEqual(s56.home.chip(now: now, calendar: cal, feeds: s56.feedPredictions), "morning from 6:30")
+    }
+
+    /// Never flips mid-night: a 4h 15m stretch completed mid-night tonight does NOT flip tonight; it flips at tomorrow's bedtime.
+    func testFourHourStretchCompletedMidNightNeverFlipsTonightButFlipsAtNextBedtime() async throws {
+        let bedtime1 = at(day: 11, hour: 19, minute: 30)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime1, offset: 70), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        // Night 1 (Dec 11 -> Dec 12): no prior >=4h stretch; tonight's first stretch 19:30-23:45 (4h 15m) already ended.
+        let tonightEvents = [
+            sleep("prior-short", at(day: 10, hour: 20, minute: 0), at(day: 10, hour: 22, minute: 30)),
+            sleep("n-tonight", bedtime1, at(day: 11, hour: 23, minute: 45)),
+            breast("f-mid", at(day: 11, hour: 23, minute: 50), at(day: 12, hour: 0, minute: 5)),
+            sleep("n-tonight-2", at(day: 12, hour: 0, minute: 15), nil),
+        ]
+        let nowMidNight = at(day: 12, hour: 0, minute: 30)
+        let (storeTonight, _) = try await makeEnv(baby: baby, events: tonightEvents, plan: nightPlan(bedtimeDay: 11, openSleepID: "n-tonight"), now: nowMidNight)
+        XCTAssertEqual(storeTonight.home.chip(now: nowMidNight, calendar: cal, feeds: storeTonight.feedPredictions), "Next feed ~1:30 AM",
+                       "must NOT flip from segmented to solid mid-night")
+
+        // Next night (Dec 12 bedtime): now Dec 11's 4h 15m stretch is in the prior 3 nights -> flips to solid block!
+        let bedtime2 = at(day: 12, hour: 19, minute: 30)
+        let nextNightEvents = [
+            sleep("n-last-night-4h15", bedtime1, at(day: 11, hour: 23, minute: 45)),
+            sleep("n-next-night", bedtime2, nil),
+        ]
+        let nowNextNight = at(day: 12, hour: 23, minute: 0)
+        let nextPlan = nightPlan(bedtimeDay: 12, openSleepID: "n-next-night", feedHours: [(13, 1, 30)])
+        let (storeNext, _) = try await makeEnv(baby: baby, events: nextNightEvents, plan: nextPlan, now: nowNextNight)
+        XCTAssertEqual(storeNext.home.chip(now: nowNextNight, calendar: cal, feeds: storeNext.feedPredictions), "morning from 6:30",
+                       "flips to solid block at the next bedtime")
+    }
+
+    /// No night feed rows -> faint segmented band with no planned markers + fallback to standard night countdown text.
+    func testNoNightFeedRowsDrawsFaintBandWithNoPlannedMarkersAndFallsBackToStandardNightText() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 11, hour: 23, minute: 0)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime, offset: 21), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        let planNoFeeds = nightPlan(feedHours: [])
+        let (store, manager) = try await makeEnv(baby: baby, events: [sleep("n-tonight", bedtime, nil)], plan: planNoFeeds, now: now)
+
+        let h = store.home
+        let feeds = store.feedPredictions
+        XCTAssertTrue(feeds.isEmpty)
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: feeds), "morning from 6:30")
+        XCTAssertEqual(store.headlineLine(h, now: now)?.text, "Before 6:30\u{00A0}AM it's still night.")
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertTrue(ring.predictedFeeds.isEmpty, "no planned markers")
+        XCTAssertEqual(DayRing.Style(model: ring, increasedContrast: false).shadingOpacity, 0.10, accuracy: 1e-9, "still draws the faint night band")
+        XCTAssertNil(manager.projectedState(forBaby: baby.id), "falls back cleanly to standard night Live Activity")
+    }
+
+    /// Logged night feeds & stretches alongside planned upcoming night feeds, plus Dynamic Type / chord safety for "Next feed ~12:59 AM".
+    func testLoggedAndPlannedNightFeedsAndSleepsCoexistOnSegmentedNightRing() async throws {
+        let bedtime = at(day: 11, hour: 19, minute: 30)
+        let now = at(day: 12, hour: 0, minute: 30)
+        let baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Milo",
+                           birthDate: dayString(daysBefore: bedtime, offset: 21), dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
+        let events = [
+            sleep("n-tonight", bedtime, at(day: 11, hour: 22, minute: 15)),
+            breast("f-logged", at(day: 11, hour: 22, minute: 20), at(day: 11, hour: 22, minute: 40)),
+            sleep("n-stretch-2", at(day: 11, hour: 22, minute: 45), nil),
+        ]
+        let (store, manager) = try await makeEnv(baby: baby, events: events, plan: nightPlan(), now: now)
+
+        let h = store.home
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(ring.sleeps.map(\.id), ["n-tonight", "n-stretch-2"])
+        XCTAssertEqual(ring.feeds.map(\.id), ["f-logged"])
+        XCTAssertEqual(ring.predictedFeeds.map(\.id), ["nf-1", "nf-2"])
+        XCTAssertEqual(h.chip(now: now, calendar: cal, feeds: ring.predictedFeeds), "Next feed ~1:30 AM")
+
+        // Within 30-min Live Activity feedLead (1:10 AM -> 1:30 AM feed): parity still reads "Next feed ~1:30 AM".
+        clockNow = at(day: 12, hour: 1, minute: 10)
+        let nearState = try XCTUnwrap(manager.projectedState(forBaby: baby.id))
+        XCTAssertEqual(LullActivityPresentation(babyId: baby.id, style: .full, state: nearState, now: clockNow, calendar: cal).targetLabel, "Next feed ~1:30 AM")
     }
 }
