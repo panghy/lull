@@ -11,8 +11,11 @@ import SwiftUI
     override func setUp() { Fmt.use24hOverride = false }
     override func tearDown() { Fmt.use24hOverride = nil }
     func t(_ h: Int, _ m: Int = 0, day: Int = 11) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))! }
-    func sleep(_ id: String, _ s: Date, _ e: Date?, location: String? = nil) -> EventDTO {
-        EventDTO(id: id, type: EventKind.sleep, start: s, end: e, payload: location.map { ["location": .string($0)] } ?? [:], updatedAt: s)
+    func sleep(_ id: String, _ s: Date, _ e: Date?, location: String? = nil, note: String? = nil, by member: String? = nil) -> EventDTO {
+        var p: [String: JSONValue] = [:]
+        if let location { p["location"] = .string(location) }
+        if let note { p["note"] = .string(note) }
+        return EventDTO(id: id, type: EventKind.sleep, start: s, end: e, payload: p, updatedAt: s, memberId: member)
     }
     func bottle(_ id: String, _ at: Date, ml: Double = 120, note: String? = nil, by member: String? = nil) -> EventDTO {
         var p: [String: JSONValue] = ["takenMl": .number(ml), "offeredMl": .number(ml), "milk": "formula"]
@@ -450,5 +453,143 @@ extension TodayTimelineTests {
         XCTAssertEqual(ComingUp.hiddenCount(all), 1)
         XCTAssertEqual(ComingUp.toggle(all, expanded: false)?.header, "Show all 3", "the planned events only")
         XCTAssertEqual(ComingUp.toggle(all, expanded: false)?.spoken, "Show all 3 planned events")
+    }
+}
+
+// MARK: LUL-159: deduplicate open sleep when the Now row is pinned
+
+extension TodayTimelineTests {
+    func testNightOpenSleepWithNowRowPinsSingleTappableRowAndHidesEmptyEarlierTonight() throws {
+        let openNight = sleep("night", t(19, 27), nil, location: "crib", note: "Down smoothly", by: "m-sam")
+        let onlyNight = TodayTimeline.sections(events: [openNight], plan: nil, now: t(21, 32), calendar: cal, baby: baby, account: account, nowRow: true)
+        XCTAssertEqual(onlyNight.map(\.id), [.comingUp], "Earlier tonight is omitted when no other tonight events exist")
+        XCTAssertEqual(onlyNight[0].entries.map(\.id), ["now"])
+        let pinned = try XCTUnwrap(onlyNight[0].entries.first)
+        XCTAssertEqual(pinned.kind, .now)
+        XCTAssertEqual(pinned.title, "Asleep now")
+        XCTAssertEqual(pinned.detail, "since 7:27 PM · crib")
+        XCTAssertEqual(pinned.trailing, "2h 05m")
+        XCTAssertEqual(pinned.footnote, "Sam · “Down smoothly”")
+        XCTAssertEqual(pinned.spokenFootnote, "Logged by Sam, note: Down smoothly")
+        XCTAssertEqual(pinned.eventIDs, ["night"], "tapping Asleep now opens the open sleep editor")
+        XCTAssertEqual(pinned.spoken, "Asleep now, since 7:27 PM, crib, 2 hours 5 minutes, Logged by Sam, note: Down smoothly")
+
+        // with earlier daytime events and no other tonight events: Coming up + Earlier today, no empty Earlier tonight
+        let dayAndNight = Array(dayThenNight().prefix(7)) + [openNight]
+        let withDay = TodayTimeline.sections(events: dayAndNight, plan: nil, now: t(21, 32), calendar: cal, baby: baby, account: account, nowRow: true)
+        XCTAssertEqual(withDay.map(\.id), [.comingUp, .day])
+        XCTAssertEqual(withDay[1].title, "Earlier today")
+        XCTAssertEqual(withDay[1].entries.map(\.id), dayIDs)
+        XCTAssertEqual(withDay[1].summary, "240 ml taken · 2 diapers")
+        XCTAssertFalse(withDay.flatMap(\.entries).contains { $0.id == "sleep-night" || $0.title == "Asleep" })
+    }
+
+    func testDayOpenNapWithNowRowPinsSingleTappableRowAndKeepsEarlierTodayEvents() throws {
+        let ev = [sleep("s1", t(8, 56), t(9, 50)), bottle("f1", t(10, 30)),
+                  sleep("s2", t(12, 5), nil, location: "car_seat", note: "Fell asleep on the drive", by: "m-sam")]
+        let s = TodayTimeline.sections(events: ev, plan: plan(), now: t(12, 47), calendar: cal, baby: baby, account: account, nowRow: true)
+        XCTAssertEqual(s.map(\.id), [.comingUp, .earlier])
+        let pinned = try XCTUnwrap(s[0].entries.first)
+        XCTAssertEqual(pinned.id, "now")
+        XCTAssertEqual(pinned.kind, .now)
+        XCTAssertEqual(pinned.title, "Napping now")
+        XCTAssertEqual(pinned.detail, "since 12:05 PM · car seat")
+        XCTAssertEqual(pinned.trailing, "42m")
+        XCTAssertEqual(pinned.footnote, "Sam · “Fell asleep on the drive”")
+        XCTAssertEqual(pinned.spokenFootnote, "Logged by Sam, note: Fell asleep on the drive")
+        XCTAssertEqual(pinned.eventIDs, ["s2"])
+        XCTAssertEqual(pinned.spoken, "Napping now, since 12:05 PM, car seat, 42 minutes, Logged by Sam, note: Fell asleep on the drive")
+
+        XCTAssertEqual(s[1].title, "Earlier today")
+        XCTAssertEqual(s[1].entries.map(\.id), ["feed-f1", "sleep-s1", "wake"], "open nap omitted; prior nap, feed and wake remain")
+        XCTAssertEqual(s[1].summary, "120 ml taken")
+        XCTAssertEqual(s.flatMap(\.entries).filter { $0.eventIDs.contains("s2") }.count, 1)
+    }
+
+    func testNightOpenSleepWithAnotherTonightEventKeepsEarlierTonightWithoutDuplicateSleep() throws {
+        var ev = dayThenNight()
+        ev[7] = sleep("night", t(19, 10), nil, location: "crib", note: "Quiet put-down", by: "m-me")
+        let s = TodayTimeline.sections(events: ev, plan: nil, now: t(21), calendar: cal, baby: baby, account: account, nowRow: true)
+        XCTAssertEqual(s.map(\.id), [.comingUp, .earlier, .day])
+        let pinned = try XCTUnwrap(s[0].entries.first)
+        XCTAssertEqual(s[0].entries.map(\.id), ["now"])
+        XCTAssertEqual(pinned.title, "Asleep now")
+        XCTAssertEqual(pinned.detail, "since 7:10 PM · crib")
+        XCTAssertEqual(pinned.footnote, "“Quiet put-down”", "own entry shows note without caregiver name")
+        XCTAssertEqual(pinned.spokenFootnote, "note: Quiet put-down")
+        XCTAssertEqual(pinned.eventIDs, ["night"])
+        XCTAssertEqual(pinned.spoken, "Asleep now, since 7:10 PM, crib, 1 hour 50 minutes, note: Quiet put-down")
+
+        XCTAssertEqual(s[1].title, "Earlier tonight")
+        XCTAssertEqual(s[1].entries.map(\.id), ["feed-dream"], "night feed stays; no duplicate Asleep row")
+        XCTAssertEqual(s[1].summary, "120 ml taken")
+        XCTAssertEqual(s[2].title, "Earlier today")
+        XCTAssertEqual(s[2].entries.map(\.id), dayIDs)
+        XCTAssertEqual(s[2].summary, "240 ml taken · 2 diapers")
+    }
+
+    func testAwakeNowRemainsNonTappableAndWithoutOpenSleepMetadata() throws {
+        let ev = [sleep("s1", t(11, 4), t(12, 38), location: "crib", note: "Good nap", by: "m-sam")]
+        let s = TodayTimeline.sections(events: ev, plan: plan(), now: t(13, 20), calendar: cal, baby: baby, account: account, nowRow: true)
+        let awake = try XCTUnwrap(s.first { $0.id == .comingUp }?.entries.first)
+        XCTAssertEqual(awake.id, "now")
+        XCTAssertEqual(awake.title, "Awake now")
+        XCTAssertEqual(awake.detail, "since 12:38 PM")
+        XCTAssertNil(awake.footnote)
+        XCTAssertNil(awake.spokenFootnote)
+        XCTAssertTrue(awake.eventIDs.isEmpty, "Awake now stays non-tappable")
+        XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
+
+        let finished = try XCTUnwrap(s.first { $0.id == .earlier }?.entries.first { $0.id == "sleep-s1" })
+        XCTAssertEqual(finished.detail, "11:04 AM – 12:38 PM · crib")
+        XCTAssertEqual(finished.footnote, "Sam · “Good nap”")
+    }
+
+    func testNowRowFalseKeepsOpenSleepInEarlier() throws {
+        let openNight = sleep("night", t(19, 10), nil, location: "crib", note: "Quiet", by: "m-sam")
+        let nightSections = TodayTimeline.sections(events: [openNight], plan: nil, now: t(21), calendar: cal, baby: baby, account: account, nowRow: false)
+        XCTAssertEqual(nightSections.map(\.id), [.earlier])
+        let nightRow = try XCTUnwrap(nightSections[0].entries.first)
+        XCTAssertEqual(nightRow.id, "sleep-night")
+        XCTAssertEqual(nightRow.title, "Asleep")
+        XCTAssertEqual(nightRow.detail, "since 7:10 PM · crib")
+        XCTAssertEqual(nightRow.eventIDs, ["night"])
+        XCTAssertFalse(nightSections.flatMap(\.entries).contains { $0.kind == .now })
+
+        let openNap = sleep("nap", t(12, 5), nil, location: "crib")
+        let daySections = TodayTimeline.sections(events: [openNap], plan: plan(), now: t(12, 47), calendar: cal, baby: baby, account: account, nowRow: false)
+        XCTAssertFalse(daySections.flatMap(\.entries).contains { $0.kind == .now })
+        XCTAssertTrue(daySections.first { $0.id == .earlier }?.entries.contains { $0.id == "sleep-nap" && $0.title == "Asleep" } == true)
+    }
+
+    func testNowEntryThreeArgSignatureRemainsBackwardsCompatibleAndCarriesOpenSleepDetails() throws {
+        let openNight = sleep("night", t(19, 27), nil, location: "crib", note: "Settled fast")
+        let h = HomeModel.make(events: [openNight], plan: nil, now: t(21, 32), calendar: cal)
+        let entry = try XCTUnwrap(TodayTimeline.nowEntry(home: h, now: t(21, 32), calendar: cal))
+        XCTAssertEqual(entry.eventIDs, ["night"])
+        XCTAssertEqual(entry.detail, "since 7:27 PM · crib")
+        XCTAssertEqual(entry.footnote, "“Settled fast”")
+        XCTAssertEqual(entry.spokenFootnote, "note: Settled fast")
+        XCTAssertEqual(entry.spoken, "Asleep now, since 7:27 PM, crib, 2 hours 5 minutes, note: Settled fast")
+    }
+
+    func testComingUpCollapseAndToggleStillExcludeTappableNowRow() throws {
+        let nap2 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 50), likely: t(14, 55), latest: t(15, 10),
+                           gradient: Gradient(idealDown: t(14, 55), shouldWakeBy: t(15, 45)))
+        let nap3 = PlanRow(id: "n3", kind: PlanKind.nap, earliest: t(17, 10), likely: t(17, 15), latest: t(17, 30),
+                           gradient: Gradient(idealDown: t(17, 15), shouldWakeBy: t(17, 50)))
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))
+        let multiNapPlan = PlanDTO(rows: [nap2, nap3, bed], dayStart: t(7, 5), createdAt: t(7))
+        let openNap = sleep("s2", t(12, 5), nil, location: "crib")
+
+        let up = try XCTUnwrap(TodayTimeline.sections(events: [openNap], plan: multiNapPlan, now: t(12, 47), calendar: cal, baby: baby, account: account, nowRow: true)
+            .first { $0.id == .comingUp }?.entries)
+        XCTAssertEqual(up.map(\.id), ["now", "plan-n2", "plan-n3", "plan-bed"])
+        XCTAssertEqual(up[0].eventIDs, ["s2"], "pinned Now row is tappable")
+        XCTAssertEqual(ComingUp.rows(up, expanded: false).map(\.id), ["now", "plan-n2", "plan-bed"], "pinned Now row stays visible when collapsed")
+        XCTAssertEqual(ComingUp.hiddenCount(up), 1)
+        XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.header, "Show all 3", "counts planned events only")
+        XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.footer, "1 more planned")
+        XCTAssertEqual(ComingUp.toggle(up, expanded: false)?.spoken, "Show all 3 planned events")
     }
 }
