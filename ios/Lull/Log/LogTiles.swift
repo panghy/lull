@@ -115,6 +115,19 @@ enum LogTiles {
     static func usesRows(_ size: DynamicTypeSize, width: CGFloat) -> Bool {
         usesRows(size) || (width > 0 && width < 3 * minTileWidth + 20)
     }
+
+    /// LUL-141: row icon and chevron metrics scaled with `@ScaledMetric` in `LogTilesPanel`, capped so AX5 rows stay proportional
+    /// without cramping titles on narrow phones.
+    static let baseRowIconSize: CGFloat = 34
+    static let maxRowIconSize: CGFloat = 60
+    static let baseRowIconFrame: CGFloat = 44
+    static let maxRowIconFrame: CGFloat = 72
+    static let baseRowChevronSize: CGFloat = 14
+    static let maxRowChevronSize: CGFloat = 26
+
+    static func clampedRowIconSize(_ scaled: CGFloat) -> CGFloat { min(max(scaled, baseRowIconSize), maxRowIconSize) }
+    static func clampedRowIconFrame(_ scaled: CGFloat) -> CGFloat { min(max(scaled, baseRowIconFrame), maxRowIconFrame) }
+    static func clampedRowChevronSize(_ scaled: CGFloat) -> CGFloat { min(max(scaled, baseRowChevronSize), maxRowChevronSize) }
 }
 
 /// A tile's press: it dims and settles a little, as the glass's own press did.
@@ -134,8 +147,14 @@ struct LogTilesPanel: View {
     let pick: (LogPrefs.Tile) -> Void
     @Environment(\.dynamicTypeSize) private var size
     @State private var localWidth: CGFloat = 0
+    @ScaledMetric(relativeTo: .title2) private var scaledRowIconSize: CGFloat = 34
+    @ScaledMetric(relativeTo: .title2) private var scaledRowIconFrame: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var scaledRowChevronSize: CGFloat = 14
 
     private var effectiveWidth: CGFloat { externalWidth ?? localWidth }
+    private var rowIconSize: CGFloat { LogTiles.clampedRowIconSize(scaledRowIconSize) }
+    private var rowIconFrame: CGFloat { LogTiles.clampedRowIconFrame(scaledRowIconFrame) }
+    private var rowChevronSize: CGFloat { LogTiles.clampedRowChevronSize(scaledRowChevronSize) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
@@ -172,7 +191,9 @@ struct LogTilesPanel: View {
             Group {
                 if row {
                     HStack(spacing: 14) {
-                        icon(t, night: night, size: 34).frame(width: 44, height: 44)
+                        icon(t, night: night, size: rowIconSize)
+                            .frame(width: rowIconFrame, height: rowIconFrame)
+                            .layoutProbe("tile.icon.\(t.rawValue)")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(LogTiles.name(t)).font(Theme.ui(19, weight: .semibold)).foregroundStyle(Theme.text)
                                 .lineLimit(1).minimumScaleFactor(0.85)
@@ -182,7 +203,7 @@ struct LogTilesPanel: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text.opacity(LogTiles.lineOpacity))
+                        Image(systemName: "chevron.right").font(.system(size: rowChevronSize, weight: .semibold)).foregroundStyle(Theme.text.opacity(LogTiles.lineOpacity))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 64)
                 } else {

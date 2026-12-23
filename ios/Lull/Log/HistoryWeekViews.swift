@@ -52,15 +52,27 @@ struct HistoryWeekRow<CalendarContent: View>: View {
     /// On the iPad the calendar is a 380 pt popover on its button; on the iPhone the page shows it as a sheet.
     let calendarIsPopover: Bool
     @ViewBuilder let calendarContent: () -> CalendarContent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// LUL-141: allow the week range ("29 Nov – 5 Dec") to wrap up to 2 lines at AX sizes instead of truncating ("29 No…");
+    /// keep the 1-line layout at non-AX sizes.
+    static func weekLabelLineLimit(for size: DynamicTypeSize) -> Int {
+        size.isAccessibilitySize ? 2 : 1
+    }
 
     var body: some View {
+        let lineLimit = Self.weekLabelLineLimit(for: dynamicTypeSize)
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text(HistoryWeek.label(selection.weekStart, calendar: calendar))
                     .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(1).minimumScaleFactor(0.6)   // one line, shrunk at the large sizes: never "6 – 12 / December"
+                    .lineLimit(lineLimit)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.45 : 0.6)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutProbe("weekLabel")
                     .accessibilityIdentifier("weekLabel")
-                Spacer()
+                Spacer(minLength: 4)
                 roundButton("chevron.left", label: "Previous week", id: "weekPrev") { move(-1) }
                 let forward = HistoryWeek.canGoForward(selection.weekStart, today: today, calendar: calendar)
                 roundButton("chevron.right", label: "Next week", id: "weekNext") { move(1) }
