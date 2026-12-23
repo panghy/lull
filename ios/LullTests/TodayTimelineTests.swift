@@ -424,14 +424,17 @@ extension TodayTimelineTests {
         // awake since the nap ended at 12:38: Now section above Coming up
         let day = secs([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20))
         XCTAssertEqual(day.map(\.id.rawValue), ["now", "comingUp", "earlier"])
-        XCTAssertEqual(day[0].title, "Now"); XCTAssertNil(day[0].summary)
-        let awake = try XCTUnwrap(day[0].entries.first)
-        XCTAssertEqual(day[0].entries.map(\.id), ["now"])
+        let dayNow = try XCTUnwrap(day.first)
+        XCTAssertEqual(dayNow.title, "Now"); XCTAssertNil(dayNow.summary)
+        let awake = try XCTUnwrap(dayNow.entries.first)
+        XCTAssertEqual(dayNow.entries.map(\.id), ["now"])
         XCTAssertEqual(awake.id, "now"); XCTAssertEqual(awake.kind, .now)
         XCTAssertEqual(awake.title, "Awake now"); XCTAssertEqual(awake.detail, "since 12:38 PM"); XCTAssertEqual(awake.trailing, "42m")
         XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
         XCTAssertTrue(awake.eventIDs.isEmpty, "not tappable"); XCTAssertFalse(awake.isFuture); XCTAssertNil(awake.role)
-        XCTAssertEqual(day[1].entries.map(\.title), ["Next nap", "Bedtime"], "Coming up holds only upcoming items")
+        if day.count >= 2 {
+            XCTAssertEqual(day[1].entries.map(\.title), ["Next nap", "Bedtime"], "Coming up holds only upcoming items")
+        }
         // a nap: "Napping now" in its own Now section
         let napSecs = secs([sleep("s1", t(12, 5), nil)], now: t(12, 47))
         XCTAssertEqual(napSecs.first?.id.rawValue, "now")
@@ -439,12 +442,13 @@ extension TodayTimelineTests {
         XCTAssertEqual(nap.title, "Napping now"); XCTAssertEqual(nap.detail, "since 12:05 PM"); XCTAssertEqual(nap.trailing, "42m")
         XCTAssertEqual(nap.spoken, "Napping now, since 12:05 PM, 42 minutes")
         XCTAssertEqual(napSecs.first { $0.id == .comingUp }?.entries.map(\.title), ["Next nap", "Bedtime"])
-        // the night's sleep: "Asleep now" in Now; nothing before the morning so Coming up is omitted
+        // the night's sleep: "Asleep now" in Now; nothing before the morning so Coming up is omitted (plan().dayStart keeps Earlier today as "day")
         let nightSecs = secs([sleep("n", t(19, 10), nil)], now: t(21, 15))
-        XCTAssertEqual(nightSecs.map(\.id.rawValue), ["now"])
-        XCTAssertEqual(nightSecs[0].title, "Now")
-        XCTAssertEqual(nightSecs[0].entries.map(\.id), ["now"])
-        XCTAssertEqual(nightSecs[0].entries.first?.title, "Asleep now"); XCTAssertEqual(nightSecs[0].entries.first?.trailing, "2h 05m")
+        XCTAssertEqual(nightSecs.map(\.id.rawValue), ["now", "day"])
+        let nightNow = try XCTUnwrap(nightSecs.first)
+        XCTAssertEqual(nightNow.title, "Now")
+        XCTAssertEqual(nightNow.entries.map(\.id), ["now"])
+        XCTAssertEqual(nightNow.entries.first?.title, "Asleep now"); XCTAssertEqual(nightNow.entries.first?.trailing, "2h 05m")
         XCTAssertNil(nightSecs.first { $0.id == .comingUp }, "Coming up is omitted when nothing is planned")
         // free tier (no plan, no predicted feeds): Now + Earlier today, no empty Coming up
         let freeDay = secs([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20), usePlan: false)
