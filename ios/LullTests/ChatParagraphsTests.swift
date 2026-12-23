@@ -60,4 +60,34 @@ import SwiftUI
         XCTAssertEqual(ReplySlice.overlap(last: true, scale: 3), 0)
     }
 
+    /// LUL-95: `ReplySlice` compares by value so earlier completed paragraphs stay equal across streaming tokens.
+    func testReplySliceEqualityPreservesEarlierParagraphsWhileStreaming() {
+        func slices(_ text: String) -> [ReplySlice] {
+            let parts = ChatParagraphs.split(text)
+            return parts.map { p in
+                ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: parts.count > 1)
+            }
+        }
+
+        let s = ReplySlice(text: "Hello", first: true, last: true, fill: false)
+        XCTAssertEqual(s, ReplySlice(text: "Hello", first: true, last: true, fill: false))
+        XCTAssertNotEqual(s, ReplySlice(text: "Hello!", first: true, last: true, fill: false))
+        XCTAssertNotEqual(s, ReplySlice(text: "Hello", first: false, last: true, fill: false))
+        XCTAssertNotEqual(s, ReplySlice(text: "Hello", first: true, last: false, fill: false))
+        XCTAssertNotEqual(s, ReplySlice(text: "Hello", first: true, last: true, fill: true))
+
+        let step1 = slices("First.\n\nSecond is gro")
+        let step2 = slices("First.\n\nSecond is growing.")
+        let step3 = slices("First.\n\nSecond is growing.\n\nThi")
+        let step4 = slices("First.\n\nSecond is growing.\n\nThird.")
+
+        XCTAssertEqual(step2[0], step1[0], "earlier paragraph stays equal while the second streams")
+        XCTAssertNotEqual(step2[1], step1[1], "the streaming last paragraph updates")
+        XCTAssertEqual(step3[0], step2[0], "first paragraph stays equal when a third starts")
+        XCTAssertNotEqual(step3[1], step2[1], "second paragraph updates once its bottom corners become open")
+        XCTAssertEqual(step4[0], step3[0], "first paragraph stays equal while the third streams")
+        XCTAssertEqual(step4[1], step3[1], "second paragraph stays equal while the third streams")
+        XCTAssertNotEqual(step4[2], step3[2], "only the growing last paragraph changes")
+    }
+
 }

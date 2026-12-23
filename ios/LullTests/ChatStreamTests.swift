@@ -1,5 +1,7 @@
 import XCTest
 import SwiftData
+import SwiftUI
+import Observation
 @testable import Lull
 
 /// The SSE parser, the stream's state machine, the streaming HTTP call and the store's handling of a streamed reply.
@@ -475,5 +477,154 @@ import SwiftData
         XCTAssertNil(store.chatStream)
         XCTAssertFalse(store.chatBusy)
         XCTAssertFalse(store.chat.contains { $0.kind == "model" }, "the old baby's reply is not shown in the new baby's chat")
+    }
+}
+
+private nonisolated final class ObservationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var triggered = false
+    func mark() { lock.withLock { triggered = true } }
+    var value: Bool { lock.withLock { triggered } }
+}
+
+/// LUL-95: streaming tokens invalidate only the streaming bubble and its scroll observer,
+/// leaving `ChatHistoryList` and the saved history rows untouched.
+@MainActor final class ChatStreamingIsolationTests: XCTestCase {
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c }()
+    var clockNow = Date(timeIntervalSince1970: 1_800_000_000)
+    var containers: [ModelContainer] = []
+
+    private func makeStore() throws -> (AppStore, MockAPIClient) {
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
+        store.streamRecoveryDelays = [0, 0]
+        return (store, mock)
+    }
+
+    func testHistoryListEqualityTracksOnlyHistoryInputs() {
+        let t = clockNow
+        let baseRows = [
+            ChatMessageDTO(id: "m1", kind: "parent", text: "How is today?", createdAt: t),
+            ChatMessageDTO(id: "m2", kind: "receipt", text: "Logged sleep", createdAt: t.addingTimeInterval(5), undone: false),
+            ChatMessageDTO(id: "m3", kind: "model", text: "On track.", createdAt: t.addingTimeInterval(10))
+        ]
+        let me = MemberDTO(id: "m-me", displayName: "Alex", role: .owner)
+        let sam = MemberDTO(id: "m-sam", displayName: "Sam", role: .caregiver)
+        let samRenamed = MemberDTO(id: "m-sam", displayName: "Samuel", role: .caregiver)
+        let account = AccountDTO(member: me, members: [me, sam])
+        let updatedAccount = AccountDTO(member: me, members: [me, samRenamed])
+
+        func list(
+            rows: [ChatMessageDTO] = baseRows,
+            retries: [String: String] = [:],
+            account: AccountDTO? = account,
+            answeredHere: Set<String> = [],
+            answerAttempt: Int = 0,
+            isFree: Bool = false,
+            retryDisabled: Bool = false
+        ) -> ChatHistoryList {
+            ChatHistoryList(
+                rows: rows,
+                retries: retries,
+                account: account,
+                answeredHere: answeredHere,
+                answerAttempt: answerAttempt,
+                isFree: isFree,
+                retryDisabled: retryDisabled,
+                onUndo: { _ in },
+                onAnswer: { _, _ in },
+                onRetry: { _ in }
+            )
+        }
+
+        let baseline = list()
+        XCTAssertEqual(baseline, list(), "fresh closure instances do not break equality")
+        XCTAssertEqual(baseline, list(retryDisabled: true), "chatBusy alone does not invalidate history when no retry button is shown")
+
+        let appended = baseRows + [ChatMessageDTO(id: "m4", kind: "model", text: "Another reply", createdAt: t.addingTimeInterval(20))]
+        XCTAssertNotEqual(baseline, list(rows: appended), "new message invalidates history")
+
+        var undoneRows = baseRows
+        undoneRows[1].undone = true
+        XCTAssertNotEqual(baseline, list(rows: undoneRows), "toggling receipt undone state invalidates history")
+
+        XCTAssertNotEqual(baseline, list(retries: ["m3": "How is today?"]), "new retry button invalidates history")
+        XCTAssertNotEqual(list(retries: ["m3": "How is today?"], retryDisabled: false),
+                          list(retries: ["m3": "How is today?"], retryDisabled: true),
+                          "chatBusy change invalidates history when a retry button is visible")
+        XCTAssertNotEqual(baseline, list(account: updatedAccount), "caregiver name change invalidates history")
+        XCTAssertNotEqual(baseline, list(answeredHere: ["q1-0"]), "local question answer invalidates history")
+        XCTAssertNotEqual(baseline, list(answerAttempt: 1), "answer retry attempt invalidates history")
+        XCTAssertNotEqual(baseline, list(isFree: true), "plan change invalidates history")
+    }
+
+    func testStreamingTokensDoNotInvalidateHistoryInputsOrObservation() async throws {
+        let (store, mock) = try makeStore()
+        mock.streamScript = [.delta("One "), .delta("two "), .delta("three.")]
+
+        let historyInvalidated = ObservationFlag()
+        let slotInvalidated = ObservationFlag()
+        let scrollObserverInvalidated = ObservationFlag()
+
+        var historyBefore: ChatHistoryList?
+        var historyDuring: ChatHistoryList?
+        var historyInvalidatedAtStep2: Bool?
+        var historyInvalidatedAtStep3: Bool?
+        var slotInvalidatedDuringStream: Bool?
+        var scrollInvalidatedDuringStream: Bool?
+
+        mock.onStreamStep = { i in
+            switch i {
+            case 1:
+                // Parent message is already appended and chatBusy is already true; subsequent steps mutate only chatStream.
+                historyBefore = withObservationTracking {
+                    let rows = ChatView.collapsed(store.chat)
+                    _ = ChatScroll.key(rows, busy: store.chatBusy)
+                    return ChatHistoryList.make(store: store, rows: rows, answeredHere: [], isFree: false)
+                } onChange: {
+                    historyInvalidated.mark()
+                }
+                _ = withObservationTracking {
+                    ChatStreamingSlot.observedReply(in: store)
+                } onChange: {
+                    slotInvalidated.mark()
+                }
+                _ = withObservationTracking {
+                    ChatStreamScrollObserver.observedKey(in: store)
+                } onChange: {
+                    scrollObserverInvalidated.mark()
+                }
+            case 2:
+                historyInvalidatedAtStep2 = historyInvalidated.value
+                slotInvalidatedDuringStream = slotInvalidated.value
+                scrollInvalidatedDuringStream = scrollObserverInvalidated.value
+                let rows = ChatView.collapsed(store.chat)
+                historyDuring = ChatHistoryList.make(store: store, rows: rows, answeredHere: [], isFree: false)
+            case 3:
+                historyInvalidatedAtStep3 = historyInvalidated.value
+            default:
+                break
+            }
+        }
+
+        await store.send("how is the day going?")
+
+        XCTAssertEqual(historyInvalidatedAtStep2, false, "streaming delta must not invalidate history inputs")
+        XCTAssertEqual(historyInvalidatedAtStep3, false, "multiple streaming deltas must not invalidate history inputs")
+        XCTAssertEqual(slotInvalidatedDuringStream, true, "streaming slot must observe token updates")
+        XCTAssertEqual(scrollInvalidatedDuringStream, true, "scroll observer must observe token updates")
+        XCTAssertEqual(historyBefore, historyDuring, "history list stays equal across streaming tokens")
+        XCTAssertTrue(historyInvalidated.value, "history observation still fires once the final reply lands in store.chat")
+    }
+
+    func testStreamScrollObserverHasZeroSize() throws {
+        let (store, _) = try makeStore()
+        let size = UIHostingController(rootView: ChatStreamScrollObserver(store: store, onStreamChange: {}))
+            .sizeThatFits(in: CGSize(width: 402, height: 500))
+        XCTAssertEqual(size, .zero, "zero-size observer never covers chatScroll or breaks row hittability")
     }
 }
