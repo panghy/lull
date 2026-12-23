@@ -70,7 +70,8 @@ enum WidgetSnapshotBuilder {
     /// "2 naps today · 2h 15m": the day's naps (not the night's) and the time asleep in them. Nil before the first nap.
     static func daySummary(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> String? {
         let naps = events.filter {
-            $0.type == EventKind.sleep && calendar.isDate($0.start, inSameDayAs: now) && !HomeModel.isNightSleep($0, plan: plan, calendar: calendar)
+            $0.type == EventKind.sleep && !$0.deleted && calendar.isDate($0.start, inSameDayAs: now)
+                && !HomeModel.isNightSleep($0, plan: plan, events: events, now: now, calendar: calendar)
         }
         guard !naps.isEmpty else { return nil }
         let total = naps.reduce(0.0) { $0 + max(0, ($1.end ?? now).timeIntervalSince($1.start)) }

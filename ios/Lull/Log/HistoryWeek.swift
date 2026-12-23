@@ -85,11 +85,16 @@ enum HistoryDay {
     /// that began last evening and ended after midnight on `day` is seen. A night waking is a night sleep that ENDED on `day` before the
     /// morning (as Home judges it: the plan's can-wake-from, else 5:00 AM) and is not the sleep the parent ended with Up for the day:
     /// the morning wake-up is not one, and a stir is not either. A sleep that ran into the night is a night, not a nap.
-    static func counts(_ events: [EventDTO], day: Date, allEvents: [EventDTO], plan: PlanDTO?, calendar: Calendar, unit: VolumeUnit = .ml) -> String {
+    static func counts(_ events: [EventDTO], day: Date, allEvents: [EventDTO], plan: PlanDTO?, calendar: Calendar, unit: VolumeUnit = .ml, now: Date? = nil) -> String {
         let live = events.filter { !$0.deleted }
+        let context = allEvents.isEmpty ? live : allEvents
         let naps = live.filter { s in
-            s.type == EventKind.sleep && !HomeModel.isNightSleep(s, plan: plan, calendar: calendar)
-                && !HomeModel.runsIntoTheNight(s, plan: plan, now: s.end ?? s.start, calendar: calendar)
+            guard s.type == EventKind.sleep else { return false }
+            if plan != nil {
+                return !HomeModel.isNightSleep(s, plan: plan, calendar: calendar)
+                    && !HomeModel.runsIntoTheNight(s, plan: plan, now: s.end ?? s.start, calendar: calendar)
+            }
+            return !NightSleepRule.isNight(s, in: context, now: now, calendar: calendar)
         }.count
         let wakings = nightWakings(on: day, in: allEvents, plan: plan, calendar: calendar)
         let diapers = live.filter { $0.type == EventKind.diaper }.count
@@ -110,9 +115,13 @@ enum HistoryDay {
             guard let last = sleeps.filter({ $0.start < up.start }).max(by: { $0.start < $1.start }), let end = last.end, end <= up.start else { return nil }
             return last.id
         })
+        let freeNights = plan == nil ? NightSleepRule.finishedNightIDs(in: events, calendar: calendar) : []
         return sleeps.filter { s in
             guard let end = s.end, end > s.start, calendar.isDate(end, inSameDayAs: day), !morningWakes.contains(s.id) else { return false }
-            guard HomeModel.isNightSleep(s, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight(s, plan: plan, now: end, calendar: calendar) else { return false }
+            let isNight = plan != nil
+                ? (HomeModel.isNightSleep(s, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight(s, plan: plan, now: end, calendar: calendar))
+                : freeNights.contains(s.id)
+            guard isNight else { return false }
             return end < HomeModel.morningStarts(forStart: s.start, plan: plan, calendar: calendar)
         }.count
     }

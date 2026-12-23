@@ -139,7 +139,8 @@ extension AppStore {
         // (and is not stale) keeps Home's reading of the clock, which also picks the expected wake below.
         let stale = now.timeIntervalSince(open.start) > OpenSleepAsk.staleAfter
         let startedToday = Fmt.dayWord(open.start, now: now, calendar: calendar) == nil
-        let night = home.openSleep?.id == open.id && !stale && startedToday ? home.isNight : HomeModel.isNightSleep(open, plan: plan, calendar: calendar)
+        // LUL-112: keep `now: nil` when `!startedToday || stale` so a forgotten yesterday evening nap (e.g. 6:10 PM) stays judged by its start.
+        let night = home.openSleep?.id == open.id && !stale && startedToday ? home.isNight : HomeModel.isNightSleep(open, plan: plan, events: events, calendar: calendar)
         let expected = night ? (row?.gradient?.shouldWakeBy ?? row?.gradient?.mustWakeBy) : DayRingGeometry.openSleepExpectedEnd(open: open, row: row)
         let latest = row?.gradient?.mustWakeBy ?? row?.gradient?.shouldWakeBy ?? expected
         let name = loggedBy(open)

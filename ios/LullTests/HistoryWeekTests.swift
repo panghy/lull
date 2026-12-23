@@ -87,7 +87,7 @@ import XCTest
     func testTheHeadingCountsNapsNightsFeedsAndDiapers() {
         let c = cal(firstWeekday: 1)
         func at(_ h: Int) -> Date { day(2026, 12, 13, h, 0, c) }
-        let es = [ev(EventKind.sleep, at(9)), ev(EventKind.sleep, at(13)), ev(EventKind.sleep, at(19)),
+        let es = [ev(EventKind.sleep, at(9)), ev(EventKind.sleep, at(13)), EventDTO(type: EventKind.sleep, start: at(20), end: nil, updatedAt: at(20)),
                   ev(EventKind.bottle, at(7)), ev(EventKind.breast, at(10)), ev(EventKind.diaper, at(8)), ev(EventKind.decision, at(12))]
         let d = day(2026, 12, 13, 0, 0, c)
         XCTAssertEqual(HistoryDay.counts(es, day: d, allEvents: es, plan: nil, calendar: c), "2 naps · 2 feeds · 1 diaper", "an open night sleep is no waking")
@@ -101,7 +101,9 @@ import XCTest
         let c = cal(firstWeekday: 1)
         let early = ev(EventKind.sleep, day(2026, 12, 12, 18, 40, c))
         let d = day(2026, 12, 12, 0, 0, c)
-        XCTAssertEqual(HistoryDay.counts([early], day: d, allEvents: [early], plan: nil, calendar: c), "", "from 6:30 PM without a plan a night, as on Home: not a nap")
+        XCTAssertEqual(HistoryDay.counts([early], day: d, allEvents: [early], plan: nil, calendar: c), "1 nap", "LUL-156: short evening sleep without a plan is a nap")
+        let longEvening = ev(EventKind.sleep, day(2026, 12, 12, 18, 40, c), end: day(2026, 12, 12, 20, 10, c))
+        XCTAssertEqual(HistoryDay.counts([longEvening], day: d, allEvents: [longEvening], plan: nil, calendar: c), "1 night waking", "90+ min from 6:40 PM is night")
         let bed = PlanRow(id: "b", kind: "bedtime", earliest: day(2026, 12, 12, 20, 30, c), likely: day(2026, 12, 12, 20, 30, c), latest: day(2026, 12, 12, 20, 45, c))
         let plan = PlanDTO(rows: [bed], dayStart: nil, createdAt: day(2026, 12, 12, 7, 0, c))
         XCTAssertEqual(HistoryDay.counts([early], day: d, allEvents: [early], plan: plan, calendar: c), "1 nap", "a late nap with bedtime at 8:30")
@@ -311,5 +313,29 @@ import XCTest
         )
         XCTAssertEqual(d13Stats.napCount, 1)
         XCTAssertEqual(HistoryDay.counts(HistoryDay.events(on: d13, in: overnight, calendar: c), day: d13, allEvents: overnight, plan: nil, calendar: c), "1 nap · 2 night wakings")
+    }
+
+    func testLul156HistoryCountsWithNowFollowsRuleBForOpenEveningSleeps() {
+        let c = cal(firstWeekday: 1)
+        func at(_ h: Int, _ m: Int) -> Date { day(2026, 12, 12, h, m, c) }
+        func open(_ h: Int, _ m: Int, id: String) -> EventDTO {
+            EventDTO(id: id, type: EventKind.sleep, start: at(h, m), end: nil, updatedAt: at(h, m))
+        }
+        let d12 = at(0, 0)
+
+        // 19:00-nil: nap at 19:30 (before 20:00 / 90m), night (0 naps) at 20:30
+        let s1900 = [open(19, 0, id: "s1900")]
+        XCTAssertEqual(HistoryDay.counts(s1900, day: d12, allEvents: s1900, plan: nil, calendar: c, now: at(19, 30)), "1 nap")
+        XCTAssertEqual(HistoryDay.counts(s1900, day: d12, allEvents: s1900, plan: nil, calendar: c, now: at(20, 30)), "")
+
+        // 18:00-nil: nap at 19:29 (89m), night (0 naps) at 19:30 (90m)
+        let s1800 = [open(18, 0, id: "s1800")]
+        XCTAssertEqual(HistoryDay.counts(s1800, day: d12, allEvents: s1800, plan: nil, calendar: c, now: at(19, 29)), "1 nap")
+        XCTAssertEqual(HistoryDay.counts(s1800, day: d12, allEvents: s1800, plan: nil, calendar: c, now: at(19, 30)), "")
+
+        // 17:30-nil: nap at 21:59, night (0 naps) at 22:01
+        let s1730 = [open(17, 30, id: "s1730")]
+        XCTAssertEqual(HistoryDay.counts(s1730, day: d12, allEvents: s1730, plan: nil, calendar: c, now: at(21, 59)), "1 nap")
+        XCTAssertEqual(HistoryDay.counts(s1730, day: d12, allEvents: s1730, plan: nil, calendar: c, now: at(22, 1)), "")
     }
 }

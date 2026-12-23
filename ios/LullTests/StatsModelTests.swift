@@ -636,4 +636,51 @@ import XCTest
         XCTAssertFalse(HomeModel.make(events: fallOpen, plan: nil, now: t("2026-11-01T21:59", la), calendar: la).isNight)
         XCTAssertTrue(HomeModel.make(events: fallOpen, plan: nil, now: t("2026-11-01T22:00", la), calendar: la).isNight)
     }
+
+    func testLul156NightSleepRuleDirectAPIs() {
+        let first = sleep("2026-12-14T19:00", "2026-12-14T20:40")
+        let cont = sleep("2026-12-14T21:00", "2026-12-14T21:45")
+        let catnap = sleep("2026-12-14T18:40", "2026-12-14T19:15")
+        XCTAssertFalse(NightSleepRule.isFinishedNight(catnap, in: [catnap], calendar: cal))
+        XCTAssertTrue(NightSleepRule.isFinishedNight(first, in: [first, cont], calendar: cal))
+        XCTAssertTrue(NightSleepRule.isFinishedNight(cont, in: [first, cont], calendar: cal))
+        XCTAssertFalse(NightSleepRule.isFinishedNight(cont, in: [first, dayStart("2026-12-14T20:50"), cont], calendar: cal))
+        XCTAssertEqual(NightSleepRule.morningClose(after: t("2026-12-14T19:00"), calendar: cal), t("2026-12-15T05:00"))
+        XCTAssertEqual(NightSleepRule.morningClose(after: t("2026-12-15T03:00"), calendar: cal), t("2026-12-15T05:00"))
+
+        // NIT 1: zero-duration & inverted spans return false for core-night overlap
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-12-15T02:00"), end: t("2026-12-15T02:00"), calendar: cal))
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-12-15T03:00"), end: t("2026-12-15T02:00"), calendar: cal))
+
+        // NIT 2: an overlapping short sleep that started before the prior night ended is not a continuation
+        let overlapped = sleep("2026-12-14T19:15", "2026-12-14T19:45")
+        XCTAssertFalse(NightSleepRule.isFinishedNight(overlapped, in: [first, overlapped], calendar: cal))
+
+        // Open sleep Rule B direct checks
+        let open1800 = sleep("2026-12-14T18:00", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1800, now: t("2026-12-14T19:29"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1800, now: t("2026-12-14T19:30"), calendar: cal))
+        let open1845 = sleep("2026-12-14T18:45", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1845, now: t("2026-12-14T19:15"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1845, now: t("2026-12-14T20:00"), calendar: cal))
+        let open1915 = sleep("2026-12-14T19:15", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1915, now: t("2026-12-14T19:59"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1915, now: t("2026-12-14T20:00"), calendar: cal))
+        let open1730 = sleep("2026-12-14T17:30", nil)
+        XCTAssertFalse(NightSleepRule.isOpenNight(open1730, now: t("2026-12-14T21:59"), calendar: cal))
+        XCTAssertTrue(NightSleepRule.isOpenNight(open1730, now: t("2026-12-14T22:00"), calendar: cal))
+        let open2000 = sleep("2026-12-14T20:00", nil)
+        XCTAssertTrue(NightSleepRule.isOpenNight(open2000, now: t("2026-12-14T20:01"), calendar: cal))
+
+        // DST direct checks on America/Los_Angeles (2026-03-08 spring forward, 2026-11-01 fall back)
+        var la = Calendar(identifier: .gregorian); la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        XCTAssertTrue(NightSleepRule.overlapsCoreNight(start: t("2026-03-08T01:30", la), end: t("2026-03-08T03:30", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-03-08T05:00", la), end: t("2026-03-08T06:00", la), calendar: la))
+        XCTAssertTrue(NightSleepRule.overlapsCoreNight(start: t("2026-11-01T00:30", la), end: t("2026-11-01T04:30", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.overlapsCoreNight(start: t("2026-11-01T05:00", la), end: t("2026-11-01T06:00", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.isOpenNight(sleep("2026-03-08T18:45", nil, la), now: t("2026-03-08T19:59", la), calendar: la))
+        XCTAssertTrue(NightSleepRule.isOpenNight(sleep("2026-03-08T18:45", nil, la), now: t("2026-03-08T20:00", la), calendar: la))
+        XCTAssertFalse(NightSleepRule.isOpenNight(sleep("2026-11-01T17:30", nil, la), now: t("2026-11-01T21:59", la), calendar: la))
+        XCTAssertTrue(NightSleepRule.isOpenNight(sleep("2026-11-01T17:30", nil, la), now: t("2026-11-01T22:00", la), calendar: la))
+    }
 }

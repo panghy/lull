@@ -396,12 +396,14 @@ import UserNotifications
     }
 
     func testWithNoPlanAnEveningSleepFromHalfPastSixIsTheNight() {
+        // LUL-156 Rule B: open sleeps in [18:00, 20:00) stay in day mode until 20:00 (or 90 min elapsed).
         let down = ev("night", t(18, 45), nil)
-        let g = DayRingGeometry.make(events: [down], plan: nil, now: t(19, 0), calendar: cal)
+        XCTAssertFalse(DayRingGeometry.make(events: [down], plan: nil, now: t(19, 0), calendar: cal).isNight, "18:45 stays day before 20:00")
+        let g = DayRingGeometry.make(events: [down], plan: nil, now: t(20, 0), calendar: cal)
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(18, 45))
         let nap = ev("nap", t(18, 5), nil)
-        XCTAssertFalse(DayRingGeometry.make(events: [nap], plan: nil, now: t(18, 30), calendar: cal).isNight, "6:05 is a late nap")
+        XCTAssertFalse(DayRingGeometry.make(events: [nap], plan: nil, now: t(18, 30), calendar: cal).isNight, "6:05 is a late nap before 90 min / 8 PM")
     }
 
     func testBackToSleepAfterANightFeedIsStillTheNight() {
@@ -781,9 +783,11 @@ import UserNotifications
 
     func testAnEndedEveningSleepIsJudgedWithin24HoursOfItsStartLikeTheServer() {
         let s = ev("night", t(19, 30), night(5, 0))   // 7:30 PM to 5 AM
-        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: night(5, 0), calendar: cal))
-        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(20 * 3600), calendar: cal), "20 h after its start: still judged (14 h before)")
-        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(24 * 3600), calendar: cal), "24 h or more after its start: no longer")
+        let paid = PlanDTO(rows: [], dayStart: t(7, 0), createdAt: t(14, 0))
+        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: paid, now: night(5, 0), calendar: cal))
+        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: paid, now: t(19, 30).addingTimeInterval(20 * 3600), calendar: cal), "20 h after its start: still judged (14 h before)")
+        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: paid, now: t(19, 30).addingTimeInterval(24 * 3600), calendar: cal), "24 h or more after its start: no longer")
+        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: nil, now: night(5, 0), calendar: cal), "free tier uses NightSleepRule, not runsIntoTheNight")
     }
 
     // MARK: Headline times: lower-case am/pm; a nap's length

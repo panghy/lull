@@ -877,16 +877,20 @@ struct DayRingGeometry: Equatable {
     /// By day: from the plan's day start and bedtime, else the first wake today (or 6:30) and 13 hours later.
     /// At night: from the plan's bedtime (else 19:30) to the next 7:00 (or the end of the morning window, if later).
     static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> DayRingGeometry {
-        let sleeps = events.filter { $0.type == EventKind.sleep && !$0.deleted }
+        let live = events.filter { !$0.deleted }
+        let sleeps = live.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start }
         let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
-        if HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar) {
+        let isNight = HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, events: live, now: now, calendar: calendar)
+            && !HomeModel.upForTheDay(live: live, sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar)
+        if isNight {
             // Tonight's ring starts when he went down, or at the plan's bedtime if that was earlier; with neither, at 7:30 PM.
             // a bedtime row from a plan more than 18 hours old is not tonight's
             let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now && now.timeIntervalSince($0.likely) < 18 * 3600 })?.likely
             // display rule: how long a night stays on screen (an ended sleep for 14 h from its start); not the server's 24 h night rule
             let nights = sleeps.filter {
                 $0.start <= now && now.timeIntervalSince($0.start) < ($0.end == nil ? 24 : 14) * 3600
-                    && (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
+                    && (HomeModel.isNightSleep($0, plan: plan, events: live, now: now, calendar: calendar)
+                        || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
             }
             let planNight = plan.flatMap { $0.nightKnown ? $0.night : nil }.flatMap { $0.endedAt == nil && now.timeIntervalSince($0.startedAt) < 18 * 3600 ? $0 : nil }
             let down = planNight?.startedAt ?? nights.map(\.start).min()
