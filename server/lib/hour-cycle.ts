@@ -6,7 +6,13 @@
  * The stored text stays 12-hour ("4:55 PM", see `cardTimes`): one family can have a 12-hour
  * phone and a 24-hour one. The cycle is applied to each response, on its `update` only.
  */
-import { cardTimes, TIME_AFTER, TIME_BEFORE, type HourCycle } from "./planner/decision-card";
+import {
+  afterRangeJoiner,
+  cardTimes,
+  TIME_AFTER,
+  TIME_BEFORE,
+  type HourCycle,
+} from "./planner/decision-card";
 
 export type { HourCycle };
 
@@ -111,18 +117,19 @@ const DURATION = /(?<![\d:])(\d{1,2}):([0-5]\d)(?=\s?(?:h|hrs?|hours?|mins?|minu
 const ZERO_HOUR = /(?<![\d:])0:([0-5]\d)(?![\d:])(?!\s?[ap]\.?m\.?(?![a-z]))/gi;
 
 /**
- * A bare 1-12 "h:mm" that starts a range whose end is written 24-hour: "7:00" in "7:00 to
- * 19:30", "7:30–19:30", "between 6:30 and 18:45", "5:45 - 07:00". What joins them is a range
- * word ("to", "and", "until", "till", "through"), also at the end of a line, or a dash on one
- * line: a dash that starts the next line is a list mark ("at 4:15\n- 13:00 lunch"). The end is
- * an hour of 13 to 23, or one with a leading zero and no AM/PM ("07:00", "00:15").
+ * A bare 1-12 "h:mm" that may start a range whose end is written 24-hour: "7:00" in "7:00 to
+ * 19:30", "7:30–19:30", "between 6:30 and 18:45", "5:45 - 07:00". Range joining uses
+ * `afterRangeJoiner` (shared with `cardTimes`, LUL-128): a dash, `•`, or `*` starting a line is a
+ * list mark, never a range joiner, while a range word may cross a line end.
  */
-const START_OF_24_HOUR_RANGE = new RegExp(
-  `${TIME_BEFORE}([1-9]|1[0-2]):([0-5]\\d)` +
-    String.raw`(?=[*_»›]*(?:[^\S\n]*[-–—][^\S\n]*|\s+(?:to|and|until|till|through|thru)\s+)[~≈*_«‹]*` +
-    String.raw`(?:(?:1[3-9]|2[0-3]):[0-5]\d|0\d:[0-5]\d(?!\s?[AaPp]\.?[Mm]\.?(?![A-Za-z])))` +
-    `${TIME_AFTER})`,
-  "g",
+const BARE_CLOCK = new RegExp(`${TIME_BEFORE}([1-9]|1[0-2]):([0-5]\\d)${TIME_AFTER}`, "g");
+
+/**
+ * The 24-hour end of a range right after `afterRangeJoiner`: an hour of 13 to 23, or one with a
+ * leading zero and no AM/PM ("07:00", "00:15"), followed by a time boundary.
+ */
+const END_OF_24_HOUR_RANGE = new RegExp(
+  String.raw`^(?:(?:1[3-9]|2[0-3]):[0-5]\d|0\d:[0-5]\d(?!\s?[AaPp]\.?[Mm]\.?(?![A-Za-z])))${TIME_AFTER}`,
 );
 
 /**
@@ -152,9 +159,11 @@ export function replyInHourCycle(text: string, cycle: HourCycle | undefined): st
     : text.replace(DURATION, `$1${NOT_A_TIME}$2`).replace(ZERO_HOUR, `0${NOT_A_TIME}$1`);
   // Before `cardTimes`, which would leave such a start bare: here it gets the form that says
   // which half of the day it is. "12:15" before a 24-hour end is noon, and is "12:15" in h23.
-  const ranged = masked.replace(START_OF_24_HOUR_RANGE, (_match, h: string, m: string) =>
-    cycle === "h23" ? `${h.padStart(2, "0")}:${m}` : `${h}:${m} ${h === "12" ? "PM" : "AM"}`,
-  );
+  const ranged = masked.replace(BARE_CLOCK, (match: string, h: string, m: string, offset: number) => {
+    const tail = afterRangeJoiner(masked.slice(offset + match.length));
+    if (tail === undefined || !END_OF_24_HOUR_RANGE.test(tail)) return match;
+    return cycle === "h23" ? `${h.padStart(2, "0")}:${m}` : `${h}:${m} ${h === "12" ? "PM" : "AM"}`;
+  });
   const rewritten = cardTimes(ranged, "UTC", undefined, cycle);
   return marked ? rewritten : rewritten.replaceAll(NOT_A_TIME, ":");
 }

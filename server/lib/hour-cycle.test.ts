@@ -327,5 +327,25 @@ describe("LUL-120 replyInHourCycle (the model's chat reply in the app's cycle)",
     const text = "Run `sleep 22:49`.\n```\nnap 22:49\n```";
     expect(replyInHourCycle(text, "h12")).toBe("Run `sleep 22:49`.\n```\nnap 10:49 PM\n```");
   });
+
+  it.each([
+    ["at 4:15\n- 1:00 PM lunch", "at 4:15\n- 1:00 PM lunch", "at 4:15\n- 13:00 lunch"],
+    ["at 4:15\n  - 1:00 PM lunch", "at 4:15\n  - 1:00 PM lunch", "at 4:15\n  - 13:00 lunch"],
+    ["at 4:15\n• 1:00 PM lunch", "at 4:15\n• 1:00 PM lunch", "at 4:15\n• 13:00 lunch"],
+    ["at 4:15\n  • 1:00 PM lunch", "at 4:15\n  • 1:00 PM lunch", "at 4:15\n  • 13:00 lunch"],
+    ["at 4:15\n* 1:00 PM lunch", "at 4:15\n* 1:00 PM lunch", "at 4:15\n* 13:00 lunch"],
+    ["at 4:15\n  * 1:00 PM lunch", "at 4:15\n  * 1:00 PM lunch", "at 4:15\n  * 13:00 lunch"],
+    ["at 4:15\n  - 13:00 lunch", "at 4:15\n  - 1:00 PM lunch", "at 4:15\n  - 13:00 lunch"],
+    ["at 4:15\n• 13:00 lunch", "at 4:15\n• 1:00 PM lunch", "at 4:15\n• 13:00 lunch"],
+    ["at 4:15\n  * 13:00 lunch", "at 4:15\n  * 1:00 PM lunch", "at 4:15\n  * 13:00 lunch"],
+    ["at 4:15\r\n- 13:00 lunch", "at 4:15\r\n- 1:00 PM lunch", "at 4:15\r\n- 13:00 lunch"],
+    ["7:00 to\n7:30 PM", "7:00 to\n7:30 PM", "19:00 to\n19:30"],
+    ["7:00–7:30 PM", "7:00–7:30 PM", "19:00–19:30"],
+    ["7:00-7:30 PM", "7:00-7:30 PM", "19:00-19:30"],
+    ["at 4:15 AM\n- 1:00 PM lunch", "at 4:15 AM\n- 1:00 PM lunch", "at 04:15\n- 13:00 lunch"],
+  ])("LUL-128: chat reply shares the same list-line range rule: %j", (written, h12, h23) => {
+    expect(replyInHourCycle(written, "h12")).toBe(h12);
+    expect(replyInHourCycle(written, "h23")).toBe(h23);
+  });
 });
 
