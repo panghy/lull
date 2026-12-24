@@ -404,11 +404,17 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
             )
         }
 
-        // Views render clockLabel / timerLabel directly under the clock and scale cleanly
+        // Full-width subline keeps Row 1 at fullWidthHeaderRowHeight (214 pt compact / 240 pt standard) and places clockLabel on Row 2
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true, fullWidthSubline: true, hasClockLabel: true), 214, accuracy: 0.001)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 242, compact: false, fullWidthSubline: true, hasClockLabel: true), 240, accuracy: 0.001)
+
+        // Views render clockLabel / timerLabel directly under the clock; both plain & full-width subline keep FULL clockSize(compact:) (22/26 pt)
         let nowSrc = try source("LullWatch/Views/NowView.swift")
-        XCTAssertTrue(nowSrc.contains("if let clockLabel = state.clockLabel"))
+        XCTAssertTrue(nowSrc.contains("if !fullWidth, let clockLabel = state.clockLabel"))
+        XCTAssertTrue(nowSrc.contains("HStack(alignment: .firstTextBaseline, spacing: 4)"))
         XCTAssertTrue(nowSrc.contains("state.heroAccessibilityLabel(at: now)"))
-        XCTAssertTrue(nowSrc.contains("Self.labeledFullWidthHeaderRowHeight(compact: compact)"))
+        XCTAssertFalse(nowSrc.contains("labeledClockSize"), "plain & full-width Feed now both keep full WatchHero.clockSize(compact:)")
+        XCTAssertFalse(nowSrc.contains("labeledFullWidthHeaderRowHeight"), "full-width subline keeps standard fullWidthHeaderRowHeight and full clockSize")
         let aodSrc = try source("LullWatch/Views/WatchAODRingView.swift")
         XCTAssertTrue(aodSrc.contains("if let timerLabel = model.timerLabel"))
         XCTAssertTrue(aodSrc.contains("Self.timerFontSize(compact: compact, hasTimerLabel: model.timerLabel != nil)"))
@@ -422,36 +428,56 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
             return CGSize(width: img.width, height: img.height)
         }
 
-        // 1. WatchHero right column (standard + full-width subline) on compact (41 mm) & standard (45/46 mm)
+        // 1. WatchHero plain subline (full 22/26 pt clock stacked over clockLabel in Row 1) on compact (41 mm) & standard (45/46 mm)
         for compact in [true, false] {
             let colW = WatchHero.clockWidth(compact: compact)
-            for fullWidth in [false, true] {
-                let rowH = fullWidth
-                    ? WatchHero.labeledFullWidthHeaderRowHeight(compact: compact)
-                    : WatchHero.labeledHeaderRowHeight(compact: compact)
-                let clockScale: CGFloat = fullWidth ? 0.55 : 0.6
-                let labelScale: CGFloat = fullWidth ? 0.5 : 0.55
-                let clockFont = Font.system(size: WatchHero.labeledClockSize(compact: compact, fullWidthSubline: fullWidth), weight: .bold, design: .rounded)
-                let labelFont = LullActivityFont.ui(WatchHero.clockLabelSize(compact: compact, fullWidthSubline: fullWidth), .medium, relativeTo: .caption2)
+            let rowH = WatchHero.labeledHeaderRowHeight(compact: compact)
+            let fullClockSize = WatchHero.clockSize(compact: compact)
+            XCTAssertEqual(fullClockSize, compact ? 22 : 26, "plain Feed now keeps full 22/26 pt clock size")
+            let clockFont = Font.system(size: fullClockSize, weight: .bold, design: .rounded)
+            let labelFont = LullActivityFont.ui(WatchHero.clockLabelSize(compact: compact), .medium, relativeTo: .caption2)
 
-                let clockDefault = measure("2:40:00", clockFont, .large)
-                let clockAX5 = measure("2:40:00", clockFont, .accessibility5)
-                for label in ["since feed", "awake"] {
-                    let lblDefault = measure(label, labelFont, .large)
-                    let lblAX5 = measure(label, labelFont, .accessibility5)
-                    XCTAssertLessThanOrEqual(clockDefault.height + lblDefault.height, rowH,
-                                             "compact=\(compact) fullWidth=\(fullWidth) default \(label) fits unscaled in \(rowH) pt")
-                    XCTAssertLessThanOrEqual(clockAX5.width * clockScale, colW,
-                                             "compact=\(compact) fullWidth=\(fullWidth) AX5 timer width fits")
-                    XCTAssertLessThanOrEqual(lblAX5.width * labelScale, colW,
-                                             "compact=\(compact) fullWidth=\(fullWidth) AX5 \(label) width fits")
-                    XCTAssertLessThanOrEqual(clockAX5.height * clockScale + lblAX5.height * labelScale, rowH,
-                                             "compact=\(compact) fullWidth=\(fullWidth) AX5 \(label) stack height fits")
-                }
+            let clockDefault = measure("2:40:00", clockFont, .large)
+            let clockAX5 = measure("2:40:00", clockFont, .accessibility5)
+            for label in ["since feed", "awake"] {
+                let lblDefault = measure(label, labelFont, .large)
+                let lblAX5 = measure(label, labelFont, .accessibility5)
+                XCTAssertLessThanOrEqual(clockDefault.height + lblDefault.height, rowH,
+                                         "compact=\(compact) default \(label) fits unscaled with full \(fullClockSize) pt clock in \(rowH) pt")
+                XCTAssertLessThanOrEqual(clockAX5.width * 0.6, colW, "compact=\(compact) AX5 timer width fits")
+                XCTAssertLessThanOrEqual(lblAX5.width * 0.55, colW, "compact=\(compact) AX5 \(label) width fits")
+                XCTAssertLessThanOrEqual(clockAX5.height * 0.6 + lblAX5.height * 0.55, rowH,
+                                         "compact=\(compact) AX5 \(label) stack height fits")
             }
         }
 
-        // 2. WatchAODRingView on 41 mm (145 pt) and 42 mm (153 pt) at accessibility5
+        // 2. WatchHero full-width subline (Due 9:15a · start R / ~115 ml): Row 1 keeps FULL clockSize(compact:) (22/26 pt), Row 2 puts clockLabel on the right
+        for (compact, screenWidth) in [(true, CGFloat(176)), (false, CGFloat(198))] {
+            let colW = WatchHero.clockWidth(compact: compact)
+            let row1H = WatchHero.fullWidthHeaderRowHeight(compact: compact)
+            let fullClockSize = WatchHero.clockSize(compact: compact)
+            XCTAssertEqual(fullClockSize, compact ? 22 : 26, "full-width Feed now keeps full Panel-1 clock size")
+            let fullClockFont = Font.system(size: fullClockSize, weight: .bold, design: .rounded)
+            let clockAX5 = measure("2:40:00", fullClockFont, .accessibility5)
+            XCTAssertLessThanOrEqual(clockAX5.width * 0.68, colW, "compact=\(compact) full-width Row 1 clock width fits")
+            XCTAssertLessThanOrEqual(clockAX5.height * 0.68, row1H, "compact=\(compact) full-width Row 1 clock height fits")
+
+            let innerW = screenWidth - 2 * NowLayout.horizontalPadding - NowLayout.heroInnerLeading - NowLayout.heroInnerTrailing
+            let subFont = LullActivityFont.ui(11, .medium)
+            let labelFont = LullActivityFont.ui(WatchHero.clockLabelSize(compact: compact), .medium, relativeTo: .caption2)
+            let subFallbackDefault = measure("Due 9:15a", subFont, .large)
+            let subFallbackAX5 = measure("Due 9:15a", subFont, .accessibility5)
+            for label in ["since feed", "awake"] {
+                let lblDefault = measure(label, labelFont, .large)
+                let lblAX5 = measure(label, labelFont, .accessibility5)
+                XCTAssertLessThanOrEqual(subFallbackDefault.width + 4 + lblDefault.width, innerW,
+                                         "compact=\(compact) Row 2 default subline + \(label) fits in \(innerW) pt")
+                XCTAssertLessThanOrEqual(subFallbackAX5.width * 0.62 + 4 + lblAX5.width * 0.75, innerW,
+                                         "compact=\(compact) Row 2 AX5 subline + \(label) fits in \(innerW) pt")
+            }
+        }
+
+        // 3. WatchAODRingView on 41 mm (145 pt) and 42 mm (153 pt) at accessibility5
         let scale = WatchAODRingView.minimumTextScale
         for diameter: CGFloat in [145, 153] {
             let side = WatchAODRingView.textBlockSide(diameter: diameter, compact: true)

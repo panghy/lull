@@ -240,24 +240,14 @@ struct WatchHero: View {
 
     static func headerRowHeight(compact: Bool) -> CGFloat { compact ? 34 : 38 }
     /// LUL-134: taller header row when the big number has a small label directly under it (`"since feed"` / `"awake"`).
-    static func labeledHeaderRowHeight(compact: Bool) -> CGFloat { compact ? 41 : 45 }
+    static func labeledHeaderRowHeight(compact: Bool) -> CGFloat { compact ? 42 : 47 }
     /// Compact `phase + clock` row height when a full-width feed subline row sits underneath it (LUL-136 / LUL-137).
     static func fullWidthHeaderRowHeight(compact: Bool) -> CGFloat { compact ? 26 : 30 }
-    /// LUL-134: `phase + labelled clock` row height when a full-width feed subline (`start R` / `~115 ml`) sits underneath.
-    static func labeledFullWidthHeaderRowHeight(compact: Bool) -> CGFloat { compact ? 27 : 32 }
     static let fullWidthSublineHeight: CGFloat = 13
     static let fullWidthSublineSpacing: CGFloat = 2
     static func clockSize(compact: Bool) -> CGFloat { compact ? 22 : 26 }
-    /// LUL-134: clock numeral size when paired with a label line directly beneath it (`"since feed"` / `"awake"`).
-    static func labeledClockSize(compact: Bool, fullWidthSubline: Bool = false) -> CGFloat {
-        if fullWidthSubline { return compact ? 13.5 : 16.5 }
-        return compact ? 18 : 22
-    }
-    /// LUL-134: small label size directly under the big number.
-    static func clockLabelSize(compact: Bool, fullWidthSubline: Bool = false) -> CGFloat {
-        if fullWidthSubline { return compact ? 8 : 9 }
-        return compact ? 10 : 11
-    }
+    /// LUL-134: small label size directly under the big number (`"since feed"` / `"awake"`).
+    static func clockLabelSize(compact: Bool) -> CGFloat { compact ? 10 : 11 }
     static func clockHeight(compact: Bool) -> CGFloat { compact ? 30 : 34 }
     /// The timer column's constant width: tabular SF Rounded digits, wide enough for "1:00:00" at the clock size.
     static func clockWidth(compact: Bool) -> CGFloat { compact ? 76 : 98 }
@@ -271,8 +261,7 @@ struct WatchHero: View {
 
     static func heroHeight(compact: Bool, fullWidthSubline: Bool = false, hasClockLabel: Bool = false) -> CGFloat {
         if fullWidthSubline {
-            let header = hasClockLabel ? labeledFullWidthHeaderRowHeight(compact: compact) : fullWidthHeaderRowHeight(compact: compact)
-            return header + fullWidthSublineSpacing + fullWidthSublineHeight + barSpacing + barHeight
+            return fullWidthHeaderRowHeight(compact: compact) + fullWidthSublineSpacing + fullWidthSublineHeight + barSpacing + barHeight
         }
         let header = hasClockLabel ? labeledHeaderRowHeight(compact: compact) : headerRowHeight(compact: compact)
         return header + barSpacing + barHeight
@@ -281,11 +270,9 @@ struct WatchHero: View {
     var body: some View {
         let fullWidth = Self.usesFullWidthSubline(state)
         let hasClockLabel = state.clockLabel != nil && state.clock != .none
-        let rowHeight: CGFloat = if fullWidth {
-            hasClockLabel ? Self.labeledFullWidthHeaderRowHeight(compact: compact) : Self.fullWidthHeaderRowHeight(compact: compact)
-        } else {
-            hasClockLabel ? Self.labeledHeaderRowHeight(compact: compact) : Self.headerRowHeight(compact: compact)
-        }
+        let rowHeight = fullWidth
+            ? Self.fullWidthHeaderRowHeight(compact: compact)
+            : (hasClockLabel ? Self.labeledHeaderRowHeight(compact: compact) : Self.headerRowHeight(compact: compact))
         VStack(alignment: .leading, spacing: Self.barSpacing) {
             VStack(alignment: .leading, spacing: fullWidth ? Self.fullWidthSublineSpacing : 0) {
                 HStack(alignment: .center, spacing: 4) {
@@ -311,17 +298,17 @@ struct WatchHero: View {
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     if state.clock != .none {
-                        if let clockLabel = state.clockLabel {
+                        if !fullWidth, let clockLabel = state.clockLabel {
                             VStack(alignment: .trailing, spacing: 0) {
                                 LullActivityClockText(clock: state.clock, countdownFrom: state.track.lowerBound)
-                                    .font(.system(size: Self.labeledClockSize(compact: compact, fullWidthSubline: fullWidth), weight: .bold, design: .rounded))
+                                    .font(.system(size: Self.clockSize(compact: compact), weight: .bold, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundStyle(state.isOverdue ? LullPalette.overdue : LullPalette.text)
-                                    .lineLimit(1).minimumScaleFactor(fullWidth ? 0.55 : 0.6)
+                                    .lineLimit(1).minimumScaleFactor(0.6)
                                 Text(clockLabel)
-                                    .font(LullActivityFont.ui(Self.clockLabelSize(compact: compact, fullWidthSubline: fullWidth), .medium, relativeTo: .caption2))
+                                    .font(LullActivityFont.ui(Self.clockLabelSize(compact: compact), .medium, relativeTo: .caption2))
                                     .foregroundStyle(LullPalette.dim)
-                                    .lineLimit(1).minimumScaleFactor(fullWidth ? 0.5 : 0.55)
+                                    .lineLimit(1).minimumScaleFactor(0.55)
                             }
                             .frame(width: Self.clockWidth(compact: compact),
                                    height: rowHeight,
@@ -342,8 +329,22 @@ struct WatchHero: View {
                 }
                 .frame(height: rowHeight)
                 if fullWidth, let sub = state.subline {
-                    WatchFeedSubline(primary: WatchAODRing.sentenceCase(sub), fallback: state.sublineFallback.map(WatchAODRing.sentenceCase))
+                    if let clockLabel = state.clockLabel, state.clock != .none {
+                        // LUL-134: keep Row 1 clock at full clockSize(compact:) and place clockLabel right-aligned on Row 2 beside the feed subline
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            WatchFeedSubline(primary: WatchAODRing.sentenceCase(sub), fallback: state.sublineFallback.map(WatchAODRing.sentenceCase))
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            Text(clockLabel)
+                                .font(LullActivityFont.ui(Self.clockLabelSize(compact: compact), .medium, relativeTo: .caption2))
+                                .foregroundStyle(LullPalette.dim)
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                                .layoutPriority(1)
+                        }
                         .frame(maxWidth: .infinity, minHeight: Self.fullWidthSublineHeight, maxHeight: Self.fullWidthSublineHeight, alignment: .leading)
+                    } else {
+                        WatchFeedSubline(primary: WatchAODRing.sentenceCase(sub), fallback: state.sublineFallback.map(WatchAODRing.sentenceCase))
+                            .frame(maxWidth: .infinity, minHeight: Self.fullWidthSublineHeight, maxHeight: Self.fullWidthSublineHeight, alignment: .leading)
+                    }
                 }
             }
             // LUL-79: no end, no bar; the pane never scrolls, so the slot stays (clear) and the pill and tiles never jump
