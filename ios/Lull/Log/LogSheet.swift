@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The + sheet (the tiles: Feed, Sleep, Diaper, last used first) and the entries behind them. The big Feeding button opens the
 /// Feed entry directly, on the kind used last. Nothing is logged until a side is tapped or Save is pressed (a diaper saves on its tap).
@@ -20,6 +21,7 @@ struct LogSheet: View {
         self.store = store; self.startRoute = startRoute; self.at = at; self.prefill = prefill
         _route = State(initialValue: startRoute)
         _detent = State(initialValue: startRoute == .tiles ? .medium : .large)
+        _bottomInset = State(initialValue: Self.windowBottomInset)
     }
 
     var body: some View {
@@ -35,7 +37,19 @@ struct LogSheet: View {
                 entries
             }
         }
-        .onChange(of: route) { _, r in detent = r == .tiles ? .medium : .large }
+        .onChange(of: route) { oldRoute, newRoute in
+            detent = newRoute == .tiles ? .medium : .large
+            if oldRoute == .tiles || newRoute == .tiles {
+                var cleared = windowMetrics
+                cleared.presentedSheetTopY = nil
+                cleared.presentedSheetHeight = nil
+                windowMetrics = cleared
+                fullWidthLatch.reset()
+                if newRoute == .tiles {
+                    refreshFullWidthAllowance(metrics: cleared)
+                }
+            }
+        }
     }
 
     private var entries: some View {
@@ -73,6 +87,38 @@ struct LogSheet: View {
     @State private var menuWidth: CGFloat = 0
     @State private var menuHeight: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
+    @State private var sideSafeArea: CGFloat = 0
+    @State private var windowMetrics = SheetWindowMetrics()
+    @State private var fullWidthLatch = LogMenuLayout.FullWidthLatch()
+    @State private var allowsFullWidth = false
+
+    private func refreshFullWidthAllowance(
+        measuredHeight: CGFloat? = nil,
+        bottom: CGFloat? = nil,
+        side: CGFloat? = nil,
+        metrics: SheetWindowMetrics? = nil,
+        typeSize: DynamicTypeSize? = nil
+    ) {
+        let height = measuredHeight ?? menuHeight
+        let bottomValue = bottom ?? bottomInset
+        let sideValue = side ?? sideSafeArea
+        let currentMetrics = metrics ?? windowMetrics
+        let currentTypeSize = typeSize ?? dynamicTypeSize
+        let fittedSheetHeight = height > 0 ? SheetFit.height(content: height, bottomInset: bottomValue) : 0
+        let topY = LogMenuLayout.resolvedSheetTopY(
+            measuredSheetTopY: currentMetrics.presentedSheetTopY,
+            presentedSheetHeight: currentMetrics.presentedSheetHeight,
+            windowHeight: currentMetrics.windowHeight,
+            fittedSheetHeight: fittedSheetHeight
+        )
+        let next = fullWidthLatch.update(
+            dynamicTypeSize: currentTypeSize,
+            windowHeight: currentMetrics.windowHeight,
+            sideSafeArea: sideValue,
+            sheetTopY: topY
+        )
+        if next != allowsFullWidth { allowsFullWidth = next }
+    }
 
     /// The + panel: three tiles in a compact glass sheet with a drag handle, no title and no Cancel (a swipe down or a tap outside closes
     /// it), as tall as the tiles plus the bottom safe area (SheetFit, as the cards).
@@ -85,14 +131,40 @@ struct LogSheet: View {
             .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width.rounded(), height: $0.size.height.rounded()) } action: { size in
                 let panelWidth = LogMenuLayout.panelWidth(containerWidth: size.width)
                 if panelWidth > 0 && abs(panelWidth - menuWidth) >= 1 { menuWidth = panelWidth }
+                var nextHeight = menuHeight
                 if let next = LogMenuLayout.acceptedHeight(current: menuHeight, measuredHeight: size.height, panelWidth: panelWidth,
                                                            renderedUsesRows: renderedUsesRows, dynamicTypeSize: dynamicTypeSize) {
                     menuHeight = next
+                    nextHeight = next
                 }
+                refreshFullWidthAllowance(measuredHeight: nextHeight)
             }
             .frame(maxWidth: .infinity)
+            // LUL-166 Option A: on folded Duo, expand across the horizontal safe area only when the compact menu clears the
+            // permanent vertical-bar `<` back control (y >= 230); fall back cleanly to native horizontal safe area otherwise.
+            .ignoresSafeArea(.container, edges: allowsFullWidth ? .horizontal : [])
+            .onGeometryChange(for: CGFloat.self) { max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing).rounded() } action: { inset in
+                if abs(inset - sideSafeArea) >= 1 {
+                    sideSafeArea = inset
+                    refreshFullWidthAllowance(side: inset)
+                }
+            }
+            .background {
+                SheetWindowMetricsReader { metrics in
+                    if metrics != windowMetrics {
+                        windowMetrics = metrics
+                        refreshFullWidthAllowance(metrics: metrics)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .onChange(of: dynamicTypeSize) { _, next in refreshFullWidthAllowance(typeSize: next) }
             // the window's home indicator inset (not the sheet's: a clamped sheet's own inset grows with it, seen at 147 pt on the Duo)
-            .onAppear { bottomInset = Self.windowBottomInset }
+            .onAppear {
+                let inset = Self.windowBottomInset
+                bottomInset = inset
+                refreshFullWidthAllowance(bottom: inset)
+            }
             .presentationDragIndicator(.visible)
             .presentationDetents(menuHeight > 0 ? [.height(SheetFit.height(content: menuHeight, bottomInset: bottomInset))] : [.medium])
             .accessibilityElement(children: .contain).accessibilityIdentifier("logMenu")
@@ -108,6 +180,129 @@ struct LogSheet: View {
         case .sleep: route = .sleep
         case .diaper: route = .diaper
         }
+    }
+}
+
+private struct SheetWindowMetrics: Equatable, Sendable {
+    var windowHeight: CGFloat = 0
+    /// Real top Y of the presented sheet surface (`presentationController?.presentedView ?? vc.view`) in its window, else `nil`.
+    var presentedSheetTopY: CGFloat? = nil
+    /// Real height of the presented sheet surface in its window, else `nil`.
+    var presentedSheetHeight: CGFloat? = nil
+}
+
+private struct SheetWindowMetricsReader: UIViewRepresentable {
+    var onChange: @MainActor (SheetWindowMetrics) -> Void
+
+    final class Probe: UIView {
+        var onChange: (@MainActor (SheetWindowMetrics) -> Void)?
+        private var last: SheetWindowMetrics?
+        private var observedViewIDs: [ObjectIdentifier] = []
+        private nonisolated(unsafe) var observations: [NSKeyValueObservation] = []
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        deinit {
+            observations.forEach { $0.invalidate() }
+            observations.removeAll()
+        }
+
+        private func owningViewController() -> UIViewController? {
+            var firstVC: UIViewController?
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let vc = current as? UIViewController {
+                    if vc.presentingViewController != nil { return vc }
+                    if firstVC == nil { firstVC = vc }
+                }
+                responder = current.next
+            }
+            return firstVC
+        }
+
+        private func clearObservers() {
+            observations.forEach { $0.invalidate() }
+            observations.removeAll()
+            observedViewIDs.removeAll()
+        }
+
+        private func attachObserversIfNeeded(sheetView: UIView, containerView: UIView?) {
+            var targets: [UIView] = [sheetView]
+            if let containerView, containerView !== sheetView {
+                targets.append(containerView)
+            }
+            let targetIDs = targets.map(ObjectIdentifier.init)
+            guard targetIDs != observedViewIDs else { return }
+            clearObservers()
+            observedViewIDs = targetIDs
+            for view in targets {
+                observations.append(view.observe(\.frame, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor [weak self] in self?.report() }
+                })
+                observations.append(view.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor [weak self] in self?.report() }
+                })
+                observations.append(view.observe(\.center, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor [weak self] in self?.report() }
+                })
+            }
+        }
+
+        func report() {
+            guard let window else { return }
+            let winHeight = window.bounds.height.rounded()
+            guard winHeight > 0 else { return }
+            let vc = owningViewController()
+            let isPresentedSheet = vc?.presentingViewController != nil
+            let topY: CGFloat?
+            let sheetHeight: CGFloat?
+            if isPresentedSheet, let vc, let sheetView = vc.presentationController?.presentedView ?? vc.view {
+                attachObserversIfNeeded(sheetView: sheetView, containerView: vc.view)
+                let y = sheetView.convert(CGPoint.zero, to: window).y.rounded()
+                let h = sheetView.bounds.height.rounded()
+                topY = (y > 0 && y < winHeight) ? y : nil
+                sheetHeight = h > 0 ? h : nil
+            } else {
+                clearObservers()
+                topY = nil
+                sheetHeight = nil
+            }
+            let next = SheetWindowMetrics(windowHeight: winHeight, presentedSheetTopY: topY, presentedSheetHeight: sheetHeight)
+            guard next != last else { return }
+            last = next
+            let callback = onChange
+            Task { @MainActor in callback?(next) }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                clearObservers()
+            } else {
+                report()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            report()
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onChange = onChange
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.onChange = onChange
+        probe.report()
     }
 }
 
@@ -534,6 +729,7 @@ struct DiaperEntry: View {
             }
             Spacer()
         }
+        .layoutProbe("diaper.content")
         .padding(20)
     }
 }

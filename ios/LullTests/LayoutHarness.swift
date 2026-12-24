@@ -29,6 +29,12 @@ import XCTest
         static var iPadPro13: Device {
             Device(name: "iPad Pro 13-inch", size: CGSize(width: 1032, height: 1376), safeArea: UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0))
         }
+        /// The folded iPhone Duo's outer display (LUL-166): 466 × 678 on iOS 27.3 with a ~100 pt vertical-bar inset on one horizontal edge
+        /// and a 34 pt bottom home-indicator inset. Pass `topInset: 62` to exercise UIKit's `additionalSafeAreaInsets` path on an iPhone 17 Pro host.
+        static func foldedDuo(trailingInset: CGFloat = 100, leadingInset: CGFloat = 0, topInset: CGFloat = 0, bottomInset: CGFloat = 34, height: CGFloat = 678) -> Device {
+            Device(name: "Folded iPhone Duo", size: CGSize(width: 466, height: height),
+                   safeArea: UIEdgeInsets(top: topInset, left: leadingInset, bottom: bottomInset, right: trailingInset))
+        }
     }
 
     /// The probes' frames, by name, as last reported.
@@ -73,7 +79,8 @@ import XCTest
             // sees under `safeAreaProbe`, measured as RootView measures it, and settle() checks it before any test reads a frame.
             let d = device.safeArea
             setSafeArea = d
-            host = UIHostingController(rootView: AnyView(root
+            host = UIHostingController(rootView: AnyView(ZStack { root }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { e in
                     sink(Self.safeAreaProbe, CGRect(x: e.leading, y: e.top, width: e.trailing, height: e.bottom), Self.safeAreaInstance)
                 }

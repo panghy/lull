@@ -13,8 +13,110 @@ enum LogMenuLayout: Sendable {
     static let horizontalPadding: CGFloat = 16
     static let bottomPadding: CGFloat = 4
 
+    /// Bottom edge of the folded iPhone Duo's system vertical-bar back control (`<`, y = 174...222 on 466×678).
+    static let duoTrailingStripBottomY: CGFloat = 222
+    /// Breathing room required between the `<` back control and the top of the compact `+ Log` sheet.
+    static let duoTrailingStripClearanceMargin: CGFloat = 8
+    /// Minimum `sheetTopY` in window coordinates required before `+ Log` may expand over a horizontal safe area.
+    static let duoTrailingStripClearanceY: CGFloat = duoTrailingStripBottomY + duoTrailingStripClearanceMargin
+    /// Tolerance above `fittedSheetHeight` within which a presented sheet's measured frame is considered settled
+    /// (absorbs glass grabber/bottom-margin chrome while ignoring a transient taller prior detent such as `.large`
+    /// during `Feed/Sleep/Diaper -> Back -> + Log`).
+    static let presentedSheetHeightTolerance: CGFloat = 40
+
     static func panelWidth(containerWidth: CGFloat) -> CGFloat {
         max(0, containerWidth - horizontalPadding * 2)
+    }
+
+    /// Resolves the sheet's top Y in window coordinates once both `windowHeight` and `fittedSheetHeight` are positive.
+    /// - Returns `nil` while unmeasured (`windowHeight <= 0 || fittedSheetHeight <= 0`) so an initial `.medium` pass
+    ///   never flashes full width or prematurely latches fallback.
+    /// - Ignores `measuredSheetTopY` while the sheet is transiently at a significantly taller prior detent
+    ///   (`presentedSheetHeight > fittedSheetHeight + 40`), falling back cleanly to `windowHeight - fittedSheetHeight`.
+    /// - Otherwise takes `min(measuredSheetTopY, windowHeight - fittedSheetHeight)` so real glass/clamped sheet
+    ///   offsets and pending tall detent resizes are both respected.
+    static func resolvedSheetTopY(
+        measuredSheetTopY: CGFloat?,
+        presentedSheetHeight: CGFloat? = nil,
+        windowHeight: CGFloat,
+        fittedSheetHeight: CGFloat
+    ) -> CGFloat? {
+        guard windowHeight > 0, fittedSheetHeight > 0 else { return nil }
+        let computedTopY = windowHeight - fittedSheetHeight
+        if let presentedSheetHeight, presentedSheetHeight > fittedSheetHeight + presentedSheetHeightTolerance {
+            return computedTopY
+        }
+        if let measuredSheetTopY, measuredSheetTopY > 0 {
+            return min(measuredSheetTopY, computedTopY)
+        }
+        return computedTopY
+    }
+
+    /// Pure clearance rule (LUL-166 Option A): `+ Log` ignores horizontal container safe areas only when a real
+    /// side safe area exists (`sideSafeArea > 0`, no-op on non-Duo devices) and the sheet's top stays at or below
+    /// `duoTrailingStripClearanceY` (`230 pt`).
+    static func allowsFullWidthOverSideSafeArea(
+        sheetTopY: CGFloat,
+        windowHeight: CGFloat,
+        sideSafeArea: CGFloat
+    ) -> Bool {
+        guard sideSafeArea > 0, windowHeight > 0 else { return false }
+        return sheetTopY >= duoTrailingStripClearanceY
+    }
+
+    static func allowsFullWidthOverSideSafeArea(
+        measuredSheetTopY: CGFloat? = nil,
+        presentedSheetHeight: CGFloat? = nil,
+        fittedSheetHeight: CGFloat,
+        windowHeight: CGFloat,
+        sideSafeArea: CGFloat
+    ) -> Bool {
+        guard let topY = resolvedSheetTopY(
+            measuredSheetTopY: measuredSheetTopY,
+            presentedSheetHeight: presentedSheetHeight,
+            windowHeight: windowHeight,
+            fittedSheetHeight: fittedSheetHeight
+        ) else { return false }
+        return allowsFullWidthOverSideSafeArea(sheetTopY: topY, windowHeight: windowHeight, sideSafeArea: sideSafeArea)
+    }
+
+    /// Anti-oscillation latch: once `+ Log` falls back to native horizontal safe areas for a given
+    /// `(dynamicTypeSize, windowHeight)`, it stays in native inset until either changes (narrower rows are never
+    /// shorter than full-width rows, so re-expanding cannot safely clear the strip).
+    struct FullWidthLatch: Equatable, Sendable {
+        var dynamicTypeSize: DynamicTypeSize? = nil
+        var windowHeight: CGFloat = 0
+        var fellBackToNative = false
+
+        mutating func reset() {
+            fellBackToNative = false
+        }
+
+        mutating func update(
+            dynamicTypeSize: DynamicTypeSize,
+            windowHeight: CGFloat,
+            sideSafeArea: CGFloat,
+            sheetTopY: CGFloat?
+        ) -> Bool {
+            let roundedHeight = windowHeight.rounded()
+            if self.dynamicTypeSize != dynamicTypeSize || abs(self.windowHeight - roundedHeight) >= 1 {
+                self.dynamicTypeSize = dynamicTypeSize
+                self.windowHeight = roundedHeight
+                self.fellBackToNative = false
+            }
+            guard sideSafeArea > 0, roundedHeight > 0 else { return false }
+            if fellBackToNative { return false }
+            guard let sheetTopY else { return false }
+            if LogMenuLayout.allowsFullWidthOverSideSafeArea(
+                sheetTopY: sheetTopY,
+                windowHeight: roundedHeight,
+                sideSafeArea: sideSafeArea
+            ) {
+                return true
+            }
+            fellBackToNative = true
+            return false
+        }
     }
 
     static func acceptedHeight(
@@ -226,6 +328,7 @@ struct LogTilesPanel: View {
             .overlay(shape.stroke(tint.opacity(0.5), lineWidth: 1))
         }
         .buttonStyle(LogTilePress())
+        .layoutProbe("tile.\(t.rawValue)")
         .accessibilityLabel(LogTiles.spoken(t, line: line))
         .accessibilityIdentifier("tile.\(t.rawValue)")
     }
