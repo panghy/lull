@@ -631,3 +631,104 @@ extension TodayTimelineTests {
         XCTAssertEqual(ComingUp.toggle(combined, expanded: false)?.header, "Show all 3")
     }
 }
+
+// MARK: LUL-133: regular-width Now row omits live duration
+
+extension TodayTimelineTests {
+    func testShowsNowDurationOnlyOnCompactLayoutMode() {
+        XCTAssertTrue(TodayTimeline.showsNowDuration(for: .compact), "compact width (iPhone, folded Duo) keeps live duration in the Now row")
+        XCTAssertFalse(TodayTimeline.showsNowDuration(for: .rail), "rail width (iPad portrait, Duo unfolded) omits duplicate live duration")
+        XCTAssertFalse(TodayTimeline.showsNowDuration(for: .wide), "wide width (iPad landscape) omits duplicate live duration")
+    }
+
+    func testRegularWidthNowRowOmitsDurationAndVoiceOverDurationAcrossAllPhases() throws {
+        // 1. Awake during the day (since 7:43 AM, now 9:22 AM = 1h 39m)
+        let awakePlan = PlanDTO(rows: [PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))],
+                                dayStart: t(7, 43), createdAt: t(7, 43))
+        let awakeNow = t(9, 22)
+        let awakeHome = HomeModel.make(events: [], plan: awakePlan, now: awakeNow, calendar: cal)
+        let awakeSections = TodayTimeline.sections(events: [], plan: awakePlan, now: awakeNow, calendar: cal, baby: baby,
+                                                   account: account, home: awakeHome, nowRow: true, showNowDuration: false)
+        let awakeRow = try XCTUnwrap(awakeSections.first { $0.id == .now }?.entries.first)
+        XCTAssertEqual(awakeRow.title, "Awake now")
+        XCTAssertEqual(awakeRow.detail, "since 7:43 AM")
+        XCTAssertNil(awakeRow.trailing, "regular width omits live duration from the Now row")
+        XCTAssertNil(awakeRow.footnote)
+        XCTAssertTrue(awakeRow.eventIDs.isEmpty, "Awake now remains non-tappable")
+        XCTAssertEqual(awakeRow.spoken, "Awake now, since 7:43 AM", "VoiceOver omits live duration on regular width")
+        // Ring pill keeps the single live timer on screen
+        let awakePill = try XCTUnwrap(RingCentre.elapsedPill(home: awakeHome, now: awakeNow))
+        XCTAssertEqual(awakePill.text, "☀ Awake 1h 39m")
+        XCTAssertEqual(awakePill.spoken, "Awake for 1 hour 39 minutes")
+
+        // 2. Asleep at night with location + caregiver + note (since 7:27 PM, now 9:32 PM = 2h 05m)
+        let openNight = sleep("night", t(19, 27), nil, location: "crib", note: "Down smoothly", by: "m-sam")
+        let nightNow = t(21, 32)
+        let nightHome = HomeModel.make(events: [openNight], plan: nil, now: nightNow, calendar: cal)
+        let nightSections = TodayTimeline.sections(events: [openNight], plan: nil, now: nightNow, calendar: cal, baby: baby,
+                                                   account: account, home: nightHome, nowRow: true, showNowDuration: false)
+        let nightRow = try XCTUnwrap(nightSections.first { $0.id == .now }?.entries.first)
+        XCTAssertEqual(nightRow.title, "Asleep now")
+        XCTAssertEqual(nightRow.detail, "since 7:27 PM · crib")
+        XCTAssertNil(nightRow.trailing, "regular width omits live duration while asleep at night")
+        XCTAssertEqual(nightRow.footnote, "Sam · “Down smoothly”")
+        XCTAssertEqual(nightRow.spokenFootnote, "Logged by Sam, note: Down smoothly")
+        XCTAssertEqual(nightRow.eventIDs, ["night"], "tap-to-edit preserved on regular width")
+        XCTAssertEqual(nightRow.spoken, "Asleep now, since 7:27 PM, crib, Logged by Sam, note: Down smoothly")
+        let nightPill = try XCTUnwrap(RingCentre.elapsedPill(home: nightHome, now: nightNow))
+        XCTAssertEqual(nightPill.text, "☾ Asleep 2h 05m")
+        XCTAssertEqual(nightPill.spoken, "Asleep for 2 hours 5 minutes")
+
+        // 3. Daytime nap with location (since 1:05 PM, now 1:47 PM = 42m)
+        let openNap = sleep("nap", t(13, 5), nil, location: "crib")
+        let napNow = t(13, 47)
+        let napHome = HomeModel.make(events: [openNap], plan: plan(), now: napNow, calendar: cal)
+        let napEntry = try XCTUnwrap(TodayTimeline.nowEntry(home: napHome, now: napNow, calendar: cal, account: account, showDuration: false))
+        XCTAssertEqual(napEntry.title, "Napping now")
+        XCTAssertEqual(napEntry.detail, "since 1:05 PM · crib")
+        XCTAssertNil(napEntry.trailing, "regular width omits live duration during daytime nap")
+        XCTAssertEqual(napEntry.eventIDs, ["nap"], "tap-to-edit preserved for daytime nap")
+        XCTAssertEqual(napEntry.spoken, "Napping now, since 1:05 PM, crib")
+        let napPill = try XCTUnwrap(RingCentre.elapsedPill(home: napHome, now: napNow))
+        XCTAssertEqual(napPill.text, "☾ Asleep 42m")
+    }
+
+    func testCompactWidthNowRowKeepsDurationAndVoiceOverDuration() throws {
+        // Awake (since 7:43 AM, now 9:22 AM = 1h 39m)
+        let awakePlan = PlanDTO(rows: [PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))],
+                                dayStart: t(7, 43), createdAt: t(7, 43))
+        let awakeSections = TodayTimeline.sections(events: [], plan: awakePlan, now: t(9, 22), calendar: cal, baby: baby,
+                                                   account: account, nowRow: true, showNowDuration: true)
+        let awakeRow = try XCTUnwrap(awakeSections.first { $0.id == .now }?.entries.first)
+        XCTAssertEqual(awakeRow.title, "Awake now")
+        XCTAssertEqual(awakeRow.detail, "since 7:43 AM")
+        XCTAssertEqual(awakeRow.trailing, "1h 39m", "compact width keeps live duration")
+        XCTAssertEqual(awakeRow.spoken, "Awake now, since 7:43 AM, 1 hour 39 minutes")
+
+        // Asleep at night with location + note
+        let openNight = sleep("night", t(19, 27), nil, location: "crib", note: "Down smoothly", by: "m-sam")
+        let nightSections = TodayTimeline.sections(events: [openNight], plan: nil, now: t(21, 32), calendar: cal, baby: baby,
+                                                   account: account, nowRow: true, showNowDuration: true)
+        let nightRow = try XCTUnwrap(nightSections.first { $0.id == .now }?.entries.first)
+        XCTAssertEqual(nightRow.trailing, "2h 05m")
+        XCTAssertEqual(nightRow.spoken, "Asleep now, since 7:27 PM, crib, 2 hours 5 minutes, Logged by Sam, note: Down smoothly")
+
+        // Daytime nap
+        let openNap = sleep("nap", t(13, 5), nil, location: "crib")
+        let napHome = HomeModel.make(events: [openNap], plan: plan(), now: t(13, 47), calendar: cal)
+        let napRow = try XCTUnwrap(TodayTimeline.nowEntry(home: napHome, now: t(13, 47), calendar: cal, account: account, showDuration: true))
+        XCTAssertEqual(napRow.trailing, "42m")
+        XCTAssertEqual(napRow.spoken, "Napping now, since 1:05 PM, crib, 42 minutes")
+    }
+
+    func testTodayTimelineViewUsesLayoutModeForNowDuration() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        root.deleteLastPathComponent(); root.deleteLastPathComponent()
+        let src = try String(contentsOfFile: root.path + "/Lull/Home/TodayTimeline.swift", encoding: .utf8)
+        let start = try XCTUnwrap(src.range(of: "struct TodayTimelineView: View"))
+        let viewSrc = String(src[start.lowerBound...])
+        XCTAssertTrue(viewSrc.contains("@Environment(\\.layoutMode)"), "TodayTimelineView must read layoutMode from the environment")
+        XCTAssertTrue(viewSrc.contains("showNowDuration: TodayTimeline.showsNowDuration(for:"),
+                      "TodayTimelineView must forward TodayTimeline.showsNowDuration(for:) into TodayTimeline.sections")
+    }
+}

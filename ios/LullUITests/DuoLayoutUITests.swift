@@ -222,6 +222,12 @@ final class DuoLayoutUITests: XCTestCase {
         // the right pane is 340 wide: the two buttons share it
         let right = max(asleep.frame.maxX, el(app, "btn.feeding").frame.maxX), left = min(asleep.frame.minX, el(app, "btn.feeding").frame.minX)
         XCTAssertEqual(right - left, 340, accuracy: 30, "a 340 pt pane")
+        // LUL-133: unfolded Duo keeps the pinned Now row without repeating the ring's live duration
+        let nowRow = el(app, "timeline.now")
+        XCTAssertTrue(nowRow.waitForExistence(timeout: 5), "the Now row in the right pane")
+        XCTAssertTrue(nowRow.label.hasPrefix("Awake now, since "), nowRow.label)
+        XCTAssertEqual(nowRow.label.components(separatedBy: ", ").count, 2, "LUL-133: unfolded Duo omits live duration from the Now row: \(nowRow.label)")
+        XCTAssertFalse(nowRow.label.contains("minute") || nowRow.label.contains("hour"), "LUL-133: unfolded Duo omits live duration: \(nowRow.label)")
         app.buttons["tab.settings"].tap()
         XCTAssertTrue(el(app, "settingsPart.babies").waitForExistence(timeout: 8), "Settings: the sections list beside the detail")
     }

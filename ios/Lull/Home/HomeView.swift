@@ -1395,9 +1395,51 @@ enum HomeScrollBleed {
 /// Home's page 2 on the phone: the day's feed, newest first, in the same column. Its own view so that LullTests' layout harness renders
 /// this same page (LUL-84: LUL-71's check of the "Earlier today" header on the real page).
 struct HomeFeedPage: View {
-    /// LUL-150: clears the compact daytime sun disc and rays in the upper-right sky so the first section header and its summary
-    /// (free-tier "Earlier today", or paid "Coming up") never cross the sun art.
+    /// LUL-150: baseline top inset floor (also shared with compact `StatsView` via `StatsLayout.scrollTopInset(pinned:)`).
     static let topInset: CGFloat = 68
+
+    /// LUL-153: full visual art footprint of the active sun or moon (disc + rays, including maximum oscillation) in window coordinates
+    /// (`y = 0` at the top of the screen). Mirrors `AmbientPainter.drawSun` / `drawMoon` without moving or shrinking the art.
+    static func orbArtFrame(state: AmbientState, sky: AmbientSkyMetrics) -> CGRect {
+        let scene = state.scene
+        if scene.sunAlpha > 0.002 {
+            let base = AmbientOrbPlacement.sun(scene, sky)
+            let cx = Double(base.x), cy = Double(base.y)
+            let r = AmbientOrbPlacement.sunRadius + (scene.rays > 0.002 ? 22 : 0)
+            // drawSun shifts the sun by (8 * sin(w), 5 * cos(w)); +5 is the lowest (and still-frame w = 0) center.
+            return CGRect(x: cx - 8 - r, y: cy - 5 - r, width: 2 * (r + 8), height: 2 * (r + 5))
+        }
+        if scene.moonAlpha > 0.002 {
+            let base = AmbientOrbPlacement.moon(scene, sky)
+            let cx = Double(base.x), cy = Double(base.y)
+            let r = AmbientOrbPlacement.moonRadius
+            // drawMoon shifts the moon by (3 * sin(w), 2 * cos(w)); +2 is the lowest (and still-frame w = 0) center.
+            return CGRect(x: cx - 3 - r, y: cy - 2 - r, width: 2 * (r + 3), height: 2 * (r + 2))
+        }
+        return .zero
+    }
+
+    /// LUL-153: top inset for `HomeFeedPage` so the first timeline section header row (including `comingUp.toggle`'s 12 pt upward 44 pt
+    /// tap-target overhang) and first card (including the LUL-159 `NOW` card) always sit strictly below the active sun/moon art on every
+    /// compact phone across day, night, and daytime nap.
+    static func topInset(for state: AmbientState) -> CGFloat {
+        let scene = state.scene
+        let maxOrbBottomFromSafeTop: Double
+        if scene.sunAlpha > 0.002 {
+            let r = AmbientOrbPlacement.sunRadius + (scene.rays > 0.002 ? 22 : 0)
+            maxOrbBottomFromSafeTop = scene.sun.compact.maxDy + 5 + r
+        } else if scene.moonAlpha > 0.002 {
+            maxOrbBottomFromSafeTop = scene.moon.compact.maxDy + 2 + AmbientOrbPlacement.moonRadius
+        } else {
+            return topInset
+        }
+        // topBar starts at least EdgeMargins.gapBelowStatusBar (12 pt) below safeArea.top and has minHeight 40 pt.
+        let minTopBarFromSafeTop = Double(EdgeMargins.gapBelowStatusBar) + 40
+        // 12 pt clears comingUp.toggle's `.padding(.vertical, -12)` 44 pt tap target + 8 pt breathing room below the art.
+        let clearance = CGFloat(ceil(maxOrbBottomFromSafeTop - minTopBarFromSafeTop)) + 20
+        return max(topInset, clearance)
+    }
+
     @Bindable var store: AppStore
     var open: (TodayTimeline.Entry) -> Void = { _ in }
 
@@ -1405,7 +1447,7 @@ struct HomeFeedPage: View {
         ScrollView {
             TodayTimelineView(store: store, open: open)
                 .padding(.horizontal, 20)
-                .padding(.top, Self.topInset)
+                .padding(.top, Self.topInset(for: AmbientState.of(store.home)))
                 .padding(.bottom, HomeView.fade)
         }
         .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")

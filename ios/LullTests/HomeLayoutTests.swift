@@ -692,4 +692,203 @@ import XCTest
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertNil(b.state.missedShownFor, "below the fold, off screen: not recorded as shown until it really is")
     }
+
+    // MARK: LUL-153: timeline header, Show-less toggle, and Now card clear sun/moon art
+
+    /// Builds an in-memory store at `now` seeded with exact events and plan for timeline sky-clearance tests.
+    private func feedStore(now: String, events: [EventDTO], plan: PlanDTO) async throws -> AppStore {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let base = try XCTUnwrap(f.date(from: now))
+        let mock = MockAPIClient(clock: { base }, seed: false)
+        for e in events { mock.seedServerEvent(e) }
+        mock.usePlan(plan)
+        let c = try LullSchema.container(inMemory: true)
+        Self.containers.append(c)
+        let session = SessionStore(useKeychain: false)
+        session.token = "mock-token"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { base })
+        store.prefs = LogPrefs(defaults: try XCTUnwrap(UserDefaults(suiteName: "lull.layout.lul153.\(UUID().uuidString)")))
+        await store.refresh()
+        return store
+    }
+
+    private func localTime(_ dayString: String, _ hour: Int, _ minute: Int) throws -> Date {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let day = try XCTUnwrap(f.date(from: dayString))
+        return try XCTUnwrap(Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day))
+    }
+
+    /// LUL-153: `HomeFeedPage.topInset(for:)` clears the full sun/moon art footprint (disc + rays + vertical oscillation) and the
+    /// 44 pt `comingUp.toggle` upward overhang on every compact phone across all ambient states, without moving or shrinking the art.
+    func testHomeFeedPageTopInsetClearsSunAndMoonArtOnEveryCompactDevice() {
+        XCTAssertEqual(HomeFeedPage.topInset, 68, "baseline floor stays 68 pt for compact Stats")
+        XCTAssertEqual(AmbientOrbPlacement.sunRadius, 34, "sun art must not be shrunk")
+        XCTAssertEqual(AmbientOrbPlacement.moonRadius, 24, "moon art must not be shrunk")
+        let devices = [
+            LayoutHarness.Device.iPhoneSE,
+            .iPhone17Pro,
+            .iPhone17ProMax,
+            LayoutHarness.Device(name: "Folded Duo short", size: CGSize(width: 382, height: 644), safeArea: .zero),
+            LayoutHarness.Device(name: "Folded Duo tall", size: CGSize(width: 382, height: 1020), safeArea: .zero),
+        ]
+        for state in AmbientState.allCases {
+            let inset = HomeFeedPage.topInset(for: state)
+            XCTAssertGreaterThanOrEqual(inset, HomeFeedPage.topInset, "\(state): topInset(for:) must never shrink below baseline")
+            for device in devices {
+                let sky = AmbientSkyMetrics(size: device.size, layoutMode: .compact, safeTop: Double(device.safeArea.top))
+                let orb = HomeFeedPage.orbArtFrame(state: state, sky: sky)
+                let topBarMinBottom = Double(device.safeArea.top + EdgeMargins.top(safeTop: device.safeArea.top, mode: .compact) + 40)
+                let headerMinY = topBarMinBottom + Double(inset)
+                // comingUp.toggle extends 12 pt above the header row via .frame(minHeight: 44).padding(.vertical, -12)
+                let toggleMinY = headerMinY - 12
+                XCTAssertGreaterThan(
+                    toggleMinY,
+                    Double(orb.maxY),
+                    "\(device.name) [\(state)]: toggle 44 pt target top (\(toggleMinY)) and header (\(headerMinY)) must clear orb art bottom (\(orb.maxY))"
+                )
+            }
+        }
+    }
+
+    /// LUL-153: rendered on iPhone SE and iPhone 17 Pro, the first timeline section header, the expanded `Show less` 44 pt toggle
+    /// button, and the first `NOW` card never intersect the sun/moon art footprint across day awake, daytime nap, and night asleep
+    /// (plus AX5 largest text on 17 Pro).
+    func testTimelineHeaderToggleAndNowCardDoNotIntersectSunOrMoonArtOnSEAnd17Pro() async throws {
+        let savedExpanded = UserDefaults.standard.string(forKey: ComingUp.storageKey)
+        defer {
+            if let savedExpanded { UserDefaults.standard.set(savedExpanded, forKey: ComingUp.storageKey) }
+            else { UserDefaults.standard.removeObject(forKey: ComingUp.storageKey) }
+        }
+
+        let day = "2026-12-08"
+        let nap2 = PlanRow(id: "p-n2", kind: PlanKind.nap, earliest: try localTime(day, 14, 50), likely: try localTime(day, 14, 55),
+                           latest: try localTime(day, 15, 10),
+                           gradient: Gradient(idealDown: try localTime(day, 14, 55), shouldWakeBy: try localTime(day, 15, 45)))
+        let nap3 = PlanRow(id: "p-n3", kind: PlanKind.nap, earliest: try localTime(day, 17, 10), likely: try localTime(day, 17, 15),
+                           latest: try localTime(day, 17, 30),
+                           gradient: Gradient(idealDown: try localTime(day, 17, 15), shouldWakeBy: try localTime(day, 17, 50)))
+        let bed = PlanRow(id: "p-bed", kind: PlanKind.bedtime, earliest: try localTime(day, 19, 0), likely: try localTime(day, 19, 0),
+                          latest: try localTime(day, 19, 20))
+
+        func screenRect(_ probeFrame: CGRect, device: LayoutHarness.Device, safeTop: CGFloat) -> CGRect {
+            let topBarMinBottom = device.safeArea.top + EdgeMargins.top(safeTop: device.safeArea.top, mode: .compact) + 40
+            return probeFrame.offsetBy(dx: 0, dy: topBarMinBottom - safeTop)
+        }
+
+        for device in [LayoutHarness.Device.iPhoneSE, .iPhone17Pro] {
+            let sky = AmbientSkyMetrics(size: device.size, layoutMode: .compact, safeTop: Double(device.safeArea.top))
+
+            // 1. Day awake — Coming up expanded ("Show less") as the VERY FIRST section (no prior wake / no Now row)
+            let comingUpFirstPlan = PlanDTO(rows: [nap2, nap3, bed], dayStart: nil, createdAt: try localTime(day, 14, 0))
+            let comingUpFirstStore = try await feedStore(now: "\(day)T14:10", events: [], plan: comingUpFirstPlan)
+            XCTAssertEqual(AmbientState.of(comingUpFirstStore.home), .dayAwake)
+            UserDefaults.standard.set(
+                ComingUp.dayKey(plan: comingUpFirstStore.plan, now: comingUpFirstStore.now, calendar: comingUpFirstStore.calendar),
+                forKey: ComingUp.storageKey
+            )
+            let h1 = try LayoutHarness(HomeFeedPage(store: comingUpFirstStore), device: device)
+            harness = h1
+            let settledH1 = await h1.settle(["timeline.heading.comingUp", "comingUp.toggle", "timeline.card.comingUp"])
+            XCTAssertTrue(settledH1,
+                          "\(device.name) day Coming up first settled: \(h1.frames.keys.sorted())")
+            let daySun = HomeFeedPage.orbArtFrame(state: .dayAwake, sky: sky)
+            let upHeading = screenRect(h1.frame("timeline.heading.comingUp"), device: device, safeTop: h1.safeArea.top)
+            let toggle = screenRect(h1.frame("comingUp.toggle"), device: device, safeTop: h1.safeArea.top)
+            let upCard = screenRect(h1.frame("timeline.card.comingUp"), device: device, safeTop: h1.safeArea.top)
+            XCTAssertGreaterThanOrEqual(toggle.height, 43.5, "\(device.name): Show less tap target must stay >= 44 pt: \(toggle)")
+            XCTAssertFalse(upHeading.intersects(daySun), "\(device.name) day: COMING UP heading \(upHeading) must not intersect sun \(daySun)")
+            XCTAssertFalse(toggle.intersects(daySun), "\(device.name) day: Show less button \(toggle) must not intersect sun \(daySun)")
+            XCTAssertFalse(upCard.intersects(daySun), "\(device.name) day: Coming up card \(upCard) must not intersect sun \(daySun)")
+            await h1.close(); harness = nil
+
+            // 2. Day awake — NOW card first + Coming up expanded ("Show less")
+            let awakePlan = PlanDTO(rows: [nap2, nap3, bed], dayStart: try localTime(day, 7, 5), createdAt: try localTime(day, 7, 5))
+            let pastNap = EventDTO(id: "nap-1", type: EventKind.sleep, start: try localTime(day, 12, 5), end: try localTime(day, 13, 25),
+                                   payload: ["location": "crib"], updatedAt: try localTime(day, 13, 25))
+            let awakeStore = try await feedStore(now: "\(day)T14:10", events: [pastNap], plan: awakePlan)
+            XCTAssertEqual(AmbientState.of(awakeStore.home), .dayAwake)
+            UserDefaults.standard.set(
+                ComingUp.dayKey(plan: awakeStore.plan, now: awakeStore.now, calendar: awakeStore.calendar),
+                forKey: ComingUp.storageKey
+            )
+            let h2 = try LayoutHarness(HomeFeedPage(store: awakeStore), device: device)
+            harness = h2
+            let settledH2 = await h2.settle(["timeline.heading.now", "timeline.card.now", "timeline.heading.comingUp", "comingUp.toggle"])
+            XCTAssertTrue(settledH2,
+                          "\(device.name) day Now+ComingUp settled: \(h2.frames.keys.sorted())")
+            let dayNowHeading = screenRect(h2.frame("timeline.heading.now"), device: device, safeTop: h2.safeArea.top)
+            let dayNowCard = screenRect(h2.frame("timeline.card.now"), device: device, safeTop: h2.safeArea.top)
+            let dayToggle = screenRect(h2.frame("comingUp.toggle"), device: device, safeTop: h2.safeArea.top)
+            XCTAssertGreaterThanOrEqual(dayToggle.height, 43.5, "\(device.name): Show less tap target >= 44 pt: \(dayToggle)")
+            XCTAssertFalse(dayNowHeading.intersects(daySun), "\(device.name) day: NOW heading \(dayNowHeading) intersects sun \(daySun)")
+            XCTAssertFalse(dayNowCard.intersects(daySun), "\(device.name) day: NOW card \(dayNowCard) intersects sun \(daySun)")
+            XCTAssertFalse(dayToggle.intersects(daySun), "\(device.name) day: Show less \(dayToggle) intersects sun \(daySun)")
+            await h2.close(); harness = nil
+
+            // 3. Daytime nap — Napping now card first, clear of the lower daytime nap orb
+            let openNap = EventDTO(id: "nap-open", type: EventKind.sleep, start: try localTime(day, 13, 20), end: nil,
+                                   payload: ["location": "crib"], updatedAt: try localTime(day, 13, 20))
+            let napStore = try await feedStore(now: "\(day)T14:10", events: [openNap], plan: awakePlan)
+            XCTAssertEqual(AmbientState.of(napStore.home), .dayNap)
+            let h3 = try LayoutHarness(HomeFeedPage(store: napStore), device: device)
+            harness = h3
+            let settledH3 = await h3.settle(["timeline.heading.now", "timeline.card.now"])
+            XCTAssertTrue(settledH3,
+                          "\(device.name) dayNap Now settled: \(h3.frames.keys.sorted())")
+            let napOrb = HomeFeedPage.orbArtFrame(state: .dayNap, sky: sky)
+            let napHeading = screenRect(h3.frame("timeline.heading.now"), device: device, safeTop: h3.safeArea.top)
+            let napCard = screenRect(h3.frame("timeline.card.now"), device: device, safeTop: h3.safeArea.top)
+            XCTAssertFalse(napHeading.intersects(napOrb), "\(device.name) dayNap: NOW heading \(napHeading) intersects nap orb \(napOrb)")
+            XCTAssertFalse(napCard.intersects(napOrb), "\(device.name) dayNap: Napping now card \(napCard) intersects nap orb \(napOrb)")
+            await h3.close(); harness = nil
+
+            // 4. Night asleep — Asleep now card first, clear of the night moon
+            let openNight = EventDTO(id: "night-open", type: EventKind.sleep, start: try localTime(day, 19, 27), end: nil,
+                                     payload: ["location": "crib"], updatedAt: try localTime(day, 19, 27))
+            let nightPlan = PlanDTO(rows: [], dayStart: try localTime(day, 7, 5), createdAt: try localTime(day, 7, 5))
+            let nightStore = try await feedStore(now: "\(day)T21:00", events: [openNight], plan: nightPlan)
+            XCTAssertEqual(AmbientState.of(nightStore.home), .nightAsleep)
+            let h4 = try LayoutHarness(HomeFeedPage(store: nightStore), device: device)
+            harness = h4
+            let settledH4 = await h4.settle(["timeline.heading.now", "timeline.card.now"])
+            XCTAssertTrue(settledH4,
+                          "\(device.name) nightAsleep Now settled: \(h4.frames.keys.sorted())")
+            let nightMoon = HomeFeedPage.orbArtFrame(state: .nightAsleep, sky: sky)
+            let nightHeading = screenRect(h4.frame("timeline.heading.now"), device: device, safeTop: h4.safeArea.top)
+            let nightCard = screenRect(h4.frame("timeline.card.now"), device: device, safeTop: h4.safeArea.top)
+            XCTAssertFalse(nightHeading.intersects(nightMoon), "\(device.name) night: NOW heading \(nightHeading) intersects moon \(nightMoon)")
+            XCTAssertFalse(nightCard.intersects(nightMoon), "\(device.name) night: Asleep now card \(nightCard) intersects moon \(nightMoon)")
+            await h4.close(); harness = nil
+        }
+
+        // 5. AX5 largest text on iPhone 17 Pro — day awake and night asleep stay clear of sun/moon art
+        let pro = LayoutHarness.Device.iPhone17Pro
+        let proSky = AmbientSkyMetrics(size: pro.size, layoutMode: .compact, safeTop: Double(pro.safeArea.top))
+        let axDayStore = try await mockStore(now: "\(day)T14:10")
+        let hAxDay = try LayoutHarness(HomeFeedPage(store: axDayStore), device: pro, typeSize: .accessibility5)
+        harness = hAxDay
+        let settledAxDay = await hAxDay.settle(["timeline.heading.now", "timeline.card.now"])
+        XCTAssertTrue(settledAxDay)
+        let axDaySun = HomeFeedPage.orbArtFrame(state: .dayAwake, sky: proSky)
+        XCTAssertFalse(screenRect(hAxDay.frame("timeline.heading.now"), device: pro, safeTop: hAxDay.safeArea.top).intersects(axDaySun))
+        XCTAssertFalse(screenRect(hAxDay.frame("timeline.card.now"), device: pro, safeTop: hAxDay.safeArea.top).intersects(axDaySun))
+        await hAxDay.close(); harness = nil
+
+        let axOpenNight = EventDTO(id: "night-ax5", type: EventKind.sleep, start: try localTime(day, 19, 27), end: nil,
+                                   payload: ["location": "crib"], updatedAt: try localTime(day, 19, 27))
+        let axNightStore = try await feedStore(now: "\(day)T21:00", events: [axOpenNight],
+                                               plan: PlanDTO(rows: [], dayStart: try localTime(day, 7, 5), createdAt: try localTime(day, 7, 5)))
+        let hAxNight = try LayoutHarness(HomeFeedPage(store: axNightStore), device: pro, typeSize: .accessibility5)
+        harness = hAxNight
+        let settledAxNight = await hAxNight.settle(["timeline.heading.now", "timeline.card.now"])
+        XCTAssertTrue(settledAxNight)
+        let axNightMoon = HomeFeedPage.orbArtFrame(state: .nightAsleep, sky: proSky)
+        XCTAssertFalse(screenRect(hAxNight.frame("timeline.heading.now"), device: pro, safeTop: hAxNight.safeArea.top).intersects(axNightMoon))
+        XCTAssertFalse(screenRect(hAxNight.frame("timeline.card.now"), device: pro, safeTop: hAxNight.safeArea.top).intersects(axNightMoon))
+        await hAxNight.close(); harness = nil
+    }
 }
