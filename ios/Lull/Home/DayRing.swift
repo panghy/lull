@@ -650,6 +650,16 @@ struct DayRingCenter: View {
     /// `["ring.title", "ring.subtitle", "ring.elapsed", "ring.timer.number", "ring.timer.unit"]`.
     static let centerTypeLimit = DynamicTypeSize.accessibility1
     static let centerTextStyle: UIFont.TextStyle = .largeTitle
+    /// LUL-139: the subtitle / elapsed line ("overdue by", "Awake for", "Put down within") must always stay subordinate to the main title.
+    static let maxSubtitleToTitleRatio: CGFloat = 0.9
+    static func titleDesignSize(side w: CGFloat) -> CGFloat { 0.054 * w }
+    static func subtitleDesignSize(side w: CGFloat) -> CGFloat { 0.036 * w }
+    static func renderedTitlePointSize(side w: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        titleDesignSize(side: w) * Self.centerScaleFactor(for: dynamicTypeSize)
+    }
+    static func renderedSubtitlePointSize(side w: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        subtitleDesignSize(side: w) * Self.centerScaleFactor(for: dynamicTypeSize)
+    }
     static let cappedAccessibilityIdentifiers: [String] = [
         "ring.title", "ring.subtitle", "ring.elapsed", "ring.timer.number", "ring.timer.unit",
     ]
@@ -678,12 +688,12 @@ struct DayRingCenter: View {
             // chord (46% of the box), wrapping early rather than touching the track
             let header = Self.displayHeader(for: centre.label), tint = Self.labelColor(centre.tone, palette: palette)
             VStack(spacing: 1.5 * metrics.layout.u) {
-                Text(header.title).font(Theme.ui(0.054 * w, weight: .semibold, relativeTo: Self.centerTextStyle)).foregroundStyle(tint)
+                Text(header.title).font(Theme.ui(Self.titleDesignSize(side: w), weight: .semibold, relativeTo: Self.centerTextStyle)).foregroundStyle(tint)
                     .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
                     .accessibilityIdentifier("ring.title")
                     .layoutProbe("stateTitle.text")
                 if let sub = header.subtitle {
-                    Text(sub).font(Theme.ui(0.036 * w, weight: .medium, relativeTo: Self.centerTextStyle))
+                    Text(sub).font(Theme.ui(Self.subtitleDesignSize(side: w), weight: .medium, relativeTo: Self.centerTextStyle))
                         .foregroundStyle(tint.opacity(Self.subtitleOpacity(increasedContrast: ic))).lineLimit(1)
                         .accessibilityIdentifier("ring.subtitle")
                         .layoutProbe("stateTitle.subtitle")
@@ -694,9 +704,10 @@ struct DayRingCenter: View {
             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
             // the number is named when the title does not say what it counts: "Awake for" under "Nap now" (no down-by), "Put down within"
-            // over its countdown, "Since last feed" under "Feed now" (LUL-70, LUL-132)
+            // over its countdown, "Since last feed" under "Feed now" (LUL-70, LUL-132). Shares `centerTextStyle` with the title so it always
+            // stays subordinate (<= 0.9x) across every Dynamic Type size (LUL-139).
             if centre.showsElapsedWord, let e = centre.elapsedLabel {
-                Text(e).font(Theme.ui(0.036 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1)
+                Text(e).font(Theme.ui(Self.subtitleDesignSize(side: w), weight: .medium, relativeTo: Self.centerTextStyle)).foregroundStyle(palette.dim).lineLimit(1)
                     .dynamicTypeSize(...Self.centerTypeLimit)
                     .accessibilityIdentifier("ring.elapsed")
                     .accessibilityHidden(true)

@@ -49,9 +49,28 @@ struct ZoneBarView: View {
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
 
-    /// Each label's own width once laid out, by mark (`Mark.key`), so new marks never use an old label's width; until then a label
-    /// counts as `labelWidth` wide.
+    /// LUL-139: read outside `.dynamicTypeSize(...Theme.ringTypeLimit)` so the zone bar knows when AX sizing is active and wraps mark labels
+    /// onto 2 lines (preserving full wording like "sleepy cues" rather than truncating).
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// LUL-139: 2-line mark labels at accessibility sizes so "sleepy cues" wraps cleanly instead of clipping; 1 line at non-AX sizes.
+    static func labelLineLimit(for dynamicTypeSize: DynamicTypeSize) -> Int {
+        dynamicTypeSize.isAccessibilitySize ? 2 : 1
+    }
+    /// LUL-139: minimum vertical room for the mark label + clock row (78 pt at AX sizes for 2-line wrapped labels, 40 pt at non-AX sizes).
+    static func minLabelRowHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 78 : 40
+    }
+    static func labelRowHeight(for marks: [ZoneBarModel.Mark], measured: [String: Double], dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let floor = Self.minLabelRowHeight(for: dynamicTypeSize)
+        let tallest = marks.compactMap { measured[$0.key] }.max() ?? 0
+        return max(floor, CGFloat(tallest))
+    }
+
+    /// Each label's own width & height once laid out, by mark (`Mark.key`), so new marks never use an old label's measurements; until then a
+    /// label counts as `labelWidth` wide.
     @State private var widths: [String: Double] = [:]
+    @State private var heights: [String: Double] = [:]
 
     /// The widths to lay the labels out with: each mark's measured width, else `fallback`, never more than `fallback`.
     static func widths(for marks: [ZoneBarModel.Mark], measured: [String: Double], fallback: Double) -> [Double] {
@@ -90,6 +109,9 @@ struct ZoneBarView: View {
                 .frame(height: 20)
             }.frame(height: 20)
             // each label is centred under its tick, the end ones aligned with the bar's ends; labels move only when they would touch
+            let lineLimit = Self.labelLineLimit(for: dynamicTypeSize)
+            let isAX = dynamicTypeSize.isAccessibilitySize
+            let rowHeight = Self.labelRowHeight(for: bar.marks, measured: heights, dynamicTypeSize: dynamicTypeSize)
             GeometryReader { g in
                 let lw = Self.labelWidth(barWidth: g.size.width, count: bar.marks.count)
                 let last = bar.marks.count - 1
@@ -97,22 +119,36 @@ struct ZoneBarView: View {
                                                         widths: Self.widths(for: bar.marks, measured: widths, fallback: lw), barWidth: g.size.width)
                 // one view per mark (not per place), so a new mark is measured as it appears
                 ForEach(Array(bar.marks.enumerated()), id: \.element.key) { i, m in
-                    VStack(alignment: i == 0 ? .leading : (i == last ? .trailing : .center), spacing: 1) {
-                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
+                    let hAlign: HorizontalAlignment = i == 0 ? .leading : (i == last ? .trailing : .center)
+                    let textAlign: TextAlignment = i == 0 ? .leading : (i == last ? .trailing : .center)
+                    VStack(alignment: hAlign, spacing: 1) {
+                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                            .lineLimit(lineLimit)
+                            .multilineTextAlignment(textAlign)
+                            .minimumScaleFactor(isAX ? 0.85 : 0.8)
+                            .fixedSize(horizontal: false, vertical: isAX)
+                            .layoutProbe("zoneMark.label.\(i)")
                         let z = Fmt.zoneClock(m.time, calendar: calendar)
-                        // "1:10" with a smaller "PM": the suffix is a different size, so one Text of two runs
-                        (Text(z.main).font(Theme.ui(16, weight: .semibold)) + Text(z.suffix.map { " " + $0 } ?? "").font(Theme.ui(10, weight: .semibold)))
+                        // "1:10" with a smaller "PM": the suffix is a different size, so one Text of two runs, joined by NBSP
+                        (Text(z.main).font(Theme.ui(16, weight: .semibold)) + Text(z.suffix.map { "\u{00A0}" + $0 } ?? "").font(Theme.ui(10, weight: .semibold)))
                             .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
                             .accessibilityLabel(z.text)
                     }
-                    .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { widths[m.key] = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { sz in
+                        widths[m.key] = Double(sz.width)
+                        heights[m.key] = Double(sz.height)
+                    }
                     .frame(maxWidth: lw)
-                    .position(x: centers[i], y: 20)
+                    .layoutProbe("zoneMark.\(i)")
+                    .position(x: centers[i], y: rowHeight / 2)
                 }
-            }.frame(height: 40)
+            }.frame(height: rowHeight)
         }
-        // the marks changed: forget the widths of labels that are gone
-        .onChange(of: bar.marks.map(\.key)) { _, keys in widths = widths.filter { keys.contains($0.key) } }
+        // the marks changed: forget the widths and heights of labels that are gone
+        .onChange(of: bar.marks.map(\.key)) { _, keys in
+            widths = widths.filter { keys.contains($0.key) }
+            heights = heights.filter { keys.contains($0.key) }
+        }
         .accessibilityElement(children: .combine).accessibilityLabel(bar.accessibilityLabel(now: now, calendar: calendar)).accessibilityIdentifier("zoneBar")
         .layoutProbe("zoneBar")   // LUL-84: LullTests' layout harness (debug only)
     }
