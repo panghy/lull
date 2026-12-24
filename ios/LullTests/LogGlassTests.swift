@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import UIKit
 @testable import Lull
 
 /// The Liquid Glass log sheets: Home's sky blurred behind a tint in the state's colour (warm brown awake, indigo asleep or at night), 40%
@@ -47,5 +48,29 @@ import SwiftUI
         XCTAssertEqual(LogSheetSize.size(in: CGSize(width: 1376, height: 1032)), CGSize(width: 560, height: 720), "landscape")
         // a short Stage Manager window: 40 pt of margin across, 80 pt down
         XCTAssertEqual(LogSheetSize.size(in: CGSize(width: 580, height: 700)), CGSize(width: 540, height: 620))
+    }
+
+    /// Every log form (Asleep, Breast, Bottle, Past feed start/end, Sleep entry, Diaper, Awake, Stirring) renders the shared `TimeSelector`
+    /// with its expected identifier prefix and >= 44 pt tap target.
+    func testEveryLogFormUsesTheOneTimePicker() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var picked = now
+        let picker = TimeSelector(label: "Fell asleep", date: Binding(get: { picked }, set: { picked = $0 }), now: { now }, id: "start")
+        let size = UIHostingController(rootView: picker).sizeThatFits(in: CGSize(width: 354, height: 400))
+        XCTAssertGreaterThanOrEqual(size.height, 88, "TimeSelector renders its >= 44 pt time readout above the nudge row: \(size)")
+
+        var root = URL(fileURLWithPath: #filePath)
+        root.deleteLastPathComponent(); root.deleteLastPathComponent()
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: root.path + "/Lull/Log/LogSheet.swift"), "the app sources are not on this runner")
+        let logSheet = try String(contentsOfFile: root.path + "/Lull/Log/LogSheet.swift", encoding: .utf8)
+        let stirSheet = try String(contentsOfFile: root.path + "/Lull/Home/StirDetails.swift", encoding: .utf8)
+        let timeSelector = try String(contentsOfFile: root.path + "/Lull/Log/TimeSelector.swift", encoding: .utf8)
+        for id in ["pastStart", "pastEnd", "start", "when", "end"] {
+            XCTAssertTrue(logSheet.contains("id: \"\(id)\""), "LogSheet uses TimeSelector id \(id)")
+        }
+        XCTAssertTrue(stirSheet.contains("TimeSelector(") && stirSheet.contains("id: \"start\""), "StirDetailsSheet uses TimeSelector")
+        for part in ["open", "hint", "minus5", "minus1", "now", "plus1", "plus5"] {
+            XCTAssertTrue(timeSelector.contains("\\(id).\(part)"), "TimeSelector exposes \(part)")
+        }
     }
 }

@@ -137,6 +137,7 @@ import SwiftData
         let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
                                 registerDevice: { await registrar.registerManifest() })
         m.baby.name = "Mika"; m.baby.pronoun = .she; m.baby.birthDate = Date(timeIntervalSince1970: 1_790_000_000); m.baby.feeding = ["breast"]
+        XCTAssertFalse(m.adding, "first-run onboarding sets showsDreamFeed = model.adding == false (hides dreamFeedToggle and dreamFeedInfo)")
         XCTAssertFalse(m.baby.dreamFeedOn)
         _ = await m.saveBaby()
         XCTAssertNil(mock.baby.dreamFeed, "nothing sent: the server's dream feed question in the setup chat decides")

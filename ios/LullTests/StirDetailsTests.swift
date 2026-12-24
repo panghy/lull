@@ -129,4 +129,15 @@ import SwiftData
         XCTAssertEqual(StirDetail.question(BabyRef(name: nil, pronoun: .she)), "What is she doing?")
         XCTAssertEqual(StirDetail.question(.they), "What are they doing?")
     }
+
+    /// After a stir, Home renders the planner's own status line (never a hardcoded ladder string).
+    func testAStirShowsTheModelsOwnLineNotALadder() async throws {
+        let (store, _) = try makeStore()
+        let sleep = store.logSleep(start: clockNow.addingTimeInterval(-20 * 60), end: nil, location: "crib")
+        _ = store.logStir(sleepID: sleep.id)
+        await store.flush()
+        let line = try XCTUnwrap(store.visibleStatusLine)
+        XCTAssertEqual(line, "A short stir mid-nap is normal. Give him a few minutes to settle.")
+        XCTAssertFalse(line.contains("min in."), "no hardcoded ladder text: \(line)")
+    }
 }

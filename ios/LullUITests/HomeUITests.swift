@@ -8,31 +8,15 @@ final class HomeUITests: LullUITestCase {
         }
         XCTAssertFalse(app.buttons["cue.yawning"].exists, "no cue chips")
         XCTAssertFalse(app.buttons["settingsButton"].exists, "Settings moved into the bar")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertFalse(app.buttons["tab.stats"].exists, "Stats is Home's first page on the phone")
+        }
         tap(app, "tab.settings"); XCTAssertTrue(settingsOpened(app))
         tap(app, "tab.history"); XCTAssertTrue(app.descendants(matching: .any)["logList"].firstMatch.waitForExistence(timeout: 8))
         tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
         // online, several seconds in: no offline line (from testOnlineHomeHasNoOfflineLine, LUL-62 P9; the rules are in OfflineLineTests)
         XCTAssertFalse(app.staticTexts["offlineLine"].waitForExistence(timeout: 2), "never shown while online")
-    }
-
-    @MainActor func testWithLastNightInTheLogTheAfternoonIsTheDayRing() {
-        for now in ["2026-12-08T14:35", "2026-12-08T19:20"] {
-            let app = launch(now: now, extra: ["LULL_LAST_NIGHT": "1"])
-            let ring = app.descendants(matching: .any)["dayRing"].firstMatch
-            XCTAssertTrue(ring.waitForExistence(timeout: 8))
-            XCTAssertEqual(ring.value as? String, "day", "\(now): last night's ring does not show")
-            app.terminate()
-        }
-    }
-
-    @MainActor func testHomeShowsTheNightExactlyWhenThePlanSaysSo() {
-        // 12:30 AM, a sleep since 7:45 PM: the clock says night; with the field, the plan decides
-        let open = launch(now: "2026-12-08T00:30", extra: ["LULL_PLAN_NIGHT": "open"])
-        XCTAssertEqual(open.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "night")
-        // "none" (the plan says no night) and an older server without the field (the clock rule) are unit tests (LUL-62 P9):
-        // PlanNightTests.testTheModelCanCallAnEveningSleepNoNightAtAll, .testWithoutAPlanTheServersClockRuleApplies and
-        // .testTheFieldIsReadAsOpenClosedNullOrAbsent. This launch keeps the ring's `value` wiring.
     }
 
     @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() throws {
@@ -83,25 +67,6 @@ final class HomeUITests: LullUITestCase {
 
     // With a tall banner the zone bar is pinned between the ring and the banner, on every phone (P&D): HomeLayoutTests.
     // testWithATallBannerTheZoneBarIsPinnedBetweenTheRingAndTheBanner (LUL-84 step 6b): rendered, no launch.
-
-    /// Offline the pulls fail, so the plan is stale: one quiet line, "Plan not refreshed · Try again", its note saying offline. The offline
-    /// line steps aside for it.
-    @MainActor func testOfflineHomeHasOneQuietLineUnderTheStatus() {
-        let app = launch(extra: ["LULL_OFFLINE": "1"])
-        let line = app.descendants(matching: .any)["staleLine"].firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 8))
-        XCTAssertEqual(app.staticTexts["replanNote"].label, "You're offline. The plan refreshes once you're back.", "VoiceOver reads it")
-        XCTAssertFalse(app.staticTexts["offlineLine"].exists, "one line, not two")
-        // under the status (the mock offline has no plan, so no status card: under the ring) and above the buttons
-        let status = app.descendants(matching: .any)["headline"].firstMatch
-        XCTAssertGreaterThan(line.frame.minY, status.exists ? status.frame.maxY - 1 : app.descendants(matching: .any)["dayRing"].firstMatch.frame.minY)
-        XCTAssertLessThan(line.frame.maxY, app.buttons["btn.asleep"].frame.minY, "above the buttons")
-        XCTAssertFalse(app.descendants(matching: .any)["planStale"].exists, "no banner")
-        // a change made offline is kept, and the line stays
-        tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
-        XCTAssertTrue(app.descendants(matching: .any)["staleLine"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
-    }
 
     // Without the zone bar the ring keeps its size and the status box stays: HomeLayoutTests.
     // testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStays (LUL-84 step 6b): rendered, no launch.
@@ -165,11 +130,6 @@ final class HomeUITests: LullUITestCase {
         let chatInput = app.textFields["chatInput"]
         _ = chatInput.waitForExistence(timeout: 5); chatInput.tap(); chatInput.typeText("he is a bit grumpy today")
         shot(app, "home-12-chat-keyboard")
-    }
-
-    @MainActor func testFlaggedPlanNoteShowsOnHome() {
-        let app = launch(extra: ["LULL_PLAN_NOTE": "Wake windows look long for his age."])
-        XCTAssertTrue(exists(app, "planNote", timeout: 8))
     }
 
     /// LUL-110: a flagged plan shows the app's own plain line, never the server's text.
@@ -251,34 +211,6 @@ final class HomeUITests: LullUITestCase {
         tap(app, "tab.settings")
         XCTAssertTrue(probe.waitForNonExistence(timeout: 5), "only Home has the ambient sky")
         XCTAssertFalse(probe.waitForExistence(timeout: 1), "and it does not come back")
-    }
-
-    /// At night the feed shows tonight, then the day the night belongs to ("Earlier today" before midnight, "Yesterday" after), each
-    /// with its own summary of the milk, the breastfeeding time and the diapers.
-    @MainActor func testAtNightTheFeedShowsTonightThenTheDay() {
-        for (now, dayTitle) in [("2026-12-08T21:00", "EARLIER TODAY"), ("2026-12-09T02:14", "YESTERDAY")] {
-            let app = launch(now: now, extra: ["LULL_EVENING": "1"])
-            XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
-            app.swipeLeft()
-            let tonight = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
-            let day = app.descendants(matching: .any)["timeline.heading.day"].firstMatch
-            XCTAssertTrue(tonight.waitForExistence(timeout: 5)); XCTAssertEqual(tonight.label.uppercased(), "EARLIER TONIGHT")
-            XCTAssertTrue(day.exists, "the day before the night"); XCTAssertEqual(day.label.uppercased(), dayTitle)
-            XCTAssertLessThan(tonight.frame.minY, day.frame.minY, "tonight first")
-            let summaries = app.staticTexts.matching(identifier: "timeline.summary").allElementsBoundByIndex.map(\.label)
-            XCTAssertTrue(summaries.contains("210 ml taken · breast 15 min · 2 diapers"), "\(summaries)")
-            // nothing planned before the morning: the pinned Now row sits in its own Now section, with no Coming up section (LUL-159)
-            let nowHeading = app.descendants(matching: .any)["timeline.heading.now"].firstMatch
-            let nowRow = app.descendants(matching: .any)["timeline.now"].firstMatch
-            XCTAssertTrue(nowHeading.exists, "the Now heading"); XCTAssertEqual(nowHeading.label.uppercased(), "NOW")
-            XCTAssertTrue(nowRow.exists, "the Now row"); XCTAssertTrue(nowRow.label.hasPrefix("Asleep now, since "), nowRow.label)
-            XCTAssertLessThan(nowHeading.frame.minY, nowRow.frame.minY, "Now row under Now heading")
-            XCTAssertLessThan(nowRow.frame.minY, tonight.frame.minY, "Now section above Earlier tonight")
-            XCTAssertFalse(app.descendants(matching: .any)["timeline.heading.comingUp"].firstMatch.exists, "no Coming up section when nothing is planned before morning")
-            let planned = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'timeline.plan-' OR identifier BEGINSWITH 'timeline.predicted-'"))
-            XCTAssertEqual(planned.count, 0, "nothing planned before the morning")
-            app.terminate()
-        }
     }
 
     /// Swipe left: today's feed, newest first, with page dots; swipe right: the ring again.

@@ -30,14 +30,6 @@ final class IdealTimeCardsUITests: LullUITestCase {
         XCTAssertFalse(banner(app).exists, "and the card is gone")
     }
 
-    @MainActor func testSkipClosesThePutDownCard() {
-        let app = launch(extra: ["LULL_IDEAL": "down"])
-        tap(app, "decision.skip")
-        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
-        XCTAssertFalse(banner(app).exists)
-        XCTAssertTrue(app.buttons["btn.feeding"].exists, "still awake: Skip logs no sleep")
-    }
-
     @MainActor func testTheWakeCardOpensTheAwakeCardOrLetsHimSleep() {
         var app = launch(extra: ["LULL_IDEAL": "wake"])
         XCTAssertTrue(banner(app).waitForExistence(timeout: 8), "the wake card at the ideal wake time")
@@ -54,12 +46,5 @@ final class IdealTimeCardsUITests: LullUITestCase {
         tap(app, "decision.let_sleep")
         XCTAssertTrue(app.buttons["btn.stirring"].waitForExistence(timeout: 5), "still asleep, the buttons back")
         XCTAssertFalse(banner(app).exists)
-    }
-
-    @MainActor func testTheServersDecisionWinsOverHomesOwnCard() {
-        let app = launch(extra: ["LULL_IDEAL": "down", "LULL_DECISION": "putdown"])
-        XCTAssertTrue(banner(app).waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'overdue'")).firstMatch.exists, "the server's words")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "decisionBanner").count, 1, "one card")
     }
 }

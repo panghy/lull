@@ -290,4 +290,43 @@ import SwiftData
         XCTAssertNotNil(s.plan)
         XCTAssertEqual(spoken, ["Plan refreshed."], "said once the plan came")
     }
+
+    /// Returning with an old plan shows the planning light (`updating`) rather than `planStale` while the first pull runs,
+    /// and clears both once the pull succeeds.
+    func testReturningWithAnOldPlanShowsPlanningLightNotStaleWhilePullRuns() async throws {
+        let (s, mock) = try await makeStore()
+        await s.refresh()
+        s.markStaleForTesting()
+        let started = expectation(description: "snapshot started")
+        var release: CheckedContinuation<Void, Never>?
+        mock.onSnapshot = {
+            started.fulfill()
+            await withCheckedContinuation { release = $0 }
+        }
+        let task = Task { await s.refresh(showPlanning: true) }
+        await fulfillment(of: [started], timeout: 2)
+        XCTAssertTrue(s.isPlanning, "planning light on while first pull runs")
+        XCTAssertEqual(PlanningIndicator.mode(planning: s.isPlanning, reduceMotion: false, visible: true), .shimmer)
+        XCTAssertEqual(PlanningIndicator.labelText, "Updating plan…")
+        XCTAssertFalse(s.planStaleShown, "no stale state while foreground pull runs")
+        release?.resume()
+        await task.value
+        XCTAssertFalse(s.isPlanning, "light goes off once pull works")
+        XCTAssertFalse(s.planStaleShown, "no stale state after a fresh pull")
+    }
+
+    /// When the backend fails on an old plan, the planning light stays on with no `planRetry` / banner interruption.
+    func testWhenBackendFailsOnOldPlanPlanningLightStaysWithNoRetryBanner() async throws {
+        let (s, mock) = try await makeStore()
+        s.retryWait = { _ in try await Task.sleep(for: .seconds(3600)) }
+        await s.refresh()
+        s.markStaleForTesting()
+        mock.offline = true
+        await s.refresh(showPlanning: true)
+        XCTAssertTrue(s.isPlanning, "planning light stays on after the pull fails")
+        XCTAssertEqual(PlanningIndicator.mode(planning: s.isPlanning, reduceMotion: false, visible: true), .shimmer)
+        XCTAssertEqual(PlanningIndicator.labelText, "Updating plan…")
+        XCTAssertFalse(s.replanning)
+        s.pauseRetries()
+    }
 }

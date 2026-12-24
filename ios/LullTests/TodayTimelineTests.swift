@@ -630,6 +630,35 @@ extension TodayTimelineTests {
         XCTAssertEqual(ComingUp.hiddenCount(combined), 1)
         XCTAssertEqual(ComingUp.toggle(combined, expanded: false)?.header, "Show all 3")
     }
+
+    /// Rendered-string parity for the evening timeline fixture (21:00 and 02:14): Now section ("Asleep now, since ..."),
+    /// "Earlier tonight", then "Earlier today" (before midnight) / "Yesterday" (after midnight) with exact milk/breast/diaper summary
+    /// and zero Coming up or planned rows.
+    func testAtNightEveningFixtureShowsNowEarlierTonightAndDaySummaryWithNoPlannedRows() throws {
+        let dayEvents: [EventDTO] = [
+            sleep("wake-night", t(19, 30, day: 10), t(7, 0, day: 11)),
+            bottle("b1", t(8, 0, day: 11), ml: 120),
+            bottle("b2", t(12, 30, day: 11), ml: 90),
+            EventDTO(id: "bf1", type: EventKind.breast, start: t(15, 0, day: 11), end: t(15, 15, day: 11),
+                     payload: ["sides": .array([.string("left")])]),
+            diaper("d1", t(9, 0, day: 11)),
+            diaper("d2", t(14, 0, day: 11)),
+            sleep("tonight", t(19, 30, day: 11), nil, location: "crib"),
+            diaper("d3", t(19, 40, day: 11)),
+        ]
+        for (now, dayTitle) in [(t(21, 0, day: 11), "Earlier today"), (t(2, 14, day: 12), "Yesterday")] {
+            let s = TodayTimeline.sections(events: dayEvents, plan: nil, now: now, calendar: cal, baby: baby, account: account, nowRow: true)
+            XCTAssertEqual(s.map(\.id), [.now, .earlier, .day], "Now, Earlier tonight, then the day")
+            XCTAssertEqual(s.map(\.title), ["Now", "Earlier tonight", dayTitle])
+            let nowEntry = try XCTUnwrap(s[0].entries.first)
+            let spoken = try XCTUnwrap(nowEntry.spoken)
+            XCTAssertTrue(spoken.hasPrefix("Asleep now, since "), spoken)
+            XCTAssertEqual(s[2].summary, "210 ml taken · breast 15 min · 2 diapers")
+            XCTAssertFalse(s.contains { $0.id == .comingUp }, "no Coming up section when nothing is planned before morning")
+            let planned = s.flatMap(\.entries).filter { $0.id.hasPrefix("plan-") || $0.id.hasPrefix("predicted-") }
+            XCTAssertTrue(planned.isEmpty, "nothing planned before the morning")
+        }
+    }
 }
 
 // MARK: LUL-133: regular-width Now row omits live duration
