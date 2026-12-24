@@ -644,6 +644,7 @@ class GateSpeedupTests(unittest.TestCase):
         "LiveActivityUITests",
         "Lul55ShotsUITests",
         "LargeTextAuditShots",
+        "OpenSleepShotsUITests",
     )
 
     def test_z1_settle_defaults_and_overrides(self):
@@ -727,6 +728,195 @@ class GateSpeedupTests(unittest.TestCase):
         self.assertIn('SETTLE_STEP="${LULL_GATE_SETTLE_POLL:-${LULL_GATE_SETTLE_STEP:-3}}"', script)
         self.assertIn('SMOKE_STAGGER="${LULL_GATE_SMOKE_STAGGER:-${LULL_GATE_STAGGER:-5}}"', script)
         self.assertIn('UNIT_STAGGER="${LULL_GATE_UNIT_STAGGER:-${LULL_GATE_STAGGER:-0}}"', script)
+
+    _PAD_GATE_RE = re.compile(
+        r"(?:XCTSkipUnless\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*==\s*\.pad"
+        r"|guard\s+UIDevice\.current\.userInterfaceIdiom\s*==\s*\.pad\b[^}\n]*XCTSkip"
+        r"|XCTSkipIf\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*(?:==\s*\.phone|!=\s*\.pad))"
+    )
+    _ENV_GATE_RE = re.compile(r"\b(?:LULL_SHOT_DIR|LULL_LA_SHOTS|LULL_APPSTORE_SHOTS_DIR)\b")
+    _CLASS_OR_EXT_RE = re.compile(r"^(?:(?:final|open|public|private|fileprivate)\s+)*(?:class|extension)\s+(\w+)\b")
+    _MEMBER_FUNC_RE = re.compile(
+        r"^\s*(?:@[\w.]+(?:\([^)]*\))?\s+|override\s+|private\s+|fileprivate\s+|public\s+|internal\s+|open\s+|static\s+|class\s+)*func\s+(\w+)\s*\("
+    )
+    _PROP_DECL_RE = re.compile(r"\b(?:var|let)\s+(\w+)\b")
+
+    @staticmethod
+    def _strip_comments_and_brace_delta(line, in_block_comment):
+        """Returns (code_without_comments, brace_delta, in_block_comment) while ignoring braces inside string literals."""
+        out = []
+        delta = 0
+        i = 0
+        n = len(line)
+        in_str = False
+        esc = False
+        while i < n:
+            ch = line[i]
+            nxt = line[i + 1] if i + 1 < n else ""
+            if in_block_comment:
+                if ch == "*" and nxt == "/":
+                    in_block_comment = False
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if in_str:
+                out.append(ch)
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                i += 1
+                continue
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                in_block_comment = True
+                i += 2
+                continue
+            if ch == '"':
+                in_str = True
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "{":
+                delta += 1
+            elif ch == "}":
+                delta -= 1
+            out.append(ch)
+            i += 1
+        return "".join(out), delta, in_block_comment
+
+    @classmethod
+    def _class_methods_and_env_props(cls, src_dir, target_class):
+        """Extracts ({method_name: body}, {env_prop_names}) for all class/extension blocks of target_class in src_dir."""
+        methods = {}
+        env_props = set()
+        for path in sorted(pathlib.Path(src_dir).glob("*.swift")):
+            in_block_comment = False
+            depth = 0
+            in_target = False
+            target_seen_open = False
+            cur_func = None
+            func_seen_open = False
+            func_lines = []
+            for raw in path.read_text().splitlines():
+                code, delta, in_block_comment = cls._strip_comments_and_brace_delta(raw, in_block_comment)
+                prev_depth = depth
+                depth = max(0, depth + delta)
+                if not in_target:
+                    if prev_depth == 0:
+                        m = cls._CLASS_OR_EXT_RE.match(code)
+                        if m and m.group(1) == target_class:
+                            in_target = True
+                            target_seen_open = depth > 0
+                    continue
+                if not target_seen_open and depth > 0:
+                    target_seen_open = True
+                if cur_func is None:
+                    if prev_depth == 1:
+                        fm = cls._MEMBER_FUNC_RE.match(code)
+                        if fm:
+                            cur_func = fm.group(1)
+                            func_lines = [code]
+                            func_seen_open = "{" in code
+                            if func_seen_open and depth <= 1:
+                                methods[cur_func] = methods.get(cur_func, "") + "\n" + "\n".join(func_lines)
+                                cur_func = None
+                        elif cls._ENV_GATE_RE.search(code):
+                            pm = cls._PROP_DECL_RE.search(code)
+                            if pm:
+                                env_props.add(pm.group(1))
+                else:
+                    func_lines.append(code)
+                    if not func_seen_open and "{" in code:
+                        func_seen_open = True
+                    if func_seen_open and depth <= 1:
+                        methods[cur_func] = methods.get(cur_func, "") + "\n" + "\n".join(func_lines)
+                        cur_func = None
+                if target_seen_open and depth == 0:
+                    in_target = False
+                    target_seen_open = False
+        return methods, env_props
+
+    @classmethod
+    def _is_directly_gated(cls, body, env_props=()):
+        if cls._PAD_GATE_RE.search(body):
+            return True
+        if "XCTSkip" in body:
+            if cls._ENV_GATE_RE.search(body):
+                return True
+            if any(re.search(rf"\b{re.escape(p)}\b", body) for p in env_props):
+                return True
+        return False
+
+    @classmethod
+    def _ungated_phone_tests(cls, src_dir, target_class):
+        """Returns test methods in target_class that are NOT strictly iPad-gated or env-gated."""
+        methods, env_props = cls._class_methods_and_env_props(src_dir, target_class)
+        tests = sorted(name for name in methods if name.startswith("test"))
+        if not tests:
+            return ["<no tests found>"]
+        if any(cls._is_directly_gated(methods[s], env_props) for s in ("setUp", "setUpWithError") if s in methods):
+            return []
+        gated_helpers = {
+            name for name, body in methods.items()
+            if not name.startswith("test") and cls._is_directly_gated(body, env_props)
+        }
+        changed = True
+        while changed:
+            changed = False
+            for name, body in methods.items():
+                if name.startswith("test") or name in gated_helpers:
+                    continue
+                if any(re.search(rf"\b{re.escape(h)}\s*\(", body) for h in gated_helpers):
+                    gated_helpers.add(name)
+                    changed = True
+        ungated = []
+        for t in tests:
+            body = methods[t]
+            if cls._is_directly_gated(body, env_props):
+                continue
+            if any(re.search(rf"\b{re.escape(h)}\s*\(", body) for h in gated_helpers):
+                continue
+            ungated.append(t)
+        return ungated
+
+    def test_phone_skip_classes_include_open_sleep_shots_and_every_class_is_pad_or_env_gated(self):
+        """P&D guard (LUL-84 / LUL-62 M2): OpenSleepShotsUITests is in PHONE_SKIP_CLASSES and every class in
+        PHONE_SKIP_CLASSES is strictly iPad-gated (.pad/.phone) or env-gated (LULL_SHOT_DIR / LULL_LA_SHOTS /
+        LULL_APPSTORE_SHOTS_DIR) so a real iPhone test can never be silently skipped."""
+        self.assertIn("OpenSleepShotsUITests", test_gate.PHONE_SKIP_CLASSES)
+        ui_dir = IOS / "LullUITests"
+        for cls in test_gate.PHONE_SKIP_CLASSES:
+            ungated = self._ungated_phone_tests(ui_dir, cls)
+            self.assertEqual(
+                ungated, [],
+                f"{cls} is in PHONE_SKIP_CLASSES but has ungated iPhone tests: {ungated}",
+            )
+
+    def test_phone_skip_guard_rejects_ungated_and_mixed_classes(self):
+        """Self-check: mixed classes with real iPhone tests are rejected by the PHONE_SKIP_CLASSES guard."""
+        ui_dir = IOS / "LullUITests"
+        for mixed in ("HomeUITests", "RemindersHintUITests", "LargeTextAuditUITests", "GlassContrastUITests"):
+            self.assertTrue(
+                self._ungated_phone_tests(ui_dir, mixed),
+                f"guard must reject mixed/phone class {mixed}",
+            )
+
+    def test_reminders_hint_first_open_frames_is_env_gated_before_launch(self):
+        """LUL-84 / LUL-62 M2: RemindersHintUITests/testTheSheetsFirstOpenFrames stays present (zero deletion)
+        and skips behind LULL_SHOT_DIR before launching the app."""
+        methods, _ = self._class_methods_and_env_props(IOS / "LullUITests", "RemindersHintUITests")
+        self.assertIn("testTheSheetsFirstOpenFrames", methods)
+        body = methods["testTheSheetsFirstOpenFrames"]
+        skip_match = re.search(r"XCTSkip\w*\([^)]*LULL_SHOT_DIR", body)
+        self.assertIsNotNone(skip_match, "testTheSheetsFirstOpenFrames must gate behind LULL_SHOT_DIR")
+        launch_idx = body.find("launchAt(")
+        self.assertGreater(launch_idx, 0)
+        self.assertLess(skip_match.start(), launch_idx, "LULL_SHOT_DIR skip must run before launchAt()")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,21 @@
 import XCTest
 
-/// LUL-112: screenshots of the open-sleep sheet for P&D (LULL_MOCK, mock names only). They keep their attachments.
+/// LUL-112: screenshots of the open-sleep sheet for P&D (LULL_MOCK, mock names only). Opt-in (`LULL_SHOT_DIR`); skipped otherwise. They keep their attachments.
 final class OpenSleepShotsUITests: LullUITestCase {
+    private var shotDir: String? { ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 } }
+
+    override func setUp() async throws {
+        try await super.setUp()
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].map { !$0.isEmpty } ?? false, "LULL_SHOT_DIR not set")
+    }
+
     @MainActor private func shot(_ app: XCUIApplication, _ name: String) {
-        let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+        let s = app.screenshot()
+        let a = XCTAttachment(screenshot: s); a.name = name; a.lifetime = .keepAlways; add(a)
+        if let dir = shotDir {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? s.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
     }
     @MainActor private func ask(now: String, extra: [String: String], category: String? = nil, openFirst: Bool) -> XCUIApplication {
         let app = XCUIApplication()

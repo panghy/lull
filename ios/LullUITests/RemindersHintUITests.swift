@@ -204,6 +204,8 @@ final class RemindersHintUITests: LullUITestCase {
     /// N2 (observation, with a screen recording alongside, animations ON): the sheet's first open, to see whether the jump from the medium
     /// detent to the fitted height shows.
     @MainActor func testTheSheetsFirstOpenFrames() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].map { !$0.isEmpty } ?? false,
+                          "observation-only: set LULL_SHOT_DIR to capture first-open frames")
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the sheet is the phone's")
         let app = launchAt(nil, extra: ["LULL_NOTIF_AUTH": "off", "LULL_UITEST_NO_ANIM": "0"])
         let h = hint(app)
