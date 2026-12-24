@@ -130,7 +130,7 @@ import XCTest
 
     func testTheBottleSaysTheyDidntFinish() throws {
         let s = try source("Lull/Log/EventForm.swift")
-        XCTAssertTrue(s.contains("Toggle(\"They didn't finish\""))
+        XCTAssertTrue(s.contains("Toggle(LogText.didntFinish(ref)"))
         XCTAssertFalse(s.contains("Toggle(\"Did not finish\""))
     }
 }

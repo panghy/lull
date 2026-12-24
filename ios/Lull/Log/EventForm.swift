@@ -116,6 +116,42 @@ struct EventDraft: Equatable {
     var canMarkUnfinished: Bool { Double(ml.trimmingCharacters(in: .whitespaces)).map { $0 >= 0 } ?? false }
     var showsUnfinished: Bool { unfinished && canMarkUnfinished }
 
+    /// Turning "didn't finish" ON moves the existing amount to Offered so drank starts equal to Offered (LUL-173).
+    mutating func setUnfinished(_ on: Bool) {
+        unfinished = on
+        if on {
+            offered = ml
+        }
+    }
+
+    private var parsedTakenMl: Int? {
+        Double(ml.trimmingCharacters(in: .whitespaces)).map { Int($0.rounded()) }
+    }
+    private var parsedOfferedMl: Int? {
+        let raw = offered.trimmingCharacters(in: .whitespaces)
+        let source = raw.isEmpty ? ml.trimmingCharacters(in: .whitespaces) : raw
+        return Double(source).map { Int($0.rounded()) }
+    }
+
+    var canDecrementOffered: Bool {
+        guard let o = parsedOfferedMl else { return false }
+        if showsUnfinished, let t = parsedTakenMl { return o > t }
+        return o > 0
+    }
+    var canIncrementOffered: Bool {
+        guard let o = parsedOfferedMl else { return true }
+        return o < BottleAmount.maxMl
+    }
+    var canDecrementTaken: Bool {
+        guard let t = parsedTakenMl else { return false }
+        return t > 0
+    }
+    var canIncrementTaken: Bool {
+        guard let t = parsedTakenMl else { return true }
+        if showsUnfinished, let o = parsedOfferedMl { return t < o }
+        return t < BottleAmount.maxMl
+    }
+
     /// Where "Add minutes" starts a side without any: what the feed's length leaves after the other sides' minutes (at least one).
     func suggestedMinutes(_ s: String) -> Int {
         guard let end else { return 10 }
@@ -130,12 +166,28 @@ struct EventDraft: Equatable {
         sideMinutes[s] = v <= 0 ? nil : min(v, 600)
     }
 
-    /// The 5 ml stepper of the Log sheet. An odd amount snaps to the grid.
-    mutating func stepTaken(by steps: Int) { ml = String(Self.step(ml, steps)) }
-    mutating func stepOffered(by steps: Int) { offered = String(Self.step(offered.isEmpty ? ml : offered, steps)) }
+    /// The 5 ml stepper of the Log sheet. An odd amount snaps to the grid; clamps `taken <= offered` when unfinished (LUL-173).
+    mutating func stepTaken(by steps: Int) {
+        var next = Self.step(ml, steps)
+        if showsUnfinished, let ceiling = parsedOfferedMl { next = min(next, ceiling) }
+        ml = String(next)
+    }
+    mutating func stepOffered(by steps: Int) {
+        var next = Self.step(offered.isEmpty ? ml : offered, steps)
+        if showsUnfinished, let floor = parsedTakenMl { next = max(next, floor) }
+        offered = String(next)
+    }
     /// LUL-34: the stepper in the family's unit (±5 ml, or ±0.5 / ±1 oz); an odd amount snaps to the unit's grid. Stored as whole ml.
-    mutating func stepTaken(byDelta d: Double, unit: VolumeUnit) { ml = String(Self.step(ml, d, unit)) }
-    mutating func stepOffered(byDelta d: Double, unit: VolumeUnit) { offered = String(Self.step(offered.isEmpty ? ml : offered, d, unit)) }
+    mutating func stepTaken(byDelta d: Double, unit: VolumeUnit) {
+        var next = Self.step(ml, d, unit)
+        if showsUnfinished, let ceiling = parsedOfferedMl { next = min(next, ceiling) }
+        ml = String(next)
+    }
+    mutating func stepOffered(byDelta d: Double, unit: VolumeUnit) {
+        var next = Self.step(offered.isEmpty ? ml : offered, d, unit)
+        if showsUnfinished, let floor = parsedTakenMl { next = max(next, floor) }
+        offered = String(next)
+    }
     private static func step(_ text: String, _ delta: Double, _ unit: VolumeUnit) -> Int {
         let v = Int((Double(text.trimmingCharacters(in: .whitespaces)) ?? 0).rounded())
         if unit == .ml { return step(text, delta > 0 ? 1 : -1) }
@@ -247,6 +299,8 @@ struct EventForm: View {
     var loggedBy: String? = nil
     /// LUL-34: how the amounts read and step (the family's unit).
     var unit: VolumeUnit = .ml
+    /// LUL-173: pronoun-aware bottle labels ("He/She/They drank", "He/She/They didn't finish").
+    var ref: BabyRef = .they
     static let feedTypes: Set<String> = [EventKind.bottle, EventKind.breast]
     private let types: [(String, String)] = [(EventKind.diaper, "Diaper"), (EventKind.bottle, "Bottle"), (EventKind.breast, "Breast"),
                                              (EventKind.sleep, "Sleep"), (EventKind.note, "Note")]
@@ -324,21 +378,28 @@ struct EventForm: View {
             Section("Diaper") { segmented(["wet", "dirty", "both"], $draft.diaper, id: "diaper") }
         case EventKind.bottle:
             Section("Bottle") {
+                segmented([("breast milk", "Breast milk"), ("formula", "Formula")], $draft.milk, id: "milk")
+                    .layoutProbe("editBottle.milk")
                 // the Log sheet's stepper: 5 ml a step, or half an ounce
                 if draft.ml.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button("Add the amount") { draft.ml = String(unit.snapped(120)) }.foregroundStyle(Theme.accent).accessibilityIdentifier("addAmount")
+                        .layoutProbe("editBottle.addAmount")
+                } else if draft.showsUnfinished {
+                    BottleStepper(title: "Offered", text: unit.format(Double(draft.offered.isEmpty ? draft.ml : draft.offered) ?? 0), idPrefix: "editOffered", unit: unit,
+                                  canDecrement: draft.canDecrementOffered, canIncrement: draft.canIncrementOffered) { draft.stepOffered(byDelta: $0, unit: unit) }
+                        .layoutProbe("editBottle.offered")
+                    BottleStepper(title: LogText.drank(ref), text: unit.format(Double(draft.ml) ?? 0), idPrefix: "editTaken", unit: unit,
+                                  canDecrement: draft.canDecrementTaken, canIncrement: draft.canIncrementTaken) { draft.stepTaken(byDelta: $0, unit: unit) }
+                        .layoutProbe("editBottle.drank")
                 } else {
-                    BottleStepper(title: draft.showsUnfinished ? "Taken" : "Amount", text: unit.format(Double(draft.ml) ?? 0), idPrefix: "editTaken", unit: unit) { draft.stepTaken(byDelta: $0, unit: unit) }
+                    BottleStepper(title: "Amount", text: unit.format(Double(draft.ml) ?? 0), idPrefix: "editTaken", unit: unit,
+                                  canDecrement: draft.canDecrementTaken, canIncrement: draft.canIncrementTaken) { draft.stepTaken(byDelta: $0, unit: unit) }
+                        .layoutProbe("editBottle.drank")
                 }
                 // without an amount there is nothing to compare offered with (and it would not be saved): the switch is off and dim
-                Toggle("They didn't finish", isOn: Binding(get: { draft.showsUnfinished }, set: { on in
-                    draft.unfinished = on
-                    if on, draft.offered.trimmingCharacters(in: .whitespaces).isEmpty { draft.offered = draft.ml }
-                })).tint(Theme.accent).disabled(!draft.canMarkUnfinished).accessibilityIdentifier("editUnfinished")
-                if draft.showsUnfinished {
-                    BottleStepper(title: "Offered", text: unit.format(Double(draft.offered.isEmpty ? draft.ml : draft.offered) ?? 0), idPrefix: "editOffered", unit: unit) { draft.stepOffered(byDelta: $0, unit: unit) }
-                }
-                segmented(["formula", "breast milk"], $draft.milk, id: "milk")
+                Toggle(LogText.didntFinish(ref), isOn: Binding(get: { draft.showsUnfinished }, set: { draft.setUnfinished($0) }))
+                    .tint(Theme.mint).disabled(!draft.canMarkUnfinished).accessibilityIdentifier("editUnfinished")
+                    .layoutProbe("editBottle.didntFinish")
             }
         case EventKind.breast:
             Section("Side") {
@@ -402,8 +463,12 @@ struct EventForm: View {
         }
     }
 
-    private func segmented(_ options: [String], _ sel: Binding<String>, id: String) -> some View {
-        Picker("", selection: sel) { ForEach(options, id: \.self) { Text($0.capitalized).tag($0) } }
+    private func segmented(_ options: [(id: String, title: String)], _ sel: Binding<String>, id: String) -> some View {
+        Picker("", selection: sel) { ForEach(options, id: \.id) { Text($0.title).tag($0.id) } }
             .pickerStyle(.segmented).accessibilityIdentifier(id)
+    }
+
+    private func segmented(_ options: [String], _ sel: Binding<String>, id: String) -> some View {
+        segmented(options.map { ($0, $0.capitalized) }, sel, id: id)
     }
 }

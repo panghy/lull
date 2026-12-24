@@ -28,7 +28,7 @@ struct EventEditor: View {
         NavigationStack {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID, unit: store.volumeUnit)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
-                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, unit: store.volumeUnit)
+                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, unit: store.volumeUnit, ref: store.ref)
                 .inlineDetailBackdrop(onClose != nil)
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {

@@ -345,15 +345,15 @@ struct BigAction: View {
 struct FeedEntry: View {
     @Bindable var store: AppStore
     let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var kind: LogPrefs.FeedKind
     @State private var past = false
     @State private var start: Date
     @State private var end: Date
     @State private var pastSide = "left"
-    @State private var ml: Int
+    @State private var amount: BottleAmountState
+    @State private var amountInnerWidth: CGFloat = 0
     @State private var milk: String
-    @State private var unfinished = false
-    @State private var offered: Int
     @State private var note = ""
     /// A running feed that ended before now: when ("It ended earlier").
     @State private var endedEarlier = false
@@ -379,10 +379,23 @@ struct FeedEntry: View {
         _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
         _past = State(initialValue: prefill == nil && begin < store.now.addingTimeInterval(-60))
         // LUL-34: in ounces the sheet opens on the half-ounce grid (120 ml reads 4 oz, not 4.1)
-        let ml = store.volumeUnit == .ml ? (prefill?.ml ?? store.prefs.lastMl) : store.volumeUnit.snapped(prefill?.ml ?? store.prefs.lastMl)
-        _ml = State(initialValue: ml); _milk = State(initialValue: initial.milk)
-        _offered = State(initialValue: ml)
+        let initialMl = store.volumeUnit == .ml ? (prefill?.ml ?? store.prefs.lastMl) : store.volumeUnit.snapped(prefill?.ml ?? store.prefs.lastMl)
+        _amount = State(initialValue: BottleAmountState(ml: initialMl))
+        _milk = State(initialValue: initial.milk)
     }
+
+    #if DEBUG
+    /// Test-only initializer for `LayoutHarness` bottle sheet geometry checks (LUL-173).
+    init(store: AppStore, close: @escaping () -> Void, debugBottleMl: Int, debugOffered: Int? = nil, debugUnfinished: Bool = false, debugMilk: String = "breast milk", at: Date? = nil, back: (() -> Void)? = nil, prefill: FeedPrefill? = nil) {
+        self.store = store; self.close = close; self.back = back; self.prefill = prefill
+        let begin = min(prefill?.start ?? at ?? store.now, store.now)
+        _kind = State(initialValue: .bottle)
+        _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
+        _past = State(initialValue: false)
+        _amount = State(initialValue: BottleAmountState(ml: debugBottleMl, offered: debugOffered, unfinished: debugUnfinished))
+        _milk = State(initialValue: debugMilk)
+    }
+    #endif
 
     /// What this card logged is the prediction it was opened from (its ghost goes; Undo brings it back).
     private func logged(_ e: EventDTO) { store.notePredictionLogged(prefill, event: e) }
@@ -415,9 +428,9 @@ struct FeedEntry: View {
     /// (the running feed). The ids are the ones each had before.
     private var action: (title: String, tint: Color, id: String, enabled: Bool, run: () -> Void) {
         if kind == .bottle {
-            return ("Log bottle · \(store.volumeUnit.format(ml))", Theme.mint, "bottle.save", true, {
+            return ("Log bottle · \(store.volumeUnit.format(amount.ml))", Theme.mint, "bottle.save", true, {
                 // a prediction's bottle: offered and taken both, unless it was not finished
-                let e = store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : (prefill == nil ? nil : ml), at: min(start, store.now), note: note)
+                let e = store.logBottle(ml: amount.ml, milk: milk, offered: amount.payloadOffered(hasPrefill: prefill != nil), at: min(start, store.now), note: note)
                 logged(e)
                 close()
             })
@@ -484,36 +497,157 @@ struct FeedEntry: View {
     // MARK: Bottle
 
     @ViewBuilder private var bottle: some View {
+        let stacked = BottleAmountState.usesStackedRows(availableWidth: amountInnerWidth, dynamicTypeSize: dynamicTypeSize)
+        let compactMetrics = BottleAmountState.compactMetrics(for: amountInnerWidth)
         VStack(spacing: 18) {
-          GlassSection(title: unfinished ? LogText.drank(store.ref) : "Amount") {
-            amountBlock(title: nil, value: $ml, idPrefix: "ml")
+          GlassSection(title: "Amount") {
+            SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk", accent: Theme.mint)
+                .layoutProbe("bottle.milk")
+                .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+                    if width > 0, abs(width - amountInnerWidth) >= 1 { amountInnerWidth = width }
+                }
+            if amount.unfinished {
+                VStack(spacing: stacked ? 14 : 10) {
+                    if stacked {
+                        BottleStepper(title: "Offered", text: store.volumeUnit.format(amount.offered), idPrefix: "offered", unit: store.volumeUnit,
+                                      canDecrement: amount.canDecrementOffered, canIncrement: amount.canIncrementOffered) {
+                            amount.stepOffered(by: $0, unit: store.volumeUnit)
+                        }
+                        .layoutProbe("bottle.offered")
+                        BottleStepper(title: LogText.drank(store.ref), text: store.volumeUnit.format(amount.ml), idPrefix: "ml", unit: store.volumeUnit,
+                                      canDecrement: amount.canDecrementDrank, canIncrement: amount.canIncrementDrank) {
+                            amount.stepDrank(by: $0, unit: store.volumeUnit)
+                        }
+                        .layoutProbe("bottle.drank")
+                    } else {
+                        BottleCompactRow(title: "Offered", text: store.volumeUnit.format(amount.offered), idPrefix: "offered", unit: store.volumeUnit,
+                                         metrics: compactMetrics, canDecrement: amount.canDecrementOffered, canIncrement: amount.canIncrementOffered) {
+                            amount.stepOffered(by: $0, unit: store.volumeUnit)
+                        }
+                        .layoutProbe("bottle.offered")
+                        BottleCompactRow(title: LogText.drank(store.ref), text: store.volumeUnit.format(amount.ml), idPrefix: "ml", unit: store.volumeUnit,
+                                         metrics: compactMetrics, canDecrement: amount.canDecrementDrank, canIncrement: amount.canIncrementDrank) {
+                            amount.stepDrank(by: $0, unit: store.volumeUnit)
+                        }
+                        .layoutProbe("bottle.drank")
+                    }
+                    if let leftover = amount.leftoverText(unit: store.volumeUnit) {
+                        Text(leftover)
+                            .font(Theme.ui(13))
+                            .foregroundStyle(Theme.sheetDim)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.top, -4)
+                            .accessibilityIdentifier("bottle.leftover")
+                            .layoutProbe("bottle.leftover")
+                    }
+                }
+            } else {
+                BottleStepper(title: nil, text: store.volumeUnit.format(amount.ml), idPrefix: "ml", unit: store.volumeUnit,
+                              canDecrement: amount.canDecrementDrank, canIncrement: amount.canIncrementDrank) {
+                    amount.stepDrank(by: $0, unit: store.volumeUnit)
+                }
+                .layoutProbe("bottle.drank")
+            }
             HStack(spacing: 8) {
                 ForEach(BottleAmount.presets(store.volumeUnit), id: \.self) { p in
-                    Button { ml = p; if offered < p { offered = p } } label: {
+                    Button { amount.applyPreset(p) } label: {
                         Text(store.volumeUnit == .ml ? "\(p)" : store.volumeUnit.format(p)).frame(maxWidth: .infinity, minHeight: 48)
-                            .glassButton(ml == p ? .selected(Theme.mint) : .plain, in: Capsule())
+                            .glassButton(amount.isPresetSelected(p) ? .selected(Theme.mint) : .plain, in: Capsule())
                             .foregroundStyle(Theme.text).font(Theme.ui(17, weight: .semibold))
+                            .minimumScaleFactor(0.75).lineLimit(1)
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
                 }
             }.glassGroup(8)
-            SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk", accent: Theme.mint)
+                .layoutProbe("bottle.presets")
+            SectionDivider()
+            Toggle(LogText.didntFinish(store.ref), isOn: Binding(get: { amount.unfinished }, set: { amount.toggleUnfinished(on: $0) }))
+                .tint(Theme.mint).font(Theme.ui(17)).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("didntFinish")
+                .layoutProbe("bottle.didntFinish")
           }
           GlassSection {
             TimeSelector(label: "When", date: $start, now: { store.now }, id: "when", accent: Theme.mint)
-            SectionDivider()
-            Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.mint).font(Theme.ui(17)).foregroundStyle(Theme.text)
-                .accessibilityIdentifier("didntFinish")
-                .onChange(of: unfinished) { _, on in if on { offered = max(offered, ml) } }
-            if unfinished { amountBlock(title: "Offered", value: $offered, idPrefix: "offered") }
           }
+          .layoutProbe("bottle.when")
           GlassSection(title: "Note", bare: true) { NoteField(text: $note, glass: true) }
         }
     }
+}
 
-    private func amountBlock(title: String?, value: Binding<Int>, idPrefix: String) -> some View {
-        BottleStepper(title: title, text: store.volumeUnit.format(value.wrappedValue), idPrefix: idPrefix, unit: store.volumeUnit) {
-            value.wrappedValue = BottleAmount.stepped(value.wrappedValue, by: $0, unit: store.volumeUnit)
+/// Width-adaptive compact side-by-side stepper row for Offered / drank inside the Amount card (LUL-173 r3).
+/// Standard (`>= 310 pt`, e.g. iPhone 17 Pro `322 pt`): 48 pt glass circles + 32 pt serif readout (`116 pt` width).
+/// Narrow (`276..<310 pt`, e.g. Folded Duo `286 pt`, iPhone SE `295 pt`): 44 pt glass circles + 26 pt serif (`96 pt` width).
+struct BottleCompactRow: View {
+    let title: String
+    let text: String
+    let idPrefix: String
+    var unit: VolumeUnit = .ml
+    var metrics: BottleAmountState.CompactMetrics = .standard
+    var canDecrement = true
+    var canIncrement = true
+    var step: (Double) -> Void
+    private var fine: Double { unit == .ml ? 5 : 0.5 }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: metrics.outerSpacing) {
+                Text(title)
+                    .font(Theme.ui(15, weight: .regular))
+                    .foregroundStyle(Theme.sheetDim)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .layoutProbe("\(idPrefix).title")
+                Spacer(minLength: 0)
+                HStack(spacing: metrics.innerSpacing) {
+                    circleButton("minus", -fine, enabled: canDecrement)
+                    Text(text)
+                        .font(Theme.display(metrics.amountFontSize, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Theme.text)
+                        .frame(width: metrics.amountWidth)
+                        .minimumScaleFactor(metrics.amountMinScaleFactor)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("\(idPrefix).value")
+                        .layoutProbe("\(idPrefix).value")
+                    circleButton("plus", fine, enabled: canIncrement)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+            }
+            if unit == .oz {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    wide("−1 oz", -1, id: "minus1", label: "Less, 1 fluid ounce", enabled: canDecrement)
+                    wide("+1 oz", 1, id: "plus1", label: "More, 1 fluid ounce", enabled: canIncrement)
+                }
+            }
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func circleButton(_ icon: String, _ delta: Double, enabled: Bool) -> some View {
+        let hitSize = max(44, metrics.buttonSize)
+        return Button { step(delta) } label: {
+            Image(systemName: icon)
+                .font(.system(size: metrics.iconSize, weight: .bold))
+                .frame(width: metrics.buttonSize, height: metrics.buttonSize)
+                .glassButton(.plain, in: Circle(), enabled: enabled)
+                .foregroundStyle(Theme.text)
+        }
+        .buttonStyle(.plain)
+        .frame(width: hitSize, height: hitSize)
+        .fixedSize()
+        .contentShape(Rectangle())
+        .disabled(!enabled)
+        .accessibilityIdentifier("\(idPrefix).\(icon)")
+        .accessibilityLabel("\(delta < 0 ? "Less" : "More"), \(unit == .ml ? "5 millilitres" : "half a fluid ounce")")
+        .layoutProbe("\(idPrefix).\(icon)")
+    }
+
+    private func wide(_ title: String, _ delta: Double, id: String, label: String, enabled: Bool) -> some View {
+        Button { step(delta) } label: {
+            Text(title).font(Theme.ui(15, weight: .semibold)).frame(minWidth: 88, minHeight: 44)
+                .glassButton(.plain, in: Capsule(), enabled: enabled).foregroundStyle(Theme.text)
+        }.buttonStyle(.plain).disabled(!enabled).accessibilityIdentifier("\(idPrefix).\(id)").accessibilityLabel(label)
     }
 }
 
@@ -525,41 +659,49 @@ struct BottleStepper: View {
     let text: String
     let idPrefix: String
     var unit: VolumeUnit = .ml
+    var canDecrement = true
+    var canIncrement = true
     var step: (Double) -> Void
     private var fine: Double { unit == .ml ? 5 : 0.5 }
     var body: some View {
         VStack(spacing: 8) {
-            if let title { Text(title).font(Theme.ui(14)).foregroundStyle(Theme.sheetDim) }
-            HStack(spacing: 16) {
-                button("minus", -fine, id: "minus")
+            if let title {
+                Text(title).font(Theme.ui(14)).foregroundStyle(Theme.sheetDim)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .layoutProbe("\(idPrefix).title")
+            }
+            HStack(spacing: 12) {
+                button("minus", -fine, id: "minus", enabled: canDecrement)
                 Text(text).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
-                    .frame(minWidth: 150).accessibilityIdentifier("\(idPrefix).value")
-                    .minimumScaleFactor(0.7).lineLimit(1)
-                button("plus", fine, id: "plus")
+                    .frame(minWidth: 0, maxWidth: 150).accessibilityIdentifier("\(idPrefix).value")
+                    .layoutProbe("\(idPrefix).value")
+                    .minimumScaleFactor(0.55).lineLimit(1)
+                button("plus", fine, id: "plus", enabled: canIncrement)
             }
             if unit == .oz {
                 HStack(spacing: 12) {
-                    wide("−1 oz", -1, id: "minus1", label: "Less, 1 fluid ounce")
-                    wide("+1 oz", 1, id: "plus1", label: "More, 1 fluid ounce")
+                    wide("−1 oz", -1, id: "minus1", label: "Less, 1 fluid ounce", enabled: canDecrement)
+                    wide("+1 oz", 1, id: "plus1", label: "More, 1 fluid ounce", enabled: canIncrement)
                 }
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func button(_ icon: String, _ delta: Double, id: String) -> some View {
+    private func button(_ icon: String, _ delta: Double, id: String, enabled: Bool) -> some View {
         Button { step(delta) } label: {
             Image(systemName: icon).font(.system(size: 22, weight: .bold)).frame(width: 64, height: 64)
-                .glassButton(.plain, in: Circle()).foregroundStyle(Theme.text)
-        }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)")
+                .glassButton(.plain, in: Circle(), enabled: enabled).foregroundStyle(Theme.text)
+        }.buttonStyle(.plain).disabled(!enabled).accessibilityIdentifier("\(idPrefix).\(icon)")
             .accessibilityLabel("\(delta < 0 ? "Less" : "More"), \(unit == .ml ? "5 millilitres" : "half a fluid ounce")")
+            .layoutProbe("\(idPrefix).\(icon)")
     }
 
-    private func wide(_ title: String, _ delta: Double, id: String, label: String) -> some View {
+    private func wide(_ title: String, _ delta: Double, id: String, label: String, enabled: Bool) -> some View {
         Button { step(delta) } label: {
             Text(title).font(Theme.ui(17, weight: .semibold)).frame(minWidth: 96, minHeight: 44)
-                .glassButton(.plain, in: Capsule()).foregroundStyle(Theme.text)
-        }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(id)").accessibilityLabel(label)
+                .glassButton(.plain, in: Capsule(), enabled: enabled).foregroundStyle(Theme.text)
+        }.buttonStyle(.plain).disabled(!enabled).accessibilityIdentifier("\(idPrefix).\(id)").accessibilityLabel(label)
     }
 }
 

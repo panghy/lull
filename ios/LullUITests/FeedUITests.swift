@@ -47,11 +47,11 @@ final class FeedUITests: LullUITestCase {
         let unfinished = app.switches["didntFinish"]
         if !unfinished.isHittable { app.swipeUp() }
         unfinished.switches.firstMatch.exists ? unfinished.switches.firstMatch.tap() : unfinished.tap()
-        if !app.buttons["offered.plus"].isHittable { app.swipeUp() }
-        // Offered starts from the last amount used (remembered between runs): read it, then two steps of 5 ml
+        if !app.buttons["offered.plus"].isHittable { app.swipeDown() }
+        // Offered starts equal to the existing amount (ml) when "didn't finish" turns ON: read it, then two steps of 5 ml
         let start = Int(app.staticTexts["offered.value"].label.replacingOccurrences(of: " ml", with: "")) ?? 0
         tap(app, "offered.plus"); tap(app, "offered.plus")
-        if !app.buttons["when.minus5"].isHittable { app.swipeDown() }
+        if !app.buttons["when.minus5"].isHittable { app.swipeUp() }
         tap(app, "when.minus5")
         let log = app.buttons["bottle.save"]
         XCTAssertTrue(log.isHittable, "pinned: visible after scrolling")
