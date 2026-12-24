@@ -31,8 +31,11 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
+export type CacheControlTtl = "5m" | "1h";
+
 export interface CacheControl {
   type: "ephemeral";
+  ttl?: CacheControlTtl;
 }
 
 export interface TextContentPart {
