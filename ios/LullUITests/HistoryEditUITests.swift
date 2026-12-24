@@ -21,14 +21,12 @@ final class HistoryEditUITests: LullUITestCase {
         XCTAssertTrue(unfinished.waitForExistence(timeout: 5))
         unfinished.switches.firstMatch.exists ? unfinished.switches.firstMatch.tap() : unfinished.tap()
         XCTAssertEqual(unfinished.value as? String, "1")
-        if !app.buttons["editOffered.plus"].isHittable { app.swipeUp() }
+        if !app.buttons["editOffered.plus"].isHittable { app.swipeDown() }
         tap(app, "editOffered.plus")
         XCTAssertEqual(app.staticTexts["editOffered.value"].label, "105 ml")
         let milk = app.segmentedControls["milk"]
-        // on a short phone the milk control is under the floating Delete button until the form is scrolled
-        var scrolls = 0
-        while milk.frame.maxY > app.windows.firstMatch.frame.height - 150 && scrolls < 4 { app.swipeUp(); scrolls += 1 }
-        milk.buttons["Breast Milk"].tap()
+        if !milk.isHittable { app.swipeDown() }
+        milk.buttons["Breast milk"].tap()
         tap(app, "saveEvent")
         let saved = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '100 ml'")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), "the amount was saved")

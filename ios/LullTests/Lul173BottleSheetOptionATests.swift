@@ -477,4 +477,183 @@ import XCTest
             }
         }
     }
+
+    // MARK: 9. Pure BottleAmountState unit tests (toggle, presets, clamp, leftover, width-adaptive compact metrics)
+
+    func testBottleAmountStateTogglePresetsClampLeftoverAndLayoutRules() {
+        var state = BottleAmountState(ml: 130)
+        XCTAssertFalse(state.unfinished)
+        XCTAssertEqual(state.ml, 130)
+        XCTAssertEqual(state.offered, 130)
+        XCTAssertNil(state.leftoverText(unit: .ml), "no leftover caption while toggle is OFF")
+        XCTAssertNil(state.payloadOffered(hasPrefill: false))
+        XCTAssertEqual(state.payloadOffered(hasPrefill: true), 130)
+
+        // Presets while OFF target ml and highlight ml
+        state.applyPreset(90)
+        XCTAssertEqual(state.ml, 90)
+        XCTAssertTrue(state.isPresetSelected(90))
+        XCTAssertFalse(state.isPresetSelected(120))
+
+        // Turning toggle ON moves existing amount to Offered and starts drank == Offered
+        state.ml = 130
+        state.offered = 180 // stale higher value must be replaced by existing amount
+        state.toggleUnfinished(on: true)
+        XCTAssertTrue(state.unfinished)
+        XCTAssertEqual(state.offered, 130)
+        XCTAssertEqual(state.ml, 130)
+        XCTAssertNil(state.leftoverText(unit: .ml), "leftover caption hidden when offered == ml")
+        XCTAssertFalse(state.canDecrementOffered, "offered.minus disabled at offered == ml")
+        XCTAssertFalse(state.canIncrementDrank, "ml.plus disabled at ml == offered")
+
+        // Presets while ON target Offered, highlight Offered, and clamp drank <= Offered
+        state.applyPreset(150)
+        XCTAssertEqual(state.offered, 150)
+        XCTAssertEqual(state.ml, 130)
+        XCTAssertTrue(state.isPresetSelected(150))
+        XCTAssertFalse(state.isPresetSelected(130))
+        XCTAssertEqual(state.leftoverText(unit: .ml), "20 ml left over")
+        XCTAssertTrue(state.canDecrementOffered)
+        XCTAssertTrue(state.canIncrementDrank)
+        XCTAssertEqual(state.payloadOffered(hasPrefill: false), 150)
+
+        // Preset lower than current drank clamps drank down to the new Offered
+        state.applyPreset(90)
+        XCTAssertEqual(state.offered, 90)
+        XCTAssertEqual(state.ml, 90)
+        XCTAssertNil(state.leftoverText(unit: .ml))
+
+        // Bidirectional stepping clamps in ml
+        state.stepOffered(by: 5, unit: .ml) // 95
+        XCTAssertEqual(state.offered, 95)
+        XCTAssertEqual(state.leftoverText(unit: .ml), "5 ml left over")
+        state.stepDrank(by: 5, unit: .ml) // 95
+        state.stepDrank(by: 5, unit: .ml) // clamped at 95
+        XCTAssertEqual(state.ml, 95)
+        state.stepOffered(by: -5, unit: .ml) // clamped at 95
+        XCTAssertEqual(state.offered, 95)
+
+        // Bidirectional stepping clamps in oz + oz leftover caption + sub-0.05 oz zero-suppression guard
+        var ozState = BottleAmountState(ml: 118, offered: 148, unfinished: true) // 4 oz / 5 oz
+        XCTAssertEqual(ozState.leftoverText(unit: .oz), "1 oz left over")
+        let tinyOffGrid = BottleAmountState(ml: 118, offered: 119, unfinished: true)
+        XCTAssertNil(tinyOffGrid.leftoverText(unit: .oz), "1 ml off-grid difference in oz must never render \"0 oz left over\"")
+        XCTAssertEqual(tinyOffGrid.leftoverText(unit: .ml), "1 ml left over")
+        ozState.stepDrank(by: 1, unit: .oz) // 5 oz (148)
+        XCTAssertEqual(ozState.ml, 148)
+        ozState.stepDrank(by: 0.5, unit: .oz) // clamped at 148
+        XCTAssertEqual(ozState.ml, 148)
+        ozState.stepOffered(by: -1, unit: .oz) // clamped at 148
+        XCTAssertEqual(ozState.offered, 148)
+        XCTAssertNil(ozState.leftoverText(unit: .oz))
+
+        // Turning toggle OFF preserves drank
+        state.stepOffered(by: 5, unit: .ml) // offered 100, ml 95
+        state.toggleUnfinished(on: false)
+        XCTAssertFalse(state.unfinished)
+        XCTAssertEqual(state.ml, 95)
+        XCTAssertNil(state.leftoverText(unit: .ml))
+        XCTAssertNil(state.payloadOffered(hasPrefill: false))
+
+        // Width-adaptive compact metrics & stacked fallback threshold rules (LUL-173 r3):
+        // - Standard (>= 310 pt, e.g. iPhone 17 Pro 322 pt): 48 pt circles + 32 pt serif
+        // - Narrow (276..<310 pt, e.g. Folded Duo 286 pt, iPhone SE 295 pt): 44 pt circles + 26 pt serif (>= 22 pt min scaled)
+        // - Below 276 pt or >= .xxxLarge: fall back to stacked BottleStepper rows
+        let wideMetrics = BottleAmountState.compactMetrics(for: 322)
+        XCTAssertEqual(wideMetrics, .standard)
+        XCTAssertGreaterThanOrEqual(wideMetrics.buttonSize, 46)
+        XCTAssertLessThanOrEqual(wideMetrics.buttonSize, 48)
+        XCTAssertGreaterThanOrEqual(wideMetrics.amountFontSize, 30)
+        XCTAssertLessThanOrEqual(wideMetrics.amountFontSize, 34)
+
+        let duoMetrics = BottleAmountState.compactMetrics(for: 286)
+        let seMetrics = BottleAmountState.compactMetrics(for: 295)
+        XCTAssertEqual(duoMetrics, .narrow)
+        XCTAssertEqual(seMetrics, .narrow)
+        XCTAssertGreaterThanOrEqual(duoMetrics.buttonSize, 44)
+        XCTAssertGreaterThanOrEqual(duoMetrics.amountFontSize, 24)
+        XCTAssertLessThanOrEqual(duoMetrics.amountFontSize, 26)
+        XCTAssertGreaterThanOrEqual(duoMetrics.amountFontSize * duoMetrics.amountMinScaleFactor, 22, "min scaled serif >= 22 pt")
+
+        XCTAssertFalse(BottleAmountState.usesStackedRows(availableWidth: 276, dynamicTypeSize: .large), "276 pt floor uses compact rows")
+        XCTAssertFalse(BottleAmountState.usesStackedRows(availableWidth: 286, dynamicTypeSize: .large), "Folded Duo inner width (286 pt) uses compact rows")
+        XCTAssertFalse(BottleAmountState.usesStackedRows(availableWidth: 295, dynamicTypeSize: .large), "iPhone SE inner width (295 pt) uses compact rows")
+        XCTAssertFalse(BottleAmountState.usesStackedRows(availableWidth: 322, dynamicTypeSize: .large), "iPhone 17 Pro inner width (322 pt) uses compact rows")
+        XCTAssertTrue(BottleAmountState.usesStackedRows(availableWidth: 275, dynamicTypeSize: .large), "Below 276 pt falls back to stacked rows")
+        XCTAssertTrue(BottleAmountState.usesStackedRows(availableWidth: 260, dynamicTypeSize: .large), "Ultra-narrow (260 pt) falls back to stacked rows")
+        XCTAssertTrue(BottleAmountState.usesStackedRows(availableWidth: 322, dynamicTypeSize: .xxxLarge), "xxxLarge always stacks")
+        XCTAssertTrue(BottleAmountState.usesStackedRows(availableWidth: 322, dynamicTypeSize: .accessibility1), "AX1+ always stacks")
+        XCTAssertTrue(BottleAmountState.usesStackedRows(availableWidth: 286, dynamicTypeSize: .accessibility3), "Folded Duo AX3 always stacks")
+    }
+
+    func testEditDraftSetUnfinishedMovesAmountToOfferedAndUpdatesStepAvailability() {
+        var draft = EventDraft(event: unfinishedBottleEvent(taken: 130, offered: 180))
+        draft.setUnfinished(false)
+        XCTAssertFalse(draft.showsUnfinished)
+        XCTAssertEqual(draft.ml, "130")
+
+        // Turning back ON resets offered to current ml (130), not stale 180
+        draft.setUnfinished(true)
+        XCTAssertTrue(draft.showsUnfinished)
+        XCTAssertEqual(draft.offered, "130")
+        XCTAssertEqual(draft.ml, "130")
+        XCTAssertFalse(draft.canDecrementOffered)
+        XCTAssertFalse(draft.canIncrementTaken)
+
+        draft.stepOffered(by: 1) // 135
+        XCTAssertEqual(draft.offered, "135")
+        XCTAssertTrue(draft.canDecrementOffered)
+        XCTAssertTrue(draft.canIncrementTaken)
+    }
+
+    func testLogSheetHiddenLeftoverWhenEqualAndOuncesZeroClipping() async throws {
+        // Hidden leftover when offered == ml
+        let mlStore = try await makeStore(pronoun: "she", unit: .ml)
+        let equalView = FeedEntry(store: mlStore, close: {}, debugBottleMl: 120, debugOffered: 120, debugUnfinished: true, debugMilk: "formula")
+        let hEqual = try await render(
+            equalView,
+            settled: ["bottle.offered", "bottle.drank", "bottle.presets", "bottle.didntFinish"],
+            device: .iPhone17Pro,
+            typeSize: .large
+        )
+        let equalLeftover = hEqual.frames["bottle.leftover"]
+        await closeHarness()
+        XCTAssertNil(equalLeftover, "Leftover caption must be hidden when offered == ml")
+
+        // Ounces mode on iPhone 17 Pro, Folded Duo, and iPhone SE (compact with ±1 oz): >= 44 pt buttons and zero clipping
+        let ozStore = try await makeStore(pronoun: "they", unit: .oz)
+        let duo = LayoutHarness.Device.foldedDuo(trailingInset: 100, leadingInset: 0, height: 678)
+        for device in [LayoutHarness.Device.iPhone17Pro, duo, .iPhoneSE] {
+            let ozView = FeedEntry(store: ozStore, close: {}, debugBottleMl: 118, debugOffered: 148, debugUnfinished: true, debugMilk: "breast milk")
+            let hOz = try await render(
+                ozView,
+                settled: ["card.content.feed", "bottle.milk", "bottle.offered", "bottle.drank", "bottle.presets", "bottle.didntFinish",
+                          "offered.minus", "offered.plus", "ml.minus", "ml.plus"],
+                device: device,
+                typeSize: .large
+            )
+            let card = hOz.frame("card.content.feed")
+            let offered = hOz.frame("bottle.offered")
+            let drank = hOz.frame("bottle.drank")
+            let presets = hOz.frame("bottle.presets")
+            let offeredMinus = hOz.frame("offered.minus")
+            let offeredPlus = hOz.frame("offered.plus")
+            let mlMinus = hOz.frame("ml.minus")
+            let mlPlus = hOz.frame("ml.plus")
+            let leftover = hOz.frames["bottle.leftover"]
+            await closeHarness()
+
+            XCTAssertNotNil(leftover, "\(device.name) oz mode shows leftover caption")
+            let minHit: CGFloat = 44 - 0.01
+            for (name, btn) in [("offered.minus", offeredMinus), ("offered.plus", offeredPlus), ("ml.minus", mlMinus), ("ml.plus", mlPlus)] {
+                XCTAssertGreaterThanOrEqual(btn.width, minHit, "\(device.name) oz \(name) width >= 44 pt")
+                XCTAssertGreaterThanOrEqual(btn.height, minHit, "\(device.name) oz \(name) height >= 44 pt")
+            }
+            for (label, rect) in [("offered", offered), ("drank", drank), ("presets", presets),
+                                  ("offered.minus", offeredMinus), ("offered.plus", offeredPlus), ("ml.minus", mlMinus), ("ml.plus", mlPlus)] {
+                XCTAssertGreaterThanOrEqual(rect.minX, card.minX - 1, "\(device.name) oz \(label) clips leading: \(rect) vs \(card)")
+                XCTAssertLessThanOrEqual(rect.maxX, card.maxX + 1, "\(device.name) oz \(label) clips trailing: \(rect) vs \(card)")
+            }
+        }
+    }
 }
