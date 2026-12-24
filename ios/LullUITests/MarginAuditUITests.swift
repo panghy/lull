@@ -13,7 +13,7 @@ final class MarginAuditUITests: XCTestCase {
     @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     override func tearDown() {
-        // the screen each layout test ended on, kept in the result bundle for the design review (LUL-80)
+        // fallback screenshot if no explicit shot was taken, or the screen the test failed on (LUL-80)
         nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
         MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped(); XCUIDevice.shared.orientation = .portrait }
         super.tearDown()
@@ -103,11 +103,13 @@ final class MarginAuditUITests: XCTestCase {
             }
             // one column (the phone, the rail column): the chip, the status card and the buttons share one left edge; the wide layout
             // puts them in their own pane
+            let orientation = o == .portrait ? "portrait" : "landscape"
             let buttons = app.buttons["btn.asleep"].firstMatch
             XCTAssertTrue(buttons.waitForExistence(timeout: 5))
             if buttons.frame.minX < app.windows.firstMatch.frame.midX {
                 XCTAssertEqual(buttons.frame.minX, home.minX, accuracy: 1, "\(o.rawValue): the status card and buttons start where the chip does")
             }
+            keepLayoutShot("\(orientation) home")
             openTab(app, "chat", title: "Chat")
             let title = app.staticTexts["Ask Lull"].firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -115,6 +117,7 @@ final class MarginAuditUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(title.frame.minY - safe.minY, pad ? 1.5 : 11.5, "\(o.rawValue): Ask Lull clears the status bar: \(title.frame)")
             if pad { XCTAssertEqual(title.frame.minY, home.minY, accuracy: 14, "\(o.rawValue): Ask Lull's row on the chip's baseline") }
             XCTAssertEqual(title.frame.minX, home.minX, accuracy: 1, "the same side margin as Home's chip")
+            keepLayoutShot("\(orientation) chat")
             app.terminate()
         }
     }

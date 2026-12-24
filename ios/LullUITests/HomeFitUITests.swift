@@ -2,7 +2,7 @@ import XCTest
 
 /// Home on the phone: a page that does not fit says there is more below.
 final class HomeFitUITests: XCTestCase {
-    /// The screen each layout test ended on, kept in the result bundle for the design review (LUL-80).
+    /// Fallback screenshot if no explicit shot was taken, or the screen the test failed on (LUL-80).
     override func tearDown() {
         nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
         MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped() }
@@ -33,10 +33,12 @@ final class HomeFitUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(hint.frame.height, 43.5, "a 44 pt tap target: \(hint.frame)")
         XCTAssertGreaterThanOrEqual(hint.frame.width, 43.5)
         XCTAssertLessThanOrEqual(hint.frame.maxY, el(app, "homeScroll").frame.maxY + 0.5, "in the page's foot, above the pinned buttons")
+        keepLayoutShot("more below hint")
         el(app, "homeScroll").swipeUp()
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: hint)
         waitForExpectations(timeout: 5)
+        keepLayoutShot("after scroll")
     }
 
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
