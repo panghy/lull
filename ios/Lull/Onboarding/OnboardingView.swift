@@ -100,24 +100,56 @@ struct ErrorLine: View {
 }
 
 /// He / She / They: three chips, the same on the baby step, in Settings and on Home's card.
+/// LUL-151: keeps a single-row equal-width HStack at non-AX sizes, and wraps cleanly into `StatsFlow` with 20 pt horizontal padding
+/// at accessibility sizes so "They" never splits mid-word on narrow phones (iPhone SE AX5).
 struct PronounChips: View {
+    static let axHorizontalPadding: CGFloat = 20
+    static func usesFlowLayout(for dynamicTypeSize: DynamicTypeSize) -> Bool { dynamicTypeSize.isAccessibilitySize }
+
     @Binding var selection: Pronoun?
     var idPrefix: String
     /// Sized to their words, for a one-row card on a narrow phone; else they share the width.
     var compact = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(spacing: compact ? 6 : 10) {
-            ForEach(Pronoun.allCases) { p in
-                let on = selection == p
-                Button { selection = p } label: {
-                    Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(Theme.text)
-                        .padding(.horizontal, compact ? 12 : 0)
-                        .frame(minWidth: compact ? 44 : nil, maxWidth: compact ? nil : .infinity, minHeight: 44)
-                        .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
+        if Self.usesFlowLayout(for: dynamicTypeSize) {
+            StatsFlow(spacing: 10, lineSpacing: 10) {
+                ForEach(Pronoun.allCases) { p in
+                    let on = selection == p
+                    Button { selection = p } label: {
+                        Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .padding(.horizontal, Self.axHorizontalPadding)
+                            .padding(.vertical, 8)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
+                    .layoutProbe("\(idPrefix).\(p.rawValue)")
                 }
-                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
             }
-        }.glassGroup(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassGroup(10)
+        } else {
+            HStack(spacing: compact ? 6 : 10) {
+                ForEach(Pronoun.allCases) { p in
+                    let on = selection == p
+                    Button { selection = p } label: {
+                        Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(Theme.text)
+                            .padding(.horizontal, compact ? 12 : 0)
+                            .frame(minWidth: compact ? 44 : nil, maxWidth: compact ? nil : .infinity, minHeight: 44)
+                            .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
+                    .layoutProbe("\(idPrefix).\(p.rawValue)")
+                }
+            }.glassGroup(10)
+        }
     }
 }
 
@@ -205,9 +237,13 @@ struct BabyCardFields: View {
     ]
     static let feedingHint = "Pick all that apply."
 
+    /// LUL-151: stack Birth date and Due date labels above centred compact DatePickers at accessibility sizes so the picker never clips.
+    static func stacksDatePickers(for dynamicTypeSize: DynamicTypeSize) -> Bool { Theme.stacksRows(dynamicTypeSize) }
+
     @Binding var draft: BabyDraft
     /// The dream feed switch: on a baby's card and in Add baby (first-run onboarding does not show it: the setup chat asks).
     var showsDreamFeed = true
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showDreamInfo = false
     @FocusState private var nameFocused: Bool
     private var ref: BabyRef { BabyRef(name: draft.name, pronoun: draft.pronoun ?? .they) }
@@ -219,7 +255,25 @@ struct BabyCardFields: View {
         }
         PronounChips(selection: $draft.pronoun, idPrefix: "pronoun")
         if draft.birthDateChosen {
-            Field { DatePicker("Birth date", selection: $draft.birthDate, in: ...Date(), displayedComponents: .date).accessibilityIdentifier("birthDate") }
+            Field {
+                if Self.stacksDatePickers(for: dynamicTypeSize) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Birth date")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                            .layoutProbe("birthDate.label")
+                        DatePicker("Birth date", selection: $draft.birthDate, in: ...Date(), displayedComponents: .date)
+                            .labelsHidden()
+                            .accessibilityLabel("Birth date")
+                            .accessibilityIdentifier("birthDate")
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .layoutProbe("birthDate.picker")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    DatePicker("Birth date", selection: $draft.birthDate, in: ...Date(), displayedComponents: .date).accessibilityIdentifier("birthDate")
+                }
+            }
         } else {
             // The plan depends on the age: the date is chosen, not left at a default.
             // LUL-141: stack label above value at AX sizes so "Choose" never splits mid-word on SE / 17 Pro at AX5.
@@ -242,7 +296,23 @@ struct BabyCardFields: View {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(OnboardingText.bornEarly(ref), isOn: $draft.hasDueDate).accessibilityIdentifier("hasDueDate")
                 if draft.hasDueDate {
-                    DatePicker("Due date", selection: $draft.dueDate, displayedComponents: .date).accessibilityIdentifier("dueDate")
+                    if Self.stacksDatePickers(for: dynamicTypeSize) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Due date")
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityHidden(true)
+                                .layoutProbe("dueDate.label")
+                            DatePicker("Due date", selection: $draft.dueDate, displayedComponents: .date)
+                                .labelsHidden()
+                                .accessibilityLabel("Due date")
+                                .accessibilityIdentifier("dueDate")
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .layoutProbe("dueDate.picker")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        DatePicker("Due date", selection: $draft.dueDate, displayedComponents: .date).accessibilityIdentifier("dueDate")
+                    }
                     Text(OnboardingText.correctedAge(ref)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
             }
