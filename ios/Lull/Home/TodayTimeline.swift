@@ -501,18 +501,61 @@ struct TodayTimelineView: View {
         r.spoken.map { Text($0) } ?? Text([r.title, r.detail, r.trailing, r.spokenFootnote ?? r.footnote].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
-    private func rowContent(_ r: TodayTimeline.Entry, palette: RingPalette) -> some View {
+    /// LUL-106: keeps clock AM/PM suffixes, en-dash time ranges ("9:10 AM – 10:20 AM"), and durations/amounts ("1 h 20", "120 ml")
+    /// intact when timeline rows wrap at accessibility text sizes.
+    static func displayText(_ s: String) -> String {
+        Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(s))
+    }
+
+    @ViewBuilder private func rowContent(_ r: TodayTimeline.Entry, palette: RingPalette) -> some View {
+        if Theme.stacksRows(typeSize) {
+            // LUL-106: at AX sizes stack vertically (matching HistoryRow) so detail & duration get the full column width on iPad's
+            // 340 pt side column and never force an emergency break inside "10:20 AM" or "1 h 20".
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 10) {
+                    TimelineIcon(symbol: r.symbol, future: r.isFuture, palette: palette)
+                    Text(Self.displayText(r.title)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                        .accessibilityLabel(r.title)
+                }
+                if !r.detail.isEmpty {
+                    Text(Self.displayText(r.detail)).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(r.detail)
+                }
+                if let f = r.footnote {
+                    Text(Self.displayText(f)).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(2)
+                        .accessibilityLabel(f)
+                }
+                if let t = r.trailing {
+                    Text(Self.displayText(t)).font(Theme.ui(14, weight: .medium).monospacedDigit()).foregroundStyle(Theme.textDim)
+                        .accessibilityLabel(t)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
+        } else {
             HStack(alignment: .center, spacing: 12) {
                 TimelineIcon(symbol: r.symbol, future: r.isFuture, palette: palette)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(r.title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
-                    if !r.detail.isEmpty { Text(r.detail).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim) }
-                    if let f = r.footnote { Text(f).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(2) }
+                    Text(Self.displayText(r.title)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                        .accessibilityLabel(r.title)
+                    if !r.detail.isEmpty {
+                        Text(Self.displayText(r.detail)).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim)
+                            .accessibilityLabel(r.detail)
+                    }
+                    if let f = r.footnote {
+                        Text(Self.displayText(f)).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(2)
+                            .accessibilityLabel(f)
+                    }
                 }
                 Spacer(minLength: 8)
-                if let t = r.trailing { Text(t).font(Theme.ui(14, weight: .medium).monospacedDigit()).foregroundStyle(Theme.textDim) }
+                if let t = r.trailing {
+                    Text(Self.displayText(t)).font(Theme.ui(14, weight: .medium).monospacedDigit()).foregroundStyle(Theme.textDim)
+                        .accessibilityLabel(t)
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
+        }
     }
 }
 

@@ -1121,7 +1121,8 @@ struct UpcomingSheet: View {
     var body: some View {
         NavigationStack {
             List(rows) { r in
-                HStack { Text(label(r)); Spacer(); Text(Self.timeText(r)).foregroundStyle(Theme.textDim) }
+                let time = Self.timeText(r)
+                HStack { Text(label(r)); Spacer(); Text(Fmt.keepingTimesTogether(time)).foregroundStyle(Theme.textDim).accessibilityLabel(time) }
                     .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden).background(Backdrop())

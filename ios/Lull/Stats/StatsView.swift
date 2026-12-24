@@ -337,12 +337,16 @@ struct StatsBigNumber: View {
     var body: some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
         layout {
-            (Text(value).font(.system(size: 46, weight: .bold)).monospacedDigit()
+            (Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(value))).font(.system(size: 46, weight: .bold)).monospacedDigit()
              + Text(unit ?? "").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.textDim))
                 .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(line1).font(Theme.ui(16)).foregroundStyle(Theme.text)
-                if let line2 { Text(line2).font(Theme.ui(15)).foregroundStyle(line2Color) }
+                Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(line1))).font(Theme.ui(16)).foregroundStyle(Theme.text)
+                    .accessibilityLabel(line1)
+                if let line2 {
+                    Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(line2))).font(Theme.ui(15)).foregroundStyle(line2Color)
+                        .accessibilityLabel(line2)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -363,8 +367,11 @@ struct StatsTile: View {
                 if let key { RoundedRectangle(cornerRadius: 2).fill(key).frame(width: 10, height: 10) }
                 Text(label).font(Theme.ui(15)).foregroundStyle(Theme.text)
             }
-            Text(value).font(.system(size: 26, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
-            if let detail { Text(detail).font(Theme.ui(14)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true) }
+            Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(value))).font(.system(size: 26, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
+            if let detail {
+                Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(detail))).font(Theme.ui(14)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(detail)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18).padding(.vertical, 12)

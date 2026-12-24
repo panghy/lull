@@ -308,16 +308,24 @@ struct HistoryRow: View {
     @ScaledMetric(relativeTo: .footnote) private var timeWidth = 60.0
 
     private var timeText: some View {
-        Text(HistoryRowText.time(event, calendar: calendar)).font(Theme.ui(13).monospacedDigit()).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.8)
+        let raw = HistoryRowText.time(event, calendar: calendar)
+        return Text(Fmt.keepingTimesTogether(raw)).font(Theme.ui(13).monospacedDigit()).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.8)
+            .accessibilityLabel(raw)
     }
 
     private var textBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+            let t = title ?? EventText.title(event, baby: baby)
+            Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(t))).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                .accessibilityLabel(t)
             let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar, unit: unit)
-            if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.85) }
+            if !d.isEmpty {
+                Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(d))).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.85)
+                    .accessibilityLabel(d)
+            }
             if let a = HistoryRowText.autoEndedNote(event) {
-                Text(a).font(Theme.ui(12)).foregroundStyle(Theme.sand).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("history.autoEnded")
+                Text(Fmt.keepingTimesTogether(a)).font(Theme.ui(12)).foregroundStyle(Theme.sand).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(a).accessibilityIdentifier("history.autoEnded")
             }
             // the note, on one line
             if let n = EventText.note(event) {
@@ -330,7 +338,8 @@ struct HistoryRow: View {
     private func trailing(_ alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 2) {
             if let dur = HistoryRowText.duration(event, now: now) {
-                Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+                Text(Fmt.keepingAmountsTogether(dur)).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+                    .accessibilityLabel(dur)
             }
             if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).oneLine().accessibilityLabel(LoggedBy.spoken(loggedBy)) }
         }

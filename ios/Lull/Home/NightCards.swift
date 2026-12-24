@@ -28,7 +28,8 @@ extension NightLine {
     fileprivate var label: some View {
         HStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(iconTint).accessibilityHidden(true)
-            Text(text).font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("nightLine")
+            Text(Fmt.keepingTimesTogether(text)).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+                .accessibilityLabel(text).accessibilityIdentifier("nightLine")
         }
     }
     fileprivate var pillButton: some View {
