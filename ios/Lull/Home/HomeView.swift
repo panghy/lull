@@ -761,25 +761,20 @@ struct HomeView: View {
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double) -> some View {
         let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
         let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
-        // the unfolded Duo (and shorter rail windows) centre the hero in the first screenful; a tall iPad in portrait anchors it under the
-        // top bar so Coming Up and the start of the day's feed show above the fold
+        // LUL-174: only compact-height rail windows (< 700 pt, e.g. unfolded Duo landscape) centre the hero in the first screenful;
+        // taller single-column rail windows (unfolded Duo portrait ~860 pt, portrait iPads >= 1045 pt) anchor the hero under the top bar
+        // so the status card sits directly under the ring (no dead gap) and Coming Up / Today timeline start above the fold.
         let centres = RailColumnFit.centresHero(visible: railVisible)
         let tall = railVisible > 0 && !centres
-        // LUL-2: the ring rides high, toward the chip. A short column (the Duo in landscape) has no spacer above it, only a 6 pt gap; a
-        // taller one (the Duo in portrait) a bounded gap. The rest of the room goes under the ring, above the status card.
-        let compactHeight = RailColumnFit.isCompactHeight(visible: railVisible)
-        let status = railStatusHeight > 0 ? railStatusHeight : RailColumnFit.statusEstimate
-        let leftover = RailColumnFit.heroMinHeight(visible: railVisible) - status - metrics.boxHeight - 3 * RailColumnFit.spacing
-        let topGap = RailColumnFit.topGap(visible: railVisible, leftover: leftover)
+        let topGap = RailColumnFit.topGap(visible: railVisible, leftover: 0)
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
             ScrollView {
                 VStack(spacing: RailColumnFit.spacing) {
-                    // the first screenful: the ring high under the chip and the status card, which ends it (tall: the ring near the top)
+                    // compact (< 700 pt): ring with 6 pt top gap and Spacer before status; anchored (>= 700 pt): ring near the top, status directly below
                     VStack(spacing: RailColumnFit.spacing) {
-                        if centres && !compactHeight { Color.clear.frame(height: topGap) }
                         ringBlock(h, now: now, stale: stale, metrics: metrics)
-                            .padding(.top, centres && compactHeight ? topGap : 0)
+                            .padding(.top, centres ? topGap : 0)
                         if let bar = visibleZoneBar(h, now: now, stale: stale) {
                             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                         }
@@ -800,6 +795,7 @@ struct HomeView: View {
             }
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)
+            .refreshable { await store.pullToRefresh() }
             // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body. The safe
             // part only: the bleed under the home indicator does not grow the hero (RailColumnFit). Inside `.ignoresSafeArea` the scroll's
             // own bottom inset reads 0, so the bleed is the page's safe bottom, measured outside it

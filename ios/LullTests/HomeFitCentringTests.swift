@@ -103,18 +103,20 @@ import XCTest
                        RailColumnFit.side(widthSide: 540, visible: 860, statusHeight: RailColumnFit.statusEstimate), "an estimate until the status is measured")
     }
 
-    // MARK: Tall portrait (iPad): the hero rides up under the top bar
+    // MARK: Anchored portrait (>= 700 pt, LUL-174): the hero rides up under the top bar
 
-    /// The unfolded Duo in portrait (669 x 951, ~860 pt beside the rail) keeps its centred first screenful; the iPads in portrait (mini
-    /// ~1045 pt, 13 inch ~1285 pt) anchor the dome near the top bar so Coming Up and the start of the day's feed show above the fold.
+    /// Only compact-height rail windows (< 700 pt, e.g. unfolded Duo landscape ~580 pt) keep a centred first screenful;
+    /// unfolded Duo portrait (~860 pt) and portrait iPads (mini ~1045 pt, 13 inch ~1285 pt) anchor the dome near the top bar so
+    /// there is no dead gap under the ring and Coming Up / the day's feed show above the fold.
     func testOnlyShorterRailColumnsCentreTheHero() {
-        XCTAssertEqual(RailColumnFit.tallPortraitMinVisible, 960)
+        XCTAssertEqual(RailColumnFit.compactHeightThreshold, 700)
         XCTAssertEqual(RailColumnFit.tallTopPadding, 8); XCTAssertEqual(RailColumnFit.tallTimelineGap, 20)
         XCTAssertGreaterThan(RailColumnFit.tallTimelineGap, RailColumnFit.spacing)
-        XCTAssertTrue(RailColumnFit.centresHero(visible: 860), "the unfolded Duo in portrait")
-        XCTAssertTrue(RailColumnFit.centresHero(visible: 760))
-        XCTAssertTrue(RailColumnFit.centresHero(visible: 959))
+        XCTAssertTrue(RailColumnFit.centresHero(visible: 580), "the unfolded Duo in landscape")
+        XCTAssertTrue(RailColumnFit.centresHero(visible: 699))
         XCTAssertFalse(RailColumnFit.centresHero(visible: 0), "not measured yet")
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 700))
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 860), "the unfolded Duo in portrait: anchored (LUL-174)")
         XCTAssertFalse(RailColumnFit.centresHero(visible: 960))
         XCTAssertFalse(RailColumnFit.centresHero(visible: 1045), "iPad mini in portrait")
         XCTAssertFalse(RailColumnFit.centresHero(visible: 1120), "iPad 11 inch in portrait")
@@ -151,19 +153,15 @@ import XCTest
         XCTAssertEqual(side, (RailColumnFit.heroMinHeight(visible: visible) - status - RailColumnFit.verticalOverhead(visible: visible)) * DayRingLayout.aspectRatio, accuracy: 0.001)
     }
 
-    /// The ring rides high, toward the chip: a fixed 6 pt gap on a short column, at most 32 pt (and less than what is left under it) on the
-    /// Duo in portrait.
+    /// The ring rides high, toward the chip: a fixed 6 pt gap on a compact-height column (< 700 pt), and 0 (anchored via
+    /// `tallTopPadding`) on Duo portrait (~860 pt) and portrait iPads.
     func testTheRingIsBiasedTowardTheTop() {
         XCTAssertEqual(RailColumnFit.compactTopGap, 6)
         XCTAssertEqual(RailColumnFit.topGap(visible: 580, leftover: 200), 6)
         XCTAssertEqual(RailColumnFit.topGap(visible: 699, leftover: 0), 6)
-        // the Duo in portrait: 860 pt, a 515 pt ring (392 pt box) and a 300 pt status card leave ~108 pt
-        let leftover = RailColumnFit.heroMinHeight(visible: 860) - 300 - 392 - 3 * RailColumnFit.spacing
-        let gap = RailColumnFit.topGap(visible: 860, leftover: leftover)
-        XCTAssertLessThanOrEqual(gap, 32); XCTAssertGreaterThanOrEqual(gap, 12)
-        XCTAssertLessThan(gap, leftover - gap, "more room under the ring than above it")
-        XCTAssertEqual(RailColumnFit.topGap(visible: 860, leftover: 1000), 32, "capped")
-        XCTAssertEqual(RailColumnFit.topGap(visible: 860, leftover: 10), 12, "at least 12 pt")
+        XCTAssertEqual(RailColumnFit.topGap(visible: 700, leftover: 200), 0, "at threshold: anchored under the top bar")
+        XCTAssertEqual(RailColumnFit.topGap(visible: 860, leftover: 108), 0, "the unfolded Duo in portrait: anchored under the top bar (LUL-174)")
+        XCTAssertEqual(RailColumnFit.topGap(visible: 860, leftover: 1000), 0)
         XCTAssertEqual(RailColumnFit.topGap(visible: 1100, leftover: 300), 0, "a tall iPad: anchored under the top bar instead")
         XCTAssertEqual(RailColumnFit.topGap(visible: 0, leftover: 300), 0, "not measured yet")
     }
