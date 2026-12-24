@@ -49,8 +49,13 @@ enum TodayTimeline {
         var entries: [Entry]
     }
 
+    /// LUL-133: the pinned Now row keeps its live duration on compact width (where the ring lives on another page); on regular width
+    /// (`mode.usesRail`, iPad and unfolded Duo), the ring pill already shows the live timer on the same screen, so the Now row omits it.
+    static func showsNowDuration(for mode: LayoutMode) -> Bool { !mode.usesRail }
+
     static func sections(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, baby: BabyRef, feeds: [FeedPrediction] = [],
-                         account: AccountDTO? = nil, home: HomeModel? = nil, unit: VolumeUnit = .ml, nowRow: Bool = false) -> [Section] {
+                         account: AccountDTO? = nil, home: HomeModel? = nil, unit: VolumeUnit = .ml, nowRow: Bool = false,
+                         showNowDuration: Bool = true) -> [Section] {
         let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
         let clock: (Date) -> String = { Fmt.clockAmPm($0, calendar: calendar) }
 
@@ -120,8 +125,8 @@ enum TodayTimeline {
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
         up.sort { $0.time < $1.time }
-        // LUL-70, LUL-159: how long awake or asleep, in its own "Now" section above Coming up
-        let pinnedNow = nowRow ? nowEntry(home: h, now: now, calendar: calendar, account: account) : nil
+        // LUL-70, LUL-133, LUL-159: how long awake or asleep, in its own "Now" section above Coming up
+        let pinnedNow = nowRow ? nowEntry(home: h, now: now, calendar: calendar, account: account, showDuration: showNowDuration) : nil
         let pinnedOpenSleepID = pinnedNow?.eventIDs.first
 
         // MARK: Earlier
@@ -223,11 +228,12 @@ enum TodayTimeline {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    /// The pinned Now row (LUL-70, LUL-159): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM" (with location when
-    /// asleep), "2h 05m". When asleep, carries the open sleep's event ID, location, and footnote so tapping it opens the sleep editor;
-    /// when awake, not tappable. Not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long
+    /// The pinned Now row (LUL-70, LUL-133, LUL-159): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM" (with location
+    /// when asleep), and on compact width (`showDuration == true`) "2h 05m"; regular width drops the live duration so one live timer shows
+    /// per screen (the ring pill). When asleep, carries the open sleep's event ID, location, and footnote so tapping it opens the sleep
+    /// editor; when awake, not tappable. Not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long
     /// (`HomeModel.elapsed`).
-    static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar, account: AccountDTO? = nil) -> Entry? {
+    static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar, account: AccountDTO? = nil, showDuration: Bool = true) -> Entry? {
         guard let e = h.elapsed(now: now) else { return nil }
         let title = h.phase == .awake ? "Awake now" : (h.isNight ? "Asleep now" : "Napping now")
         let since = Fmt.clockAmPm(e.since, calendar: calendar), length = now.timeIntervalSince(e.since)
@@ -236,10 +242,11 @@ enum TodayTimeline {
         let detail = location.map { "since \(since) · \($0)" } ?? "since \(since)"
         let note = open.flatMap { footnote($0, account: account) }
         let spokenNote = open.flatMap { spokenFootnote($0, account: account) }
-        let spokenParts = [title, "since \(since)", location, HomeModel.spoken(HomeModel.durationText(length)), spokenNote]
+        let spokenDuration = showDuration ? HomeModel.spoken(HomeModel.durationText(length)) : nil
+        let spokenParts = [title, "since \(since)", location, spokenDuration, spokenNote]
             .compactMap { $0 }
         return Entry(id: "now", kind: .now, time: now, title: title, detail: detail, footnote: note, spokenFootnote: spokenNote,
-                     trailing: Fmt.elapsedHM(length), symbol: h.phase == .awake ? .wake : .sleep, isFuture: false,
+                     trailing: showDuration ? Fmt.elapsedHM(length) : nil, symbol: h.phase == .awake ? .wake : .sleep, isFuture: false,
                      eventIDs: open.map { [$0.id] } ?? [],
                      spoken: spokenParts.joined(separator: ", "))
     }
@@ -395,13 +402,14 @@ struct TodayTimelineView: View {
     @Bindable var store: AppStore
     var open: (TodayTimeline.Entry) -> Void = { _ in }
     @AppStorage(ComingUp.storageKey) private var expandedDay = ""
+    @Environment(\.layoutMode) private var mode
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let sections = TodayTimeline.sections(events: store.events, plan: store.plan, now: store.now, calendar: store.calendar, baby: store.ref,
                                               feeds: store.feedPredictions, account: store.familyAccount(), home: store.home, unit: store.volumeUnit,
-                                              nowRow: true)
+                                              nowRow: true, showNowDuration: TodayTimeline.showsNowDuration(for: mode))
         let palette: RingPalette = store.home.isNight ? .night : .day
         let expanded = ComingUp.isExpanded(stored: expandedDay, plan: store.plan, now: store.now, calendar: store.calendar)
         VStack(alignment: .leading, spacing: 18) {
@@ -431,6 +439,7 @@ struct TodayTimelineView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .layoutProbe("timeline.card.\(section.id.rawValue)")
                 }
                 .accessibilityElement(children: .contain).accessibilityIdentifier("timeline.section.\(section.id.rawValue)")
             }
@@ -451,7 +460,9 @@ struct TodayTimelineView: View {
             }
             .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
             // in the header: a 44 pt tall target around the text, its extra height taken back so the header row keeps its look
-            .frame(minHeight: header ? 44 : nil).contentShape(Rectangle()).padding(.vertical, header ? -12 : 0)
+            .frame(minHeight: header ? 44 : nil).contentShape(Rectangle())
+            .layoutProbe("comingUp.toggle")
+            .padding(.vertical, header ? -12 : 0)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken).accessibilityIdentifier("comingUp.toggle")
