@@ -522,13 +522,25 @@ struct RingCentre: Equatable {
                           showsElapsedWord: h.sinceKnown)
             }
         } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
-            self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
+            if h.isNight, h.segmentedNight, let nf = h.nextPlannedNightFeed(in: centreFeeds, now: now) {
+                self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true,
+                          chip: SegmentedNight.nextFeedText(at: nf.likely, calendar: calendar),
+                          chipSpoken: SegmentedNight.nextFeedSpoken(at: nf.likely, calendar: calendar))
+            } else {
+                self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
+            }
         } else if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
             // LUL-70: counting down to the nap, bedtime or wake, the pill is the elapsed time (the window's times are in the zone bar)
             if e.isWindow { showElapsedPill(home: h, now: now) }
         } else {
-            self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
+            if h.isNight, h.segmentedNight, let nf = h.nextPlannedNightFeed(in: centreFeeds, now: now) {
+                self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false,
+                          chip: SegmentedNight.nextFeedText(at: nf.likely, calendar: calendar),
+                          chipSpoken: SegmentedNight.nextFeedSpoken(at: nf.likely, calendar: calendar))
+            } else {
+                self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
+            }
         }
     }
 
@@ -662,10 +674,23 @@ extension HomeModel {
         return now.timeIntervalSince(since)
     }
 
+    /// LUL-111: the soonest upcoming planned feed within tonight's night span (nil if none or if it is already due/past).
+    func nextPlannedNightFeed(in feeds: [FeedPrediction]?, now: Date) -> FeedPrediction? {
+        guard isNight else { return nil }
+        let upper = nightEndAt ?? nightCloseAt?.addingTimeInterval(2 * 3600) ?? now.addingTimeInterval(14 * 3600)
+        return (feeds ?? [])
+            .filter { !$0.isPastWindow && !$0.isDueNow && $0.likely > now && $0.likely <= upper }
+            .min { $0.likely < $1.likely }
+    }
+
     /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old. Before the window, a
     /// predicted feed sooner than the nap and more than an hour away (within the hour the centre counts down to it) is named instead:
     /// "next feed about 2:15", "dream feed about 10:30".
     func chip(now: Date, calendar: Calendar = .current, approximate: Bool = false, feeds: [FeedPrediction]? = nil) -> String? {
+        // LUL-111: in segmented night mode with a next planned night feed, read "Next feed ~1:30 AM" instead of "morning from ...".
+        if isNight, segmentedNight, let f = nextPlannedNightFeed(in: feeds, now: now) {
+            return SegmentedNight.nextFeedText(at: f.likely, calendar: calendar)
+        }
         // at night, until the morning window opens: "morning from 6:30" (the close time of the night)
         if isNight, let close = nightCloseAt, now < close { return "morning from \(approximate ? "about " : "")\(Fmt.clock(close, calendar: calendar))" }
         guard sinceKnown, let z = zone, let must = z.mustPoint else { return nil }
@@ -790,6 +815,10 @@ extension HomeModel {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
             if c.isDue, let f = feeds.first(where: \.isDueNow), c.label == f.dueLabel {
                 return Self.feedHeadlineLine(f, calendar: calendar)
+            }
+            if isNight, segmentedNight, !c.isOverdue, !(c.isCountdown && c.label == "Wake in"), let f = nextPlannedNightFeed(in: feeds, now: now) {
+                return HeadlineLine(SegmentedNight.nextFeedText(at: f.likely, calendar: calendar),
+                                    sentence: SegmentedNight.nextFeedSpoken(at: f.likely, calendar: calendar) + ".")
             }
             if c.isCountdown, c.label == "Feed in" || c.label == "Dream feed in", c.seconds != nil,
                let f = feeds.filter({ !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }).min(by: { $0.likely < $1.likely }) {

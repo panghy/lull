@@ -62,7 +62,35 @@ struct WatchAODRingView: View {
                     .rotationEffect(.degrees(-90))
                 pip(fraction: f, diameter: d, width: w, tint: tint)
             }
+        case .segmentedNight(let band):
+            // LUL-111: faint bedtime-to-morning night band with real logged sleep stretches, hollow planned feed markers, and filled logged markers.
+            ZStack {
+                Circle().inset(by: w / 2).stroke(LullPalette.lavender.opacity(0.18), lineWidth: w)
+                ForEach(Array(band.sleepStretches.enumerated()), id: \.offset) { _, stretch in
+                    Circle().inset(by: w / 2)
+                        .trim(from: stretch.lowerBound, to: min(1, max(stretch.lowerBound + 0.01, stretch.upperBound)))
+                        .stroke(LullPalette.lavender, style: StrokeStyle(lineWidth: w * 0.72, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                ForEach(Array(band.plannedFeeds.enumerated()), id: \.offset) { _, f in
+                    bandMarker(fraction: f, diameter: d, width: w, size: w * 1.15, fill: .black, stroke: LullPalette.mint, strokeWidth: 1.5)
+                }
+                ForEach(Array(band.loggedFeeds.enumerated()), id: \.offset) { _, f in
+                    bandMarker(fraction: f, diameter: d, width: w, size: w * 1.15, fill: LullPalette.mint, stroke: .black, strokeWidth: 1)
+                }
+                ForEach(Array(band.loggedWakes.enumerated()), id: \.offset) { _, f in
+                    bandMarker(fraction: f, diameter: d, width: w, size: w * 0.95, fill: LullPalette.sand, stroke: .black, strokeWidth: 1)
+                }
+            }
         }
+    }
+
+    private func bandMarker(fraction f: Double, diameter d: CGFloat, width w: CGFloat, size: CGFloat, fill: Color, stroke: Color, strokeWidth: CGFloat) -> some View {
+        let r = d / 2 - w / 2
+        let angle = 2 * Double.pi * min(1, max(0, f)) - Double.pi / 2
+        return Circle().fill(fill).overlay(Circle().stroke(stroke, lineWidth: strokeWidth))
+            .frame(width: size, height: size)
+            .position(x: d / 2 + r * CGFloat(cos(angle)), y: d / 2 + r * CGFloat(sin(angle)))
     }
 
     /// The arc's end: a dot in the tint with a black ring, so it stands off the arc.

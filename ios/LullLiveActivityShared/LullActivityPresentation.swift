@@ -153,7 +153,7 @@ nonisolated struct LullActivityPresentation: Equatable {
             accessibilityLabel += ", \(e.word.lowercased()) for \(Self.minutes(now.timeIntervalSince(e.since)))"
         }
         // LUL-136: VoiceOver appends "Start on the right/left side." when start side is shown on Lock Screen (.full, includeSide, targetDate present)
-        if s.localUndo == nil, includeSide, style == .full, s.targetDate != nil, s.target == .feedAt || s.target == .feedNow, let side = Self.validatedSuggestedSide(s) {
+        if s.localUndo == nil, s.segmentedNight != true, includeSide, style == .full, s.targetDate != nil, s.target == .feedAt || s.target == .feedNow, let side = Self.validatedSuggestedSide(s) {
             accessibilityLabel += ". Start on the \(side) side."
         }
     }
@@ -244,6 +244,8 @@ nonisolated struct LullActivityPresentation: Equatable {
 
     static func clock(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState) -> Clock {
         if p == .feedBreast, let paused = s.localFeedPausedSec { return .paused(seconds: paused) }
+        // LUL-111: calm segmented night state counts up how long asleep while targetLabel reads "Next feed ~1:30 AM".
+        if p == .nap, s.segmentedNight == true, let started = s.startedDate { return .countUp(from: started) }
         let target = s.targetDate
         switch s.target {
         case .snoozed: if let target { return .countDown(to: target) }
@@ -286,6 +288,10 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .napOverdue: return t.map { "Was due \($0)" }
         case .snoozed: return t.map { "Snoozed until \($0)" }
         case .feedAt, .feedNow:
+            // LUL-111: under-8w segmented night mode shows "Next feed ~1:30 AM" for upcoming night feeds.
+            if s.segmentedNight == true, s.target == .feedAt, let t {
+                return "Next feed ~\(t)"
+            }
             let isBottle = s.feedMethod == "bottle" || (s.feedMethod != "breast" && s.feedAmountMl != nil)
             if isBottle {
                 let prefix = s.isDreamFeed == true ? "Dream feed" : (s.feedMethod == "bottle" ? "Bottle" : "Feed")
@@ -323,6 +329,7 @@ nonisolated struct LullActivityPresentation: Equatable {
     ) -> [LockScreenTargetCandidate] {
         guard style == .full,
               p.isFeedPrompt,
+              s.segmentedNight != true,
               asleepSince == nil,
               elapsed != nil,
               s.target == .feedAt || s.target == .feedNow,
@@ -449,6 +456,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         if let t = s.targetDate, s.target != nil {
             let at = Fmt.clockAmPm(t, calendar: calendar)
             switch s.target {
+            case .feedAt where s.segmentedNight == true: parts.append("next feed around \(at)")
             case .feedAt, .feedNow: parts.append("\(spokenFeedName(s)) at \(at)")
             case .wakeIn: parts.append("ideal wake at \(at)")
             case .idealDown: parts.append("ideal at \(at)")

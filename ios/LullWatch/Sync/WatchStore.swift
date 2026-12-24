@@ -92,11 +92,19 @@ final class WatchStore {
     var hasSeveralBabies: Bool { snapshot.babies.count > 1 }
     var needsReconnect: Bool { !isSignedIn }
 
+    private var snapshotCalendar: Calendar {
+        guard let tz = snapshot.timeZone.flatMap(TimeZone.init(identifier:)) else { return .current }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        return cal
+    }
+
     func nowState(for babyId: String?, at date: Date) -> WatchNowState {
         guard let babyId else { return WatchNowState.compute(events: [], plan: nil, now: date) }
         let baby = snapshot.babies.first { $0.id == babyId }
         return WatchNowState.compute(events: snapshot.events[babyId] ?? [], plan: snapshot.plans[babyId]?.plan, now: date,
-                                    dreamFeedOn: baby?.dreamFeed == .open, unit: snapshot.unit, feedingTypes: baby?.feedingTypes ?? [])
+                                    dreamFeedOn: baby?.dreamFeed == .open, unit: snapshot.unit, feedingTypes: baby?.feedingTypes ?? [],
+                                    birthDate: baby?.birthDate, dueDate: baby?.dueDate, calendar: snapshotCalendar)
     }
     func nowState(at date: Date) -> WatchNowState { nowState(for: activeBabyId, at: date) }
 

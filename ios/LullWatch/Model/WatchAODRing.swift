@@ -20,6 +20,8 @@ nonisolated enum WatchAODRing {
             case progress(Double)
             /// No bounded end: a still circle at `haloOpacity`.
             case halo
+            /// LUL-111: under-8w segmented night band with real sleep stretches, hollow planned feed markers, and filled logged markers.
+            case segmentedNight(WatchNowState.SegmentedNightBand)
         }
 
         var label: String
@@ -32,8 +34,11 @@ nonisolated enum WatchAODRing {
         /// VoiceOver: the label, the timer, the subline.
         var spoken: String
 
-        /// A progress arc ends in the pip; the halo has none.
-        var showsPip: Bool { arc != .halo }
+        /// A progress arc ends in the pip; the halo and segmented night band have none.
+        var showsPip: Bool {
+            if case .progress = arc { return true }
+            return false
+        }
 
         static func from(state s: WatchNowState, now: Date) -> Model {
             // P&D: count-ups read "Asleep for" / "Awake for"; every other label is Watch Now's own. With no clock (no wake logged) there is
@@ -48,7 +53,10 @@ nonisolated enum WatchAODRing {
             }
             let timer = since.map { ComplicationFormatter.reducedTimer(target: $0, now: now) } ?? ""
             let subline: String?, spokenSubline: String?
-            if let start = s.elapsedSince, let word = s.elapsedWord {
+            if s.segmentedNightBand != nil, let sub = s.subline, sub.hasPrefix("Next feed ~") {
+                subline = sub
+                spokenSubline = s.spokenSubline ?? sub
+            } else if let start = s.elapsedSince, let word = s.elapsedWord {
                 // LUL-70's elapsed line, kept wrist down as on Watch Now (E&R), in whole minutes (no seconds); VoiceOver hears the units
                 let elapsed = max(0, now.timeIntervalSince(start))
                 subline = word + " " + WatchFmt.duration(elapsed)
@@ -59,6 +67,7 @@ nonisolated enum WatchAODRing {
             }
             let arc: Arc
             if s.isOverdue { arc = .progress(1) }
+            else if let band = s.segmentedNightBand { arc = .segmentedNight(band) }
             else if let range = s.track.bar { arc = .progress(LullZoneBar.filled(range, at: now)) }
             else { arc = .halo }
             var parts = [label.replacingOccurrences(of: " · ", with: ", ")]
@@ -124,6 +133,9 @@ nonisolated enum WatchAODRing {
     static func isAllowedSubline(_ s: String) -> Bool {
         let at = #"^((Wake by|Ideal|Down by|Due|Feed|Dream feed|Nap|Bed|Started) )?\d{1,2}:\d{2}[ap]?( · (start [LR]|~\d+(?:\.\d)? (?:ml|oz)))?$"#
         let elapsed = #"^(Awake|Asleep) (\d+h \d{2}m|\d+m)$"#
-        return s.range(of: at, options: .regularExpression) != nil || s.range(of: elapsed, options: .regularExpression) != nil
+        let nextFeed = #"^Next feed ~\d{1,2}:\d{2}(?: [AP]M|[ap])?$"#
+        return s.range(of: at, options: .regularExpression) != nil
+            || s.range(of: elapsed, options: .regularExpression) != nil
+            || s.range(of: nextFeed, options: .regularExpression) != nil
     }
 }

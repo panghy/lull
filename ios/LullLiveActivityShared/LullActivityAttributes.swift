@@ -42,6 +42,8 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var feedSide: String?
         /// LUL-136: the side to start a predicted breast feed on ("left" or "right"); absent for bottles, older payloads, or > 24 h since last breast feed.
         var suggestedSide: String? = nil
+        /// LUL-111: true when the baby is in under-8w segmented night mode, so the night target reads `"Next feed ~1:30 AM"`.
+        var segmentedNight: Bool? = nil
         var startedAt: Double?
         var windowStartAt: Double?
         var windowEndAt: Double?
@@ -62,11 +64,11 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
              openEventId: String? = nil, planRowId: String? = nil, isNight: Bool? = nil, isBedtime: Bool? = nil, isDreamFeed: Bool? = nil,
              feedMethod: String? = nil, feedAmountMl: Int? = nil, feedSide: String? = nil, startedAt: Double? = nil,
              windowStartAt: Double? = nil, windowEndAt: Double? = nil, targetKind: LullActivityTargetKind? = nil, targetTimeAt: Double? = nil,
-             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil, volumeUnit: String? = nil, suggestedSide: String? = nil) {
+             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil, volumeUnit: String? = nil, suggestedSide: String? = nil, segmentedNight: Bool? = nil) {
             self.schemaVersion = schemaVersion; self.babyName = babyName; self.babyColorIndex = babyColorIndex; self.showBabyName = showBabyName
             self.phase = phase.rawValue; self.openEventId = openEventId; self.planRowId = planRowId; self.isNight = isNight
             self.isBedtime = isBedtime; self.isDreamFeed = isDreamFeed; self.feedMethod = feedMethod; self.feedAmountMl = feedAmountMl
-            self.feedSide = feedSide; self.suggestedSide = suggestedSide; self.startedAt = startedAt; self.windowStartAt = windowStartAt; self.windowEndAt = windowEndAt
+            self.feedSide = feedSide; self.suggestedSide = suggestedSide; self.segmentedNight = segmentedNight; self.startedAt = startedAt; self.windowStartAt = windowStartAt; self.windowEndAt = windowEndAt
             self.targetKind = targetKind?.rawValue; self.targetTimeAt = targetTimeAt; self.asleepSinceAt = asleepSinceAt; self.staleAt = staleAt
             self.localFeedPausedSec = localFeedPausedSec; self.localUndo = localUndo; self.inCueZone = inCueZone
             self.volumeUnit = volumeUnit

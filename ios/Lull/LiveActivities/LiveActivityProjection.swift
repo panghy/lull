@@ -47,6 +47,10 @@ enum LiveActivityProjection {
         var volumeUnit: VolumeUnit = .ml
         /// LUL-136 / LUL-137: the baby's feeding types, used to gate breast start-side hints on pre-LUL-137 rows and formula/pumped-only babies.
         var feedingTypes: [String] = []
+        /// LUL-111: baby's birth/due dates and calendar for under-8w segmented night mode.
+        var birthDate: String? = nil
+        var dueDate: String? = nil
+        var calendar: Calendar = .current
     }
 
     static func sec(_ d: Date) -> Double { floor(d.timeIntervalSince1970) }
@@ -143,15 +147,35 @@ enum LiveActivityProjection {
         if let sleep = openSleep, !i.isNight { return nap(sleep, base: base, rows: rows, live: live, now: now) }
 
         let feed = bestFeed(eligibleFeeds(i, rows: rows, live: live))
+        let nightStart = i.isNight ? (i.nightStartedAt ?? SegmentedNight.nightStart(events: live, plan: i.plan, now: now, calendar: i.calendar)) : nil
+        let segmentedNight = i.isNight && nightStart.map {
+            SegmentedNight.isSegmented(birthDate: i.birthDate, dueDate: i.dueDate, events: live, nightStart: $0, now: now, calendar: i.calendar)
+        } ?? false
 
         if let sleep = openSleep {
             let matched = HomeModel.row(for: sleep, rows: rows)
             let morning = overnightWake(sleep, base: base, rows: rows, matched: matched, live: live, now: now, nightStartedAt: i.nightStartedAt)
             func nightFeed(_ c: FeedCandidate) -> State {
-                feedState(base, c, isNight: true, asleepSince: sleep.start, now: now, unit: i.volumeUnit, events: i.events, feedingTypes: i.feedingTypes)
+                var s = feedState(base, c, isNight: true, asleepSince: sleep.start, now: now, unit: i.volumeUnit, events: i.events, feedingTypes: i.feedingTypes)
+                if segmentedNight, !c.isDue { s.segmentedNight = true }
+                return s
             }
             switch (morning, feed) {
-            case (nil, nil): return nil
+            case (nil, nil):
+                if segmentedNight, let nightStart, let next = nextSegmentedNightFeed(i, rows: rows, live: live, nightStart: nightStart) {
+                    var s = base
+                    s.phase = LullActivityPhase.nap.rawValue
+                    s.openEventId = sleep.id
+                    s.planRowId = next.id
+                    s.isNight = true
+                    s.segmentedNight = true
+                    s.startedAt = sec(sleep.start)
+                    s.targetKind = LullActivityTargetKind.feedAt.rawValue
+                    s.targetTimeAt = sec(next.likely)
+                    s.staleAt = sec(feedEnd(next))
+                    return s
+                }
+                return nil
             case (let m?, nil): return m.state
             case (nil, let f?): return nightFeed(f)
             case (let m?, let f?):
@@ -165,7 +189,9 @@ enum LiveActivityProjection {
         // Awake: the put-down (by day only) and the predicted feeds (day and night).
         let putDown = i.isNight ? nil : putDownCandidate(base: base, rows: rows, sleeps: sleeps, live: live, now: now)
         func awakeFeed(_ c: FeedCandidate) -> State {
-            feedState(base, c, isNight: i.isNight, asleepSince: nil, now: now, unit: i.volumeUnit, events: i.events, feedingTypes: i.feedingTypes)
+            var s = feedState(base, c, isNight: i.isNight, asleepSince: nil, now: now, unit: i.volumeUnit, events: i.events, feedingTypes: i.feedingTypes)
+            if segmentedNight, !c.isDue { s.segmentedNight = true }
+            return s
         }
         switch (putDown, feed) {
         case (nil, nil): return nil
@@ -393,6 +419,26 @@ enum LiveActivityProjection {
 
     static func bestFeed(_ c: [FeedCandidate]) -> FeedCandidate? {
         c.filter(\.isDue).max { $0.likely < $1.likely } ?? c.min { $0.likely < $1.likely }
+    }
+
+    /// LUL-111: the soonest upcoming planned night feed within tonight's night span (for segmented night Live Activity state).
+    private static func nextSegmentedNightFeed(_ i: Input, rows: [PlanRow], live: [EventDTO], nightStart: Date) -> PlanRow? {
+        let now = i.now
+        let nightEnd = SegmentedNight.nightEnd(nightStart: nightStart, plan: i.plan, calendar: i.calendar)
+        let unseen = live.filter { ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start >= now.addingTimeInterval(-24 * 3600) }
+            .filter { e in i.plan.map { !i.knowledge.planSaw(e, plan: $0) } ?? true }
+        let feedRows = rows.filter { $0.kind == PlanKind.feed || ($0.kind == PlanKind.dreamFeed && i.dreamFeedOn) }.sorted { $0.likely < $1.likely }
+        var covered = Set<String>()
+        for f in unseen {
+            if let best = feedRows.filter({ f.start >= $0.earliest.addingTimeInterval(-3600) })
+                .min(by: { abs($0.likely.timeIntervalSince(f.start)) < abs($1.likely.timeIntervalSince(f.start)) }) { covered.insert(best.id) }
+        }
+        return feedRows.first { r in
+            guard !covered.contains(r.id), r.likely > now, r.likely >= nightStart, r.likely <= nightEnd else { return false }
+            if r.kind == PlanKind.dreamFeed, FeedPrediction.skipped(r, events: live) { return false }
+            if rowSnoozeUntil(r.id, live: live, now: now) != nil { return false }
+            return true
+        }
     }
 
     private static func feedState(_ base: State, _ c: FeedCandidate, isNight: Bool, asleepSince: Date?, now: Date,
