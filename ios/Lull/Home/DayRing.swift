@@ -641,6 +641,42 @@ struct DayRingCenter: View {
     /// The plan: the centre counts down to its next event within the hour.
     var plan: PlanDTO? = nil
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// LUL-140 P&D Dynamic Type Cap Policy:
+    /// - Ring title, subtitle/elapsed line, and numerals cap at AX1 (`.accessibility1`) so they stay clear of the sky dome's zenith and horizon.
+    /// - Context pill (`DayRingChip`) is NOT capped and scales freely up to AX5.
+    /// Exact identifiers for Mac Studio's `performAccessibilityAudit(.all)` allowlist of intentionally AX1-capped nodes:
+    /// `["ring.title", "ring.subtitle", "ring.elapsed", "ring.timer.number", "ring.timer.unit"]`.
+    static let centerTypeLimit = DynamicTypeSize.accessibility1
+    static let centerTextStyle: UIFont.TextStyle = .largeTitle
+    /// LUL-139: the subtitle / elapsed line ("overdue by", "Awake for", "Put down within") must always stay subordinate to the main title.
+    static let maxSubtitleToTitleRatio: CGFloat = 0.9
+    static func titleDesignSize(side w: CGFloat) -> CGFloat { 0.054 * w }
+    static func subtitleDesignSize(side w: CGFloat) -> CGFloat { 0.036 * w }
+    static func renderedTitlePointSize(side w: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        titleDesignSize(side: w) * Self.centerScaleFactor(for: dynamicTypeSize)
+    }
+    static func renderedSubtitlePointSize(side w: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        subtitleDesignSize(side: w) * Self.centerScaleFactor(for: dynamicTypeSize)
+    }
+    static let cappedAccessibilityIdentifiers: [String] = [
+        "ring.title", "ring.subtitle", "ring.elapsed", "ring.timer.number", "ring.timer.unit",
+    ]
+    static func centerScaleFactor(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let category = DayRingLayout.uiCategory(min(dynamicTypeSize, Self.centerTypeLimit))
+        return UIFontMetrics(forTextStyle: Self.centerTextStyle)
+            .scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)) / 100
+    }
+    /// LUL-140: vertical breathing room for the scaled numerals so AX1 numerals never crowd the subtitle or uncapped context pill while still
+    /// clearing the dome's zenith (`winTop`) and waterline (`horizonY`) across SE, 17 Pro, and iPad 13".
+    static func timerFrameHeight(baseSize: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let scale = Self.centerScaleFactor(for: dynamicTypeSize)
+        return baseSize * 1.02 * (1 + (scale - 1) * 0.12)
+    }
+    /// LUL-140: opaque foreground (1.0) on overdue subtitle and duration units ("min"/"h") so Apple's live pixel contrast audit passes on day & night skies.
+    static func subtitleOpacity(increasedContrast: Bool) -> Double { 1.0 }
+    static func unitOpacity(increasedContrast: Bool) -> Double { 1.0 }
 
     var body: some View {
         let w = CGFloat(metrics.side)
@@ -652,23 +688,34 @@ struct DayRingCenter: View {
             // chord (46% of the box), wrapping early rather than touching the track
             let header = Self.displayHeader(for: centre.label), tint = Self.labelColor(centre.tone, palette: palette)
             VStack(spacing: 1.5 * metrics.layout.u) {
-                Text(header.title).font(.system(size: 0.054 * w, weight: .semibold)).foregroundStyle(tint)
+                Text(header.title).font(Theme.ui(Self.titleDesignSize(side: w), weight: .semibold, relativeTo: Self.centerTextStyle)).foregroundStyle(tint)
                     .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
+                    .accessibilityIdentifier("ring.title")
+                    .layoutProbe("stateTitle.text")
                 if let sub = header.subtitle {
-                    Text(sub).font(.system(size: 0.036 * w, weight: .medium)).foregroundStyle(tint.opacity(ic ? 0.95 : 0.78)).lineLimit(1)
+                    Text(sub).font(Theme.ui(Self.subtitleDesignSize(side: w), weight: .medium, relativeTo: Self.centerTextStyle))
+                        .foregroundStyle(tint.opacity(Self.subtitleOpacity(increasedContrast: ic))).lineLimit(1)
+                        .accessibilityIdentifier("ring.subtitle")
+                        .layoutProbe("stateTitle.subtitle")
                 }
             }
+            .dynamicTypeSize(...Self.centerTypeLimit)
             .frame(maxWidth: Self.eyebrowMaxWidth(side: w))
             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
             // the number is named when the title does not say what it counts: "Awake for" under "Nap now" (no down-by), "Put down within"
-            // over its countdown, "Since last feed" under "Feed now" (LUL-70, LUL-132)
+            // over its countdown, "Since last feed" under "Feed now" (LUL-70, LUL-132). Shares `centerTextStyle` with the title so it always
+            // stays subordinate (<= 0.9x) across every Dynamic Type size (LUL-139).
             if centre.showsElapsedWord, let e = centre.elapsedLabel {
-                Text(e).font(Theme.ui(0.036 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).accessibilityHidden(true)
+                Text(e).font(Theme.ui(Self.subtitleDesignSize(side: w), weight: .medium, relativeTo: Self.centerTextStyle)).foregroundStyle(palette.dim).lineLimit(1)
+                    .dynamicTypeSize(...Self.centerTypeLimit)
+                    .accessibilityIdentifier("ring.elapsed")
+                    .accessibilityHidden(true)
+                    .layoutProbe("stateElapsed")
             }
             if let seconds = centre.seconds {
                 let parts = HomeModel.durationParts(seconds)
-                // readable across the room: SF Pro heavy (black with Increase Contrast) with fixed-width digits, 21% of the box, 16% for two parts
+                // readable across the room: heavy (black with Increase Contrast) with fixed-width digits, 21% of the box, 16% for two parts
                 let size = (parts.count > 1 ? 0.16 : 0.21) * w
                 let ink = Self.timerColor(isOverdue: centre.isOverdue, palette: palette)
                 ViewThatFits(in: .horizontal) {
@@ -676,14 +723,17 @@ struct DayRingCenter: View {
                     Self.durationText(parts, size: size * 0.82, color: ink, increasedContrast: ic).fixedSize()
                     Self.durationText(HomeModel.durationCompactParts(seconds), size: size, color: ink, increasedContrast: ic).fixedSize()
                 }
-                .frame(height: size * 1.02)
+                .dynamicTypeSize(...Self.centerTypeLimit)
+                .frame(height: Self.timerFrameHeight(baseSize: size, dynamicTypeSize: dynamicTypeSize))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(centre.isCountdown || centre.isDue ? centre.spoken : HomeModel.durationText(seconds)).accessibilityIdentifier("stateTimer")
+                .layoutProbe("stateTimer")
             } else {
                 Text(HomeModel.firstLogLine(baby)).font(Theme.ui(16)).foregroundStyle(palette.dim).multilineTextAlignment(.center)
                     .accessibilityIdentifier("stateTimer")
+                    .layoutProbe("stateTimer")
             }
-            // the context pill, under the readout inside the dome
+            // the context pill, under the readout inside the dome (uncapped: scales freely with Dynamic Type up to AX5)
             DayRingChip(home: home, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, calendar: calendar, plan: plan)
         }
         .frame(width: metrics.innerWidth)
@@ -743,10 +793,12 @@ struct DayRingCenter: View {
         HStack(alignment: .lastTextBaseline, spacing: 0.16 * size) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
                 HStack(alignment: .lastTextBaseline, spacing: 0.08 * size) {
-                    Text(p.number).font(.system(size: size, weight: numeralWeight(increasedContrast: increasedContrast), design: .default).monospacedDigit())
+                    Text(p.number).font(Theme.ui(size, weight: numeralWeight(increasedContrast: increasedContrast), relativeTo: Self.centerTextStyle).monospacedDigit())
                         .tracking(-0.02 * size)
-                    Text(p.unit).font(.system(size: size * 0.40, weight: unitWeight(increasedContrast: increasedContrast), design: .default))
-                        .foregroundStyle(color.opacity(increasedContrast ? 0.95 : 0.82))
+                        .accessibilityIdentifier("ring.timer.number")
+                    Text(p.unit).font(Theme.ui(size * 0.40, weight: unitWeight(increasedContrast: increasedContrast), relativeTo: Self.centerTextStyle))
+                        .foregroundStyle(color)
+                        .accessibilityIdentifier("ring.timer.unit")
                 }
             }
         }
@@ -804,15 +856,15 @@ struct DayRingChip: View {
                 // carries its own glyph, and drops the word when the largest text would not fit it ("☀ 2h 05m")
                 Self.pillLabel(chip, short: centre.chipIsElapsed ? centre.chipShort : nil,
                            systemImage: centre.chipIsElapsed ? nil : (centre.isOverdue ? "clock" : (chip.hasPrefix("Next feed ~") ? "drop.fill" : (home.isNight ? "sunrise" : "flag"))))
-                    .font(Theme.ui(Self.fontSize(side: w), weight: .medium))
+                    .font(Theme.ui(Self.fontSize(side: w), weight: .medium, relativeTo: DayRingCenter.centerTextStyle))
                     .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, pad.horizontal).padding(.vertical, pad.vertical)
                     .background(Capsule().fill(palette.chipBg))
                     .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
                     .accessibilityHidden(DayRingCenter.chipHiddenFromVoiceOver(centre))
+                    .layoutProbe("zoneChip")
             }
         }
         .frame(maxWidth: Self.maxWidth(side: w))
-        .dynamicTypeSize(...Theme.ringTypeLimit)
     }
 }

@@ -75,6 +75,13 @@ nonisolated enum Fmt {
         let units = s.replacingOccurrences(of: #"(?<=\d) (?=(?:h|hr|min|sec|ml|oz)\b)"#, with: nb, options: .regularExpression)
         return units.replacingOccurrences(of: #"(?<=\d\u00A0h) (?=\d)"#, with: nb, options: .regularExpression)
     }
+    /// LUL-106: a 12-hour time ("3:35 PM", "10:20 AM") never splits its AM/PM suffix onto the next line, and an en-dash time range
+    /// ("9:10 AM – 10:20 AM") keeps its en-dash joined to the preceding time so "–" never strands on its own line.
+    static func keepingTimesTogether(_ s: String) -> String {
+        let nb = "\u{00A0}"
+        let times = s.replacingOccurrences(of: #"(?<=\d) (?=(?:AM|PM)\b)"#, with: nb, options: .regularExpression)
+        return times.replacingOccurrences(of: #"(?<=AM|PM|\d) (?=–)"#, with: nb, options: .regularExpression)
+    }
     static func timer(_ s: TimeInterval) -> String {
         let t = max(0, Int(s))
         let h = t / 3600, m = (t % 3600) / 60, sec = t % 60

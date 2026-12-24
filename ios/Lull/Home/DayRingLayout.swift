@@ -323,12 +323,12 @@ struct RingPalette: Equatable {
     }
     static let day = RingPalette(bg: hex(0x0E1030), track: hex(0xB5ABF7, 0.11), nap: hex(0x8F85E6), napNow: hex(0xC3BBFF),
                                  lavender: hex(0xB5ABF7), zone: hex(0xE6D1A8), mint: hex(0x93DCC4), sunInk: hex(0xFCD466), sunset: hex(0xFA9454),
-                                 text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0xB5ABF7, 0.12),
+                                 text: hex(0xF0F0FC), dim: hex(0xC4C8F5), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0x0E1030, 0.68),
                                  diaper: hex(0xF2B48C), mixedGroup: hex(0xFFFFFF), coral: hex(0xFF6B66),
                                  overdue: hex(0xF59342))
     static let night = RingPalette(bg: hex(0x05060E), track: hex(0x7A70B8, 0.10), nap: hex(0x4F4790), napNow: hex(0x7F74C4),
-                                   lavender: hex(0x7A70B8), zone: hex(0xA8946F), mint: hex(0x5E9484), sunInk: hex(0xB89648), sunset: hex(0xA8663F),
-                                   text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09),
+                                   lavender: hex(0x968AE0), zone: hex(0xA8946F), mint: hex(0x5E9484), sunInk: hex(0xB89648), sunset: hex(0xA8663F),
+                                   text: hex(0xBDB6CC), dim: hex(0x9C96BA), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x05060E, 0.72),
                                    diaper: hex(0xB08A70), mixedGroup: hex(0xD9D2E8), coral: hex(0xC85A56),
                                    overdue: hex(0xCC7D3B))
     static let light = RingPalette(bg: hex(0xF4F1FB), track: hex(0x6E61CC, 0.13), nap: hex(0x8E83E0), napNow: hex(0x5B4EC2),

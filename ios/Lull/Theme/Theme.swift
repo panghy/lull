@@ -30,13 +30,13 @@ struct TintPalette {
         Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
     }
     static let awake = TintPalette(bgTop: hex(0x5A3B1E), bg: hex(0x1C1510), card: hex(0x30251B), cardHi: hex(0x3C2F23), status: hex(0xFCD466, 0.13),
-                                   accent: hex(0xFCD466), onAccent: hex(0x2A1D08), text: hex(0xFBF4EA), dim: hex(0xD4C3AC), faint: hex(0xAE9B84),
+                                   accent: hex(0xFCD466), onAccent: hex(0x2A1D08), text: hex(0xFBF4EA), dim: hex(0xF8EFE4), faint: hex(0xAE9B84),
                                    line: hex(0xFFECD2, 0.11), stars: 0)
     static let asleep = TintPalette(bgTop: hex(0x22205F), bg: hex(0x0A0B2C), card: hex(0x1D1F55), cardHi: hex(0x292C6A), status: hex(0xB5ABF7, 0.15),
-                                    accent: hex(0xB5ABF7), onAccent: hex(0x0E1030), text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0),
+                                    accent: hex(0xB5ABF7), onAccent: hex(0x0E1030), text: hex(0xF0F0FC), dim: hex(0xC4C8F5), faint: hex(0x7C7FB0),
                                     line: hex(0xFFFFFF, 0.10), stars: 1)
     static let night = TintPalette(bgTop: hex(0x0A0A18), bg: hex(0x05060E), card: hex(0x11111F), cardHi: hex(0x191930), status: hex(0x7A70B8, 0.09),
-                                   accent: hex(0x7A70B8), onAccent: hex(0x05060E), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B),
+                                   accent: hex(0x968AE0), onAccent: hex(0x05060E), text: hex(0xBDB6CC), dim: hex(0x9C96BA), faint: hex(0x55516B),
                                    line: hex(0xFFFFFF, 0.06), stars: 0.35)
 }
 
@@ -61,6 +61,8 @@ enum Theme {
     static var bgTop: Color { TintState.shared.palette.bgTop }
     static var card: Color { TintState.shared.palette.card }
     static var cardHi: Color { TintState.shared.palette.cardHi }
+    /// Warm dark card surface for timeline cards so scrolled text and dim metadata keep clear contrast without going flat black (LUL-140).
+    static var timelineCard: Color { card.mix(with: bg, by: 0.45).opacity(0.80) }
     static var text: Color { TintState.shared.palette.text }
     static var textDim: Color { TintState.shared.palette.dim }
     static var line: Color { TintState.shared.palette.line }
@@ -132,6 +134,8 @@ enum Theme {
         case .medium: .medium
         case .semibold: .semibold
         case .bold: .bold
+        case .heavy: .heavy
+        case .black: .black
         case .light: .light
         default: .regular
         }
@@ -243,7 +247,32 @@ enum ButtonGlass {
     /// under AA (Log bottle at 3.87:1 at night) and a picked chip stopped standing out. On 27 only, the button glass carries this much black:
     /// the plain glass a black tint, an accent tint mixed toward black and stronger by the same share. The labels and the disabled look
     /// are unchanged (the picked stroke only moves into the glass's content, see GlassButtonModifier), and 26 draws exactly as before (LUL-62).
-    static let ios27Shade = 0.5
+    static let ios27Shade = 0.58
+    /// Light backdrop shield placed behind iOS 27 Liquid Glass controls so bright sky/sun glow never washes out the glass while keeping warm glass see-through (LUL-140).
+    static let ios27BackdropShield = 0.20
+    /// Rich saturated lavender-indigo fill (#564EA2, ΔH 2.29° vs Theme.lavender) for prominent Sleep / lavender controls on iOS 27 so
+    /// Asleep stays unmistakably lavender next to dark translucent Feeding while clearing ~6:1 WCAG AA contrast (LUL-140).
+    static let ios27ProminentLavender = Color(.sRGB, red: 0x56 / 255.0, green: 0x4E / 255.0, blue: 0xA2 / 255.0)
+    /// Hue-preserving darken factors and content-layer scrim opacities drawn inside iOS 27 Liquid Glass (above the frosted glass sheen,
+    /// behind the label) tuned to ~6:1 worst-case contrast so warm Liquid Glass shines through (LUL-140).
+    static let ios27ProminentDarken = 0.36
+    static let ios27BrightProminentDarken = 0.48
+    static let ios27NightProminentDarken = 0.60
+    static let ios27ProminentScrim = 0.90
+    static let ios27NightProminentScrim = 0.86
+    static let ios27SelectedScrim = 0.72
+    static let ios27PlainScrim = 0.34
+    static let ios27ChromeScrim = 0.34
+    @MainActor static func ios27AccentBase(for c: Color) -> Color {
+        if TintState.shared.current == .night {
+            return c.mix(with: .black, by: ios27NightProminentDarken)
+        }
+        if c == Theme.lavender {
+            return ios27ProminentLavender
+        }
+        let darken = luminance(c) > 0.55 ? ios27BrightProminentDarken : ios27ProminentDarken
+        return c.mix(with: .black, by: darken)
+    }
     static var shade: Double { if #available(iOS 27, *) { return ios27Shade } else { return 0 } }
     /// The glass tint for an accent at opacity `o`, with the OS's shade.
     static func tint(_ c: Color, opacity o: Double, shade s: Double = shade) -> Color {
@@ -267,6 +296,19 @@ enum GlassRole {
         case .prominent(let c): return .regular.tint(ButtonGlass.tint(c, opacity: ButtonGlass.tintOpacity(for: c))).interactive()
         case .selected(let c): return .regular.tint(ButtonGlass.tint(c, opacity: ButtonGlass.tintOpacity(for: c) * ButtonGlass.selectedShare)).interactive()
         case .plain: return ButtonGlass.shade == 0 ? .regular.interactive() : .regular.tint(.black.opacity(ButtonGlass.shade)).interactive()
+        }
+    }
+    /// Hue-preserved scrim placed inside the iOS 27 Liquid Glass content layer (before `.glassEffect`) so prominent controls keep their
+    /// saturated sleep/sun hue (~6:1) and plain/selected controls stay translucent while clearing WCAG AA contrast (LUL-140).
+    @MainActor var ios27ContentScrim: Color {
+        let isNight = TintState.shared.current == .night
+        return switch self {
+        case .prominent(let c):
+            ButtonGlass.ios27AccentBase(for: c).opacity(isNight ? ButtonGlass.ios27NightProminentScrim : ButtonGlass.ios27ProminentScrim)
+        case .selected(let c):
+            ButtonGlass.ios27AccentBase(for: c).opacity(ButtonGlass.ios27SelectedScrim)
+        case .plain:
+            Theme.bg.opacity(ButtonGlass.ios27PlainScrim)
         }
     }
 }
@@ -301,10 +343,14 @@ struct GlassButtonModifier<S: InsettableShape>: ViewModifier {
         let base = content.contentShape(.interaction, shape).contentShape(.accessibility, shape)
         if enabled ?? envEnabled {
             if ButtonGlass.shade > 0 {
-                // iOS 27 draws a glass view's overlays under its glass: the picked stroke all but vanished (its edge at 2:1, LUL-62). There
-                // it is part of the content, which the glass draws on top as it does the label; the same centred stroke as on 26.
-                base.overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+                // iOS 27 draws a glass view's overlays under its glass: the picked stroke all but vanished (its edge at 2:1, LUL-62),
+                // and tinted Liquid Glass washed out prominent/plain button contrast. Placing the translucent scrim and picked stroke
+                // inside the content layer (before `.glassEffect`) keeps the live glass rim while guaranteeing AA contrast (LUL-140).
+                base
+                    .background(shape.fill(role.ios27ContentScrim))
+                    .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
                     .glassEffect(role.glass, in: shape)
+                    .background(shape.fill(Theme.bg.opacity(ButtonGlass.ios27BackdropShield)))
             } else {
                 base.glassEffect(role.glass, in: shape)
                     .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }

@@ -398,9 +398,9 @@ struct HomeView: View {
                                                   visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
             HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
             PlanningLightView(boxWidth: CGFloat(metrics.side), mode: planning, palette: palette, paused: scenePhase != .active)
-            // the centre block sits midway between the top of the window line and the horizon
+            // the centre block sits midway between the top of the window line and the horizon; DayRingCenter caps only its title/numerals at AX1
+            // so the context pill (DayRingChip) scales freely with Dynamic Type (LUL-140)
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
-                .dynamicTypeSize(...Theme.ringTypeLimit)
                 .position(metrics.layout.centerBlockPosition)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
@@ -1121,7 +1121,8 @@ struct UpcomingSheet: View {
     var body: some View {
         NavigationStack {
             List(rows) { r in
-                HStack { Text(label(r)); Spacer(); Text(Self.timeText(r)).foregroundStyle(Theme.textDim) }
+                let time = Self.timeText(r)
+                HStack { Text(label(r)); Spacer(); Text(Fmt.keepingTimesTogether(time)).foregroundStyle(Theme.textDim).accessibilityLabel(time) }
                     .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden).background(Backdrop())

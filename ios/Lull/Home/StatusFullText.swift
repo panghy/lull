@@ -1,55 +1,111 @@
 import SwiftUI
 import UIKit
 
-/// Whether a status text is cut at the card's line limit, measured by SwiftUI itself: the same Text at the limit and with no limit.
+/// Whether a status text is cut at the card's line limit, measured with lightweight TextKit layout using the bundled Inter font metrics.
 enum StatusTruncation {
-    /// The headline and the planner's line each show at most this many lines on Home.
+    /// Default line limit for non-AX headlines and the planner's detail line on Home.
     static let lineLimit = 2
+    /// LUL-106: at accessibility sizes the Home status headline may wrap up to 3 lines and shrink down to 0.65x so full headlines stay readable.
+    static let axHeadlineLineLimit = 3
+    static let axHeadlineMinScale: CGFloat = 0.65
 
     enum Style {
         case headline, detail
+        var designSize: CGFloat { self == .headline ? 17 : 14 }
+        var uiWeight: UIFont.Weight { self == .headline ? .semibold : .regular }
         var font: Font { self == .headline ? Theme.ui(17, weight: .semibold) : Theme.ui(14) }
+        func uiFont(for dynamicTypeSize: DynamicTypeSize) -> UIFont {
+            let descriptor = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: uiWeight]])
+            let candidate = UIFont(descriptor: descriptor, size: designSize)
+            let base = candidate.familyName == "Inter" ? candidate : UIFont.systemFont(ofSize: designSize, weight: uiWeight)
+            let category = DayRingLayout.uiCategory(dynamicTypeSize)
+            return UIFontMetrics(forTextStyle: Theme.textStyle(forSize: designSize))
+                .scaledFont(for: base, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        }
+    }
+
+    static func lineLimit(for style: Style, dynamicTypeSize: DynamicTypeSize) -> Int {
+        style == .headline && dynamicTypeSize.isAccessibilitySize ? axHeadlineLineLimit : lineLimit
+    }
+
+    static func minimumScaleFactor(for style: Style, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        style == .headline && dynamicTypeSize.isAccessibilitySize ? axHeadlineMinScale : 1.0
     }
 
     /// The view's rule: the text with no limit is taller than the text as drawn (half a point of slack for rounding). False before
     /// either is measured.
     static func cut(shown: CGFloat, full: CGFloat) -> Bool { shown > 0 && full > shown + 0.5 }
 
-    /// The same measurement outside a view (for tests): SwiftUI's own size for the Text at the limit and with no limit, at `width`.
-    static func isTruncated(_ text: String, style: Style, width: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> Bool {
-        guard width > 1, !text.isEmpty else { return false }
-        func height(_ limit: Int?) -> CGFloat {
-            let v = Text(text).font(style.font).lineLimit(limit).fixedSize(horizontal: false, vertical: true)
-                .environment(\.dynamicTypeSize, dynamicTypeSize)
-            return UIHostingController(rootView: v).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    /// Lightweight TextKit line count for `text` laid out with `font` at `width` (no offscreen `UIHostingController`).
+    static func lineCount(_ text: String, font: UIFont, width: CGFloat) -> Int {
+        guard width > 1, !text.isEmpty else { return 0 }
+        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = .byWordWrapping
+        container.maximumNumberOfLines = 0
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: container)
+        let glyphRange = layoutManager.glyphRange(for: container)
+        var count = 0
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, _, _ in
+            count += 1
         }
-        return cut(shown: height(lineLimit), full: height(nil))
+        return count
+    }
+
+    /// Whether `text` exceeds its effective line limit at `width` and `dynamicTypeSize` using lightweight TextKit measurement.
+    static func isTruncatedByTextKit(_ text: String, style: Style, width: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> Bool {
+        guard width > 1, !text.isEmpty else { return false }
+        let limit = lineLimit(for: style, dynamicTypeSize: dynamicTypeSize)
+        let minScale = minimumScaleFactor(for: style, dynamicTypeSize: dynamicTypeSize)
+        let baseFont = style.uiFont(for: dynamicTypeSize)
+        let effectiveFont = minScale < 0.999 ? baseFont.withSize(baseFont.pointSize * minScale) : baseFont
+        return lineCount(text, font: effectiveFont, width: width) > limit
+    }
+
+    /// Measurement outside a view (for tests): whether `text` truncates at `width` and `dynamicTypeSize`.
+    static func isTruncated(_ text: String, style: Style, width: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> Bool {
+        isTruncatedByTextKit(Fmt.keepingTimesTogether(text), style: style, width: width, dynamicTypeSize: dynamicTypeSize)
     }
 }
 
-/// A Text capped at the status's line limit that reports whether it is cut: a hidden copy with no limit, at the same width, is measured
-/// against it, so an ellipsis always comes with its button.
+/// A Text capped at the status's line limit that reports whether it is cut via lightweight TextKit measurement (no offscreen
+/// `UIHostingController` during layout) and re-evaluates on width, text, and `dynamicTypeSize` changes.
 private struct CappedText: View {
     let text: String
     let style: StatusTruncation.Style
     @Binding var cut: Bool
-    @State private var shown: CGFloat = 0
-    @State private var full: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var measuredWidth: CGFloat = 0
 
     var body: some View {
-        Text(text).font(style.font).lineLimit(StatusTruncation.lineLimit)
+        let display = Fmt.keepingTimesTogether(text)
+        let limit = StatusTruncation.lineLimit(for: style, dynamicTypeSize: dynamicTypeSize)
+        let minScale = StatusTruncation.minimumScaleFactor(for: style, dynamicTypeSize: dynamicTypeSize)
+        Text(display)
+            .font(style.font)
+            .lineLimit(limit)
+            .minimumScaleFactor(minScale)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0; cut = StatusTruncation.cut(shown: $0, full: full) }
-            .background(alignment: .topLeading) {
-                Text(text).font(style.font).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
-                    .hidden().accessibilityHidden(true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0; cut = StatusTruncation.cut(shown: shown, full: $0) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                measuredWidth = width
+                cut = StatusTruncation.isTruncatedByTextKit(display, style: style, width: width, dynamicTypeSize: dynamicTypeSize)
+            }
+            .onChange(of: display) { _, next in
+                cut = StatusTruncation.isTruncatedByTextKit(next, style: style, width: measuredWidth, dynamicTypeSize: dynamicTypeSize)
+            }
+            .onChange(of: dynamicTypeSize) { _, nextSize in
+                cut = StatusTruncation.isTruncatedByTextKit(display, style: style, width: measuredWidth, dynamicTypeSize: nextSize)
             }
     }
 }
 
-/// The status card's words: the headline and the planner's line, two lines each. When either is cut, the words are one button with a
-/// small chevron that opens them in full; VoiceOver reads them in full either way and offers "Show full status" when they are cut.
+/// The status card's words: the headline (up to 3 lines at AX sizes, 2 lines otherwise) and the planner's line (2 lines). When either is
+/// cut, the words are one button with a small chevron that opens them in full; VoiceOver reads them in full either way and offers
+/// "Show full status" when they are cut.
 struct StatusText: View {
     let headline: String
     let spokenHeadline: String
@@ -63,24 +119,27 @@ struct StatusText: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 4) {
-            // LUL-79: "~1 h 45 min" never wraps inside itself; VoiceOver reads the plain text
+            // LUL-79 / LUL-106: "~1 h 45 min" and "3:35 PM" never wrap inside themselves; VoiceOver reads the plain text
             // LUL-136/137: when `compactHeadline` is set, drop volume/side rather than wrapping or truncating the time on tight widths.
             if let compactHeadline {
                 ViewThatFits(in: .horizontal) {
-                    Text(Fmt.keepingAmountsTogether(headline)).font(StatusTruncation.Style.headline.font).lineLimit(1)
+                    Text(Fmt.keepingTimesTogether(Fmt.keepingAmountsTogether(headline))).font(StatusTruncation.Style.headline.font).lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onAppear { headlineCut = false }
                     CappedText(text: Fmt.keepingAmountsTogether(compactHeadline), style: .headline, cut: $headlineCut)
                 }
                 .foregroundStyle(Theme.text)
+                .layoutPriority(1)
                 .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline").layoutProbe("headline")
             } else {
                 CappedText(text: Fmt.keepingAmountsTogether(headline), style: .headline, cut: $headlineCut).foregroundStyle(Theme.text)
+                    .layoutPriority(1)
                     .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline").layoutProbe("headline")
             }
             if let detail {
                 CappedText(text: Fmt.keepingAmountsTogether(detail), style: .detail, cut: $detailCut).foregroundStyle(Theme.textDim)
+                    .layoutPriority(0)
                     .accessibilityLabel(detail).accessibilityIdentifier("statusCard")
             }
         }

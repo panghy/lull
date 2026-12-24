@@ -54,6 +54,49 @@ import SwiftUI
         for i in 0..<3 { XCTAssertLessThan(shaded[i], plain[i], "darker, the same hue mixed toward black") }
         XCTAssertEqual(shaded[3], 0.32 + 0.5 * 0.68, accuracy: 0.01, "and stronger by the same share")
     }
+
+    /// LUL-140: iOS 27 content-layer glass scrims keep prominent (lavender-indigo Asleep, amber Awake), selected, and plain glass buttons
+    /// above WCAG AA even against worst-case bright frosted glass and warm awake radial sun wash while preserving lavender hue and glass translucency.
+    func testIOS27GlassContentScrimsClearWCAGAAOverWorstCaseWarmWash() {
+        func ratio(_ a: [Double], _ b: [Double]) -> Double {
+            let la = lum(a), lb = lum(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+        }
+        TintState.shared.set(.awake, animated: false)
+        defer { TintState.shared.set(.asleep, animated: false) }
+        let label = rgb(StateTint.awake.palette.text)
+        let brightLavenderGlass = [0x9A / 255.0, 0x96 / 255.0, 0xB8 / 255.0]
+        let brightWarmGlass = [0x8F / 255.0, 0x7C / 255.0, 0x66 / 255.0]
+        let warmSunWash = [0x8C / 255.0, 0x64 / 255.0, 0x34 / 255.0]
+
+        for (name, role, glassBehind, floor) in [
+            ("asleep-prominent", GlassRole.prominent(HomeAction.asleep.tint), brightLavenderGlass, 5.5),
+            ("awake-prominent", GlassRole.prominent(HomeAction.awake.tint), brightWarmGlass, 5.5),
+            ("selected-lavender", GlassRole.selected(Theme.lavender), brightLavenderGlass, 4.7),
+            ("plain-feeding", GlassRole.plain, brightWarmGlass, 5.8),
+        ] {
+            let scrim = rgba(role.ios27ContentScrim)
+            let overGlass = blend(Array(scrim.prefix(3)), scrim[3], over: glassBehind)
+            let overWash = blend(Array(scrim.prefix(3)), scrim[3], over: warmSunWash)
+            XCTAssertGreaterThanOrEqual(ratio(label, overGlass), floor, "\(name) over bright iOS 27 frosted glass")
+            XCTAssertGreaterThanOrEqual(ratio(label, overWash), 5.8, "\(name) over warm awake sun wash")
+        }
+
+        // Asleep prominent scrim stays visibly lavender-indigo (saturated blue > red/green, not near-black navy)
+        let asleepScrim = rgba(GlassRole.prominent(HomeAction.asleep.tint).ios27ContentScrim)
+        XCTAssertGreaterThan(asleepScrim[2], 0.55, "Asleep stays unmistakably lavender-indigo")
+        XCTAssertGreaterThan(asleepScrim[2] - asleepScrim[0], 0.25, "Asleep preserves blue-violet lavender chroma")
+
+        // Night prominent buttons still clear WCAG AA with calm dim night text
+        TintState.shared.set(.night, animated: false)
+        let nightLabel = rgb(StateTint.night.palette.text)
+        let nightGlass = [0x30 / 255.0, 0x30 / 255.0, 0x48 / 255.0]
+        for (name, tint) in [("night-asleep", HomeAction.asleep.tint), ("night-awake", HomeAction.awake.tint)] {
+            let scrim = rgba(GlassRole.prominent(tint).ios27ContentScrim)
+            let overNight = blend(Array(scrim.prefix(3)), scrim[3], over: nightGlass)
+            XCTAssertGreaterThanOrEqual(ratio(nightLabel, overNight), 5.5, "\(name) clears AA at night")
+        }
+    }
     func rgba(_ c: Color) -> [Double] {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)

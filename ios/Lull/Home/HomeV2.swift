@@ -1106,6 +1106,8 @@ struct StatsHandoff: Equatable {
 
 /// The page dots above the bar; Stats's dot is a small bar-chart glyph.
 struct HomePageDots: View {
+    /// LUL-140: minimum 44 × 44 pt hit target while the dots themselves stay 7 pt / 9 × 7 pt.
+    static let minHitSide: CGFloat = 44
     let page: Int?
     let mode: LayoutMode
     var body: some View {
@@ -1120,7 +1122,10 @@ struct HomePageDots: View {
                 }
             }
         }
+        .frame(minWidth: Self.minHitSide, minHeight: Self.minHitSide)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore).accessibilityLabel(HomePages.dotLabel(page: page, mode: mode)).accessibilityIdentifier("pageDots")
+        .layoutProbe("pageDots")
     }
 }
 
