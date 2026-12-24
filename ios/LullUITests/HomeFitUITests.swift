@@ -2,7 +2,7 @@ import XCTest
 
 /// Home on the phone: a page that does not fit says there is more below.
 final class HomeFitUITests: XCTestCase {
-    /// Fallback screenshot if a layout test fails before calling keepLayoutShot(_:) (LUL-80).
+    /// Fallback screenshot if no explicit shot was taken, or the screen the test failed on (LUL-80).
     override func tearDown() {
         nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
         MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped() }

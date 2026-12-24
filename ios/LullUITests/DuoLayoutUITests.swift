@@ -3,7 +3,7 @@ import XCTest
 /// The layout beside the rail (the unfolded iPhone Duo and windows like it). The Duo's simulator runtime (27.1) is not installed on this
 /// Mac, so these run on an iPad simulator with LULL_WINDOW making the app lay out in a window of the Duo's size, centred on the screen.
 final class DuoLayoutUITests: XCTestCase {
-    /// Fallback screenshot if a layout test fails before calling keepLayoutShot(_:) (LUL-80).
+    /// Fallback screenshot if no explicit shot was taken, or the screen the test failed on (LUL-80).
     override func tearDown() {
         nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
         MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped() }
@@ -93,7 +93,7 @@ final class DuoLayoutUITests: XCTestCase {
             XCTAssertEqual(home.frame.minX - 6 - w.minX, 16, accuracy: 2, "\(window): the pill 16 pt from the left")
             XCTAssertEqual(left, bottom, accuracy: 2, "\(window): the + as far from the left as from the bottom (\(left), \(bottom))")
             XCTAssertEqual(left, 22, accuracy: 2, window)
-            keepLayoutShot(landscape ? "landscape \(window)" : "portrait \(window)")
+            keepLayoutShot("\(landscape ? "landscape" : "portrait") \(window)")
             app.terminate()
         }
     }

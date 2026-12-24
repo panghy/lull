@@ -13,7 +13,7 @@ final class MarginAuditUITests: XCTestCase {
     @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     override func tearDown() {
-        // fallback screenshot if a layout test fails before calling keepLayoutShot(_:) (LUL-80)
+        // fallback screenshot if no explicit shot was taken, or the screen the test failed on (LUL-80)
         nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
         MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped(); XCUIDevice.shared.orientation = .portrait }
         super.tearDown()

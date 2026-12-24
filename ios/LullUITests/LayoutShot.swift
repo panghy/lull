@@ -6,8 +6,8 @@ private struct LayoutShotKey: Hashable, Sendable {
 }
 
 /// LUL-80: per-test tracking of whether an explicit layout shot was captured during the test body,
-/// so `tearDown()`'s `keepLayoutShotUnlessSkipped()` acts strictly as a fallback (e.g., on early failure)
-/// and never duplicates or overwrites an asserted screen with an unrelated end-of-test screen.
+/// so `tearDown()`'s `keepLayoutShotUnlessSkipped()` acts as a fallback when no explicit shot was taken
+/// (or captures the screen a test failed on) without duplicating shots on passing tests.
 @MainActor
 private enum LayoutShotTracker {
     private static var captured: Set<LayoutShotKey> = []
@@ -48,11 +48,13 @@ extension XCTestCase {
         add(a)
     }
 
-    /// For a layout class's tearDown: fallback shot if the test was neither skipped nor already captured via `keepLayoutShot(_:)`.
-    /// Always clears this test's tracking state on exit so state never leaks across tests.
+    /// For a layout class's tearDown: fallback shot if no explicit shot was taken (`"end"`),
+    /// or the screen the test failed on (`"failure"`), even after an earlier explicit shot.
+    /// Skipped tests capture nothing, and per-test tracking state is always cleared on exit.
     @MainActor func keepLayoutShotUnlessSkipped() {
         defer { LayoutShotTracker.clear(self) }
-        guard !(testRun?.hasBeenSkipped ?? false), !LayoutShotTracker.hasCaptured(self) else { return }
-        keepLayoutShot()
+        let failed = (testRun?.failureCount ?? 0) > 0 || (testRun?.unexpectedExceptionCount ?? 0) > 0
+        guard !(testRun?.hasBeenSkipped ?? false), failed || !LayoutShotTracker.hasCaptured(self) else { return }
+        keepLayoutShot(failed ? "failure" : "end")
     }
 }
