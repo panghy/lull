@@ -435,3 +435,64 @@ describe("LUL-99 bareTimes: clock times cardTimes cannot place (no AM/PM, 1-12)"
     expect(bareTimes(cardTimes("Wake Milo by 4:55 PM", "UTC", undefined, "h23"))).toBe(0);
   });
 });
+
+describe("LUL-128 cardTimes: a bare time before a list line is not a range", () => {
+  it.each([
+    // input, 12-hour, 24-hour
+    ["at 4:15\n- 1:00 PM lunch", "at 4:15\n- 1:00 PM lunch", "at 4:15\n- 13:00 lunch"],
+    ["at 4:15\n  - 1:00 PM lunch", "at 4:15\n  - 1:00 PM lunch", "at 4:15\n  - 13:00 lunch"],
+    ["at 4:15\n\t- 1:00 PM lunch", "at 4:15\n\t- 1:00 PM lunch", "at 4:15\n\t- 13:00 lunch"],
+    ["at 4:15\r\n- 1:00 PM lunch", "at 4:15\r\n- 1:00 PM lunch", "at 4:15\r\n- 13:00 lunch"],
+    ["at 4:15\n– 1:00 PM lunch", "at 4:15\n– 1:00 PM lunch", "at 4:15\n– 13:00 lunch"],
+    ["at 4:15\n— 1:00 PM lunch", "at 4:15\n— 1:00 PM lunch", "at 4:15\n— 13:00 lunch"],
+    ["at 4:15\n• 1:00 PM lunch", "at 4:15\n• 1:00 PM lunch", "at 4:15\n• 13:00 lunch"],
+    ["at 4:15\n  • 1:00 PM lunch", "at 4:15\n  • 1:00 PM lunch", "at 4:15\n  • 13:00 lunch"],
+    ["at 4:15\n* 1:00 PM lunch", "at 4:15\n* 1:00 PM lunch", "at 4:15\n* 13:00 lunch"],
+    ["at 4:15\n  * 1:00 PM lunch", "at 4:15\n  * 1:00 PM lunch", "at 4:15\n  * 13:00 lunch"],
+    ["at 4:15\n\t* 1:00 PM lunch", "at 4:15\n\t* 1:00 PM lunch", "at 4:15\n\t* 13:00 lunch"],
+    ["at **4:15**\n- 1:00 PM lunch", "at **4:15**\n- 1:00 PM lunch", "at **4:15**\n- 13:00 lunch"],
+    ["at 4:15\n- 1 PM lunch", "at 4:15\n- 1 PM lunch", "at 4:15\n- 13:00 lunch"],
+    ["from 4\n- 1:00 PM lunch", "from 4\n- 1:00 PM lunch", "from 4\n- 13:00 lunch"],
+  ])("list mark after bare time stays bare: %j", (input, h12, h23) => {
+    expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+
+  it("bareTimes counts a bare time before a list line as bare", () => {
+    expect(bareTimes("at 4:15\n- 1:00 PM lunch")).toBe(1);
+    expect(bareTimes("at 4:15\n  - 1:00 PM lunch")).toBe(1);
+    expect(bareTimes("at 4:15\n• 1:00 PM lunch")).toBe(1);
+    expect(bareTimes("at 4:15\n* 1:00 PM lunch")).toBe(1);
+  });
+
+  it.each([
+    ["7:00 to\n7:30 PM", "7:00 to\n7:30 PM", "19:00 to\n19:30"],
+    ["7:00 until\n7:30 PM", "7:00 until\n7:30 PM", "19:00 until\n19:30"],
+    ["7:00 and\n7:30 PM", "7:00 and\n7:30 PM", "19:00 and\n19:30"],
+    ["7:00 through\n7:30 PM", "7:00 through\n7:30 PM", "19:00 through\n19:30"],
+  ])("real range across a line end joined by a word still shares the half: %j", (input, h12, h23) => {
+    expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+    expect(bareTimes(input)).toBe(0);
+  });
+
+  it.each([
+    ["7:00–7:30 PM", "7:00–7:30 PM", "19:00–19:30"],
+    ["7:00-7:30 PM", "7:00-7:30 PM", "19:00-19:30"],
+    ["7:00 - 7:30 PM", "7:00 - 7:30 PM", "19:00 - 19:30"],
+    ["7:00—7:30 PM", "7:00—7:30 PM", "19:00—19:30"],
+  ])("inline range is unchanged: %j", (input, h12, h23) => {
+    expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+    expect(bareTimes(input)).toBe(0);
+  });
+
+  it.each([
+    ["at 4:15 AM\n- 1:00 PM lunch", "at 4:15 AM\n- 1:00 PM lunch", "at 04:15\n- 13:00 lunch"],
+    ["at 4:15 PM\n- 1:00 AM feed", "at 4:15 PM\n- 1:00 AM feed", "at 16:15\n- 01:00 feed"],
+    ["at 4:15 PM\n- 1:00 PM lunch", "at 4:15 PM\n- 1:00 PM lunch", "at 16:15\n- 13:00 lunch"],
+  ])("a time that already had AM/PM never changes its half: %j", (input, h12, h23) => {
+    expect(cardTimes(input, TZ, undefined, "h12")).toBe(h12);
+    expect(cardTimes(input, TZ, undefined, "h23")).toBe(h23);
+  });
+});
