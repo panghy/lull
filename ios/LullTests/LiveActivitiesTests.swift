@@ -157,7 +157,8 @@ import SwiftUI
         XCTAssertEqual(p.pills[1].request.point, "must_wake_by", "Awake's waking_now answers the same prompt")
         XCTAssertEqual(p.track, .solid); XCTAssertNil(p.track.bar, "LUL-79: no bounded end, no bar")
         XCTAssertEqual(p.islandTrack, .halo)
-        XCTAssertEqual(p.clock, .countUp(from: start))
+        XCTAssertEqual(p.clock, .countUp(from: t(15)), "LUL-138: counts up from must-wake, not sleep start")
+        XCTAssertEqual(p.clockSuffix, "late")
 
         var over = base(.putDownOverdue); over.planRowId = "nap-3"; over.isBedtime = true; over.targetKind = "nap_overdue"; over.targetTimeAt = sec(t(19))
         p = LullActivityPresentation(babyId: "b", style: .full, state: over, calendar: cal)
@@ -2056,7 +2057,7 @@ import SwiftUI
         let n = now.timeIntervalSince1970
         let anchor: Double
         if let a = s.windowStartAt, let b = s.windowEndAt { anchor = a + (b - a) * 0.4 }
-        else if s.phaseKind == .feedDue || s.phaseKind == .putDownOverdue, let t = s.targetTimeAt { anchor = t + 360 }
+        else if s.phaseKind == .feedDue || s.phaseKind == .putDownOverdue || s.phaseKind == .napMustWake, let t = s.targetTimeAt { anchor = t + 360 }
         else if let st = s.startedAt { anchor = st + 35 * 60 }
         else { anchor = (s.targetTimeAt ?? n) + 360 }
         let d = n - anchor

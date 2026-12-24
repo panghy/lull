@@ -393,7 +393,8 @@ struct RingCentre: Equatable {
     var spoken: String {
         guard let seconds else { return label }
         if isOverdue {
-            return HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late") + (chipSpoken.map { ", \($0)" } ?? "")
+            let lead = seconds < 60 ? "\(label), due now" : HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late")
+            return lead + (chipSpoken.map { ", \($0)" } ?? "")
         }
         // LUL-70: the elapsed pill, read after the centre as its own sentence ("… Awake for 2 hours 5 minutes.")
         let pill = chipIsElapsed ? (chipSpoken.map { " \($0)." } ?? "") : ""
