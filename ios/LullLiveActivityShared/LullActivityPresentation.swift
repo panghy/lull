@@ -83,6 +83,8 @@ nonisolated struct LullActivityPresentation: Equatable {
     var symbol: String
     var tint: Tint
     var clock: Clock
+    /// LUL-138: optional qualifier drawn inline beside a count-up timer (`"late"` when past must-wake).
+    var clockSuffix: String?
     var targetLabel: String?
     /// Shorter target line (volume or start side dropped, time kept) when width is tight on the Lock Screen (LUL-136/137).
     var targetLabelFallback: String?
@@ -125,6 +127,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         badge = s.localFeedPausedSec != nil && phase == .feedBreast ? "Paused" : nil
         asleepSince = phase == .feedBreast || phase.isFeedPrompt ? s.asleepSince : nil
         clock = Self.clock(phase, s)
+        clockSuffix = Self.clockSuffix(phase, s, clock: clock)
         // LUL-79: "… in" only beside a number; with nothing to count to, "… soon"
         if clock == .none { phaseLabel = Self.withoutNumber(phaseLabel) }
         targetLabel = Self.targetLabel(phase, s, style: style, calendar: calendar, includeSide: includeSide)
@@ -170,6 +173,8 @@ nonisolated struct LullActivityPresentation: Equatable {
     /// (LUL-53's), nor for a feed during a sleep, which keeps "Asleep · <timer>".
     static func elapsed(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, now: Date) -> Elapsed? {
         if p.isSleep {
+            // LUL-138: past must-wake keeps the status line clean ("Was due <time>") instead of prepending "Asleep ...".
+            guard p != .napMustWake else { return nil }
             // capped at 24 hours (awake is capped at 18 by the projection and the server)
             guard let start = s.startedDate, now.timeIntervalSince(start) <= Fmt.asleepMax else { return nil }
             return Elapsed(word: "Asleep", since: start)
@@ -257,6 +262,10 @@ nonisolated struct LullActivityPresentation: Equatable {
         default: break
         }
         switch p {
+        case .napMustWake:
+            // LUL-138: past must-wake (nap or morning wake), count up from the must-wake time rather than sleep start.
+            if let target { return .countUp(from: target) }
+            if let started = s.startedDate { return .countUp(from: started) }
         case .putDownIdeal, .putDownOverdue, .feedDue, .feedOverdue:
             // due: how long since it was due (the target is the ideal or likely time)
             if let target { return .countUp(from: target) }
@@ -264,6 +273,12 @@ nonisolated struct LullActivityPresentation: Equatable {
             if let started = s.startedDate { return .countUp(from: started) }
         }
         return .none
+    }
+
+    /// LUL-138: past must-wake (nap or morning wake) with a server/plan must-wake time, qualify the live count-up timer with `"late"`.
+    static func clockSuffix(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, clock: Clock) -> String? {
+        guard p == .napMustWake, s.targetDate != nil, case .countUp = clock else { return nil }
+        return "late"
     }
 
     /// LUL-136: only `"left"` or `"right"` (allowlisted), and never on a bottle or state with a volume.
@@ -448,8 +463,13 @@ nonisolated struct LullActivityPresentation: Equatable {
             let lead = label.hasSuffix(" in") ? label : label + " in"
             parts.append("\(lead) \(minutes(to.timeIntervalSince(now)))")
         case .countUp(let from):
-            let since = minutes(now.timeIntervalSince(from))
-            parts.append([.putDownOverdue, .putDownIdeal, .feedDue, .feedOverdue].contains(phase) ? "\(label), due \(since) ago" : "\(label) for \(since)")
+            let elapsed = now.timeIntervalSince(from)
+            if phase == .napMustWake, s.targetDate != nil {
+                parts.append("\(label), \(latePhrase(elapsed))")
+            } else {
+                let since = minutes(elapsed)
+                parts.append([.putDownOverdue, .putDownIdeal, .feedDue, .feedOverdue].contains(phase) ? "\(label), due \(since) ago" : "\(label) for \(since)")
+            }
         case .paused(let seconds): parts.append("\(label), paused at \(minutes(TimeInterval(seconds)))")
         case .none: parts.append(label)
         }
@@ -468,7 +488,22 @@ nonisolated struct LullActivityPresentation: Equatable {
             }
         } else if let target { parts.append(target) }
         if let since = s.asleepSince, phase == .feedBreast || phase.isFeedPrompt { parts.append("asleep since \(Fmt.clockAmPm(since, calendar: calendar))") }
-        return parts.joined(separator: ", ")
+        let joined = parts.joined(separator: ", ")
+        if phase == .napMustWake, s.targetDate != nil {
+            return joined + "."
+        }
+        return joined
+    }
+
+    /// LUL-138: spoken late phrase past must-wake. Under 60 s speaks `"due now"` (never `"0 minutes late"` or `"under a minute late"`);
+    /// from 60 s onward uses whole elapsed minutes rounded down to match the live timer and Home (`RingCentre.overdue`).
+    static func latePhrase(_ seconds: TimeInterval) -> String {
+        let m = Int(max(0, seconds) / 60)
+        if m < 1 { return "due now" }
+        if m < 60 { return m == 1 ? "1 minute late" : "\(m) minutes late" }
+        let h = m / 60, r = m % 60
+        let hours = h == 1 ? "1 hour" : "\(h) hours"
+        return r == 0 ? "\(hours) late" : "\(hours) \(r) minute\(r == 1 ? "" : "s") late"
     }
 
     /// "45 minutes", "1 hour 5 minutes", "under a minute".

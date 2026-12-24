@@ -35,11 +35,18 @@ struct LullLiveActivityWidget: Widget {
                     .accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    LullActivityClockText(clock: p.undo == nil ? p.clock : .none, countdownFrom: p.track.lowerBound)
+                    LullActivityClockText(
+                        clock: p.undo == nil ? p.clock : .none,
+                        countdownFrom: p.track.lowerBound,
+                        suffix: p.undo == nil ? p.clockSuffix : nil,
+                        suffixFont: LullActivityFont.ui(12, .semibold, relativeTo: .caption)
+                    )
                         .font(LullActivityFont.display(20, .semibold))
                         .foregroundStyle(p.tint.color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 96, alignment: .trailing)
+                        .frame(maxWidth: p.undo == nil && p.clockSuffix != nil ? 120 : 96, alignment: .trailing)
                         .padding(.trailing, 4)
                         .accessibilityHidden(true)
                 }

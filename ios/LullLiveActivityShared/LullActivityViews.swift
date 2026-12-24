@@ -33,13 +33,25 @@ struct LullActivityClockText: View {
     let clock: LullActivityPresentation.Clock
     /// The start of the countdown's range (the bar's), so the text does not reserve room for hours it will never show.
     var countdownFrom: Date?
+    /// LUL-138: optional qualifier drawn inline beside a count-up timer (e.g. `"late"` past must-wake).
+    var suffix: String? = nil
+    /// Optional font for `suffix` so e.g. `"6:00 late"` pairs Inter with Fraunces digits.
+    var suffixFont: Font? = nil
     /// How long a count-up runs before it stops: a whole night's sleep (the projection keeps a night's sleep for 18 hours).
     static let countUpSpan: TimeInterval = 18 * 3600
+    /// How long a late count-up runs: under ten hours (`0:00:00` max width, exceeding `activeStale` and `morningOverrun`).
+    nonisolated static let lateCountUpSpan: TimeInterval = 10 * 3600 - 1
 
     var body: some View {
         switch clock {
         case .countUp(let from):
-            Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
+            if let suffix {
+                let suffixView = suffixFont.map { Text(" " + suffix).font($0) } ?? Text(" " + suffix)
+                (Text(timerInterval: from...from.addingTimeInterval(Self.lateCountUpSpan), countsDown: false) + suffixView)
+                    .monospacedDigit()
+            } else {
+                Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
+            }
         case .countDown(let to):
             Text(timerInterval: min(countdownFrom ?? to.addingTimeInterval(-2 * 3600), to)...to, countsDown: true).monospacedDigit()
         case .paused(let seconds):
@@ -216,12 +228,17 @@ struct LullLockScreenCard: View {
                 Text(badge).font(LullActivityFont.ui(11, .semibold)).foregroundStyle(LullPalette.onAccent)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(p.tint.color))
             }
-            LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+            LullActivityClockText(
+                clock: p.clock,
+                countdownFrom: p.track.lowerBound,
+                suffix: p.clockSuffix,
+                suffixFont: LullActivityFont.ui(15, .semibold, relativeTo: .subheadline)
+            )
                 .font(LullActivityFont.display(28, .semibold, relativeTo: .title))
                 .foregroundStyle(p.clockColor)
                 .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                .frame(maxWidth: alignment == .leading ? .infinity : 140, alignment: alignment)
+                .frame(maxWidth: alignment == .leading ? .infinity : (p.clockSuffix != nil ? 175 : 140), alignment: alignment)
         }
         .accessibilityHidden(true)
     }
@@ -493,7 +510,10 @@ struct LullIslandCompactLeading: View {
 struct LullIslandTimerText: View {
     let timer: LullActivityPresentation.IslandTimer
     var now: Date = Date()
+    /// LUL-138: optional qualifier drawn inline beside a count-up timer (e.g. `"late"` past must-wake).
+    var suffix: String? = nil
     static let font = Font.system(size: 13, weight: .semibold, design: .rounded)
+    static let suffixFont = Font.system(size: 10, weight: .semibold, design: .rounded)
     /// The widest the timer reads (under ten hours): the slot's width at 1 h+.
     nonisolated static let widest = "0:00:00"
     /// The widest the timer reads under an hour: the slot's width for mm:ss.
@@ -503,10 +523,20 @@ struct LullIslandTimerText: View {
 
     var body: some View {
         ZStack(alignment: .center) {
-            Text(Self.placeholder(for: timer, now: now)).hidden()
+            let basePlaceholder = Text(Self.placeholder(for: timer, now: now))
+            if let suffix, case .countUp = timer {
+                (basePlaceholder + Text(" " + suffix).font(Self.suffixFont)).hidden()
+            } else {
+                basePlaceholder.hidden()
+            }
             switch timer {
             case .countUp(let from):
-                Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false)
+                if let suffix {
+                    Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false)
+                        + Text(" " + suffix).font(Self.suffixFont)
+                } else {
+                    Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false)
+                }
             case .countDown(let to):
                 Text(timerInterval: Self.countdownRange(to: to, now: now), countsDown: true)
             case .paused(let seconds):
@@ -518,7 +548,7 @@ struct LullIslandTimerText: View {
         .font(Self.font)
         .monospacedDigit()
         .lineLimit(1)
-        .minimumScaleFactor(0.75)
+        .minimumScaleFactor(suffix == nil ? 0.75 : 0.65)
         .multilineTextAlignment(.center)
     }
 
@@ -551,7 +581,7 @@ struct LullIslandCompactTrailing: View {
             if p.undo != nil {
                 Text("Undo").font(LullIslandTimerText.font).lineLimit(1).minimumScaleFactor(0.75)
             } else {
-                LullIslandTimerText(timer: p.islandTimer)
+                LullIslandTimerText(timer: p.islandTimer, suffix: p.clockSuffix)
             }
         }
         .foregroundStyle(p.tint.color)
