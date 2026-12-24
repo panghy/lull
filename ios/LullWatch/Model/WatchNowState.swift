@@ -45,11 +45,24 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     /// A nap or bedtime countdown inside its cue window (from `cueFrom`). LUL-79: the words stay "Nap in" / "Bedtime in"; the Watch face,
     /// which shows no number, says "Nap soon" / "Bedtime soon" from here.
     var inCueZone = false
+    /// LUL-134: structured target kind for the unified Watch `Now` calm stack.
+    enum NextTargetKind: Equatable, Sendable { case nap, bedtime, feed, dreamFeed, wake, nextNightFeed }
+
     /// LUL-111: populated while in under-8w segmented night mode so the Watch ring draws a faint night band with hollow planned and filled logged markers.
     var segmentedNightBand: SegmentedNightBand? = nil
     /// LUL-134: small label directly under the big number in `"Feed now"` / `"Dream feed now"` so the count-up is never unlabelled:
     /// `"since feed"` when counting from the last logged feed, or `"awake"` (or `"asleep"` while asleep) in the fallback.
     var clockLabel: String? = nil
+    /// LUL-134: structured next-event kind and timestamp for the Watch `Now` calm stack.
+    var nextTargetKind: NextTargetKind? = nil
+    var nextTargetAt: Date? = nil
+    /// LUL-134/137: predicted bottle volume in ml (only when bottle history qualifies and feed is not breast).
+    var predictedFeedMl: Int? = nil
+    var volumeUnit: VolumeUnit = .ml
+    /// LUL-134: allowlisted active nursing side (`"left"` or `"right"`) for `"12:34 · left side"`.
+    var nursingSide: String? = nil
+    /// LUL-134/136: allowlisted start side (`"left"` or `"right"`) shown on the Breast tile (never in the hero).
+    var suggestedStartSide: String? = nil
 
     var isAsleep: Bool { mode == .asleep }
 
@@ -111,6 +124,11 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             let shown = LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: word, since: since), clock: s.clock)
             s.elapsedSince = shown.map { min($0.since, now) }; s.elapsedWord = shown?.word
         }
+        // LUL-134/136: start side lives on the Breast tile across all non-nursing states (nil for formula/pumped-only or >24h)
+        s.volumeUnit = unit
+        if s.mode != .nursing && (feedingTypes.isEmpty || feedingTypes.contains("breast")) {
+            s.suggestedStartSide = Self.suggestedStartSide(events: live, now: now)
+        }
         return s
     }
 
@@ -138,7 +156,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             let side = validatedSide(f.payload["sides"]?.arrayValue?.last?.stringValue ?? f.text("side"))
             return WatchNowState(mode: .nursing, phaseLabel: side.map { "Feeding · " + $0.capitalized } ?? "Feeding", symbol: "drop.fill", tint: .mint,
                                  clock: .countUp(from: f.startAt), track: .solid, subline: "Started " + WatchFmt.short(f.startAt), isOverdue: false,
-                                 openSleepId: nil, openFeedId: f.id)
+                                 openSleepId: nil, openFeedId: f.id, nursingSide: side)
         }
 
         let elapsed: LullActivityPresentation.Clock = lastWake.map { .countUp(from: $0) } ?? .none
@@ -153,12 +171,14 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             if now >= downBy {
                 return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime overdue" : "Nap overdue", symbol: "clock.fill", tint: .overdue,
                                      clock: .countUp(from: downBy), track: .solid,
-                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed,
+                                     nextTargetKind: bed ? .bedtime : .nap, nextTargetAt: downBy)
             }
             if now >= ideal {
                 return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime now" : "Nap now", symbol: "moon.stars.fill", tint: .sand,
                                      clock: .countDown(to: downBy), track: progress(to: downBy),
-                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed,
+                                     nextTargetKind: bed ? .bedtime : .nap, nextTargetAt: downBy)
             }
         }
 
@@ -182,10 +202,11 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let awakeFeedNight = Self.isAwakeFeedNight(plan: plan, live: live, now: now, calendar: calendar)
         if let due = feeds.last(where: \.isDueNow) {
             let sub = feedSublines(due, unit: unit, due: true, calendar: calendar)
+            let dueKind: NextTargetKind = due.isDreamFeed ? .dreamFeed : .feed
             if due.isOverdue {
                 return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .overdue, clock: .countUp(from: due.likely), track: .solid,
                                      subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed,
-                                     segmentedNightBand: awakeBand)
+                                     segmentedNightBand: awakeBand, nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl, volumeUnit: unit)
             }
             let feedClock: LullActivityPresentation.Clock
             let clockLabel: String?
@@ -201,26 +222,28 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             }
             return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .sand, clock: feedClock, track: .solid,
                                  subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed,
-                                 segmentedNightBand: awakeBand, clockLabel: clockLabel)
+                                 segmentedNightBand: awakeBand, clockLabel: clockLabel, nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl, volumeUnit: unit)
         }
 
         // 3. Within the hour, the soonest countdown; a tie goes to the sleep
         let upcoming = feeds.filter { !$0.isDueNow }.sorted { $0.likely < $1.likely }
         let feedSoon = upcoming.first { $0.likely > now && $0.likely.timeIntervalSince(now) <= 3600 }
         if let f = feedSoon, ideal.map({ f.likely < $0 }) ?? true {
+            let kind: NextTargetKind = f.isDreamFeed ? .dreamFeed : .feed
             if awakeSegmented, let nf = awakeNextNightFeed {
                 return WatchNowState(mode: .awake, phaseLabel: f.isDreamFeed ? "Dream feed in" : "Feed in", symbol: "drop.fill", tint: .sun,
                                      clock: .countDown(to: f.likely), track: progress(to: f.likely),
                                      subline: SegmentedNight.nextFeedText(at: nf.likely, calendar: calendar),
                                      sublineFallback: nil,
                                      spokenSubline: SegmentedNight.nextFeedSpoken(at: nf.likely, calendar: calendar),
-                                     isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed, segmentedNightBand: awakeBand)
+                                     isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed, segmentedNightBand: awakeBand,
+                                     nextTargetKind: kind, nextTargetAt: f.likely, predictedFeedMl: f.amountMl, volumeUnit: unit)
             }
             let sub = feedSublines(f, unit: unit, due: false, omitFeedPrefix: true, calendar: calendar)
             return WatchNowState(mode: .awake, phaseLabel: f.isDreamFeed ? "Dream feed in" : "Feed in", symbol: "drop.fill", tint: .sun,
                                  clock: .countDown(to: f.likely), track: progress(to: f.likely),
                                  subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed,
-                                 segmentedNightBand: awakeBand)
+                                 segmentedNightBand: awakeBand, nextTargetKind: kind, nextTargetAt: f.likely, predictedFeedMl: f.amountMl, volumeUnit: unit)
         }
         if let row = sleepRow, let ideal, ideal.timeIntervalSince(now) <= 3600 {
             // LUL-79: "Nap in" / "Bedtime in" beside the countdown either side of cueFrom; the cue window (the same boundary as the Live
@@ -229,7 +252,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime in" : "Nap in", symbol: "moon.stars.fill", tint: .sun,
                                  clock: .countDown(to: ideal), track: progress(to: ideal),
                                  subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed,
-                                 inCueZone: now >= cueFrom, segmentedNightBand: awakeBand)
+                                 inCueZone: now >= cueFrom, segmentedNightBand: awakeBand,
+                                 nextTargetKind: bed ? .bedtime : .nap, nextTargetAt: ideal)
         }
 
         // 4. Nothing within the hour: how long the baby has been awake (0:00 right after "Woke up"), and what is planned next
@@ -237,19 +261,26 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let subline: String?
         var sublineFallback: String? = nil
         var spokenSubline: String? = nil
+        var nextKind: NextTargetKind? = nil
+        var nextAt: Date? = nil
         if awakeSegmented, let nf = awakeNextNightFeed {
             subline = SegmentedNight.nextFeedText(at: nf.likely, calendar: calendar)
             spokenSubline = SegmentedNight.nextFeedSpoken(at: nf.likely, calendar: calendar)
+            nextKind = .nextNightFeed; nextAt = nf.likely
         } else if let f = nextFeed, ideal.map({ f.likely < $0 }) ?? true {
             let sub = feedSublines(f, unit: unit, due: false, calendar: calendar)
             subline = sub.full; sublineFallback = sub.fallback; spokenSubline = sub.spoken
+            nextKind = f.isDreamFeed ? .dreamFeed : .feed; nextAt = f.likely
         }
-        else if let ideal { subline = (bed ? "bed " : "nap ") + WatchFmt.short(ideal) }
+        else if let ideal {
+            subline = (bed ? "bed " : "nap ") + WatchFmt.short(ideal)
+            nextKind = bed ? .bedtime : .nap; nextAt = ideal
+        }
         else { subline = nil }
         return WatchNowState(mode: .awake, phaseLabel: "Awake", symbol: "sun.max.fill", tint: .sun, clock: elapsed,
                              track: ideal.map(progress(to:)) ?? .solid, subline: subline, sublineFallback: sublineFallback,
                              spokenSubline: spokenSubline, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed,
-                             segmentedNightBand: awakeBand)
+                             segmentedNightBand: awakeBand, nextTargetKind: nextKind, nextTargetAt: nextAt)
     }
 
     private static func buildSegmentedNightBand(live: [EventDTO], plan: PlanDTO?, nightStart: Date, nightEnd: Date, now: Date,
@@ -313,24 +344,27 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let wakeTarget = wakeBy ?? mustWake
         func make(_ label: String, _ symbol: String, _ tint: LullActivityPresentation.Tint, overdue: Bool = false, clock: LullActivityPresentation.Clock,
                   track: LullActivityPresentation.Track = .solid, subline: String?, sublineFallback: String? = nil, spokenSubline: String? = nil,
-                  clockLabel: String? = nil) -> WatchNowState {
+                  clockLabel: String? = nil, nextTargetKind: NextTargetKind? = nil, nextTargetAt: Date? = nil, predictedFeedMl: Int? = nil) -> WatchNowState {
             WatchNowState(mode: .asleep, phaseLabel: label, symbol: symbol, tint: tint, clock: clock, track: track,
                           subline: subline, sublineFallback: sublineFallback, spokenSubline: spokenSubline,
                           isOverdue: overdue, openSleepId: s.id, openFeedId: openFeedId, segmentedNightBand: segBand,
-                          clockLabel: clockLabel)
+                          clockLabel: clockLabel, nextTargetKind: nextTargetKind, nextTargetAt: nextTargetAt,
+                          predictedFeedMl: predictedFeedMl, volumeUnit: unit)
         }
         func wakeBySubline(_ d: Date) -> String { "wake by " + WatchFmt.short(d) }
 
         // 1. Past the must-wake time (for the morning overrun)
         if let mustWake, now >= mustWake {
-            return make("Wake now", "sun.horizon.fill", .overdue, overdue: true, clock: .countUp(from: mustWake), subline: wakeBySubline(mustWake))
+            return make("Wake now", "sun.horizon.fill", .overdue, overdue: true, clock: .countUp(from: mustWake), subline: wakeBySubline(mustWake),
+                        nextTargetKind: .wake, nextTargetAt: mustWake)
         }
         // 2. Past the should-wake time
         if let wakeBy, now >= wakeBy {
             let must = mustWake.flatMap { $0 > now ? $0 : nil }
             // LUL-54: counts down to the must-wake, as the Live Activity does, over its ideal → must bar; with no must-wake, how long it has slept
             return make("Time to wake", "sun.horizon.fill", .sand, clock: must.map { .countDown(to: $0) } ?? .countUp(from: s.startAt),
-                        track: timeToWakeTrack(idealWake: wakeBy, mustWake: must), subline: (mustWake ?? wakeBy).map(wakeBySubline))
+                        track: timeToWakeTrack(idealWake: wakeBy, mustWake: must), subline: (mustWake ?? wakeBy).map(wakeBySubline),
+                        nextTargetKind: .wake, nextTargetAt: mustWake ?? wakeBy)
         }
         // 3. A night feed (in segmented mode) or dream feed that is due: only in the night's sleep (a 9 AM nap never says "dream feed 10:30p")
         let dueSource = isSegmented
@@ -339,9 +373,11 @@ nonisolated struct WatchNowState: Equatable, Sendable {
                              unit: unit, feedingTypes: feedingTypes).filter(\.isDreamFeed)
         if let due = dueSource.last(where: \.isDueNow) {
             let sub = feedSublines(due, unit: unit, due: true, calendar: calendar)
+            let dueKind: NextTargetKind = due.isDreamFeed ? .dreamFeed : .feed
             if due.isOverdue {
                 return make(due.dueLabel, "drop.fill", .overdue, overdue: true, clock: .countUp(from: due.likely),
-                            subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
+                            subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken,
+                            nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl)
             }
             let feedClock: LullActivityPresentation.Clock
             let clockLabel: String
@@ -354,7 +390,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             }
             return make(due.dueLabel, "drop.fill", .sand, clock: feedClock,
                         subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken,
-                        clockLabel: clockLabel)
+                        clockLabel: clockLabel, nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl)
         }
         // 4. Within the hour, the soonest countdown; a tie goes to the wake
         let wakeSoon = wakeTarget.flatMap { $0 > now && $0.timeIntervalSince(now) <= 3600 ? $0 : nil }
@@ -362,15 +398,18 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             let text = SegmentedNight.nextFeedText(at: f.likely, calendar: calendar)
             let spoken = SegmentedNight.nextFeedSpoken(at: f.likely, calendar: calendar)
             if let wakeTarget, let w = wakeSoon, w <= f.likely {
-                return make("Wake in", "sun.horizon.fill", .lavender, clock: .countDown(to: w), track: .progress(s.startAt...w), subline: wakeBySubline(wakeTarget))
+                return make("Wake in", "sun.horizon.fill", .lavender, clock: .countDown(to: w), track: .progress(s.startAt...w), subline: wakeBySubline(wakeTarget),
+                            nextTargetKind: .wake, nextTargetAt: wakeTarget)
             }
             if f.likely.timeIntervalSince(now) <= 3600 {
                 return make(f.isDreamFeed ? "Dream feed in" : "Feed in", "drop.fill", .mint, clock: .countDown(to: f.likely),
                             track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid,
-                            subline: text, spokenSubline: spoken)
+                            subline: text, spokenSubline: spoken,
+                            nextTargetKind: f.isDreamFeed ? .dreamFeed : .feed, nextTargetAt: f.likely, predictedFeedMl: f.amountMl)
             }
             return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
-                        track: .solid, subline: text, spokenSubline: spoken)
+                        track: .solid, subline: text, spokenSubline: spoken,
+                        nextTargetKind: .nextNightFeed, nextTargetAt: f.likely)
         }
         let dreams = dueSource.filter(\.isDreamFeed)
         let nextDream = dreams.filter { !$0.isDueNow && $0.likely > now }.min { $0.likely < $1.likely }
@@ -379,20 +418,24 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             let sub = feedSublines(f, unit: unit, due: false, calendar: calendar)
             return make("Dream feed in", "drop.fill", .mint, clock: .countDown(to: f.likely),
                         track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid,
-                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
+                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken,
+                        nextTargetKind: .dreamFeed, nextTargetAt: f.likely, predictedFeedMl: f.amountMl)
         }
         if let wakeTarget, let w = wakeSoon {
-            return make("Wake in", "sun.horizon.fill", .lavender, clock: .countDown(to: w), track: .progress(s.startAt...w), subline: wakeBySubline(wakeTarget))
+            return make("Wake in", "sun.horizon.fill", .lavender, clock: .countDown(to: w), track: .progress(s.startAt...w), subline: wakeBySubline(wakeTarget),
+                        nextTargetKind: .wake, nextTargetAt: wakeTarget)
         }
         // 5. Otherwise how long, and the soonest thing ahead
         if let f = nextDream, wakeTarget.map({ f.likely < $0 }) ?? true {
             let sub = feedSublines(f, unit: unit, due: false, calendar: calendar)
             return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
                         track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid,
-                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken)
+                        subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken,
+                        nextTargetKind: .dreamFeed, nextTargetAt: f.likely)
         }
         return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
-                    track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline))
+                    track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline),
+                    nextTargetKind: wakeTarget != nil ? .wake : nil, nextTargetAt: wakeTarget)
     }
 
     /// LUL-53 (CISO): the only sides a label may name: "left" or "right" (trimmed, any case); anything else (both, a typo, free text) is nil, so the
