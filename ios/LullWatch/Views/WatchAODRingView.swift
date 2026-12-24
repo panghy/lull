@@ -15,6 +15,12 @@ struct WatchAODRingView: View {
     static func textBlockSide(diameter d: CGFloat, compact: Bool) -> CGFloat { (d - 2 * lineWidth(compact: compact)) * textInset }
     /// How far the label, the timer and the subline may shrink before anything truncates.
     static let minimumTextScale: CGFloat = 0.5
+    /// LUL-134: timer numeral size on AOD (slightly tighter when paired with `"since feed"` / `"awake"` under it).
+    static func timerFontSize(compact: Bool, hasTimerLabel: Bool = false) -> CGFloat {
+        hasTimerLabel ? (compact ? 25 : 29) : (compact ? 30 : 34)
+    }
+    /// LUL-134: small label size directly under the AOD timer (`"since feed"` / `"awake"`).
+    static func timerLabelFontSize(compact: Bool) -> CGFloat { compact ? 10.5 : 11.5 }
 
     var body: some View {
         GeometryReader { g in
@@ -28,9 +34,15 @@ struct WatchAODRingView: View {
                         // TF45: at the largest text sizes the label keeps its lines; the subline gives way first
                         .layoutPriority(1)
                     Text(model.timer)
-                        .font(.system(size: compact ? 30 : 34, weight: .bold, design: .rounded)).monospacedDigit()
+                        .font(.system(size: Self.timerFontSize(compact: compact, hasTimerLabel: model.timerLabel != nil), weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(model.overdue ? LullPalette.overdue : LullPalette.text)
                         .lineLimit(1).minimumScaleFactor(Self.minimumTextScale)
+                    if let timerLabel = model.timerLabel {
+                        Text(timerLabel)
+                            .font(LullActivityFont.ui(Self.timerLabelFontSize(compact: compact), .medium, relativeTo: .caption2))
+                            .foregroundStyle(LullPalette.dim)
+                            .lineLimit(1).minimumScaleFactor(Self.minimumTextScale)
+                    }
                     if let sub = model.subline {
                         Text(sub)
                             .font(LullActivityFont.ui(compact ? 12 : 13, .medium)).foregroundStyle(LullPalette.dim)

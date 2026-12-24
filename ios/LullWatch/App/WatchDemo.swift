@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// Debug builds only: `LULL_WATCH_DEMO=<scenario>` fills the Watch with made-up data and no network, so each screen can be looked at (and
-/// photographed) in the simulator. Scenarios: awake (cue zone), precue, nap, overdue, night (asleep overnight), hold (mid-hold), holdhint (quick-tap cue), wakein, timetowake, dreamfeed, dreamoverdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect.
+/// photographed) in the simulator. Scenarios: awake (cue zone), precue, nap, overdue, night (asleep overnight), hold (mid-hold), holdhint (quick-tap cue), wakein, timetowake, dreamfeed, dreamoverdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect, feednow, feednowfallback.
 /// LUL-53: asleeplong (asleep 1 h 26 m, wake ahead), feedin, bedtimein, noplan (awake, no plan), nursingright, nursingnoside (no side), breastrunright (the breast sheet on the right), and
 /// `LULL_WATCH_AOD=1` for the wrist-down look on any scenario. The baby is always the made-up "Arden" (CISO: mock data only).
 enum WatchDemo {
@@ -109,6 +109,19 @@ enum WatchDemo {
             rows.append(PlanRow(id: "f1", kind: PlanKind.feed, earliest: now.addingTimeInterval(10 * 60), likely: now.addingTimeInterval(25 * 60),
                                 latest: now.addingTimeInterval(45 * 60), hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil))
             snap.plans[arden.id] = PlanUpdate(plan: PlanDTO(rows: rows))
+        case "feednow", "feednowfallback":
+            // LUL-134: Feed now counting 2h 40m since last feed ("since feed"), or fallback awake 1h 15m ("awake") with no last feed
+            var feedEvents = [ev(EventKind.sleep, 135, end: 75, payload: ["location": "crib"])]
+            if scenario == "feednow" {
+                let fedAt = now.addingTimeInterval(-160 * 60)
+                feedEvents.append(EventDTO(id: UUID().uuidString, type: EventKind.bottle, start: fedAt, end: fedAt,
+                                           payload: ["takenMl": 120, "milk": "formula"], source: "tap", updatedAt: fedAt))
+            }
+            events = feedEvents
+            var rows = plan(likely: 90 * 60, latest: 110 * 60).plan?.rows ?? []
+            rows.append(PlanRow(id: "f-due", kind: PlanKind.feed, earliest: now.addingTimeInterval(-15 * 60), likely: now.addingTimeInterval(-5 * 60),
+                                latest: now.addingTimeInterval(15 * 60), hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil))
+            snap.plans[arden.id] = PlanUpdate(plan: PlanDTO(rows: rows, createdAt: now))
         case "bedtimein":
             events = [ev(EventKind.sleep, 200, end: 150, payload: ["location": "crib"])]
             snap.plans[arden.id] = plan(likely: 40 * 60, latest: 60 * 60, kind: PlanKind.bedtime)
