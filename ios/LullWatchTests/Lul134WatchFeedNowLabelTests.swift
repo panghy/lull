@@ -401,11 +401,13 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
         let awakeNap = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
                                                                            plan: PlanDTO(rows: [napFar]), now: now, calendar: cal),
                                               now: now, calendar: cal)
+        let nbsp = WatchNowCalmStack.nbsp
         XCTAssertEqual(awakeNap.title, "Awake")
         XCTAssertEqual(awakeNap.tint, .sun)
-        XCTAssertEqual(awakeNap.line2, .emphasisThenMuted(emphasis: "1h 15m", muted: " · nap ~11:35"))
-        XCTAssertEqual(awakeNap.line2Text(at: now), "1h 15m · nap ~11:35")
+        XCTAssertEqual(awakeNap.line2, .emphasisThenMuted(emphasis: "1h 15m", muted: " · nap\(nbsp)~11:35"))
+        XCTAssertEqual(awakeNap.line2Text(at: now), "1h 15m · nap\(nbsp)~11:35")
         XCTAssertEqual(awakeNap.spoken, "Awake, 1 hour 15 minutes, nap around 11:35 AM.")
+        XCTAssertFalse(awakeNap.spoken.contains(nbsp), "VoiceOver uses plain spaces")
         XCTAssertFalse(awakeNap.showsBar, "Awake never draws a progress bar on Watch Now")
 
         let awakeNoPlan = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
@@ -417,7 +419,7 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
 
         let awakeNoWake = WatchNowCalmStack.from(state: WatchNowState.compute(events: [], plan: PlanDTO(rows: [napFar]), now: now, calendar: cal),
                                                  now: now, calendar: cal)
-        XCTAssertEqual(awakeNoWake.line2, .mutedOnly("nap ~11:35"))
+        XCTAssertEqual(awakeNoWake.line2, .mutedOnly("nap\(nbsp)~11:35"))
         XCTAssertEqual(awakeNoWake.spoken, "Awake, nap around 11:35 AM.")
         XCTAssertFalse(awakeNoWake.showsBar)
 
@@ -428,7 +430,7 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
                                                                         plan: PlanDTO(rows: [napSoon]), now: now, calendar: cal),
                                            now: now, calendar: cal)
         XCTAssertEqual(napIn.title, "Nap in")
-        XCTAssertEqual(napIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: " · about 9:40"))
+        XCTAssertEqual(napIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: " · about\(nbsp)9:40"))
         XCTAssertEqual(napIn.spoken, "Nap in 25 minutes, about 9:40 AM.")
         XCTAssertTrue(napIn.showsBar, "Nap in keeps its bounded progress bar")
 
@@ -438,22 +440,31 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
                                                                         plan: PlanDTO(rows: [bedSoon]), now: t(18, 35), calendar: cal),
                                            now: t(18, 35), calendar: cal)
         XCTAssertEqual(bedIn.title, "Bedtime in")
-        XCTAssertEqual(bedIn.line2Text(at: t(18, 35)), "25 min · about 7:00")
+        XCTAssertEqual(bedIn.line2Text(at: t(18, 35)), "25 min · about\(nbsp)7:00")
         XCTAssertEqual(bedIn.spoken, "Bedtime in 25 minutes, about 7:00 PM.")
         XCTAssertTrue(bedIn.showsBar, "Bedtime in keeps its bounded progress bar")
 
-        // 3. Nap now & Bedtime now ("awake 2h 05m"; muted prefix + bold number; NO progress bar)
+        // 3. Nap now & Bedtime now ("awake 2h 05m"; Line 1 uses warm golden .sun matching Nap in, NOT pale near-white .sand; NO progress bar)
         let napDue = PlanRow(id: "n-now", kind: PlanKind.nap, earliest: t(9, 0), likely: t(9, 10), latest: t(9, 35),
                              hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
         let napNow = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: t(7, 10))],
                                                                          plan: PlanDTO(rows: [napDue]), now: now, calendar: cal),
                                             now: now, calendar: cal)
         XCTAssertEqual(napNow.title, "Nap now")
-        XCTAssertEqual(napNow.tint, .sand)
+        XCTAssertEqual(napNow.tint, .sun, "Nap now Line 1 uses warm golden tint matching Nap in, not near-white")
         XCTAssertEqual(napNow.line2, .mutedThenEmphasis(muted: "awake ", emphasis: "2h 05m"))
         XCTAssertEqual(napNow.line2Text(at: now), "awake 2h 05m")
         XCTAssertEqual(napNow.spoken, "Nap now, awake 2 hours 5 minutes.")
         XCTAssertFalse(napNow.showsBar, "Nap now never draws a progress bar on Watch Now")
+
+        let bedDue = PlanRow(id: "b-now", kind: PlanKind.bedtime, earliest: t(19, 0), likely: t(19, 10), latest: t(19, 35),
+                             hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let bedNow = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(14, 0), end: t(15, 30))],
+                                                                         plan: PlanDTO(rows: [bedDue]), now: t(19, 15), calendar: cal),
+                                            now: t(19, 15), calendar: cal)
+        XCTAssertEqual(bedNow.title, "Bedtime now")
+        XCTAssertEqual(bedNow.tint, .sun, "Bedtime now Line 1 uses warm golden tint matching Bedtime in, not near-white")
+        XCTAssertFalse(bedNow.showsBar)
 
         // 4. Nap overdue & Bedtime overdue (including < 60s "due now", never "0 min late")
         let napLate = PlanRow(id: "n-late", kind: PlanKind.nap, earliest: t(8, 30), likely: t(8, 45), latest: t(9, 0),
@@ -482,8 +493,9 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
         let asleepWithWake = WatchNowCalmStack.from(state: asleepWithWakeState, now: now, calendar: cal)
         XCTAssertEqual(asleepWithWake.title, "Asleep")
         XCTAssertEqual(asleepWithWake.tint, .lavender)
-        XCTAssertEqual(asleepWithWake.line2, .emphasisThenMuted(emphasis: "1h 25m", muted: " · wake by 10:56"))
+        XCTAssertEqual(asleepWithWake.line2, .emphasisThenMuted(emphasis: "1h 25m", muted: " · wake\(nbsp)by\(nbsp)10:56"))
         XCTAssertEqual(asleepWithWake.spoken, "Asleep, 1 hour 25 minutes, wake by 10:56 AM.")
+        XCTAssertFalse(asleepWithWake.spoken.contains(nbsp))
         XCTAssertFalse(asleepWithWake.showsBar, "Asleep never draws a progress bar on Watch Now")
 
         let asleepPlain = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: nil, now: now, calendar: cal),
@@ -500,7 +512,7 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
         let wakeIn = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeInRow]), now: now, calendar: cal),
                                             now: now, calendar: cal)
         XCTAssertEqual(wakeIn.title, "Wake in")
-        XCTAssertEqual(wakeIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: " · wake by 9:40"))
+        XCTAssertEqual(wakeIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: " · wake\(nbsp)by\(nbsp)9:40"))
         XCTAssertEqual(wakeIn.spoken, "Wake in 25 minutes, wake by 9:40 AM.")
         XCTAssertTrue(wakeIn.showsBar, "Wake in keeps its bounded progress bar")
 
@@ -532,15 +544,16 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
                                              now: now, calendar: cal)
         XCTAssertEqual(wakeNow.title, "Wake now")
         XCTAssertEqual(wakeNow.tint, .overdue)
-        XCTAssertEqual(wakeNow.line2, .liveLate(from: t(9, 9), emphasisSuffix: " late", mutedSuffix: " · due 9:09"))
-        XCTAssertEqual(wakeNow.line2Text(at: now), "6:00 late · due 9:09")
+        XCTAssertEqual(wakeNow.line2, .liveLate(from: t(9, 9), emphasisSuffix: " late", mutedSuffix: " · due\(nbsp)9:09"))
+        XCTAssertEqual(wakeNow.line2Text(at: now), "6:00 late · due\(nbsp)9:09")
         XCTAssertEqual(wakeNow.spoken, "Wake now, 6 minutes late, due at 9:09 AM.")
+        XCTAssertFalse(wakeNow.spoken.contains(nbsp))
         XCTAssertFalse(wakeNow.showsBar)
 
         let justPastMust = t(9, 9).addingTimeInterval(35)
         let wakeNowZero = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeNowRow]), now: justPastMust, calendar: cal),
                                                  now: justPastMust, calendar: cal)
-        XCTAssertEqual(wakeNowZero.line2Text(at: justPastMust), "0:35 late · due 9:09")
+        XCTAssertEqual(wakeNowZero.line2Text(at: justPastMust), "0:35 late · due\(nbsp)9:09")
         XCTAssertEqual(wakeNowZero.spoken, "Wake now, due now, due at 9:09 AM.", "under 60s never says 0 minutes late (LUL-138)")
 
         // 9. Feed in (plain, bottle volume, breast without start side; NO progress bar on Watch Now)
@@ -606,14 +619,25 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
         Fmt.use24hOverride = true
         let wakeNow24 = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeNowRow]), now: now, calendar: cal),
                                                now: now, calendar: cal)
-        XCTAssertEqual(wakeNow24.line2Text(at: now), "6:00 late · due 09:09")
+        XCTAssertEqual(wakeNow24.line2Text(at: now), "6:00 late · due\(nbsp)09:09")
         XCTAssertEqual(wakeNow24.spoken, "Wake now, 6 minutes late, due at 09:09.")
         let bedIn24 = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(14, 0), end: t(15, 30))],
                                                                           plan: PlanDTO(rows: [bedSoon]), now: t(18, 35), calendar: cal),
                                              now: t(18, 35), calendar: cal)
-        XCTAssertEqual(bedIn24.line2Text(at: t(18, 35)), "25 min · about 19:00")
+        XCTAssertEqual(bedIn24.line2Text(at: t(18, 35)), "25 min · about\(nbsp)19:00")
         XCTAssertEqual(bedIn24.spoken, "Bedtime in 25 minutes, about 19:00.")
         Fmt.use24hOverride = false
+    }
+
+    func testWideDiaperTileUsesCleanVoiceOverSubtitle() {
+        let now = t(9, 15)
+        let awake = WatchNowState.compute(events: [], plan: nil, now: now, calendar: cal)
+        let slots = WatchQuickLog.slots(for: awake, snapshot: WatchSnapshot(), now: now)
+        let diaper = slots[2]
+        XCTAssertEqual(diaper.title, "Diaper")
+        XCTAssertEqual(diaper.subtitle, "Wet · Dirty · Both ›")
+        XCTAssertEqual(diaper.spokenSubtitle, "wet, dirty or both")
+        XCTAssertEqual("\(diaper.title), \(diaper.spokenSubtitle ?? diaper.subtitle)", "Diaper, wet, dirty or both")
     }
 
     func testBreastTileCarriesSandStartSideAcrossAllFeedStatesAndNeverInHero() {

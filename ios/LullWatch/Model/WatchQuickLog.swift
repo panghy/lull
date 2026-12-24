@@ -135,7 +135,8 @@ nonisolated enum WatchQuickLog {
             breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Start", symbol: "heart.fill")
         }
         guard state.isAsleep else {
-            return [bottle, breast, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "Wet · Dirty · Both ›", symbol: "drop.fill")]
+            return [bottle, breast, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "Wet · Dirty · Both ›", symbol: "drop.fill",
+                                                  spokenSubtitle: "wet, dirty or both")]
         }
         let stir = WatchGridSlot(kind: .action(.stir), title: "Stir", subtitle: "1-tap log", symbol: "waveform")
         return [bottle, breast, stir, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "3 types", symbol: "drop.fill")]

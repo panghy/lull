@@ -28,6 +28,8 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
     var showsBar: Bool
 
     static let barPhases: Set<String> = ["Time to wake", "Wake in", "Nap in", "Bedtime in"]
+    /// Non-breaking space keeping time phrases (`due 12:10`, `wake by 1:12`, `nap ~3:35`, `about 9:40`) together when AX wraps after `·`.
+    static let nbsp = "\u{00A0}"
 
     static func showsBar(for state: WatchNowState) -> Bool {
         state.track.showsBar && barPhases.contains(state.phaseLabel)
@@ -96,7 +98,7 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
 
         // 2. Live m:ss exception (b): Wake now (past must-wake)
         if s.phaseLabel == "Wake now" {
-            let dueMuted = s.nextTargetAt.map { " · due \(Fmt.clock($0, calendar: calendar))" } ?? ""
+            let dueMuted = s.nextTargetAt.map { " · due\(nbsp)\(Fmt.clock($0, calendar: calendar))" } ?? ""
             let dueSpoken = s.nextTargetAt.map { ", due at \(Fmt.time($0, calendar: calendar))" } ?? ""
             if case .countUp(let from) = s.clock {
                 let mins = Int(max(0, now.timeIntervalSince(from)) / 60)
@@ -106,7 +108,7 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
                                          spoken: "Wake now, \(latePhrase)\(dueSpoken).", showsBar: bar)
             }
             return WatchNowCalmStack(title: "Wake now", tint: s.tint,
-                                     line2: s.nextTargetAt.map { .mutedOnly("due \(Fmt.clock($0, calendar: calendar))") } ?? .none,
+                                     line2: s.nextTargetAt.map { .mutedOnly("due\(nbsp)\(Fmt.clock($0, calendar: calendar))") } ?? .none,
                                      spoken: "Wake now\(dueSpoken).", showsBar: bar)
         }
 
@@ -129,7 +131,7 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
             }
             if let dueAt = s.nextTargetAt {
                 return WatchNowCalmStack(title: title, tint: s.tint,
-                                         line2: .mutedOnly("due \(Fmt.clock(dueAt, calendar: calendar))"),
+                                         line2: .mutedOnly("due\(nbsp)\(Fmt.clock(dueAt, calendar: calendar))"),
                                          spoken: "\(title), due at \(Fmt.time(dueAt, calendar: calendar)).", showsBar: bar)
             }
             return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
@@ -174,21 +176,23 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
         }
 
         // 7. Nap now / Bedtime now ("awake 2h 05m"; fallback "down by 3:35" if no wake logged)
+        // Line 1 uses warm golden `.sun` (matching `Nap in` / `Awake` and the primary pill, avoiding pale near-white `.sand` on OLED),
+        // while `WatchNowState.tint` stays `.sand` for AOD/complication parity.
         if s.phaseLabel == "Nap now" || s.phaseLabel == "Bedtime now" {
             let title = s.phaseLabel
             if let since = s.elapsedSince {
                 let elapsed = max(0, now.timeIntervalSince(since))
                 let mins = Int(elapsed / 60)
-                return WatchNowCalmStack(title: title, tint: s.tint,
+                return WatchNowCalmStack(title: title, tint: .sun,
                                          line2: .mutedThenEmphasis(muted: "awake ", emphasis: elapsedText(elapsed)),
                                          spoken: "\(title), awake \(spokenDuration(mins)).", showsBar: bar)
             }
             if let downBy = s.nextTargetAt {
-                return WatchNowCalmStack(title: title, tint: s.tint,
-                                         line2: .mutedOnly("down by \(Fmt.clock(downBy, calendar: calendar))"),
+                return WatchNowCalmStack(title: title, tint: .sun,
+                                         line2: .mutedOnly("down\(nbsp)by\(nbsp)\(Fmt.clock(downBy, calendar: calendar))"),
                                          spoken: "\(title), down by \(Fmt.time(downBy, calendar: calendar)).", showsBar: bar)
             }
-            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+            return WatchNowCalmStack(title: title, tint: .sun, line2: .none, spoken: "\(title).", showsBar: bar)
         }
 
         // 8. Nap in / Bedtime in ("25 min · about 3:35")
@@ -198,7 +202,7 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
                 let mins = countdownMinutes(to: to, now: now)
                 let at = s.nextTargetAt ?? to
                 return WatchNowCalmStack(title: title, tint: s.tint,
-                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " · about \(Fmt.clock(at, calendar: calendar))"),
+                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " · about\(nbsp)\(Fmt.clock(at, calendar: calendar))"),
                                          spoken: "\(title) \(spokenDuration(mins)), about \(Fmt.time(at, calendar: calendar)).", showsBar: bar)
             }
             return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
@@ -210,7 +214,7 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
                 let mins = countdownMinutes(to: to, now: now)
                 let wakeAt = s.nextTargetAt ?? to
                 return WatchNowCalmStack(title: "Wake in", tint: s.tint,
-                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " · wake by \(Fmt.clock(wakeAt, calendar: calendar))"),
+                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " · wake\(nbsp)by\(nbsp)\(Fmt.clock(wakeAt, calendar: calendar))"),
                                          spoken: "Wake in \(spokenDuration(mins)), wake by \(Fmt.time(wakeAt, calendar: calendar)).", showsBar: bar)
             }
             return WatchNowCalmStack(title: "Wake in", tint: s.tint, line2: .none, spoken: "Wake in.", showsBar: bar)
@@ -272,9 +276,9 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
         guard let kind, let date else { return nil }
         let c = Fmt.clock(date, calendar: calendar), sp = Fmt.time(date, calendar: calendar)
         switch kind {
-        case .wake: return ("wake by \(c)", "wake by \(sp)")
-        case .nextNightFeed: return ("next feed ~\(c)", "next feed around \(sp)")
-        case .dreamFeed: return ("dream feed ~\(c)", "dream feed around \(sp)")
+        case .wake: return ("wake\(nbsp)by\(nbsp)\(c)", "wake by \(sp)")
+        case .nextNightFeed: return ("next\(nbsp)feed\(nbsp)~\(c)", "next feed around \(sp)")
+        case .dreamFeed: return ("dream\(nbsp)feed\(nbsp)~\(c)", "dream feed around \(sp)")
         case .nap, .bedtime, .feed: return nil
         }
     }
@@ -283,11 +287,11 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
         guard let kind, let date else { return nil }
         let c = Fmt.clock(date, calendar: calendar), sp = Fmt.time(date, calendar: calendar)
         switch kind {
-        case .nap: return ("nap ~\(c)", "nap around \(sp)")
-        case .bedtime: return ("bed ~\(c)", "bedtime around \(sp)")
-        case .feed: return ("feed ~\(c)", "feed around \(sp)")
-        case .dreamFeed: return ("dream feed ~\(c)", "dream feed around \(sp)")
-        case .nextNightFeed: return ("next feed ~\(c)", "next feed around \(sp)")
+        case .nap: return ("nap\(nbsp)~\(c)", "nap around \(sp)")
+        case .bedtime: return ("bed\(nbsp)~\(c)", "bedtime around \(sp)")
+        case .feed: return ("feed\(nbsp)~\(c)", "feed around \(sp)")
+        case .dreamFeed: return ("dream\(nbsp)feed\(nbsp)~\(c)", "dream feed around \(sp)")
+        case .nextNightFeed: return ("next\(nbsp)feed\(nbsp)~\(c)", "next feed around \(sp)")
         case .wake: return nil
         }
     }
