@@ -31,9 +31,10 @@ extension LullActivityPresentation.Tint {
 /// The running number: count up, count down, or the still feeding time of a paused feed.
 struct LullActivityClockText: View {
     /// LUL-116: how count-up elapsed timers render when no `suffix` (`"late"`) is present.
-    /// `.minutesOnly` renders live minutes-only (`"0 min"`, `"14 min"`, `"1 hr, 5 min"`) on Lock Screen and expanded Dynamic Island;
-    /// `.digital` keeps `m:ss` / `h:mm:ss` for Watch, Home/Lock widgets, and `"6:00 late"` (`LUL-138`).
-    nonisolated enum CountUpStyle: Equatable, Sendable { case digital, minutesOnly }
+    /// `.minutesOnly` renders live abbreviated minutes-only (`"0 min"`, `"14 min"`, `"1 hr, 5 min"`) on Lock Screen and expanded Dynamic Island;
+    /// `.compactMinutesOnly` renders live narrow minutes-only (`"0m"`, `"47m"`, `"1h 5m"`) in the narrow Apple Watch Smart Stack card;
+    /// `.digital` keeps `m:ss` / `h:mm:ss` for Watch Now, Home/Lock widgets, and `"6:00 late"` (`LUL-138`).
+    nonisolated enum CountUpStyle: Equatable, Sendable { case digital, minutesOnly, compactMinutesOnly }
 
     let clock: LullActivityPresentation.Clock
     /// The start of the countdown's range (the bar's), so the text does not reserve room for hours it will never show.
@@ -56,17 +57,25 @@ struct LullActivityClockText: View {
                 let suffixView = suffixFont.map { Text(" " + suffix).font($0) } ?? Text(" " + suffix)
                 (Text(timerInterval: from...from.addingTimeInterval(Self.lateCountUpSpan), countsDown: false) + suffixView)
                     .monospacedDigit()
-            } else if countUpStyle == .minutesOnly {
-                Fmt.elapsedMinutesText(since: from).monospacedDigit()
             } else {
-                Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
+                switch countUpStyle {
+                case .minutesOnly:
+                    Fmt.elapsedMinutesText(since: from).monospacedDigit()
+                case .compactMinutesOnly:
+                    Fmt.compactElapsedMinutesText(since: from).monospacedDigit()
+                case .digital:
+                    Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
+                }
             }
         case .countDown(let to):
             Text(timerInterval: min(countdownFrom ?? to.addingTimeInterval(-2 * 3600), to)...to, countsDown: true).monospacedDigit()
         case .paused(let seconds):
-            if countUpStyle == .minutesOnly {
+            switch countUpStyle {
+            case .minutesOnly:
                 Text(Fmt.elapsedMinutes(TimeInterval(seconds))).monospacedDigit()
-            } else {
+            case .compactMinutesOnly:
+                Text(Fmt.compactElapsedMinutes(TimeInterval(seconds))).monospacedDigit()
+            case .digital:
                 Text(Fmt.timer(TimeInterval(seconds))).monospacedDigit()
             }
         case .none:
@@ -474,7 +483,11 @@ struct LullWatchCard: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if p.clock != .none {
-                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                LullActivityClockText(
+                    clock: p.clock,
+                    countdownFrom: p.track.lowerBound,
+                    countUpStyle: Self.clockCountUpStyle(for: p)
+                )
                     .font(LullActivityFont.display(Self.timerSize, Self.timerWeight, relativeTo: .title2))
                     .foregroundStyle(p.clockColor)
                     .multilineTextAlignment(.trailing)
@@ -486,6 +499,13 @@ struct LullWatchCard: View {
 }
 
 extension LullWatchCard {
+    /// LUL-116: Smart Stack count-up elapsed/overdue and paused timers render in compact narrow minutes-only
+    /// (`"0m"`, `"47m"`, `"1h 5m"`) so `>= 1 hr` fits cleanly in a 152 pt card without truncation;
+    /// `LUL-138` past-must-wake (`clockSuffix == "late"`) and countdowns stay digital `m:ss`.
+    nonisolated static func clockCountUpStyle(for p: LullActivityPresentation) -> LullActivityClockText.CountUpStyle {
+        p.usesMinutesOnlyClock ? .compactMinutesOnly : .digital
+    }
+
     /// LUL-116: drops a bottle/dream-feed amount segment (`"~120 ml"`, `"~4 oz"`) from a Smart Stack subline while preserving
     /// the due time (`"was due 1:29a · ~120 ml"` / `"~120 ml · was due 1:29a"` → `"was due 1:29a"`). Nil when no amount can be dropped.
     nonisolated static func sublineWithoutAmount(_ subline: String) -> String? {

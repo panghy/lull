@@ -2,7 +2,8 @@ import SwiftUI
 import XCTest
 @testable import Lull
 
-/// LUL-116: Live Activity minutes-only elapsed timers (Lock Screen + expanded Dynamic Island),
+/// LUL-116: Live Activity minutes-only elapsed timers (abbreviated on Lock Screen + expanded Dynamic Island,
+/// compact narrow `"0m"` / `"47m"` / `"1h 5m"` on Watch Smart Stack),
 /// Lock Screen subline `< 90%` compaction (drop `"Awake …"` first; never drop item or due time),
 /// and Watch Smart Stack subline fit (wrap cleanly or drop `"~120 ml"` rather than shrinking tiny).
 /// Compact Dynamic Island (`m:ss`), past-must-wake `"6:00 late"` (LUL-138), and countdowns stay unchanged.
@@ -425,6 +426,157 @@ import XCTest
             let size = UIHostingController(rootView: AnyView(LullWatchCard(p: pDreamCompact).frame(width: width)))
                 .sizeThatFits(in: CGSize(width: width, height: 2000))
             XCTAssertGreaterThan(size.height, 0, "Smart Stack renders at \(Int(width)) pt")
+        }
+    }
+
+    // MARK: 7. Smart Stack compact narrow minutes-only count-up timers ("0m", "47m", "1h 5m")
+
+    func testCompactElapsedMinutesFormattingForSmartStackIn12hAnd24h() {
+        for use24h in [false, true] {
+            Fmt.use24hOverride = use24h
+            let tag = use24h ? "24h" : "12h"
+
+            for seconds in [-5.0, 0.0, 15.0, 30.0, 59.0] as [TimeInterval] {
+                let s = Fmt.compactElapsedMinutes(seconds, locale: enUS, calendar: cal)
+                XCTAssertFalse(s.isEmpty, "\(tag) \(seconds)s must never be blank")
+                XCTAssertTrue(s == "0m" || s == "<1m", "\(tag) \(seconds)s got \"\(s)\"")
+                XCTAssertFalse(s.contains(":"), "\(tag) \(seconds)s must not look like clock time: \"\(s)\"")
+                XCTAssertFalse(s.contains("s"), "\(tag) \(seconds)s must not show seconds: \"\(s)\"")
+                XCTAssertFalse(s.hasPrefix("-") || s.hasPrefix("+") || s.hasPrefix("−"), "\(tag) \(seconds)s must be unsigned: \"\(s)\"")
+            }
+
+            XCTAssertEqual(Fmt.compactElapsedMinutes(60, locale: enUS, calendar: cal), "1m", tag)
+            XCTAssertEqual(Fmt.compactElapsedMinutes(14 * 60 + 2, locale: enUS, calendar: cal), "14m", tag)
+            XCTAssertEqual(Fmt.compactElapsedMinutes(47 * 60 + 11, locale: enUS, calendar: cal), "47m", "\(tag) 47:11 drops seconds")
+            XCTAssertEqual(Fmt.compactElapsedMinutes(59 * 60 + 59, locale: enUS, calendar: cal), "59m", tag)
+            XCTAssertEqual(Fmt.compactElapsedMinutes(3600, locale: enUS, calendar: cal), "1h", tag)
+            XCTAssertEqual(Fmt.compactElapsedMinutes(3600 + 5 * 60 + 2, locale: enUS, calendar: cal), "1h 5m", "\(tag) 1h05m02s")
+            XCTAssertEqual(Fmt.compactElapsedMinutes(2 * 3600 + 14 * 60 + 35, locale: enUS, calendar: cal), "2h 14m", "\(tag) 2h14m35s")
+        }
+
+        let origin = t(14, 0, 0)
+        XCTAssertEqual(Fmt.compactElapsedMinutesStyle.fields, [.hour, .minute])
+        var liveStyle = Fmt.compactElapsedMinutesStyle
+        liveStyle.locale = enUS
+        liveStyle.calendar = cal
+        for subMin: TimeInterval in [0, 30, 59] {
+            let live = liveStyle.format(origin..<origin.addingTimeInterval(subMin))
+            XCTAssertFalse(live.isEmpty, "compact live style at \(Int(subMin))s must never be blank")
+            XCTAssertTrue(live == "0m" || live == "<1m", "compact live style at \(Int(subMin))s got \"\(live)\"")
+            XCTAssertFalse(live.contains(":"), "compact live style at \(Int(subMin))s must not look like clock time: \"\(live)\"")
+            XCTAssertFalse(live.contains("s"), "compact live style at \(Int(subMin))s must not show seconds: \"\(live)\"")
+            let defaultLocale = Fmt.compactElapsedMinutesStyle.format(origin..<origin.addingTimeInterval(subMin))
+            XCTAssertFalse(defaultLocale.isEmpty, "default-locale compact live style at \(Int(subMin))s must never be blank")
+            XCTAssertFalse(defaultLocale.contains(":"), "default-locale compact live style at \(Int(subMin))s: \"\(defaultLocale)\"")
+        }
+        XCTAssertEqual(liveStyle.format(origin..<origin.addingTimeInterval(47 * 60 + 11)), "47m")
+        XCTAssertEqual(liveStyle.format(origin..<origin.addingTimeInterval(14 * 60 + 59)), "14m")
+        XCTAssertEqual(liveStyle.format(origin..<origin.addingTimeInterval(3600)), "1h")
+        XCTAssertEqual(liveStyle.format(origin..<origin.addingTimeInterval(3600 + 5 * 60 + 2)), "1h 5m")
+    }
+
+    func testSmartStackCountUpUsesCompactMinutesOnlyWhileCountdownsAndLateStayDigital() throws {
+        let fmt = try source("LullLiveActivityShared/Fmt.swift")
+        let views = try source("LullLiveActivityShared/LullActivityViews.swift")
+        XCTAssertTrue(fmt.contains("Date.ComponentsFormatStyle(style: .narrow, fields: [.hour, .minute])"),
+                      "Smart Stack uses compact narrow Date.ComponentsFormatStyle")
+        XCTAssertTrue(views.contains("Fmt.compactElapsedMinutesText(since: from)"),
+                      "LullActivityClockText renders compact live minutes-only text")
+        XCTAssertTrue(views.contains("countUpStyle: Self.clockCountUpStyle(for: p)"),
+                      "LullWatchCard wires compact minutes-only count-up style")
+
+        let now = t(14, 47, 11)
+
+        for use24h in [false, true] {
+            Fmt.use24hOverride = use24h
+            let tag = use24h ? "24h" : "12h"
+
+            // Dream feed overdue across <1m, 47m11s, and 1h05m02s -> .compactMinutesOnly
+            for elapsed in [30.0, 47 * 60 + 11, 3600 + 5 * 60 + 2] as [TimeInterval] {
+                var dream = base(.feedOverdue)
+                dream.isDreamFeed = true; dream.feedMethod = "bottle"; dream.feedAmountMl = 120
+                dream.targetKind = LullActivityTargetKind.feedNow.rawValue
+                dream.targetTimeAt = sec(now.addingTimeInterval(-elapsed))
+                let pDream = LullActivityPresentation(babyId: "b", style: .compact, state: dream, now: now, calendar: cal)
+                XCTAssertEqual(LullWatchCard.clockCountUpStyle(for: pDream), .compactMinutesOnly,
+                               "\(tag) Dream feed overdue at \(Int(elapsed))s uses compact minutes-only")
+
+                for width in LullWatchCard.smartStackWidths {
+                    let size = UIHostingController(rootView: AnyView(LullWatchCard(p: pDream).frame(width: width)))
+                        .sizeThatFits(in: CGSize(width: width, height: 2000))
+                    XCTAssertGreaterThan(size.height, 0, "\(tag) Smart Stack renders at \(Int(width)) pt (\(Int(elapsed))s)")
+                }
+            }
+
+            // Plain sleep, running/paused nursing, and nap overdue -> .compactMinutesOnly
+            var nap = base(.nap)
+            nap.openEventId = "s1"; nap.startedAt = sec(t(13, 42, 9))
+            XCTAssertEqual(
+                LullWatchCard.clockCountUpStyle(for: LullActivityPresentation(babyId: "b", style: .compact, state: nap, now: now, calendar: cal)),
+                .compactMinutesOnly, tag
+            )
+
+            var nursing = base(.feedBreast)
+            nursing.openEventId = "f1"; nursing.startedAt = sec(t(14, 0, 0))
+            XCTAssertEqual(
+                LullWatchCard.clockCountUpStyle(for: LullActivityPresentation(babyId: "b", style: .compact, state: nursing, now: now, calendar: cal)),
+                .compactMinutesOnly, tag
+            )
+            nursing.localFeedPausedSec = 47 * 60 + 11
+            XCTAssertEqual(
+                LullWatchCard.clockCountUpStyle(for: LullActivityPresentation(babyId: "b", style: .compact, state: nursing, now: now, calendar: cal)),
+                .compactMinutesOnly, "\(tag) paused nursing"
+            )
+
+            var putDownOverdue = base(.putDownOverdue)
+            putDownOverdue.targetKind = LullActivityTargetKind.napOverdue.rawValue
+            putDownOverdue.targetTimeAt = sec(t(14, 0, 0))
+            XCTAssertEqual(
+                LullWatchCard.clockCountUpStyle(for: LullActivityPresentation(babyId: "b", style: .compact, state: putDownOverdue, now: now, calendar: cal)),
+                .compactMinutesOnly, tag
+            )
+
+            // UNCHANGED: LUL-138 past-must-wake ("6:00 late") and countdowns keep .digital (m:ss)
+            var mustWake = base(.napMustWake)
+            mustWake.openEventId = "s1"; mustWake.startedAt = sec(t(12, 30, 0))
+            mustWake.targetKind = LullActivityTargetKind.wakeNow.rawValue
+            mustWake.targetTimeAt = sec(t(14, 41, 11))
+            let pLate = LullActivityPresentation(babyId: "b", style: .compact, state: mustWake, now: now, calendar: cal)
+            XCTAssertEqual(pLate.clockSuffix, "late", tag)
+            XCTAssertEqual(LullWatchCard.clockCountUpStyle(for: pLate), .digital, "\(tag) LUL-138 late stays digital m:ss")
+
+            var wakeSoon = base(.napWakeSoon)
+            wakeSoon.startedAt = sec(t(13, 0, 0))
+            wakeSoon.windowStartAt = sec(t(14, 30, 0)); wakeSoon.windowEndAt = sec(t(15, 0, 0))
+            wakeSoon.targetKind = LullActivityTargetKind.wakeIn.rawValue; wakeSoon.targetTimeAt = sec(t(15, 0, 0))
+            XCTAssertEqual(
+                LullWatchCard.clockCountUpStyle(for: LullActivityPresentation(babyId: "b", style: .compact, state: wakeSoon, now: now, calendar: cal)),
+                .digital, "\(tag) wakeSoon countdown stays digital m:ss"
+            )
+
+            var putDownSoon = base(.putDownSoon)
+            putDownSoon.windowStartAt = sec(t(14, 30, 0)); putDownSoon.windowEndAt = sec(t(15, 10, 0))
+            putDownSoon.targetKind = LullActivityTargetKind.idealDown.rawValue; putDownSoon.targetTimeAt = sec(t(15, 10, 0))
+            XCTAssertEqual(
+                LullWatchCard.clockCountUpStyle(for: LullActivityPresentation(babyId: "b", style: .compact, state: putDownSoon, now: now, calendar: cal)),
+                .digital, "\(tag) putDownSoon countdown stays digital m:ss"
+            )
+
+            // Paused .compactMinutesOnly renders narrow minutes-only width (never "47:11" or "1 hr, 5 min")
+            let timerFont = LullActivityFont.display(LullWatchCard.timerSize, LullWatchCard.timerWeight, relativeTo: .title2)
+            for sampleSec in [30, 47 * 60 + 11, 3600 + 5 * 60 + 2] {
+                let wCompact = measureWidth(LullActivityClockText(clock: .paused(seconds: sampleSec), countUpStyle: .compactMinutesOnly).font(timerFont))
+                let wExpected = measureWidth(Text(Fmt.compactElapsedMinutes(TimeInterval(sampleSec))).monospacedDigit().font(timerFont))
+                XCTAssertEqual(wCompact, wExpected, accuracy: 0.5, "\(tag) paused compact \(sampleSec)s matches Fmt.compactElapsedMinutes")
+            }
+
+            // Fit guard on 152 pt Smart Stack right column (~63 pt): "0m", "47m", and "1h 5m" all fit at >= 0.6x with zero truncation
+            let rightCol152 = LullWatchCard.columnWidth(cardWidth: 152)
+            for label in ["0m", "47m", "1h 5m"] {
+                let fullW = measureWidth(Text(label).monospacedDigit().font(timerFont).fixedSize())
+                XCTAssertLessThanOrEqual(fullW * 0.6, rightCol152,
+                                         "\(tag) \"\(label)\" (\(fullW) pt) must fit 152 pt Smart Stack column (\(rightCol152) pt) at >= 0.6x without truncation")
+            }
         }
     }
 }
