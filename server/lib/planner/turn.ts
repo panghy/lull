@@ -64,7 +64,7 @@ import {
 import { getDeps } from "../deps";
 import { HttpError } from "../http";
 import type { EventWriter } from "../events/store";
-import { applyCacheBreakpoints } from "../llm/cache";
+import { applyCacheBreakpoints, buildTurnCacheBreakpointTargets } from "../llm/cache";
 import { appendCallValidation, logCall, type CallPurpose } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
 import { scheduleLiveActivitySync } from "../live-activities/sync";
@@ -549,20 +549,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const hasSummary = Boolean(context.state?.summary);
   // messages[0] = invariant SYSTEM_PROMPT (cross-family static prefix, cached with BP0),
   // messages[1] = per-baby babyNamingPrompt + volumeUnitPrompt (system priority, stable per baby,
-  // cached with BP1), messages[2]? = rolling summary, then history, then opening.
-  const historyStart = hasSummary ? 3 : 2;
-  const historyEnd = historyStart + history.messages.length - 1;
-  const stableHistoryEnd =
-    history.stablePrefixCount > 0
-      ? historyStart + history.stablePrefixCount - 1
-      : hasSummary
-        ? 2
-        : -1;
-  const breakpointTargets = [0, 1];
-  if (stableHistoryEnd > 1) breakpointTargets.push(stableHistoryEnd);
-  if (history.messages.length > 0 && historyEnd !== stableHistoryEnd) {
-    breakpointTargets.push(historyEnd);
-  }
+  // unmarked under LUL-167's 3-breakpoint shape), messages[2]? = rolling summary, then history
+  // (quantized BP2 on a 5-turn stride + BP3 at historyEnd), then dynamic opening.
+  const breakpointTargets = buildTurnCacheBreakpointTargets({
+    hasSummary,
+    historyLength: history.messages.length,
+    stablePrefixCount: history.stablePrefixCount,
+  });
   const messages: ChatMessage[] = applyCacheBreakpoints(
     [
       { role: "system", content: SYSTEM_PROMPT },
@@ -582,7 +575,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       { role: "user", content: openingMessage(context, input) },
     ],
     breakpointTargets,
-    { model },
+    { model, billingMode },
   );
 
   const writer: EventWriter = { familyId, babyId, memberId: input.memberId };

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { applyCacheBreakpoints, countCacheBreakpoints, EPHEMERAL_CACHE } from "../llm/cache";
+import {
+  applyCacheBreakpoints,
+  buildTurnCacheBreakpointTargets,
+  countCacheBreakpoints,
+  EPHEMERAL_CACHE,
+  EPHEMERAL_CACHE_1H,
+} from "../llm/cache";
 import {
   FULL_TURNS,
   historyMessages,
@@ -472,7 +478,7 @@ describe("the stored thread as model messages", () => {
     expect(withoutTools.stablePrefixCount).toBe(5);
   });
 
-  it("handles a pinned parent turn sitting immediately before tailFullStart so BP2 walks back cleanly without colliding with BP1", () => {
+  it("handles a pinned parent turn sitting immediately before tailFullStart so BP2 walks back cleanly without colliding with BP0", () => {
     const rows = [
       chatRow("trigger", { text: "Logged bottle 100 ml." }, "2026-12-08T18:00:00Z"),
       chatRow("model_text", { text: "Plan refreshed." }),
@@ -496,35 +502,36 @@ describe("the stored thread as model messages", () => {
     // 1 (trigger record) + 4 (pinned parent full) = 5.
     expect(history.stablePrefixCount).toBe(5);
 
-    const historyStart = 2;
-    const stableHistoryEnd = historyStart + history.stablePrefixCount - 1; // index 6 (assistant reply)
-    const historyEnd = historyStart + history.messages.length - 1; // index 8 (tail assistant reply)
+    const targets = buildTurnCacheBreakpointTargets({
+      hasSummary: false,
+      historyLength: history.messages.length,
+      stablePrefixCount: history.stablePrefixCount,
+    });
     const fullMessages = [
       { role: "system" as const, content: "Static prompt" },
       { role: "system" as const, content: "Baby naming" },
       ...history.messages,
       { role: "user" as const, content: "Opening context" },
     ];
-    const marked = applyCacheBreakpoints(
-      fullMessages,
-      [0, 1, stableHistoryEnd, historyEnd],
-      { model: "anthropic/claude-sonnet-5.5" },
-    );
+    const marked = applyCacheBreakpoints(fullMessages, targets, {
+      model: "anthropic/test-model",
+      billingMode: "byok",
+      env: {},
+    });
 
-    expect(countCacheBreakpoints(marked)).toBe(4);
-    // BP0 on messages[0], BP1 on messages[1], BP2 walks back from index 6 (assistant) to index 3
-    // (pinned parent user message, no collision with BP1 at 1), BP3 walks back to index 7 (tail user).
+    // 3-breakpoint shape: BP0 on messages[0] (1h), messages[1] unmarked (BP1 dropped),
+    // BP2 walks back from index 6 (assistant) to index 3 (pinned parent user, 1h on BYOK),
+    // BP3 walks back from index 8 (assistant) to index 7 (tail user, 5m).
+    expect(countCacheBreakpoints(marked)).toBe(3);
     expect(marked[0]!.content).toEqual([
-      { type: "text", text: "Static prompt", cache_control: EPHEMERAL_CACHE },
+      { type: "text", text: "Static prompt", cache_control: EPHEMERAL_CACHE_1H },
     ]);
-    expect(marked[1]!.content).toEqual([
-      { type: "text", text: "Baby naming", cache_control: EPHEMERAL_CACHE },
-    ]);
+    expect(marked[1]!.content).toBe("Baby naming");
     expect(marked[3]!.content).toEqual([
       {
         type: "text",
         text: "Parent (14:00): Explain the evening plan.",
-        cache_control: EPHEMERAL_CACHE,
+        cache_control: EPHEMERAL_CACHE_1H,
       },
     ]);
     expect(marked[7]!.content).toEqual([
