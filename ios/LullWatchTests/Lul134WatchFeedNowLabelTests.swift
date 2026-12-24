@@ -389,32 +389,280 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
         )
     }
 
-    // MARK: (f) 41 mm & largest Watch text size layout fit (standard + full-width subline)
+    // MARK: (f) Unified Option A Calm Stack across all 12 Watch Now states + 2 live m:ss exceptions
 
-    func testLabeledClockFitsAllWatchSizesIncluding41mmWithoutScrolling() throws {
+    func testCalmStackCoversAllTwelveWatchNowStatesAndUnifiedVoiceOver() {
+        let now = t(9, 15)
+        let wakeAt = t(8, 0) // 1h 15m awake
+
+        // 1. Awake (with next nap, with next bed, with next feed, no plan, no wake)
+        let napFar = PlanRow(id: "n-far", kind: PlanKind.nap, earliest: t(11, 20), likely: t(11, 35), latest: t(11, 55),
+                             hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let awakeNap = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
+                                                                           plan: PlanDTO(rows: [napFar]), now: now, calendar: cal),
+                                              now: now, calendar: cal)
+        XCTAssertEqual(awakeNap.title, "Awake")
+        XCTAssertEqual(awakeNap.tint, .sun)
+        XCTAssertEqual(awakeNap.line2, .emphasisThenMuted(emphasis: "1h 15m", muted: " · nap ~11:35"))
+        XCTAssertEqual(awakeNap.line2Text(at: now), "1h 15m · nap ~11:35")
+        XCTAssertEqual(awakeNap.spoken, "Awake, 1 hour 15 minutes, nap around 11:35 AM.")
+        XCTAssertFalse(awakeNap.showsBar, "Awake never draws a progress bar on Watch Now")
+
+        let awakeNoPlan = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
+                                                                              plan: nil, now: now, calendar: cal),
+                                                 now: now, calendar: cal)
+        XCTAssertEqual(awakeNoPlan.line2Text(at: now), "1h 15m")
+        XCTAssertEqual(awakeNoPlan.spoken, "Awake, 1 hour 15 minutes.")
+        XCTAssertFalse(awakeNoPlan.showsBar)
+
+        let awakeNoWake = WatchNowCalmStack.from(state: WatchNowState.compute(events: [], plan: PlanDTO(rows: [napFar]), now: now, calendar: cal),
+                                                 now: now, calendar: cal)
+        XCTAssertEqual(awakeNoWake.line2, .mutedOnly("nap ~11:35"))
+        XCTAssertEqual(awakeNoWake.spoken, "Awake, nap around 11:35 AM.")
+        XCTAssertFalse(awakeNoWake.showsBar)
+
+        // 2. Nap in & Bedtime in (bounded countdowns KEEP their progress bar)
+        let napSoon = PlanRow(id: "n-soon", kind: PlanKind.nap, earliest: t(9, 25), likely: t(9, 40), latest: t(10, 0),
+                              hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let napIn = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
+                                                                        plan: PlanDTO(rows: [napSoon]), now: now, calendar: cal),
+                                           now: now, calendar: cal)
+        XCTAssertEqual(napIn.title, "Nap in")
+        XCTAssertEqual(napIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: " · about 9:40"))
+        XCTAssertEqual(napIn.spoken, "Nap in 25 minutes, about 9:40 AM.")
+        XCTAssertTrue(napIn.showsBar, "Nap in keeps its bounded progress bar")
+
+        let bedSoon = PlanRow(id: "b-soon", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19, 0), latest: t(19, 20),
+                              hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let bedIn = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(14, 0), end: t(15, 30))],
+                                                                        plan: PlanDTO(rows: [bedSoon]), now: t(18, 35), calendar: cal),
+                                           now: t(18, 35), calendar: cal)
+        XCTAssertEqual(bedIn.title, "Bedtime in")
+        XCTAssertEqual(bedIn.line2Text(at: t(18, 35)), "25 min · about 7:00")
+        XCTAssertEqual(bedIn.spoken, "Bedtime in 25 minutes, about 7:00 PM.")
+        XCTAssertTrue(bedIn.showsBar, "Bedtime in keeps its bounded progress bar")
+
+        // 3. Nap now & Bedtime now ("awake 2h 05m"; muted prefix + bold number; NO progress bar)
+        let napDue = PlanRow(id: "n-now", kind: PlanKind.nap, earliest: t(9, 0), likely: t(9, 10), latest: t(9, 35),
+                             hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let napNow = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: t(7, 10))],
+                                                                         plan: PlanDTO(rows: [napDue]), now: now, calendar: cal),
+                                            now: now, calendar: cal)
+        XCTAssertEqual(napNow.title, "Nap now")
+        XCTAssertEqual(napNow.tint, .sand)
+        XCTAssertEqual(napNow.line2, .mutedThenEmphasis(muted: "awake ", emphasis: "2h 05m"))
+        XCTAssertEqual(napNow.line2Text(at: now), "awake 2h 05m")
+        XCTAssertEqual(napNow.spoken, "Nap now, awake 2 hours 5 minutes.")
+        XCTAssertFalse(napNow.showsBar, "Nap now never draws a progress bar on Watch Now")
+
+        // 4. Nap overdue & Bedtime overdue (including < 60s "due now", never "0 min late")
+        let napLate = PlanRow(id: "n-late", kind: PlanKind.nap, earliest: t(8, 30), likely: t(8, 45), latest: t(9, 0),
+                              hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let napOverdue = WatchNowCalmStack.from(state: WatchNowState.compute(events: [], plan: PlanDTO(rows: [napLate]), now: now, calendar: cal),
+                                                now: now, calendar: cal)
+        XCTAssertEqual(napOverdue.title, "Nap overdue")
+        XCTAssertEqual(napOverdue.tint, .overdue)
+        XCTAssertEqual(napOverdue.line2, .emphasisThenMuted(emphasis: "15 min", muted: " late"))
+        XCTAssertEqual(napOverdue.spoken, "Nap overdue, 15 minutes late.")
+        XCTAssertFalse(napOverdue.showsBar)
+
+        let justOverdue = t(9, 0).addingTimeInterval(35)
+        let napOverdueZero = WatchNowCalmStack.from(state: WatchNowState.compute(events: [], plan: PlanDTO(rows: [napLate]), now: justOverdue, calendar: cal),
+                                                    now: justOverdue, calendar: cal)
+        XCTAssertEqual(napOverdueZero.line2, .mutedOnly("due now"), "first 59s never shows 0 min late")
+        XCTAssertEqual(napOverdueZero.spoken, "Nap overdue, due now.")
+
+        // 5. Asleep ("Asleep" — maps from WatchNowState.phaseLabel "Asleep for"; NO progress bar on Watch Now, AOD ring untouched)
+        let openNap = sleep("n-open", start: t(7, 50), end: nil) // 1h 25m asleep
+        let wakeRow = PlanRow(id: "n-open-row", kind: PlanKind.nap, earliest: t(7, 40), likely: t(7, 50), latest: t(8, 0),
+                              hardLimit: nil, why: nil, gradient: Gradient(shouldWakeBy: t(10, 56), mustWakeBy: t(11, 20)),
+                              sleepEventId: "n-open", confidence: nil, volumeMl: nil)
+        let asleepWithWakeState = WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeRow]), now: now, calendar: cal)
+        XCTAssertTrue(asleepWithWakeState.track.showsBar, "WatchNowState.track keeps bounded progress for AOD ring")
+        let asleepWithWake = WatchNowCalmStack.from(state: asleepWithWakeState, now: now, calendar: cal)
+        XCTAssertEqual(asleepWithWake.title, "Asleep")
+        XCTAssertEqual(asleepWithWake.tint, .lavender)
+        XCTAssertEqual(asleepWithWake.line2, .emphasisThenMuted(emphasis: "1h 25m", muted: " · wake by 10:56"))
+        XCTAssertEqual(asleepWithWake.spoken, "Asleep, 1 hour 25 minutes, wake by 10:56 AM.")
+        XCTAssertFalse(asleepWithWake.showsBar, "Asleep never draws a progress bar on Watch Now")
+
+        let asleepPlain = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: nil, now: now, calendar: cal),
+                                                 now: now, calendar: cal)
+        XCTAssertEqual(asleepPlain.title, "Asleep")
+        XCTAssertEqual(asleepPlain.line2Text(at: now), "1h 25m")
+        XCTAssertEqual(asleepPlain.spoken, "Asleep, 1 hour 25 minutes.")
+        XCTAssertFalse(asleepPlain.showsBar)
+
+        // 6. Wake in (keeps bounded progress bar)
+        let wakeInRow = PlanRow(id: "w-in", kind: PlanKind.nap, earliest: t(7, 40), likely: t(7, 50), latest: t(8, 0),
+                                hardLimit: nil, why: nil, gradient: Gradient(shouldWakeBy: t(9, 40), mustWakeBy: t(10, 10)),
+                                sleepEventId: "n-open", confidence: nil, volumeMl: nil)
+        let wakeIn = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeInRow]), now: now, calendar: cal),
+                                            now: now, calendar: cal)
+        XCTAssertEqual(wakeIn.title, "Wake in")
+        XCTAssertEqual(wakeIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: " · wake by 9:40"))
+        XCTAssertEqual(wakeIn.spoken, "Wake in 25 minutes, wake by 9:40 AM.")
+        XCTAssertTrue(wakeIn.showsBar, "Wake in keeps its bounded progress bar")
+
+        // 7. Time to wake (countdown to must-wake keeps bar; fallback without must-wake has no bar)
+        let ttwRow = PlanRow(id: "ttw", kind: PlanKind.nap, earliest: t(7, 40), likely: t(7, 50), latest: t(8, 0),
+                             hardLimit: nil, why: nil, gradient: Gradient(shouldWakeBy: t(9, 10), mustWakeBy: t(9, 26)),
+                             sleepEventId: "n-open", confidence: nil, volumeMl: nil)
+        let ttw = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [ttwRow]), now: now, calendar: cal),
+                                         now: now, calendar: cal)
+        XCTAssertEqual(ttw.title, "Time to wake")
+        XCTAssertEqual(ttw.line2, .emphasisThenMuted(emphasis: "11 min", muted: " left"))
+        XCTAssertEqual(ttw.spoken, "Time to wake, 11 minutes left.")
+        XCTAssertTrue(ttw.showsBar, "Time to wake with must-wake keeps its bounded progress bar")
+
+        let ttwNoMustRow = PlanRow(id: "ttw2", kind: PlanKind.nap, earliest: t(7, 40), likely: t(7, 50), latest: t(8, 0),
+                                   hardLimit: nil, why: nil, gradient: Gradient(shouldWakeBy: t(9, 10), mustWakeBy: nil),
+                                   sleepEventId: "n-open", confidence: nil, volumeMl: nil)
+        let ttwNoMust = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [ttwNoMustRow]), now: now, calendar: cal),
+                                               now: now, calendar: cal)
+        XCTAssertEqual(ttwNoMust.line2Text(at: now), "1h 25m asleep")
+        XCTAssertEqual(ttwNoMust.spoken, "Time to wake, asleep 1 hour 25 minutes.")
+        XCTAssertFalse(ttwNoMust.showsBar, "Time to wake with no must-wake has no bounded bar")
+
+        // 8. Live m:ss exception (b): Wake now (6:00 late + <60s "due now" VO per LUL-138; no bar)
+        let wakeNowRow = PlanRow(id: "wn", kind: PlanKind.nap, earliest: t(7, 40), likely: t(7, 50), latest: t(8, 0),
+                                 hardLimit: nil, why: nil, gradient: Gradient(shouldWakeBy: t(8, 50), mustWakeBy: t(9, 9)),
+                                 sleepEventId: "n-open", confidence: nil, volumeMl: nil)
+        let wakeNow = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeNowRow]), now: now, calendar: cal),
+                                             now: now, calendar: cal)
+        XCTAssertEqual(wakeNow.title, "Wake now")
+        XCTAssertEqual(wakeNow.tint, .overdue)
+        XCTAssertEqual(wakeNow.line2, .liveLate(from: t(9, 9), emphasisSuffix: " late", mutedSuffix: " · due 9:09"))
+        XCTAssertEqual(wakeNow.line2Text(at: now), "6:00 late · due 9:09")
+        XCTAssertEqual(wakeNow.spoken, "Wake now, 6 minutes late, due at 9:09 AM.")
+        XCTAssertFalse(wakeNow.showsBar)
+
+        let justPastMust = t(9, 9).addingTimeInterval(35)
+        let wakeNowZero = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeNowRow]), now: justPastMust, calendar: cal),
+                                                 now: justPastMust, calendar: cal)
+        XCTAssertEqual(wakeNowZero.line2Text(at: justPastMust), "0:35 late · due 9:09")
+        XCTAssertEqual(wakeNowZero.spoken, "Wake now, due now, due at 9:09 AM.", "under 60s never says 0 minutes late (LUL-138)")
+
+        // 9. Feed in (plain, bottle volume, breast without start side; NO progress bar on Watch Now)
+        let feedInState = WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
+                                                plan: PlanDTO(rows: [feedRow(likely: t(9, 40))], createdAt: t(7, 0)),
+                                                now: now, calendar: cal)
+        let feedIn = WatchNowCalmStack.from(state: feedInState, now: now, calendar: cal)
+        XCTAssertEqual(feedIn.title, "Feed in")
+        XCTAssertEqual(feedIn.line2, .emphasisThenMuted(emphasis: "25 min", muted: ""))
+        XCTAssertEqual(feedIn.spoken, "Feed in 25 minutes.")
+        XCTAssertFalse(feedIn.showsBar, "Feed in never draws a progress bar on Watch Now")
+
+        // 10. Feed now (since feed + awake fallback + no wake fallback; NO progress bar)
+        let feedNowState = WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt), bottle("b1", at: t(6, 20))],
+                                                 plan: PlanDTO(rows: [feedRow(likely: t(9, 15))], createdAt: t(7, 0)),
+                                                 now: now, calendar: cal)
+        let feedNow = WatchNowCalmStack.from(state: feedNowState, now: now, calendar: cal)
+        XCTAssertEqual(feedNow.title, "Feed now")
+        XCTAssertEqual(feedNow.line2, .emphasisThenMuted(emphasis: "2h 55m", muted: " since feed"))
+        XCTAssertEqual(feedNow.line2Text(at: now), "2h 55m since feed")
+        XCTAssertEqual(feedNow.spoken, "Feed now, 2 hours 55 minutes since last feed.")
+        XCTAssertFalse(feedNow.showsBar)
+
+        let feedNowFallback = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(6, 0), end: wakeAt)],
+                                                                                  plan: PlanDTO(rows: [feedRow(likely: t(9, 15))], createdAt: t(7, 0)),
+                                                                                  now: now, calendar: cal),
+                                                     now: now, calendar: cal)
+        XCTAssertEqual(feedNowFallback.line2, .emphasisThenMuted(emphasis: "1h 15m", muted: " awake"))
+        XCTAssertEqual(feedNowFallback.spoken, "Feed now, 1 hour 15 minutes awake.")
+        XCTAssertFalse(feedNowFallback.showsBar)
+
+        // 11. Feed overdue (NO progress bar)
+        let feedOverdue = WatchNowCalmStack.from(state: WatchNowState.compute(events: [bottle("b1", at: t(6, 20))],
+                                                                              plan: PlanDTO(rows: [feedRow(likely: t(8, 55))], createdAt: t(7, 0)),
+                                                                              now: now, calendar: cal),
+                                                 now: now, calendar: cal)
+        XCTAssertEqual(feedOverdue.title, "Feed overdue")
+        XCTAssertEqual(feedOverdue.line2, .emphasisThenMuted(emphasis: "20 min", muted: " late"))
+        XCTAssertEqual(feedOverdue.spoken, "Feed overdue, 20 minutes late.")
+        XCTAssertFalse(feedOverdue.showsBar)
+
+        // 12. Live m:ss exception (a): Feeding (active nursing running, paused, and no-side; NO progress bar)
+        let feedStart = now.addingTimeInterval(-(12 * 60 + 34))
+        let openBreast = EventDTO(id: "bf-open", type: EventKind.breast, start: feedStart, end: nil,
+                                  payload: ["sides": .array([.string("left")])], source: "watch", updatedAt: feedStart)
+        let feedingState = WatchNowState.compute(events: [openBreast], plan: nil, now: now, calendar: cal)
+        XCTAssertEqual(feedingState.phaseLabel, "Feeding · Left", "WatchNowState keeps AOD/complication phaseLabel unchanged")
+        let feeding = WatchNowCalmStack.from(state: feedingState, now: now, calendar: cal)
+        XCTAssertEqual(feeding.title, "Feeding")
+        XCTAssertEqual(feeding.tint, .mint)
+        XCTAssertEqual(feeding.line2, .liveTimer(from: feedStart, mutedSuffix: " · left side"))
+        XCTAssertEqual(feeding.line2Text(at: now), "12:34 · left side")
+        XCTAssertEqual(feeding.spoken, "Feeding, 12 minutes, left side.")
+        XCTAssertFalse(feeding.showsBar)
+
+        var pausedState = feedingState
+        pausedState.clock = .paused(seconds: 12 * 60 + 34)
+        let paused = WatchNowCalmStack.from(state: pausedState, now: now, calendar: cal)
+        XCTAssertEqual(paused.line2Text(at: now), "12:34 · left side · paused")
+        XCTAssertEqual(paused.spoken, "Feeding, paused at 12 minutes, left side.")
+
+        // 24-hour locale check on calm-stack clock times
+        Fmt.use24hOverride = true
+        let wakeNow24 = WatchNowCalmStack.from(state: WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wakeNowRow]), now: now, calendar: cal),
+                                               now: now, calendar: cal)
+        XCTAssertEqual(wakeNow24.line2Text(at: now), "6:00 late · due 09:09")
+        XCTAssertEqual(wakeNow24.spoken, "Wake now, 6 minutes late, due at 09:09.")
+        let bedIn24 = WatchNowCalmStack.from(state: WatchNowState.compute(events: [sleep("s1", start: t(14, 0), end: t(15, 30))],
+                                                                          plan: PlanDTO(rows: [bedSoon]), now: t(18, 35), calendar: cal),
+                                             now: t(18, 35), calendar: cal)
+        XCTAssertEqual(bedIn24.line2Text(at: t(18, 35)), "25 min · about 19:00")
+        XCTAssertEqual(bedIn24.spoken, "Bedtime in 25 minutes, about 19:00.")
+        Fmt.use24hOverride = false
+    }
+
+    func testBreastTileCarriesSandStartSideAcrossAllFeedStatesAndNeverInHero() {
+        let now = t(9, 15)
+        let recent = breast("bf1", start: t(6, 20), minutes: 15, sides: ["left", "right"]) // started left -> suggest right
+        let snap = WatchSnapshot()
+        let offsets: [(String, Date)] = [
+            ("Feed in", t(9, 40)),
+            ("Feed now", t(9, 15)),
+            ("Feed overdue", t(8, 55)),
+        ]
+        for (expectedPhase, likely) in offsets {
+            let plan = PlanDTO(rows: [feedRow(likely: likely, method: "breast")], createdAt: t(7, 0))
+            let state = WatchNowState.compute(events: [recent], plan: plan, now: now, feedingTypes: ["breast"], calendar: cal)
+            XCTAssertEqual(state.phaseLabel, expectedPhase)
+            let calm = WatchNowCalmStack.from(state: state, now: now, calendar: cal)
+            XCTAssertFalse(calm.line2Text(at: now).lowercased().contains("start"), "\(expectedPhase) hero must never show start side")
+            let breastSlot = WatchQuickLog.slots(for: state, snapshot: snap, now: now)[1]
+            XCTAssertEqual(breastSlot.subtitle, "Start R", "\(expectedPhase) Breast tile carries Start R")
+            XCTAssertTrue(breastSlot.subtitleAccent, "\(expectedPhase) Breast tile uses sand accent")
+            XCTAssertEqual(breastSlot.spokenSubtitle, "Start on the right side")
+        }
+    }
+
+    // MARK: (g) 41 mm & largest Watch text size layout fit (unified calm stack + unchanged AOD)
+
+    func testCalmStackFitsAllWatchSizesIncluding41mmWithoutScrolling() throws {
         // Vertical fit across every Watch screen height (41 mm 215 pt .. Ultra 3 257 pt)
         for (height, compact) in [(CGFloat(215), true), (223, true), (242, false), (248, false), (251, false), (257, false)] {
             XCTAssertLessThanOrEqual(
-                NowLayout.totalHeight(screenHeight: height, compact: compact, fullWidthSubline: false, hasClockLabel: true),
-                height, "Feed now standard subline fits \(height) pt"
-            )
-            XCTAssertLessThanOrEqual(
-                NowLayout.totalHeight(screenHeight: height, compact: compact, fullWidthSubline: true, hasClockLabel: true),
-                height, "Feed now full-width subline fits \(height) pt"
+                NowLayout.totalHeight(screenHeight: height, compact: compact),
+                height, "Calm stack fits \(height) pt"
             )
         }
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 211, accuracy: 0.001)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 242, compact: false), 237, accuracy: 0.001)
 
-        // Full-width subline keeps Row 1 at fullWidthHeaderRowHeight (214 pt compact / 240 pt standard) and places clockLabel on Row 2
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true, fullWidthSubline: true, hasClockLabel: true), 214, accuracy: 0.001)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 242, compact: false, fullWidthSubline: true, hasClockLabel: true), 240, accuracy: 0.001)
-
-        // Views render clockLabel / timerLabel directly under the clock; both plain & full-width subline keep FULL clockSize(compact:) (22/26 pt)
+        // WatchHero uses unified WatchNowCalmStack with @ScaledMetric emphasis scaling, calm.showsBar gating, zero hero icons, zero split right-aligned clock, sand Breast tile accent, and preserved AOD ring
         let nowSrc = try source("LullWatch/Views/NowView.swift")
-        XCTAssertTrue(nowSrc.contains("if !fullWidth, let clockLabel = state.clockLabel"))
-        XCTAssertTrue(nowSrc.contains("HStack(alignment: .firstTextBaseline, spacing: 4)"))
-        XCTAssertTrue(nowSrc.contains("state.heroAccessibilityLabel(at: now)"))
-        XCTAssertFalse(nowSrc.contains("labeledClockSize"), "plain & full-width Feed now both keep full WatchHero.clockSize(compact:)")
-        XCTAssertFalse(nowSrc.contains("labeledFullWidthHeaderRowHeight"), "full-width subline keeps standard fullWidthHeaderRowHeight and full clockSize")
+        XCTAssertTrue(nowSrc.contains("WatchNowCalmStack.from(state: state, now: now, calendar: calendar)"))
+        XCTAssertTrue(nowSrc.contains("if calm.showsBar {"))
+        XCTAssertTrue(nowSrc.contains("@ScaledMetric(relativeTo: .footnote) private var compactDetailSize: CGFloat = 13"))
+        XCTAssertTrue(nowSrc.contains("@ScaledMetric(relativeTo: .footnote) private var standardDetailSize: CGFloat = 14"))
+        XCTAssertTrue(nowSrc.contains("size: compact ? compactDetailSize : standardDetailSize"))
+        XCTAssertTrue(nowSrc.contains(".accessibilityLabel(calm.spoken)"))
+        XCTAssertTrue(nowSrc.contains(".foregroundStyle(slot.subtitleAccent ? LullPalette.sand : LullPalette.dim)"))
+        XCTAssertTrue(nowSrc.contains(".accessibilityLabel(\"\\(slot.title), \\(slot.spokenSubtitle ?? slot.subtitle)\")"))
+        XCTAssertFalse(nowSrc.contains("WatchFeedSubline"), "r3 two-row feed subline removed in calm stack")
+        XCTAssertFalse(nowSrc.contains("Image(systemName: state.symbol)"), "calm stack hero has no icon")
         let aodSrc = try source("LullWatch/Views/WatchAODRingView.swift")
         XCTAssertTrue(aodSrc.contains("if let timerLabel = model.timerLabel"))
         XCTAssertTrue(aodSrc.contains("Self.timerFontSize(compact: compact, hasTimerLabel: model.timerLabel != nil)"))
@@ -428,56 +676,41 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
             return CGSize(width: img.width, height: img.height)
         }
 
-        // 1. WatchHero plain subline (full 22/26 pt clock stacked over clockLabel in Row 1) on compact (41 mm) & standard (45/46 mm)
-        for compact in [true, false] {
-            let colW = WatchHero.clockWidth(compact: compact)
-            let rowH = WatchHero.labeledHeaderRowHeight(compact: compact)
-            let fullClockSize = WatchHero.clockSize(compact: compact)
-            XCTAssertEqual(fullClockSize, compact ? 22 : 26, "plain Feed now keeps full 22/26 pt clock size")
-            let clockFont = Font.system(size: fullClockSize, weight: .bold, design: .rounded)
-            let labelFont = LullActivityFont.ui(WatchHero.clockLabelSize(compact: compact), .medium, relativeTo: .caption2)
-
-            let clockDefault = measure("2:40:00", clockFont, .large)
-            let clockAX5 = measure("2:40:00", clockFont, .accessibility5)
-            for label in ["since feed", "awake"] {
-                let lblDefault = measure(label, labelFont, .large)
-                let lblAX5 = measure(label, labelFont, .accessibility5)
-                XCTAssertLessThanOrEqual(clockDefault.height + lblDefault.height, rowH,
-                                         "compact=\(compact) default \(label) fits unscaled with full \(fullClockSize) pt clock in \(rowH) pt")
-                XCTAssertLessThanOrEqual(clockAX5.width * 0.6, colW, "compact=\(compact) AX5 timer width fits")
-                XCTAssertLessThanOrEqual(lblAX5.width * 0.55, colW, "compact=\(compact) AX5 \(label) width fits")
-                XCTAssertLessThanOrEqual(clockAX5.height * 0.6 + lblAX5.height * 0.55, rowH,
-                                         "compact=\(compact) AX5 \(label) stack height fits")
-            }
-        }
-
-        // 2. WatchHero full-width subline (Due 9:15a · start R / ~115 ml): Row 1 keeps FULL clockSize(compact:) (22/26 pt), Row 2 puts clockLabel on the right
+        // 1. Calm stack Line 1 + Line 2 on compact (41 mm 176 pt) & standard (46 mm 198 pt) at default text size & AX5
+        let sampleLines: [(String, String)] = [
+            ("Feed now", "2h 55m since feed"),
+            ("Awake", "1h 15m · nap ~3:35"),
+            ("Feed in", "25 min · ~115 ml"),
+            ("Wake now", "6:00 late · due 10:56"),
+            ("Feeding", "12:34 · left side"),
+            ("Bedtime overdue", "15 min late"),
+            ("Dream feed overdue", "20 min late"),
+        ]
         for (compact, screenWidth) in [(true, CGFloat(176)), (false, CGFloat(198))] {
-            let colW = WatchHero.clockWidth(compact: compact)
-            let row1H = WatchHero.fullWidthHeaderRowHeight(compact: compact)
-            let fullClockSize = WatchHero.clockSize(compact: compact)
-            XCTAssertEqual(fullClockSize, compact ? 22 : 26, "full-width Feed now keeps full Panel-1 clock size")
-            let fullClockFont = Font.system(size: fullClockSize, weight: .bold, design: .rounded)
-            let clockAX5 = measure("2:40:00", fullClockFont, .accessibility5)
-            XCTAssertLessThanOrEqual(clockAX5.width * 0.68, colW, "compact=\(compact) full-width Row 1 clock width fits")
-            XCTAssertLessThanOrEqual(clockAX5.height * 0.68, row1H, "compact=\(compact) full-width Row 1 clock height fits")
-
             let innerW = screenWidth - 2 * NowLayout.horizontalPadding - NowLayout.heroInnerLeading - NowLayout.heroInnerTrailing
-            let subFont = LullActivityFont.ui(11, .medium)
-            let labelFont = LullActivityFont.ui(WatchHero.clockLabelSize(compact: compact), .medium, relativeTo: .caption2)
-            let subFallbackDefault = measure("Due 9:15a", subFont, .large)
-            let subFallbackAX5 = measure("Due 9:15a", subFont, .accessibility5)
-            for label in ["since feed", "awake"] {
-                let lblDefault = measure(label, labelFont, .large)
-                let lblAX5 = measure(label, labelFont, .accessibility5)
-                XCTAssertLessThanOrEqual(subFallbackDefault.width + 4 + lblDefault.width, innerW,
-                                         "compact=\(compact) Row 2 default subline + \(label) fits in \(innerW) pt")
-                XCTAssertLessThanOrEqual(subFallbackAX5.width * 0.62 + 4 + lblAX5.width * 0.75, innerW,
-                                         "compact=\(compact) Row 2 AX5 subline + \(label) fits in \(innerW) pt")
+            let rowH = WatchHero.headerRowHeight(compact: compact)
+            let titleFont = LullActivityFont.ui(WatchHero.titleSize(compact: compact), .semibold, relativeTo: .headline)
+            let detailFont = LullActivityFont.ui(WatchHero.detailSize(compact: compact), .medium, relativeTo: .footnote)
+            let boldScaledFont = Font.system(.footnote, design: .rounded, weight: .bold)
+            for (title, line2) in sampleLines {
+                let tDefault = measure(title, titleFont, .large)
+                let dDefault = measure(line2, detailFont, .large)
+                XCTAssertLessThanOrEqual(tDefault.width * WatchHero.titleMinimumScale, innerW, "compact=\(compact) default title '\(title)' fits \(innerW) pt")
+                XCTAssertLessThanOrEqual(dDefault.width, innerW, "compact=\(compact) default line2 '\(line2)' fits \(innerW) pt on 1 line")
+                XCTAssertLessThanOrEqual(tDefault.height + 1 + dDefault.height, rowH + 2,
+                                         "compact=\(compact) default '\(title)'/'\(line2)' fits headerRowHeight \(rowH) pt")
+
+                // At accessibility5, Line 1 scales cleanly within titleMinimumScale (0.6) even on 18-char titles ("Dream feed overdue")
+                // and scaled bold + muted Line 2 wraps cleanly within 2 lines (3rd hero line) without clipping
+                let tAX5 = measure(title, titleFont, .accessibility5)
+                let dAX5 = measure(line2, detailFont, .accessibility5)
+                let dBoldAX5 = measure(line2, boldScaledFont, .accessibility5)
+                XCTAssertLessThanOrEqual(tAX5.width * WatchHero.titleMinimumScale, innerW, "compact=\(compact) AX5 title '\(title)' fits \(innerW) pt")
+                XCTAssertLessThanOrEqual(max(dAX5.width, dBoldAX5.width), innerW * 2, "compact=\(compact) AX5 scaled line2 '\(line2)' wraps cleanly within 2 lines")
             }
         }
 
-        // 3. WatchAODRingView on 41 mm (145 pt) and 42 mm (153 pt) at accessibility5
+        // 2. WatchAODRingView on 41 mm (145 pt) and 42 mm (153 pt) at accessibility5 (unchanged)
         let scale = WatchAODRingView.minimumTextScale
         for diameter: CGFloat in [145, 153] {
             let side = WatchAODRingView.textBlockSide(diameter: diameter, compact: true)
@@ -495,6 +728,64 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
                 let totalH = (phaseSz.height + timerSz.height + lblSz.height + subSz.height) * scale + 3
                 XCTAssertLessThanOrEqual(totalH, side, "AOD \(diameter) pt AX5 stack height (\(totalH)) fits in \(side)")
             }
+        }
+    }
+
+    @MainActor func testAccessibilityXXXLLayoutScrollsAndKeepsTitleLargerThanDetailWithoutBabyPillOverlap() throws {
+        // 1. Scroll path is enabled ONLY at accessibility Dynamic Type sizes (default non-AX layout stays 100% fixed/non-scrolling)
+        XCTAssertFalse(NowLayout.usesAccessibilityScroll(for: .large))
+        XCTAssertFalse(NowLayout.usesAccessibilityScroll(for: .xxxLarge))
+        XCTAssertTrue(NowLayout.usesAccessibilityScroll(for: .accessibility1))
+        XCTAssertTrue(NowLayout.usesAccessibilityScroll(for: .accessibility3))
+        XCTAssertTrue(NowLayout.usesAccessibilityScroll(for: .accessibility5))
+
+        // 2. Effective title size stays unchanged at default and strictly larger than detail at every AX size
+        XCTAssertEqual(WatchHero.effectiveTitleSize(titleScaled: 17, detailScaled: 13), 17)
+        XCTAssertEqual(WatchHero.effectiveTitleSize(titleScaled: 19, detailScaled: 14), 19)
+        XCTAssertGreaterThan(WatchHero.effectiveTitleSize(titleScaled: 21, detailScaled: 19), 19)
+        XCTAssertEqual(WatchHero.effectiveTitleSize(titleScaled: 21, detailScaled: 19), 22)
+        XCTAssertEqual(WatchHero.effectiveTitleSize(titleScaled: 20, detailScaled: 20), 23)
+        XCTAssertEqual(WatchHero.axTitleMinimumScale, 0.85)
+
+        // 3. Structural guarantees in NowView.swift: AX wraps in ScrollView, unclamps BabyHeader height, keeps title priority & scaling
+        let nowSrc = try source("LullWatch/Views/NowView.swift")
+        XCTAssertTrue(nowSrc.contains("NowLayout.usesAccessibilityScroll(for: dynamicTypeSize)"))
+        XCTAssertTrue(nowSrc.contains("ScrollView(.vertical)"))
+        XCTAssertTrue(nowSrc.contains("maxHeight: isAX ? nil : NowLayout.heroTop(compact: compact)"))
+        XCTAssertTrue(nowSrc.contains("@ScaledMetric(relativeTo: .headline) private var compactTitleSize: CGFloat = 17"))
+        XCTAssertTrue(nowSrc.contains("@ScaledMetric(relativeTo: .headline) private var standardTitleSize: CGFloat = 19"))
+        XCTAssertTrue(nowSrc.contains("Self.effectiveTitleSize("))
+        XCTAssertTrue(nowSrc.contains(".minimumScaleFactor(isAX ? Self.axTitleMinimumScale : Self.titleMinimumScale)"))
+        XCTAssertTrue(nowSrc.contains(".layoutPriority(1)"))
+
+        // 4. Real SwiftUI layout render at AX XXXL (.accessibility3) & AX5 on 42 mm (187 pt wide):
+        //    Wake now (2-line wrapped subline) grows naturally with zero overlap against BabyHeader and Line 1 > Line 2 height
+        let now = t(9, 15)
+        let openNap = sleep("n-open", start: t(7, 50), end: nil)
+        let wnRow = PlanRow(id: "wn", kind: PlanKind.nap, earliest: t(7, 40), likely: t(7, 50), latest: t(8, 0),
+                            hardLimit: nil, why: nil, gradient: Gradient(shouldWakeBy: t(8, 50), mustWakeBy: t(9, 9)),
+                            sleepEventId: "n-open", confidence: nil, volumeMl: nil)
+        let wakeNowState = WatchNowState.compute(events: [openNap], plan: PlanDTO(rows: [wnRow]), now: now, calendar: cal)
+
+        for axSize in [DynamicTypeSize.accessibility3, .accessibility5] {
+            let heroView = WatchHero(state: wakeNowState, dimmed: false, compact: true, now: now, calendar: cal)
+                .frame(width: 187 - 2 * NowLayout.horizontalPadding)
+                .environment(\.dynamicTypeSize, axSize)
+            let heroRenderer = ImageRenderer(content: heroView)
+            heroRenderer.scale = 1
+            let heroImg = try XCTUnwrap(heroRenderer.cgImage, "WatchHero renders at \(axSize)")
+            XCTAssertGreaterThan(CGFloat(heroImg.height), WatchHero.heroHeight(compact: true),
+                                 "Wake now at \(axSize) expands naturally past default compact heroHeight instead of crushing Line 1")
+
+            // Rendered Line 1 title glyph height at effectiveTitleSize stays strictly taller than Line 2 detail height
+            let detailSample = ImageRenderer(content: Text("2h 55m").font(.system(size: 19, weight: .bold, design: .rounded)).fixedSize())
+            detailSample.scale = 1
+            let titlePt = WatchHero.effectiveTitleSize(titleScaled: 21, detailScaled: 19)
+            let titleSample = ImageRenderer(content: Text("Wake now").font(.custom("Inter", fixedSize: titlePt).weight(.semibold)).fixedSize())
+            titleSample.scale = 1
+            let dImg = try XCTUnwrap(detailSample.cgImage)
+            let tImg = try XCTUnwrap(titleSample.cgImage)
+            XCTAssertGreaterThan(tImg.height, dImg.height, "Line 1 title must render taller than Line 2 detail at \(axSize)")
         }
     }
 }

@@ -58,23 +58,37 @@ final class Lul136Lul137WatchFeedDisplayTests: XCTestCase {
         XCTAssertNil(WatchQuickLog.suggestedSide(events: [stale]), "older than 24 h -> nil")
     }
 
-    // MARK: 2. Watch Now nursing subline (LUL-136 + LUL-137)
+    // MARK: 2. Watch Now calm stack + Breast tile start side (LUL-134 + LUL-136 + LUL-137)
 
-    func testWatchFeedInAndFeedNowNursingSublineShowsStartSideAndNeverVolume() {
+    func testWatchFeedInAndFeedNowMoveStartSideToBreastTileAndKeepCalmHeroClean() {
         let target = now.addingTimeInterval(25 * 60)
         // Even with volumeMl set on a breast row, nursing must NEVER display ml/oz
         let row = feedRow("f-nurse", offset: 25 * 60, method: "breast", ml: VolumeRange(min: 110, max: 130))
         let plan = PlanDTO(rows: [row], createdAt: now.addingTimeInterval(-3 * 3600))
         let recent = breastFeed(start: now.addingTimeInterval(-2 * 3600), end: now.addingTimeInterval(-2 * 3600 + 900), sides: ["left", "right"])
+        let snap = WatchSnapshot()
 
         let soon = WatchNowState.compute(events: [recent], plan: plan, now: now)
         XCTAssertEqual(soon.phaseLabel, "Feed in")
         XCTAssertEqual(soon.subline, "\(WatchFmt.short(target)) · start R")
         XCTAssertEqual(soon.sublineFallback, WatchFmt.short(target))
-        XCTAssertTrue(WatchHero.usesFullWidthSubline(soon))
+        XCTAssertEqual(soon.suggestedStartSide, "right")
         XCTAssertFalse(soon.subline?.contains("ml") == true)
         XCTAssertFalse(soon.subline?.contains("oz") == true)
         XCTAssertTrue(WatchAODRing.isAllowedSubline(WatchAODRing.sentenceCase(soon.subline ?? "")), soon.subline ?? "nil")
+
+        // Calm-stack hero shows clean minutes-only Line 2 with NEVER a start side
+        let soonHero = WatchNowCalmStack.from(state: soon, now: now)
+        XCTAssertEqual(soonHero.title, "Feed in")
+        XCTAssertEqual(soonHero.line2Text(at: now), "25 min")
+        XCTAssertFalse(soonHero.line2Text(at: now).lowercased().contains("start"))
+        XCTAssertFalse(soonHero.line2Text(at: now).contains("ml"))
+        // Start side lives on the Breast tile in sand accent with expanded VO
+        let soonBreast = WatchQuickLog.slots(for: soon, snapshot: snap, now: now)[1]
+        XCTAssertEqual(soonBreast.title, "Breast")
+        XCTAssertEqual(soonBreast.subtitle, "Start R")
+        XCTAssertTrue(soonBreast.subtitleAccent)
+        XCTAssertEqual(soonBreast.spokenSubtitle, "Start on the right side")
 
         // Feed now
         let dueRow = feedRow("f-due", offset: -5 * 60, method: "breast")
@@ -83,18 +97,29 @@ final class Lul136Lul137WatchFeedDisplayTests: XCTestCase {
         XCTAssertEqual(due.phaseLabel, "Feed now")
         XCTAssertEqual(due.subline, "due \(WatchFmt.short(now.addingTimeInterval(-5 * 60))) · start R")
         XCTAssertEqual(due.sublineFallback, "due \(WatchFmt.short(now.addingTimeInterval(-5 * 60)))")
-        XCTAssertTrue(WatchHero.usesFullWidthSubline(due))
         XCTAssertTrue(WatchAODRing.isAllowedSubline(WatchAODRing.sentenceCase(due.subline ?? "")), due.subline ?? "nil")
+        let dueHero = WatchNowCalmStack.from(state: due, now: now)
+        XCTAssertEqual(dueHero.title, "Feed now")
+        XCTAssertEqual(dueHero.line2Text(at: now), "2h 00m since feed")
+        XCTAssertFalse(dueHero.line2Text(at: now).lowercased().contains("start"))
+        let dueBreast = WatchQuickLog.slots(for: due, snapshot: snap, now: now)[1]
+        XCTAssertEqual(dueBreast.subtitle, "Start R")
+        XCTAssertTrue(dueBreast.subtitleAccent)
+        XCTAssertEqual(dueBreast.spokenSubtitle, "Start on the right side")
 
-        // Older than 24 h -> omit "· start R" (time-only uses standard inline layout)
+        // Older than 24 h -> omit start side everywhere; Breast tile falls back to "Start"
         let stale = breastFeed(start: now.addingTimeInterval(-26 * 3600), end: now.addingTimeInterval(-(24 * 3600 + 1)), sides: ["left", "right"])
         let noSide = WatchNowState.compute(events: [stale], plan: plan, now: now)
         XCTAssertEqual(noSide.subline, WatchFmt.short(target))
         XCTAssertNil(noSide.sublineFallback)
-        XCTAssertFalse(WatchHero.usesFullWidthSubline(noSide))
+        XCTAssertNil(noSide.suggestedStartSide)
+        let staleBreast = WatchQuickLog.slots(for: noSide, snapshot: snap, now: now)[1]
+        XCTAssertEqual(staleBreast.subtitle, "Start")
+        XCTAssertFalse(staleBreast.subtitleAccent)
+        XCTAssertNil(staleBreast.spokenSubtitle)
     }
 
-    // MARK: 3. Watch Now bottle subline & 3-bottles-in-7d rule (LUL-137)
+    // MARK: 3. Watch Now bottle calm stack & 3-bottles-in-7d rule (LUL-137)
 
     func testWatchBottleSublineRoundingAndThreeBottlesInSevenDaysRule() {
         let target = now.addingTimeInterval(25 * 60)
@@ -103,20 +128,22 @@ final class Lul136Lul137WatchFeedDisplayTests: XCTestCase {
         let plan = PlanDTO(rows: [row], createdAt: now.addingTimeInterval(-3 * 3600))
         let recentBreast = breastFeed(start: now.addingTimeInterval(-2 * 3600), end: now.addingTimeInterval(-2 * 3600 + 900), sides: ["left"])
 
-        // < 3 bottles in last 7 days -> no volume, no start side
+        // < 3 bottles in last 7 days -> no volume, no start side in hero
         let fewEvents = [recentBreast, bottle(at: now.addingTimeInterval(-86_400)), bottle(at: now.addingTimeInterval(-2 * 86_400))]
         let noVol = WatchNowState.compute(events: fewEvents, plan: plan, now: now)
         XCTAssertEqual(noVol.phaseLabel, "Feed in")
         XCTAssertEqual(noVol.subline, WatchFmt.short(target))
-        XCTAssertFalse(WatchHero.usesFullWidthSubline(noVol))
+        XCTAssertEqual(WatchNowCalmStack.from(state: noVol, now: now).line2Text(at: now), "25 min")
 
-        // >= 3 live bottles in last 7 days -> rounded volume, NEVER start side, NEVER milk type
+        // >= 3 live bottles in last 7 days -> rounded volume in hero, NEVER start side, NEVER milk type
         let fullEvents = fewEvents + [bottle(at: now.addingTimeInterval(-3 * 86_400))]
         let withVol = WatchNowState.compute(events: fullEvents, plan: plan, now: now)
         XCTAssertEqual(withVol.phaseLabel, "Feed in")
         XCTAssertEqual(withVol.subline, "\(WatchFmt.short(target)) · ~115 ml")
         XCTAssertEqual(withVol.sublineFallback, WatchFmt.short(target))
-        XCTAssertTrue(WatchHero.usesFullWidthSubline(withVol))
+        let withVolHero = WatchNowCalmStack.from(state: withVol, now: now)
+        XCTAssertEqual(withVolHero.line2Text(at: now), "25 min · ~115 ml")
+        XCTAssertEqual(withVolHero.spoken, "Feed in 25 minutes, about 115 millilitres.")
         XCTAssertFalse(withVol.subline?.contains("start") == true)
         XCTAssertFalse(withVol.subline?.contains("Formula") == true)
         XCTAssertFalse(withVol.subline?.contains("Breast milk") == true)
@@ -154,41 +181,45 @@ final class Lul136Lul137WatchFeedDisplayTests: XCTestCase {
         let ozState = WatchNowState.compute(events: [recent] + threeBottles, plan: botPlan, now: now, unit: .oz)
         XCTAssertEqual(ozState.subline, "\(WatchFmt.short(target)) · ~4 oz")
         XCTAssertEqual(ozState.sublineFallback, WatchFmt.short(target), "compact fallback drops volume, never truncates time")
+        XCTAssertEqual(WatchNowCalmStack.from(state: ozState, now: now).line2Text(at: now), "25 min · ~4 oz")
         XCTAssertTrue(WatchAODRing.isAllowedSubline(WatchAODRing.sentenceCase(ozState.subline ?? "")), ozState.subline ?? "nil")
 
-        // Pre-LUL-137 method == nil + feedingTypes guard
+        // Pre-LUL-137 method == nil + feedingTypes guard (and Breast tile start side guard)
+        let snap = WatchSnapshot()
         let unkPlan = PlanDTO(rows: [feedRow("f-u", offset: 25 * 60, method: nil, ml: nil)], createdAt: now.addingTimeInterval(-3 * 3600))
         let formulaOnly = WatchNowState.compute(events: [recent], plan: unkPlan, now: now, feedingTypes: ["formula"])
         XCTAssertEqual(formulaOnly.subline, WatchFmt.short(target), "formula-only baby never shows start side")
+        XCTAssertEqual(WatchQuickLog.slots(for: formulaOnly, snapshot: snap, now: now)[1].subtitle, "Start")
+        XCTAssertFalse(WatchQuickLog.slots(for: formulaOnly, snapshot: snap, now: now)[1].subtitleAccent)
         let pumpedOnly = WatchNowState.compute(events: [recent], plan: unkPlan, now: now, feedingTypes: ["pumped"])
         XCTAssertEqual(pumpedOnly.subline, WatchFmt.short(target), "pumped-only baby never shows start side")
+        XCTAssertEqual(WatchQuickLog.slots(for: pumpedOnly, snapshot: snap, now: now)[1].subtitle, "Start")
         let breastBaby = WatchNowState.compute(events: [recent], plan: unkPlan, now: now, feedingTypes: ["breast"])
         XCTAssertEqual(breastBaby.subline, "\(WatchFmt.short(target)) · start L", "breast baby with volumeless unknown row shows start side")
+        let breastTile = WatchQuickLog.slots(for: breastBaby, snapshot: snap, now: now)[1]
+        XCTAssertEqual(breastTile.subtitle, "Start L")
+        XCTAssertTrue(breastTile.subtitleAccent)
+        XCTAssertEqual(breastTile.spokenSubtitle, "Start on the left side")
     }
 
-    // MARK: 5. Full-width feed subline vertical budget across all Watch sizes (LUL-136 / LUL-137 r4)
+    // MARK: 5. Calm-stack vertical budget across all Watch sizes (LUL-134 / LUL-136 / LUL-137)
 
-    func testFullWidthFeedSublineFits42mmAndAllWatchSizesWithoutShrinkingControlsOrAODRing() {
-        // Non-feed sleep/awake states keep exact standard layout (usesFullWidthSubline == false)
-        let awake = WatchNowState.compute(events: [], plan: nil, now: now)
-        XCTAssertFalse(WatchHero.usesFullWidthSubline(awake))
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 207, accuracy: 0.001)
-
-        // Full-width feed subline on compact 41 mm (215 pt) & 42 mm (223 pt): fits without shrinking primary pill or tiles
+    func testCalmStackHeroFits41mmAndAllWatchSizesWithoutShrinkingControlsOrAODRing() {
         XCTAssertEqual(NowLayout.primaryHeight(compact: true), 38)
         XCTAssertEqual(NowLayout.tileHeight(compact: true), 36)
         XCTAssertEqual(NowLayout.aodRingBottomPadding(compact: true), 26, "AOD 153 pt ring untouched")
         XCTAssertEqual(223 - NowLayout.heroTop(compact: true) - NowLayout.aodRingBottomPadding(compact: true), 153)
 
-        let compactFull = NowLayout.totalHeight(screenHeight: 223, compact: true, fullWidthSubline: true)
-        XCTAssertEqual(compactFull, 214, accuracy: 0.001)
-        XCTAssertLessThanOrEqual(compactFull, 223, "fits comfortably on 42 mm (223 pt)")
-        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 215, compact: true, fullWidthSubline: true), 215, "fits on 41 mm (215 pt)")
+        let compactTotal = NowLayout.totalHeight(screenHeight: 223, compact: true)
+        XCTAssertEqual(compactTotal, 211, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(compactTotal, 223, "fits comfortably on 42 mm (223 pt)")
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 215, "fits on 41 mm (215 pt)")
 
-        let standardFull = NowLayout.totalHeight(screenHeight: 248, compact: false, fullWidthSubline: true)
-        XCTAssertEqual(standardFull, 240, accuracy: 0.001)
-        XCTAssertLessThanOrEqual(standardFull, 248, "fits on 46 mm (248 pt)")
-        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 251, compact: false, fullWidthSubline: true), 251, "fits on 49 mm (251 pt)")
-        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 257, compact: false, fullWidthSubline: true), 257, "fits on Ultra 3 (257 pt)")
+        let standardTotal = NowLayout.totalHeight(screenHeight: 248, compact: false)
+        XCTAssertEqual(standardTotal, 237, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(standardTotal, 242, "fits on 45 mm (242 pt)")
+        XCTAssertLessThanOrEqual(standardTotal, 248, "fits on 46 mm (248 pt)")
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 251, "fits on 49 mm (251 pt)")
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 257, compact: false), 257, "fits on Ultra 3 (257 pt)")
     }
 }

@@ -60,15 +60,13 @@ final class Lul149WatchBabyPillLayoutTests: XCTestCase {
     func testNowPaneFitsAllWatchSizesWithoutShrinkingWatchHero() {
         XCTAssertFalse(NowLayout.usesScrollView)
 
-        // WatchHero must NOT shrink to make room for the baby-name row.
-        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34)
-        XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
-        XCTAssertEqual(WatchHero.clockSize(compact: true), 22)
-        XCTAssertEqual(WatchHero.clockSize(compact: false), 26)
-        XCTAssertEqual(WatchHero.clockHeight(compact: true), 30)
-        XCTAssertEqual(WatchHero.clockHeight(compact: false), 34)
-        XCTAssertEqual(WatchHero.clockWidth(compact: true), 76)
-        XCTAssertEqual(WatchHero.clockWidth(compact: false), 98)
+        // WatchHero calm stack must NOT shrink to make room for the baby-name row.
+        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 38)
+        XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 42)
+        XCTAssertEqual(WatchHero.titleSize(compact: true), 17)
+        XCTAssertEqual(WatchHero.titleSize(compact: false), 19)
+        XCTAssertEqual(WatchHero.detailSize(compact: true), 13)
+        XCTAssertEqual(WatchHero.detailSize(compact: false), 14)
         XCTAssertEqual(WatchHero.barHeight, 3)
         XCTAssertEqual(WatchHero.barSpacing, 4)
 
@@ -78,13 +76,13 @@ final class Lul149WatchBabyPillLayoutTests: XCTestCase {
         XCTAssertEqual(NowLayout.tileHeight(compact: true), 36)
         XCTAssertEqual(NowLayout.tileHeight(compact: false), 42)
 
-        // Compact (41 mm 215 pt, 42 mm 223 pt): 44 + 41 + 4 + 38 + 4 + (36*2 + 4) = 207 pt.
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 207, accuracy: 0.001)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 207, accuracy: 0.001)
-        // Non-compact (46 mm 248 pt, 49 mm 251 pt, 49 mm Ultra 3 257 pt): 47 + 45 + 5 + 42 + 5 + (42*2 + 5) = 233 pt.
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 233, accuracy: 0.001)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 233, accuracy: 0.001)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 257, compact: false), 233, accuracy: 0.001)
+        // Compact (41 mm 215 pt, 42 mm 223 pt): 44 + 45 + 4 + 38 + 4 + (36*2 + 4) = 211 pt.
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 211, accuracy: 0.001)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 211, accuracy: 0.001)
+        // Non-compact (46 mm 248 pt, 49 mm 251 pt, 49 mm Ultra 3 257 pt): 47 + 49 + 5 + 42 + 5 + (42*2 + 5) = 237 pt.
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 237, accuracy: 0.001)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 237, accuracy: 0.001)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 257, compact: false), 237, accuracy: 0.001)
 
         for (height, compact) in [(CGFloat(215), true), (223, true), (248, false), (251, false), (257, false)] {
             XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: height, compact: compact), height, "screen height \(height)")

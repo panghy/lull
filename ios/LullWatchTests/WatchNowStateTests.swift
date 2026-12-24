@@ -13,10 +13,10 @@ final class WatchNowStateTests: XCTestCase {
 
     func testNowPaneFitsEveryWatchSizeWithoutScrolling() {
         XCTAssertFalse(NowLayout.usesScrollView)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 207, accuracy: 0.01)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 207, accuracy: 0.01)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 233, accuracy: 0.01)
-        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 233, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 211, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 211, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 237, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 237, accuracy: 0.01)
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 215)
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 223, compact: true), 223)
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 248)
@@ -119,9 +119,9 @@ final class WatchNowStateTests: XCTestCase {
     }
 
     func testTheHeroHasOneConstantHeaderRowAndAThreePointBar() {
-        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
-        XCTAssertEqual(WatchHero.clockHeight(compact: true), 30); XCTAssertEqual(WatchHero.clockHeight(compact: false), 34)
-        XCTAssertEqual(WatchHero.clockSize(compact: true), 22); XCTAssertEqual(WatchHero.clockSize(compact: false), 26)
+        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 38); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 42)
+        XCTAssertEqual(WatchHero.titleSize(compact: true), 17); XCTAssertEqual(WatchHero.titleSize(compact: false), 19)
+        XCTAssertEqual(WatchHero.detailSize(compact: true), 13); XCTAssertEqual(WatchHero.detailSize(compact: false), 14)
         XCTAssertEqual(WatchHero.barHeight, 3)
     }
 

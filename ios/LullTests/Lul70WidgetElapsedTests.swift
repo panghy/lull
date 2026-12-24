@@ -70,7 +70,9 @@ import SwiftUI
         let card = try XCTUnwrap(views.range(of: "struct LullWatchCard: View {"))
         XCTAssertTrue(views[card.upperBound...].prefix(6000).contains("LullElapsedText.digital("), "the Smart Stack's half-width line")
         XCTAssertTrue(views.contains("LullElapsedText.text(e) + Text(p.targetLabel"), "the Lock Screen line: abbreviated")
-        XCTAssertTrue(try src("LullWatch/Views/NowView.swift").contains("LullElapsedText.digital("), "Watch Now's narrow subline")
+        let watchNow = try src("LullWatch/Views/NowView.swift")
+        XCTAssertTrue(watchNow.contains("WatchNowCalmStack.from("), "Watch Now uses the minutes-only calm stack (LUL-134)")
+        XCTAssertFalse(watchNow.contains("LullElapsedText.digital("), "Watch Now calm stack has no live-seconds elapsed subline")
         XCTAssertFalse(try src("LullWidgetShared/LullWidgetViews.swift").contains("LullElapsedText.digital("), "widgets: abbreviated")
     }
 

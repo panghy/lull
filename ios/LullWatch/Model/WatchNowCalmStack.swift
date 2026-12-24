@@ -2,7 +2,7 @@ import Foundation
 
 /// LUL-134 (Option A Calm Stack): unified 2-line Watch `Now` hero model.
 /// Line 1 = state title in state accent colour (no icon).
-/// Line 2 = white emphasis number + quiet grey context words (minutes-only, except the 2 actively-timed `m:ss` states).
+/// Line 2 = white emphasis number + quiet grey context words (minutes-only, except the 2 actively-timed `m:ss` states: `Feeding` and `Wake now`).
 nonisolated struct WatchNowCalmStack: Equatable, Sendable {
     enum Line2: Equatable, Sendable {
         /// White bold number followed by quiet grey context (`"2h 55m"` + `" since feed"`).
@@ -50,6 +50,12 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
         WatchFmt.duration(max(0, seconds))
     }
 
+    /// Whole minutes remaining, rounding up so a partial minute never reads `"0 min"` early (matches `WatchFmt.countdown`).
+    static func countdownMinutes(to target: Date, now: Date) -> Int {
+        let secs = max(0, target.timeIntervalSince(now))
+        return Int(ceil(secs / 60))
+    }
+
     /// Minute-focused duration (`"25 min"`, `"11 min"`, `"15 min"`, `"1h 05m"`).
     static func minutesText(_ totalMinutes: Int) -> String {
         let m = max(0, totalMinutes)
@@ -64,7 +70,47 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
 
     static func from(state s: WatchNowState, now: Date, calendar: Calendar = .current) -> WatchNowCalmStack {
         let bar = showsBar(for: s)
-        // Feed now / Dream feed now (Commit 1)
+
+        // 1. Live m:ss exception (a): Feeding (active nursing)
+        if s.mode == .nursing {
+            let side = s.nursingSide
+            let sideMuted = side.map { " · \($0) side" } ?? ""
+            let sideSpoken = side.map { ", \($0) side" } ?? ""
+            switch s.clock {
+            case .countUp(let from):
+                let mins = Int(max(0, now.timeIntervalSince(from)) / 60)
+                return WatchNowCalmStack(title: "Feeding", tint: s.tint,
+                                         line2: .liveTimer(from: from, mutedSuffix: sideMuted),
+                                         spoken: "Feeding, \(spokenDuration(mins))\(sideSpoken).", showsBar: bar)
+            case .paused(let seconds):
+                let secs = max(0, seconds)
+                return WatchNowCalmStack(title: "Feeding", tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: Fmt.timer(TimeInterval(secs)), muted: sideMuted + " · paused"),
+                                         spoken: "Feeding, paused at \(spokenDuration(secs / 60))\(sideSpoken).", showsBar: bar)
+            case .countDown, .none:
+                return WatchNowCalmStack(title: "Feeding", tint: s.tint,
+                                         line2: side.map { .mutedOnly("\($0) side") } ?? .none,
+                                         spoken: "Feeding\(sideSpoken).", showsBar: bar)
+            }
+        }
+
+        // 2. Live m:ss exception (b): Wake now (past must-wake)
+        if s.phaseLabel == "Wake now" {
+            let dueMuted = s.nextTargetAt.map { " · due \(Fmt.clock($0, calendar: calendar))" } ?? ""
+            let dueSpoken = s.nextTargetAt.map { ", due at \(Fmt.time($0, calendar: calendar))" } ?? ""
+            if case .countUp(let from) = s.clock {
+                let mins = Int(max(0, now.timeIntervalSince(from)) / 60)
+                let latePhrase = mins < 1 ? "due now" : "\(spokenDuration(mins)) late"
+                return WatchNowCalmStack(title: "Wake now", tint: s.tint,
+                                         line2: .liveLate(from: from, emphasisSuffix: " late", mutedSuffix: dueMuted),
+                                         spoken: "Wake now, \(latePhrase)\(dueSpoken).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: "Wake now", tint: s.tint,
+                                     line2: s.nextTargetAt.map { .mutedOnly("due \(Fmt.clock($0, calendar: calendar))") } ?? .none,
+                                     spoken: "Wake now\(dueSpoken).", showsBar: bar)
+        }
+
+        // 3. Feed now / Dream feed now (count-up since feed, or awake/asleep fallback)
         if s.isFeedPhase && !s.isOverdue && (s.phaseLabel == "Feed now" || s.phaseLabel == "Dream feed now") {
             let title = s.phaseLabel
             if let label = s.clockLabel, case .countUp(let from) = s.clock {
@@ -89,18 +135,160 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
             return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
         }
 
-        // Default fallback for non-Feed-now states (expanded to full state matrix in Commit 2)
-        let title = s.phaseLabel == "Asleep for" ? "Asleep" : (s.mode == .nursing ? "Feeding" : s.phaseLabel)
-        let line2: Line2 = switch s.clock {
-        case .countUp(let from):
-            .emphasisThenMuted(emphasis: elapsedText(now.timeIntervalSince(from)), muted: "")
-        case .countDown(let to):
-            .emphasisThenMuted(emphasis: minutesText(Int(ceil(max(0, to.timeIntervalSince(now)) / 60))), muted: "")
-        case .paused(let seconds):
-            .emphasisThenMuted(emphasis: Fmt.timer(TimeInterval(max(0, seconds))), muted: " · paused")
-        case .none:
-            .none
+        // 4. Feed overdue / Dream feed overdue (never "0 min late" in the first 59 s)
+        if s.isFeedPhase && s.isOverdue {
+            let title = s.phaseLabel
+            if case .countUp(let from) = s.clock {
+                let mins = Int(max(0, now.timeIntervalSince(from)) / 60)
+                let line2: Line2 = mins < 1 ? .mutedOnly("due now") : .emphasisThenMuted(emphasis: minutesText(mins), muted: " late")
+                let latePhrase = mins < 1 ? "due now" : "\(spokenDuration(mins)) late"
+                return WatchNowCalmStack(title: title, tint: s.tint, line2: line2, spoken: "\(title), \(latePhrase).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
         }
-        return WatchNowCalmStack(title: title, tint: s.tint, line2: line2, spoken: s.heroAccessibilityLabel(at: now), showsBar: bar)
+
+        // 5. Feed in / Dream feed in (bottle volume when qualified; never start side — start side lives on Breast tile)
+        if s.isFeedPhase {
+            let title = s.phaseLabel
+            if case .countDown(let to) = s.clock {
+                let mins = countdownMinutes(to: to, now: now)
+                let volMuted = s.predictedFeedMl.map { " · ~\(s.volumeUnit.format($0))" } ?? ""
+                let volSpoken = s.predictedFeedMl.map { ", about \(s.volumeUnit.spoken($0))" } ?? ""
+                return WatchNowCalmStack(title: title, tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: volMuted),
+                                         spoken: "\(title) \(spokenDuration(mins))\(volSpoken).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+        }
+
+        // 6. Nap overdue / Bedtime overdue (never "0 min late" in the first 59 s)
+        if s.mode == .awake && s.isOverdue {
+            let title = s.phaseLabel
+            if case .countUp(let from) = s.clock {
+                let mins = Int(max(0, now.timeIntervalSince(from)) / 60)
+                let line2: Line2 = mins < 1 ? .mutedOnly("due now") : .emphasisThenMuted(emphasis: minutesText(mins), muted: " late")
+                let latePhrase = mins < 1 ? "due now" : "\(spokenDuration(mins)) late"
+                return WatchNowCalmStack(title: title, tint: s.tint, line2: line2, spoken: "\(title), \(latePhrase).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+        }
+
+        // 7. Nap now / Bedtime now ("awake 2h 05m"; fallback "down by 3:35" if no wake logged)
+        if s.phaseLabel == "Nap now" || s.phaseLabel == "Bedtime now" {
+            let title = s.phaseLabel
+            if let since = s.elapsedSince {
+                let elapsed = max(0, now.timeIntervalSince(since))
+                let mins = Int(elapsed / 60)
+                return WatchNowCalmStack(title: title, tint: s.tint,
+                                         line2: .mutedThenEmphasis(muted: "awake ", emphasis: elapsedText(elapsed)),
+                                         spoken: "\(title), awake \(spokenDuration(mins)).", showsBar: bar)
+            }
+            if let downBy = s.nextTargetAt {
+                return WatchNowCalmStack(title: title, tint: s.tint,
+                                         line2: .mutedOnly("down by \(Fmt.clock(downBy, calendar: calendar))"),
+                                         spoken: "\(title), down by \(Fmt.time(downBy, calendar: calendar)).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+        }
+
+        // 8. Nap in / Bedtime in ("25 min · about 3:35")
+        if s.phaseLabel == "Nap in" || s.phaseLabel == "Bedtime in" {
+            let title = s.phaseLabel
+            if case .countDown(let to) = s.clock {
+                let mins = countdownMinutes(to: to, now: now)
+                let at = s.nextTargetAt ?? to
+                return WatchNowCalmStack(title: title, tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " · about \(Fmt.clock(at, calendar: calendar))"),
+                                         spoken: "\(title) \(spokenDuration(mins)), about \(Fmt.time(at, calendar: calendar)).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+        }
+
+        // 9. Wake in ("25 min · wake by 10:56")
+        if s.phaseLabel == "Wake in" {
+            if case .countDown(let to) = s.clock {
+                let mins = countdownMinutes(to: to, now: now)
+                let wakeAt = s.nextTargetAt ?? to
+                return WatchNowCalmStack(title: "Wake in", tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " · wake by \(Fmt.clock(wakeAt, calendar: calendar))"),
+                                         spoken: "Wake in \(spokenDuration(mins)), wake by \(Fmt.time(wakeAt, calendar: calendar)).", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: "Wake in", tint: s.tint, line2: .none, spoken: "Wake in.", showsBar: bar)
+        }
+
+        // 10. Time to wake ("11 min left", or "1h 25m asleep" when no must-wake)
+        if s.phaseLabel == "Time to wake" {
+            switch s.clock {
+            case .countDown(let to):
+                let mins = countdownMinutes(to: to, now: now)
+                return WatchNowCalmStack(title: "Time to wake", tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: minutesText(mins), muted: " left"),
+                                         spoken: "Time to wake, \(spokenDuration(mins)) left.", showsBar: bar)
+            case .countUp(let from):
+                let elapsed = max(0, now.timeIntervalSince(from))
+                let mins = Int(elapsed / 60)
+                return WatchNowCalmStack(title: "Time to wake", tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: elapsedText(elapsed), muted: " asleep"),
+                                         spoken: "Time to wake, asleep \(spokenDuration(mins)).", showsBar: bar)
+            case .paused, .none:
+                return WatchNowCalmStack(title: "Time to wake", tint: s.tint, line2: .none, spoken: "Time to wake.", showsBar: bar)
+            }
+        }
+
+        // 11. Asleep ("1h 25m · wake by 10:56" / "3h 10m")
+        if s.mode == .asleep {
+            let target = asleepTargetPhrase(kind: s.nextTargetKind, at: s.nextTargetAt, calendar: calendar)
+            if case .countUp(let from) = s.clock {
+                let elapsed = max(0, now.timeIntervalSince(from))
+                let mins = Int(elapsed / 60)
+                return WatchNowCalmStack(title: "Asleep", tint: s.tint,
+                                         line2: .emphasisThenMuted(emphasis: elapsedText(elapsed), muted: target.map { " · \($0.compact)" } ?? ""),
+                                         spoken: "Asleep, \(spokenDuration(mins))\(target.map { ", \($0.spoken)" } ?? "").", showsBar: bar)
+            }
+            return WatchNowCalmStack(title: "Asleep", tint: s.tint,
+                                     line2: target.map { .mutedOnly($0.compact) } ?? .none,
+                                     spoken: "Asleep\(target.map { ", \($0.spoken)" } ?? "").", showsBar: bar)
+        }
+
+        // 12. Awake ("1h 15m · nap ~3:35" / "1h 15m" / "nap ~3:35")
+        let title = s.phaseLabel
+        let target = awakeTargetPhrase(kind: s.nextTargetKind, at: s.nextTargetAt, calendar: calendar)
+        if case .countUp(let from) = s.clock {
+            let elapsed = max(0, now.timeIntervalSince(from))
+            let mins = Int(elapsed / 60)
+            return WatchNowCalmStack(title: title, tint: s.tint,
+                                     line2: .emphasisThenMuted(emphasis: elapsedText(elapsed), muted: target.map { " · \($0.compact)" } ?? ""),
+                                     spoken: "\(title), \(spokenDuration(mins))\(target.map { ", \($0.spoken)" } ?? "").", showsBar: bar)
+        }
+        if let target {
+            return WatchNowCalmStack(title: title, tint: s.tint,
+                                     line2: .mutedOnly(target.compact),
+                                     spoken: "\(title), \(target.spoken).", showsBar: bar)
+        }
+        return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+    }
+
+    private static func asleepTargetPhrase(kind: WatchNowState.NextTargetKind?, at date: Date?, calendar: Calendar) -> (compact: String, spoken: String)? {
+        guard let kind, let date else { return nil }
+        let c = Fmt.clock(date, calendar: calendar), sp = Fmt.time(date, calendar: calendar)
+        switch kind {
+        case .wake: return ("wake by \(c)", "wake by \(sp)")
+        case .nextNightFeed: return ("next feed ~\(c)", "next feed around \(sp)")
+        case .dreamFeed: return ("dream feed ~\(c)", "dream feed around \(sp)")
+        case .nap, .bedtime, .feed: return nil
+        }
+    }
+
+    private static func awakeTargetPhrase(kind: WatchNowState.NextTargetKind?, at date: Date?, calendar: Calendar) -> (compact: String, spoken: String)? {
+        guard let kind, let date else { return nil }
+        let c = Fmt.clock(date, calendar: calendar), sp = Fmt.time(date, calendar: calendar)
+        switch kind {
+        case .nap: return ("nap ~\(c)", "nap around \(sp)")
+        case .bedtime: return ("bed ~\(c)", "bedtime around \(sp)")
+        case .feed: return ("feed ~\(c)", "feed around \(sp)")
+        case .dreamFeed: return ("dream feed ~\(c)", "dream feed around \(sp)")
+        case .nextNightFeed: return ("next feed ~\(c)", "next feed around \(sp)")
+        case .wake: return nil
+        }
     }
 }
