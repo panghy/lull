@@ -183,14 +183,31 @@ export function liveDecision(
 export type HourCycle = "h12" | "h23";
 
 /**
- * What follows the start of a range that has one AM/PM, at its end: the start's closing marks,
- * a range word ("-", "–", "—", "to", "and", "until", "till"), then a 12-hour time with its
- * AM/PM, minutes or not ("-11:00 PM", "**-**11:00 PM", " and ~5 pm"). Groups: the end's hour,
- * minute (when written) and AM/PM letter.
+ * What joins two times in a range, after the start's closing marks (`*`, `_`, `»`, `›`):
+ * - a dash (`-`, `–`, `—`) on the same line (never across a line break: a dash, `•`, or `*`
+ *   starting a line after optional spaces/tabs is a list mark, never a range joiner; LUL-128), or
+ * - a range word (`to`, `and`, `until`, `till`, `through`, `thru`), which may cross a line end,
+ * followed by the end's opening marks (`~`, `≈`, `*`, `_`, `«`, `‹`).
  */
-const SHARED_HALF = new RegExp(
-  String.raw`^[*_»›]*(?:\s*[-–—]\s*|\s+(?:to|and|until|till)\s+)[~≈*_«‹]*(\d{1,2})(?::([0-5]\d))?\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])`,
-);
+const RANGE_JOINER =
+  /^[*_»›]*(?:[^\S\r\n]*[-–—][^\S\r\n]*|\s+(?:to|and|until|till|through|thru)\s+)[~≈*_«‹]*/;
+
+/**
+ * If `after` (the text immediately following a bare time) starts with a range joiner, returns the
+ * remainder beginning at the range's end time; otherwise `undefined`. Shared by `cardTimes`
+ * (`sharedHour`, LUL-128) and `replyInHourCycle` (LUL-120).
+ */
+export function afterRangeJoiner(after: string): string | undefined {
+  const match = RANGE_JOINER.exec(after);
+  return match ? after.slice(match[0].length) : undefined;
+}
+
+/**
+ * The end of a range with one shared AM/PM, right after `afterRangeJoiner`: a 12-hour time with
+ * its AM/PM, minutes or not ("11:00 PM", "5 pm"). Groups: the end's hour, minute (when written)
+ * and AM/PM letter.
+ */
+const SHARED_HALF = new RegExp(`^(\\d{1,2})(?::([0-5]\\d))?${HALF}`);
 
 /**
  * The 24-hour hour of a bare 1-12 start of a range with one AM/PM (`after` is the text after
@@ -198,7 +215,9 @@ const SHARED_HALF = new RegExp(
  * ("11:30-12:15 PM" stays morning). Undefined when it does not start such a range.
  */
 function sharedHour(hour: number, minute: number, after: string): number | undefined {
-  const shared = SHARED_HALF.exec(after);
+  const tail = afterRangeJoiner(after);
+  if (tail === undefined) return undefined;
+  const shared = SHARED_HALF.exec(tail);
   if (!shared) return undefined;
   const [, endH, endM, endHalf] = shared as unknown as [string, string, string | undefined, string];
   const endHour = Number(endH);
