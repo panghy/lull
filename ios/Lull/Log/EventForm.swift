@@ -327,18 +327,23 @@ struct EventForm: View {
                 // the Log sheet's stepper: 5 ml a step, or half an ounce
                 if draft.ml.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button("Add the amount") { draft.ml = String(unit.snapped(120)) }.foregroundStyle(Theme.accent).accessibilityIdentifier("addAmount")
+                        .layoutProbe("editBottle.addAmount")
                 } else {
                     BottleStepper(title: draft.showsUnfinished ? "Taken" : "Amount", text: unit.format(Double(draft.ml) ?? 0), idPrefix: "editTaken", unit: unit) { draft.stepTaken(byDelta: $0, unit: unit) }
+                        .layoutProbe("editBottle.drank")
                 }
                 // without an amount there is nothing to compare offered with (and it would not be saved): the switch is off and dim
                 Toggle("They didn't finish", isOn: Binding(get: { draft.showsUnfinished }, set: { on in
                     draft.unfinished = on
                     if on, draft.offered.trimmingCharacters(in: .whitespaces).isEmpty { draft.offered = draft.ml }
                 })).tint(Theme.accent).disabled(!draft.canMarkUnfinished).accessibilityIdentifier("editUnfinished")
+                    .layoutProbe("editBottle.didntFinish")
                 if draft.showsUnfinished {
                     BottleStepper(title: "Offered", text: unit.format(Double(draft.offered.isEmpty ? draft.ml : draft.offered) ?? 0), idPrefix: "editOffered", unit: unit) { draft.stepOffered(byDelta: $0, unit: unit) }
+                        .layoutProbe("editBottle.offered")
                 }
                 segmented(["formula", "breast milk"], $draft.milk, id: "milk")
+                    .layoutProbe("editBottle.milk")
             }
         case EventKind.breast:
             Section("Side") {

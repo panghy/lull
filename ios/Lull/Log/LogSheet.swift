@@ -384,6 +384,20 @@ struct FeedEntry: View {
         _offered = State(initialValue: ml)
     }
 
+    #if DEBUG
+    /// Test-only initializer for `LayoutHarness` bottle sheet geometry checks (LUL-173).
+    init(store: AppStore, close: @escaping () -> Void, debugBottleMl: Int, debugOffered: Int? = nil, debugUnfinished: Bool = false, debugMilk: String = "breast milk", at: Date? = nil, back: (() -> Void)? = nil, prefill: FeedPrefill? = nil) {
+        self.store = store; self.close = close; self.back = back; self.prefill = prefill
+        let begin = min(prefill?.start ?? at ?? store.now, store.now)
+        _kind = State(initialValue: .bottle)
+        _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
+        _past = State(initialValue: false)
+        _ml = State(initialValue: debugBottleMl); _milk = State(initialValue: debugMilk)
+        _offered = State(initialValue: max(debugBottleMl, debugOffered ?? debugBottleMl))
+        _unfinished = State(initialValue: debugUnfinished)
+    }
+    #endif
+
     /// What this card logged is the prediction it was opened from (its ghost goes; Undo brings it back).
     private func logged(_ e: EventDTO) { store.notePredictionLogged(prefill, event: e) }
 
@@ -487,6 +501,7 @@ struct FeedEntry: View {
         VStack(spacing: 18) {
           GlassSection(title: unfinished ? LogText.drank(store.ref) : "Amount") {
             amountBlock(title: nil, value: $ml, idPrefix: "ml")
+                .layoutProbe("bottle.drank")
             HStack(spacing: 8) {
                 ForEach(BottleAmount.presets(store.volumeUnit), id: \.self) { p in
                     Button { ml = p; if offered < p { offered = p } } label: {
@@ -496,16 +511,23 @@ struct FeedEntry: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
                 }
             }.glassGroup(8)
+                .layoutProbe("bottle.presets")
             SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk", accent: Theme.mint)
+                .layoutProbe("bottle.milk")
           }
           GlassSection {
             TimeSelector(label: "When", date: $start, now: { store.now }, id: "when", accent: Theme.mint)
             SectionDivider()
             Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.mint).font(Theme.ui(17)).foregroundStyle(Theme.text)
                 .accessibilityIdentifier("didntFinish")
+                .layoutProbe("bottle.didntFinish")
                 .onChange(of: unfinished) { _, on in if on { offered = max(offered, ml) } }
-            if unfinished { amountBlock(title: "Offered", value: $offered, idPrefix: "offered") }
+            if unfinished {
+                amountBlock(title: "Offered", value: $offered, idPrefix: "offered")
+                    .layoutProbe("bottle.offered")
+            }
           }
+          .layoutProbe("bottle.when")
           GlassSection(title: "Note", bare: true) { NoteField(text: $note, glass: true) }
         }
     }
@@ -529,11 +551,12 @@ struct BottleStepper: View {
     private var fine: Double { unit == .ml ? 5 : 0.5 }
     var body: some View {
         VStack(spacing: 8) {
-            if let title { Text(title).font(Theme.ui(14)).foregroundStyle(Theme.sheetDim) }
+            if let title { Text(title).font(Theme.ui(14)).foregroundStyle(Theme.sheetDim).layoutProbe("\(idPrefix).title") }
             HStack(spacing: 16) {
                 button("minus", -fine, id: "minus")
                 Text(text).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(minWidth: 150).accessibilityIdentifier("\(idPrefix).value")
+                    .layoutProbe("\(idPrefix).value")
                     .minimumScaleFactor(0.7).lineLimit(1)
                 button("plus", fine, id: "plus")
             }
@@ -553,6 +576,7 @@ struct BottleStepper: View {
                 .glassButton(.plain, in: Circle()).foregroundStyle(Theme.text)
         }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)")
             .accessibilityLabel("\(delta < 0 ? "Less" : "More"), \(unit == .ml ? "5 millilitres" : "half a fluid ounce")")
+            .layoutProbe("\(idPrefix).\(icon)")
     }
 
     private func wide(_ title: String, _ delta: Double, id: String, label: String) -> some View {
