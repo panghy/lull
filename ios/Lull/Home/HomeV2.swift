@@ -604,12 +604,23 @@ struct RingCentre: Equatable {
 }
 
 extension HomeModel {
+    /// LUL-163: in night mode, a planner `statusLine` from before the night began (`nightStart`: the open night sleep's start,
+    /// falling back to an open `plan.night.startedAt`) belongs to the day and is hidden until a plan made at or after `nightStart`
+    /// arrives. Day mode is unchanged.
+    static func isStatusLineStaleForNight(home: HomeModel, plan: PlanDTO?, now: Date) -> Bool {
+        guard home.isNight else { return false }
+        let openPlanNightStart = plan?.night.flatMap { $0.isOpen && now.timeIntervalSince($0.startedAt) < 18 * 3600 ? $0.startedAt : nil }
+        guard let plan, let nightStart = home.openSleep?.start ?? openPlanNightStart else { return true }
+        return plan.createdAt < nightStart
+    }
+
     /// The planner's own line under the headline, when it says more than the headline; none while a nap (or bedtime) is overdue (its
-    /// "Nap near 3:45" would contradict "Nap now").
+    /// "Nap near 3:45" would contradict "Nap now"), or in night mode while the plan predates the start of the night (LUL-163).
     static func statusDetail(statusLine: String?, headline: String, home: HomeModel, plan: PlanDTO?, now: Date) -> String? {
         // the headline's clock has a no-break space before AM/PM (LUL-100); the planner's line has a plain one: same words, same line
         func plain(_ t: String) -> String { t.replacingOccurrences(of: "\u{00A0}", with: " ") }
         guard let s = statusLine, plain(s) != plain(headline) else { return nil }
+        guard !isStatusLineStaleForNight(home: home, plan: plan, now: now) else { return nil }
         return OverdueSleep.find(home: home, plan: plan, now: now) == nil ? s : nil
     }
 

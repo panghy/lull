@@ -185,10 +185,10 @@ extension AppStore {
         return headlineLine(h, now: now) != nil ? .headline : .none
     }
 
-    /// The headline: Home's own line, else the planner's status line.
+    /// The headline: Home's own line, else the planner's status line (unless stale for the current night, LUL-163).
     func headlineLine(_ h: HomeModel, now: Date) -> HomeModel.HeadlineLine? {
         h.headlineLine(now: now, calendar: calendar, baby: ref, plan: plan, feeds: feedPredictions)
-            ?? visibleStatusLine.map(HomeModel.HeadlineLine.init)
+            ?? (HomeModel.isStatusLineStaleForNight(home: h, plan: plan, now: now) ? nil : visibleStatusLine.map(HomeModel.HeadlineLine.init))
     }
 
     /// Answers the card. The first answer wins: a bottle already answered (here or on another phone) is left as it is. Undo puts the bottle
