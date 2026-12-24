@@ -62,8 +62,7 @@ struct TodayGlance: View {
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("glanceRing")
-                    if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
-                        ?? store.statusLine.map(HomeModel.HeadlineLine.init) {
+                    if let line = store.headlineLine(h, now: now) {
                         Text(line.text).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.statusCard))
