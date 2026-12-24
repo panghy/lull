@@ -74,6 +74,23 @@ final class DuoLayoutUITests: XCTestCase {
         keepLayoutShot("portrait feed")
     }
 
+    /// LUL-174: pulling down on `railColumnLayout`'s `homeScroll` invokes `store.pullToRefresh()` (clearing a stale plan).
+    @MainActor func testPortraitPullToRefreshOnRailColumnRefreshesStalePlan() throws {
+        let app = try launch("669x951", extra: ["LULL_STALE_PLAN": "1"])
+        let retry = app.buttons["staleTryAgain"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "two failed pulls: staleLine is shown in railColumnLayout")
+        let scroll = app.scrollViews["homeScroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), "railColumnLayout homeScroll")
+        scroll.waitForSettledFrame()
+        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+            .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        let line = app.descendants(matching: .any)["staleLine"].firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while line.exists && Date() < deadline { usleep(300_000) }
+        XCTAssertFalse(line.exists, "pulling down on railColumnLayout homeScroll must run store.pullToRefresh() and clear staleLine")
+        keepLayoutShot("portrait pull to refresh")
+    }
+
     /// LUL-2: in portrait (and in a Duo-size landscape window beside the rail) the rail's pill and the baby's chip start on one tight top
     /// baseline (16 pt down in a window with no safe area), and the + (its 64 pt glass circle) is as far from the left edge as from the
     /// bottom one (22 pt).

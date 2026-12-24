@@ -807,6 +807,7 @@ struct HomeView: View {
                 if abs($0 - railVisible) >= 1 { railVisible = $0 }
             }
             .accessibilityIdentifier("homeScroll")
+            .layoutProbe("homeScroll")
             .ignoresSafeArea(.container, edges: .bottom)
         }
     }
@@ -1023,6 +1024,7 @@ struct HomeView: View {
             .padding(Self.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+            .layoutProbe("statusCard")
             }
         case .none:
             EmptyView()
