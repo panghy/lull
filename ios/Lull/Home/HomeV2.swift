@@ -1129,16 +1129,18 @@ struct HomePageDots: View {
     }
 }
 
-/// Home beside the rail in one column (the unfolded Duo in portrait, a one-column iPad): the first screenful is the ring, centred between the
-/// chip and the status card, then the status card and the buttons; the cards and the day's feed scroll up from below.
+/// Home beside the rail in one column (the unfolded Duo in portrait, a one-column iPad, or a short landscape window):
+/// compact-height columns (`< compactHeightThreshold`, e.g. unfolded Duo landscape) centre the hero in the first screenful;
+/// taller columns (unfolded Duo portrait `~860 pt` and portrait iPads `>= 1045 pt`) anchor the ring under the top bar with
+/// the status card directly underneath (LUL-174) and the cards and day's feed below.
 enum RailColumnFit {
     /// The scroll's top padding, and the room kept under the status card at the foot of the first screenful.
     static let topPadding = 6.0, bottomMargin = 12.0
-    /// Between the hero's parts (the spacer above the ring, the ring, the spacer below it, the status card).
+    /// Between the hero's parts (the ring, optional zone bar, the status card).
     static let spacing = 14.0
-    /// Breathing room kept round the ring when it is sized to the screen (LUL-2: it was a flat 44 pt, which cost the unfolded Duo's
-    /// landscape ring a third of its width): 12 pt on a short column (the Duo in landscape, ~580 pt; a short Stage Manager window), 20 pt
-    /// on a taller one (the Duo in portrait, ~860 pt).
+    /// Single height threshold for single-column rail windows (LUL-174): below 700 pt (unfolded Duo landscape ~580 pt, short Stage
+    /// Manager windows) uses compact 12 pt breathing room and centres the hero in the first screenful; at or above 700 pt (unfolded
+    /// Duo portrait ~860 pt, portrait iPads >= 1045 pt) uses 20 pt breathing room for ring sizing and anchors the hero near the top bar.
     static let compactHeightThreshold = 700.0
     static let compactBreathing = 12.0
     static let standardBreathing = 20.0
@@ -1147,16 +1149,15 @@ enum RailColumnFit {
     }
     /// A short column: the ring rides this close under the chip, with no spacer above it.
     static let compactTopGap = 6.0
-    /// A taller centred column: the gap above the ring is about 28% of what is left, 12 to 32 pt; the rest goes under it.
+    /// Shared top-gap ratio reused by `WideRingFit.topGap(slack:)`.
     static let minTopGap = 12.0, maxTopGap = 32.0, topGapShare = 0.28
     static func isCompactHeight(visible: Double) -> Bool { visible > 0 && visible < compactHeightThreshold }
 
-    /// The gap above the ring in a centred first screenful, biased toward the chip. `leftover`: the room the ring, the status card and the
-    /// gaps leave. 0 where the hero is not centred (not measured yet, a tall iPad anchored under the top bar).
+    /// The gap above the ring in a centred first screenful (compact-height rail windows `< compactHeightThreshold`).
+    /// 0 where the hero is not centred (not measured yet, unfolded Duo portrait, or a tall portrait iPad anchored under the top bar).
     static func topGap(visible: Double, leftover: Double) -> Double {
         guard centresHero(visible: visible) else { return 0 }
-        if isCompactHeight(visible: visible) { return compactTopGap }
-        return min(maxTopGap, max(minTopGap, leftover * topGapShare))
+        return compactTopGap
     }
 
     /// The hero's fixed height besides the ring and the status card: its gaps (two on a short column, no spacer above the ring; three
@@ -1167,17 +1168,14 @@ enum RailColumnFit {
     /// The status card and buttons before they are measured.
     static let statusEstimate = 300.0
 
-    /// Tall portrait canvases (iPad mini ~1045 pt, iPad 11" ~1120 pt, iPad 13" ~1285 pt) anchor the hero near the top bar so Coming Up
-    /// and the start of Earlier Today/Tonight appear above the fold. Shorter single-column rail windows (unfolded Duo 669×951, visible ~860 pt)
-    /// keep the centered first-screenful hero.
-    static let tallPortraitMinVisible = 960.0
-    /// A tall canvas: the hero's gap under the top bar, and the gap between the status card and the cards and the day's feed under it.
+    /// An anchored single-column rail canvas (`visible >= compactHeightThreshold`): the hero's gap under the top bar, and the gap
+    /// between the status card and the cards and the day's feed under it.
     static let tallTopPadding = 8.0
     static let tallTimelineGap = 20.0
 
-    /// Whether the hero fills and centres the first screenful (measured and shorter than `tallPortraitMinVisible`).
+    /// Whether the hero fills and centres the first screenful (measured and shorter than `compactHeightThreshold`).
     static func centresHero(visible: Double) -> Bool {
-        visible > 0 && visible < tallPortraitMinVisible
+        visible > 0 && visible < compactHeightThreshold
     }
 
     /// The hero's least height: the visible scroll less its padding, so the status card ends the first screenful and the spacers centre the

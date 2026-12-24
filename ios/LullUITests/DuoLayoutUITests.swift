@@ -50,8 +50,9 @@ final class DuoLayoutUITests: XCTestCase {
         keepLayoutShot("portrait feed")
     }
 
-    /// With no zone bar, the ring rides high under the chip (LUL-2: a bounded gap above it, the rest below), fills the column's width, and
-    /// the status card and the buttons still end the first screenful, with the feed below.
+    /// LUL-174: in portrait (669×951, visible ~860 pt >= 700), the ring anchors near the top bar (`tallTopPadding = 8 pt`),
+    /// fills the column's width, and the status card sits directly underneath it with no dead gap, keeping the buttons on the
+    /// first screenful and the day's feed below.
     @MainActor func testPortraitCentresTheRingBetweenTheChipAndTheStatusCard() throws {
         let app = try launch("669x951")
         let w = windowFrame(app, width: 669, height: 951)
@@ -59,10 +60,10 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(ring.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5))
         ring.waitForSettledFrame(); status.waitForSettledFrame()
         let above = ring.frame.minY - scroll.frame.minY, below = status.frame.minY - ring.frame.maxY
-        print("DUO centre: scroll \(scroll.frame) ring \(ring.frame) status \(status.frame) above \(above) below \(below)")
-        XCTAssertGreaterThanOrEqual(above, 10, "room above the ring")
-        XCTAssertLessThanOrEqual(above, below, "top-biased: no more room above the ring than below it (\(above) above, \(below) below)")
-        XCTAssertLessThanOrEqual(above, 60, "the ring rides high, under the chip")
+        print("DUO portrait: scroll \(scroll.frame) ring \(ring.frame) status \(status.frame) above \(above) below \(below)")
+        XCTAssertGreaterThanOrEqual(above, 4, "anchored near the top bar (\(above) pt)")
+        XCTAssertLessThanOrEqual(above, 24, "the ring rides high, anchored under the chip (\(above) pt)")
+        XCTAssertLessThanOrEqual(below, 60, "LUL-174: no dead gap between the ring and the status card (\(below) pt)")
         // the ring fills the column beside the rail (the content less its 28 pt margins)
         let column = w.maxX - app.buttons["tab.home"].frame.maxX
         XCTAssertGreaterThanOrEqual(ring.frame.width, column - 2 * 28 - 30, "the ring is as wide as the column (\(ring.frame.width) of \(column))")
@@ -72,6 +73,23 @@ final class DuoLayoutUITests: XCTestCase {
         for _ in 0..<6 where !el(app, "todayTimeline").isHittable { scroll.swipeUp() }
         XCTAssertTrue(el(app, "todayTimeline").isHittable, "the feed is still below")
         keepLayoutShot("portrait feed")
+    }
+
+    /// LUL-174: pulling down on `railColumnLayout`'s `homeScroll` invokes `store.pullToRefresh()` (clearing a stale plan).
+    @MainActor func testPortraitPullToRefreshOnRailColumnRefreshesStalePlan() throws {
+        let app = try launch("669x951", extra: ["LULL_STALE_PLAN": "1"])
+        let retry = app.buttons["staleTryAgain"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "two failed pulls: staleLine is shown in railColumnLayout")
+        let scroll = app.scrollViews["homeScroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), "railColumnLayout homeScroll")
+        scroll.waitForSettledFrame()
+        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+            .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        let line = app.descendants(matching: .any)["staleLine"].firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while line.exists && Date() < deadline { usleep(300_000) }
+        XCTAssertFalse(line.exists, "pulling down on railColumnLayout homeScroll must run store.pullToRefresh() and clear staleLine")
+        keepLayoutShot("portrait pull to refresh")
     }
 
     /// LUL-2: in portrait (and in a Duo-size landscape window beside the rail) the rail's pill and the baby's chip start on one tight top
