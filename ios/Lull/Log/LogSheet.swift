@@ -534,6 +534,7 @@ struct DiaperEntry: View {
             }
             Spacer()
         }
+        .layoutProbe("diaper.content")
         .padding(20)
     }
 }

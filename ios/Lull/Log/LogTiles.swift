@@ -226,6 +226,7 @@ struct LogTilesPanel: View {
             .overlay(shape.stroke(tint.opacity(0.5), lineWidth: 1))
         }
         .buttonStyle(LogTilePress())
+        .layoutProbe("tile.\(t.rawValue)")
         .accessibilityLabel(LogTiles.spoken(t, line: line))
         .accessibilityIdentifier("tile.\(t.rawValue)")
     }

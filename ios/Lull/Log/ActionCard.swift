@@ -103,6 +103,7 @@ struct ActionCard<Content: View>: View {
                 let fade = ActionCardLayout.overflows(contentHeight: contentHeight, viewportHeight: scrollViewportHeight)
                 ScrollView {
                     content().frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutProbe("card.content.\(kind)")
                         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - contentHeight) >= 1 { contentHeight = $0 } }
                 }
                 .frame(maxHeight: (!fixedSheetSize && contentHeight > 0) ? contentHeight : nil)
@@ -123,6 +124,7 @@ struct ActionCard<Content: View>: View {
                     .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled)
                     .accessibilityLabel(actionLabel ?? actionTitle)
                     .accessibilityIdentifier(actionID)
+                    .layoutProbe("card.action.\(kind)")
                     // measured before the gap padding: the button's own height
                     .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - actionHeight) >= 1 { actionHeight = $0 } }
                     .padding(.top, ActionCardLayout.contentToActionSpacing - ActionCardLayout.headerToContentSpacing)

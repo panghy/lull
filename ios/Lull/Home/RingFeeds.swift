@@ -391,6 +391,7 @@ struct RingEntriesPopover: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        .layoutProbe("ringEntries.content")
         .frame(width: width)
         .frame(maxHeight: 420)
         .fixedSize(horizontal: false, vertical: true)
