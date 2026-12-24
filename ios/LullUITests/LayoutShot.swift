@@ -1,11 +1,41 @@
 import XCTest
 
+private struct LayoutShotKey: Hashable, Sendable {
+    let id: ObjectIdentifier
+    let name: String
+}
+
+/// LUL-80: per-test tracking of whether an explicit layout shot was captured during the test body,
+/// so `tearDown()`'s `keepLayoutShotUnlessSkipped()` acts strictly as a fallback (e.g., on early failure)
+/// and never duplicates or overwrites an asserted screen with an unrelated end-of-test screen.
+@MainActor
+private enum LayoutShotTracker {
+    private static var captured: Set<LayoutShotKey> = []
+
+    private static func key(for test: XCTestCase) -> LayoutShotKey {
+        LayoutShotKey(id: ObjectIdentifier(test), name: test.name)
+    }
+
+    static func markCaptured(_ test: XCTestCase) {
+        captured.insert(key(for: test))
+    }
+
+    static func hasCaptured(_ test: XCTestCase) -> Bool {
+        captured.contains(key(for: test))
+    }
+
+    static func clear(_ test: XCTestCase) {
+        captured.remove(key(for: test))
+    }
+}
+
 /// LUL-80: the layout tests keep a screenshot of what they checked in the result bundle (an XCTAttachment kept always, passed or failed),
 /// and the gate exports every suite's attachments next to its results (test-gate.sh, <suite>-<os>-attachments/), so a design review
 /// reads them from the gate's run instead of a one-off LULL_SHOT_DIR run.
 extension XCTestCase {
     /// The screen now, upright (a landscape screenshot is drawn through its UIImage), as "<test> <label>" on this device and iOS.
     @MainActor func keepLayoutShot(_ label: String = "end") {
+        LayoutShotTracker.markCaptured(self)
         let image = XCUIScreen.main.screenshot().image
         let upright = UIGraphicsImageRenderer(size: image.size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = image.scale; return f }())
             .image { _ in image.draw(at: .zero) }
@@ -18,9 +48,11 @@ extension XCTestCase {
         add(a)
     }
 
-    /// For a layout class's tearDown: the screen the test ended on, unless the test was skipped (an iPad-only test on the phone).
+    /// For a layout class's tearDown: fallback shot if the test was neither skipped nor already captured via `keepLayoutShot(_:)`.
+    /// Always clears this test's tracking state on exit so state never leaks across tests.
     @MainActor func keepLayoutShotUnlessSkipped() {
-        guard !(testRun?.hasBeenSkipped ?? false) else { return }
+        defer { LayoutShotTracker.clear(self) }
+        guard !(testRun?.hasBeenSkipped ?? false), !LayoutShotTracker.hasCaptured(self) else { return }
         keepLayoutShot()
     }
 }

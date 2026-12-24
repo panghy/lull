@@ -3,7 +3,7 @@ import XCTest
 /// The layout beside the rail (the unfolded iPhone Duo and windows like it). The Duo's simulator runtime (27.1) is not installed on this
 /// Mac, so these run on an iPad simulator with LULL_WINDOW making the app lay out in a window of the Duo's size, centred on the screen.
 final class DuoLayoutUITests: XCTestCase {
-    /// The screen each layout test ended on, kept in the result bundle for the design review (LUL-80).
+    /// Fallback screenshot if a layout test fails before calling keepLayoutShot(_:) (LUL-80).
     override func tearDown() {
         nonisolated(unsafe) let test = self   // tearDown runs on the main thread (assumeIsolated checks it); XCTestCase is not Sendable
         MainActor.assumeIsolated { test.keepLayoutShotUnlessSkipped() }
@@ -42,10 +42,12 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(asleep.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(asleep.frame.minY, ring.frame.midY, "under the ring")
         XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX + 1)
+        keepLayoutShot("portrait home")
         let scroll = el(app, "homeScroll")
         for _ in 0..<6 where !el(app, "todayTimeline").isHittable { scroll.swipeUp() }
         XCTAssertTrue(el(app, "todayTimeline").exists, "the feed is below, in the same column")
         XCTAssertLessThanOrEqual(el(app, "todayTimeline").frame.maxX, w.maxX + 1)
+        keepLayoutShot("portrait feed")
     }
 
     /// With no zone bar, the ring rides high under the chip (LUL-2: a bounded gap above it, the rest below), fills the column's width, and
@@ -66,8 +68,10 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ring.frame.width, column - 2 * 28 - 30, "the ring is as wide as the column (\(ring.frame.width) of \(column))")
         let asleep = el(app, "btn.asleep")
         XCTAssertLessThanOrEqual(asleep.frame.maxY, scroll.frame.maxY + 1, "the buttons are on the first screenful")
+        keepLayoutShot("portrait ring")
         for _ in 0..<6 where !el(app, "todayTimeline").isHittable { scroll.swipeUp() }
         XCTAssertTrue(el(app, "todayTimeline").isHittable, "the feed is still below")
+        keepLayoutShot("portrait feed")
     }
 
     /// LUL-2: in portrait (and in a Duo-size landscape window beside the rail) the rail's pill and the baby's chip start on one tight top
@@ -89,6 +93,7 @@ final class DuoLayoutUITests: XCTestCase {
             XCTAssertEqual(home.frame.minX - 6 - w.minX, 16, accuracy: 2, "\(window): the pill 16 pt from the left")
             XCTAssertEqual(left, bottom, accuracy: 2, "\(window): the + as far from the left as from the bottom (\(left), \(bottom))")
             XCTAssertEqual(left, 22, accuracy: 2, window)
+            keepLayoutShot(landscape ? "landscape \(window)" : "portrait \(window)")
             app.terminate()
         }
     }
@@ -120,6 +125,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX - 100 + 1, "left of the strip")
         XCTAssertLessThan(ring.frame.minX - w.minX, 60, "the ring starts near the left edge: no rail")
         XCTAssertGreaterThanOrEqual(ring.frame.width, 400, "a big ring (\(ring.frame.width))")
+        keepLayoutShot("landscape vertical bar home")
         // LUL-30: one + in the bar (not one per tab), after switching through all five tabs
         for (title, probe) in [("Settings", "settingsForm"), ("Log", "logList"), ("Stats", "statsView"), ("Chat", "chatScroll"), ("Home", "dayRing")] {
             let tab = try XCTUnwrap(app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'shortcut.' OR identifier BEGINSWITH 'logButton')", title)).allElementsBoundByIndex
@@ -142,9 +148,11 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(plus.frame.minX, w.midX, "the + docks at the right")
         XCTAssertGreaterThan(plus.frame.minY, w.midY, "at the bottom")
         XCTAssertFalse(app.buttons["tab.home"].exists && app.buttons["tab.home"].frame.minX < w.minX + 60, "no rail at the left")
+        keepLayoutShot("phone dock")
         plus.tap()
         XCTAssertTrue(el(app, "logMenu").waitForExistence(timeout: 5), "the + opens the Log")
         XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 3), "with its tiles")
+        keepLayoutShot("log menu")
     }
 
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
@@ -188,12 +196,16 @@ final class DuoLayoutUITests: XCTestCase {
         var frames: [String: CGRect] = [:], bounds: [String: (CGFloat, CGFloat)] = [:]
         XCTAssertTrue(el(app, "homeScroll").waitForExistence(timeout: 8))
         frames["home"] = el(app, "homeScroll").frame; bounds["home"] = contentBounds(app, railRight: railRight)
+        keepLayoutShot("portrait home")
         app.buttons["tab.chat"].tap(); XCTAssertTrue(el(app, "chatScroll").waitForExistence(timeout: 8)); el(app, "chatScroll").waitForSettledFrame()
         frames["chat"] = el(app, "chatScroll").frame; bounds["chat"] = contentBounds(app, railRight: railRight)
+        keepLayoutShot("portrait chat")
         app.buttons["tab.history"].tap(); XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8)); el(app, "logList").waitForSettledFrame()
         frames["history"] = el(app, "logList").frame; bounds["history"] = contentBounds(app, railRight: railRight)
+        keepLayoutShot("portrait history")
         app.buttons["tab.settings"].tap(); XCTAssertTrue(el(app, "settingsForm").waitForExistence(timeout: 8)); el(app, "settingsForm").waitForSettledFrame()
         frames["settings"] = el(app, "settingsForm").frame; bounds["settings"] = contentBounds(app, railRight: railRight)
+        keepLayoutShot("portrait settings")
         // every tab's page is the same size and place
         let rights = frames.values.map(\.maxX)
         XCTAssertLessThanOrEqual((rights.max() ?? 0) - (rights.min() ?? 0), 2, "the same right edge on every tab: \(frames)")
@@ -228,8 +240,10 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(nowRow.label.hasPrefix("Awake now, since "), nowRow.label)
         XCTAssertEqual(nowRow.label.components(separatedBy: ", ").count, 2, "LUL-133: unfolded Duo omits live duration from the Now row: \(nowRow.label)")
         XCTAssertFalse(nowRow.label.contains("minute") || nowRow.label.contains("hour"), "LUL-133: unfolded Duo omits live duration: \(nowRow.label)")
+        keepLayoutShot("landscape home")
         app.buttons["tab.settings"].tap()
         XCTAssertTrue(el(app, "settingsPart.babies").waitForExistence(timeout: 8), "Settings: the sections list beside the detail")
+        keepLayoutShot("landscape settings")
     }
 
     // MARK: TF31 round 2: Settings' split and the baby's chip beside the rail
@@ -249,10 +263,12 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThan(babies.frame.minX - railRight, 48, "the sections list is beside the rail, not a rail's width further in")
         XCTAssertLessThan(heading.frame.minX - railRight, 48, "and so is its heading")
         XCTAssertEqual(heading.frame.minY, detail.frame.minY, accuracy: 1, "the two headings on one line")
+        keepLayoutShot("landscape settings headings")
         let boundary = el(app, "stats.boundary")
         for _ in 0..<4 where !boundary.isHittable { el(app, "settingsForm").swipeUp() }
         XCTAssertTrue(boundary.exists)
         XCTAssertLessThan(boundary.frame.height, 44, "\"Midnight to midnight\" on one line (\(boundary.frame))")
+        keepLayoutShot("landscape settings boundary")
     }
 
     /// LUL-17: the sections list's cards and the detail's cards do not touch across the hairline (rail stand-in and the vertical-bar Duo).
@@ -291,9 +307,12 @@ final class DuoLayoutUITests: XCTestCase {
             print("DUO gutter \(extra): sidebar row \(babies.frame) detail card/heading \(rightEdge)")
             XCTAssertGreaterThanOrEqual(rightEdge - babies.frame.maxX, 20, "a clear gutter across the divider")
             XCTAssertLessThanOrEqual(abs(heading.frame.minY - detail.frame.minY), 1, "headings on one line")
+            let mode = extra.isEmpty ? "rail" : "vertical bar"
+            keepLayoutShot("settings gutter \(mode)")
             let boundary = el(app, "stats.boundary")
             for _ in 0..<4 where !boundary.isHittable { form.swipeUp() }
             XCTAssertLessThan(boundary.frame.height, 44, "\"Midnight to midnight\" on one line")
+            keepLayoutShot("settings boundary \(mode)")
         }
     }
 
@@ -330,6 +349,7 @@ final class DuoLayoutUITests: XCTestCase {
         // beside the rail the pane has its own bar; with the vertical bar the split shares one top bar (the × sat over the list on main too)
         if extra.isEmpty { XCTAssertGreaterThan(cancel.frame.minX, row.frame.maxX - 40, "in the detail pane: × \(cancel.frame) row \(row.frame)") }
         XCTAssertGreaterThanOrEqual(card.frame.minX - row.frame.maxX, 20, "a clear gutter card to card across the divider")
+        keepLayoutShot("history gutter \(extra.isEmpty ? "rail" : "vertical bar")")
     }
     /// Screenshots of the History split for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
     @MainActor func testHistorySplitShots() throws {
@@ -357,17 +377,21 @@ final class DuoLayoutUITests: XCTestCase {
             let chip = app.buttons["babyChip"]
             XCTAssertTrue(chip.waitForExistence(timeout: 10), window)
             XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8)); chip.waitForSettledFrame()
+            let orientation = landscape ? "landscape" : "portrait"
             let home = try XCTUnwrap(shownChip(app), window).frame
+            keepLayoutShot("\(orientation) home")
             app.buttons["tab.stats"].tap()
             XCTAssertTrue(el(app, "statsView").waitForExistence(timeout: 8), window); el(app, "statsView").waitForSettledFrame()
             let stats = try XCTUnwrap(shownChip(app), "\(window): a chip on Stats").frame
             print("DUO chip \(window): home \(home) stats \(stats)")
             XCTAssertEqual(stats.minX, home.minX, accuracy: 0.5, "\(window): the same x")
             XCTAssertEqual(stats.minY, home.minY, accuracy: 0.5, "\(window): the same y")
+            keepLayoutShot("\(orientation) stats")
             // pinned: it stays put while the page scrolls
             el(app, "statsView").swipeUp()
             if let pinned = shownChip(app) { pinned.waitForSettledFrame(interval: 0.2) }
             XCTAssertEqual(try XCTUnwrap(shownChip(app)).frame.minY, home.minY, accuracy: 0.5, "\(window): pinned above the scroll")
+            keepLayoutShot("\(orientation) stats scrolled")
             app.terminate()
         }
     }
@@ -379,6 +403,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 10))
         XCTAssertTrue(el(app, "pageDots").waitForExistence(timeout: 5), "the iPhone's two pages")
         XCTAssertTrue(el(app, "logButton").exists, "with the floating bar")
+        keepLayoutShot("folded home")
     }
 
     // MARK: The pages do not peek
@@ -392,6 +417,7 @@ final class DuoLayoutUITests: XCTestCase {
             let feed = el(app, "feedScroll")
             XCTAssertTrue(feed.waitForExistence(timeout: 5))
             XCTAssertGreaterThanOrEqual(feed.frame.minX, w.maxX - 0.5, "\(window): the feed page starts at the window's right edge, none of it shows (minX \(feed.frame.minX), edge \(w.maxX))")
+            keepLayoutShot("leading safe area \(window)")
             app.terminate()
         }
     }
@@ -407,6 +433,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(feed.frame.minX, w.maxX - 0.5, "the feed page starts at the window's right edge (minX \(feed.frame.minX), edge \(w.maxX))")
         let ring = el(app, "dayRing")
         XCTAssertLessThanOrEqual(ring.frame.maxX, w.maxX - 100 + 1, "the ring is left of the strip")
+        keepLayoutShot("trailing strip \(window)")
     }
 
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
