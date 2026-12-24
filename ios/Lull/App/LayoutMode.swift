@@ -212,6 +212,26 @@ enum NavRail {
     struct Item: Equatable { var tab: RootView.Tab; var title: String }
     static let items: [Item] = [Item(tab: .home, title: "Home"), Item(tab: .stats, title: "Stats"), Item(tab: .chat, title: "Chat"),
                                 Item(tab: .history, title: "Log"), Item(tab: .settings, title: "Settings")]
+    /// LUL-140 / LUL-151 P&D Dynamic Type Cap Policy:
+    /// All 5 iPad rail labels scale identically via `.largeTitle` up to AX3 (`.accessibility3`), where "Settings" (~70 pt) fits cleanly inside
+    /// the 72 pt AX item inside the 76 pt pill with zero shrinking (at AX5 "Settings" reaches ~81 pt and would overflow the 76 pt pill).
+    /// Exact identifiers for Mac Studio's `performAccessibilityAudit(.all)` allowlist of intentionally AX3-capped rail labels:
+    /// `["rail.label.home", "rail.label.stats", "rail.label.chat", "rail.label.history", "rail.label.settings"]`.
+    static let labelDesignSize: CGFloat = 11.5
+    static let labelTextStyle: UIFont.TextStyle = .largeTitle
+    static let labelTypeLimit = DynamicTypeSize.accessibility3
+    static let cappedAccessibilityIdentifiers: [String] = items.map { "rail.label.\($0.tab.rawValue)" }
+    static func itemSize(for dynamicTypeSize: DynamicTypeSize) -> CGSize {
+        dynamicTypeSize.isAccessibilitySize ? CGSize(width: 72, height: 68) : CGSize(width: 64, height: 62)
+    }
+    static func pillPadding(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 2 : 6
+    }
+    /// LUL-140: vertical breathing room inside the 30 pt-radius rail pill at AX sizes so "Settings" sits comfortably inside the flat
+    /// glass surface rather than riding on the curved bottom specular rim (default non-AX stays 6 pt).
+    static func pillVerticalPadding(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 10 : 6
+    }
 }
 
 /// Where the rail's pill and + sit (LUL-2): calibrated against the window's safe area so the pill follows the display's rounded corner
@@ -291,16 +311,19 @@ struct PhoneDockView: View {
                         let on = selection == item.tab
                         Button { selection = item.tab } label: {
                             Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 20))
-                                .foregroundStyle(on ? Theme.accent : Color.secondary)
+                                .foregroundStyle(on ? Theme.accent : Theme.textDim)
                                 .frame(width: 48, height: 48)
-                                .background(Circle().fill(on ? Theme.accent.opacity(0.16) : .clear))
+                                .background(Circle().fill(on ? Theme.accent.opacity(0.12) : .clear))
                         }
                         .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                     }
                 }
                 .padding(8)
-                .glassEffect(.regular.interactive(), in: .capsule).glassEffectID("items", in: glass)
+                .background(Capsule().fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27ChromeScrim : 0)))
+                .glassEffect(GlassRole.plain.glass, in: .capsule)
+                .background(Capsule().fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27BackdropShield : 0)))
+                .glassEffectID("items", in: glass)
                 Button { Haptics.tap(); openLog() } label: {
                     Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
                 }
@@ -325,11 +348,14 @@ struct NavRailView: View {
     var safeInsets = EdgeInsets()
     /// LUL-42: reclaim the top safe area and sit 16 pt from the physical top edge.
     var cornerFlow = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var glass
 
     /// A glass pill with the four places and a tinted + under it, in one container (the same glass as the bottom bar), floating at the left.
     var body: some View {
         let m = NavRailMetrics.of(safeInsets: safeInsets, cornerFlow: cornerFlow)
+        let itemSz = NavRail.itemSize(for: dynamicTypeSize)
+        let pillPad = NavRail.pillPadding(for: dynamicTypeSize)
         // LUL-155: a zero-min-height placeholder reserves the rail's width in `.safeAreaInset(edge: .leading)` without ever forcing
         // the inset container taller than the keyboard-avoided height (e.g. ~320 pt on iPad mini landscape), while the rail itself
         // stays pinned at full window height via `.ignoresSafeArea(.keyboard)`.
@@ -345,25 +371,32 @@ struct NavRailView: View {
                                     VStack(spacing: 4) {
                                         Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
                                             .layoutProbe("rail.icon.\(item.tab.rawValue)")   // LUL-98: LullTests' layout harness (debug only)
-                                        // LUL-98: one line that shrinks to fit the item, never "H…", and never down over the icon
-                                        Text(item.title).font(Theme.ui(11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.6)
+                                        // LUL-98 / LUL-140 / LUL-151: all 5 labels scale uniformly up to AX3 so "Settings" matches its siblings
+                                        Text(item.title)
+                                            .font(Theme.ui(NavRail.labelDesignSize, weight: .medium, relativeTo: NavRail.labelTextStyle))
+                                            .lineLimit(1).minimumScaleFactor(0.85)
+                                            .accessibilityIdentifier("rail.label.\(item.tab.rawValue)")
                                             .layoutProbe("rail.label.\(item.tab.rawValue)")
                                     }
-                                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the labels stop growing at AX1
-                                    .foregroundStyle(on ? Theme.accent : Color.secondary)
-                                    .frame(width: 64, height: 62)
+                                    .dynamicTypeSize(...NavRail.labelTypeLimit)
+                                    .foregroundStyle(on ? Theme.accent : Theme.textDim)
+                                    .frame(width: itemSz.width, height: itemSz.height)
                                     .layoutProbe("rail.item.\(item.tab.rawValue)")
-                                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
+                                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.12) : .clear))
                                 }
                                 .hoverEffect(.highlight)
                                 .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
-                                // LUL-98: the label stops growing at AX1; a long press shows it large, as the phone's tab bar does
+                                // LUL-98 / LUL-140: rail labels stop growing at AX3; a long press shows them large via the Large Content Viewer
                                 .accessibilityShowsLargeContentViewer { Image(systemName: TabBarView.icons(item.tab).off); Text(item.title) }
                                 .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                             }
                         }
-                        .padding(6)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 30)).glassEffectID("items", in: glass)
+                        .padding(.horizontal, pillPad)
+                        .padding(.vertical, NavRail.pillVerticalPadding(for: dynamicTypeSize))
+                        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27ChromeScrim : 0)))
+                        .glassEffect(GlassRole.plain.glass, in: .rect(cornerRadius: 30))
+                        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27BackdropShield : 0)))
+                        .glassEffectID("items", in: glass)
                         Spacer(minLength: 0)
                         Button { Haptics.tap(); openLog() } label: {
                             Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)

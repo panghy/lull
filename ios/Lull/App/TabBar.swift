@@ -81,7 +81,10 @@ struct TabBarView: View {
             HStack(spacing: 12) {
                 HStack(spacing: 0) { item(.home, "house", "Home"); item(.chat, "bubble.left", "Chat") }
                     .padding(.horizontal, 6).frame(height: 56)
-                    .glassEffect(.regular.interactive(), in: .capsule).glassEffectID("left", in: glass)
+                    .background(Capsule().fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27ChromeScrim : 0)))
+                    .glassEffect(GlassRole.plain.glass, in: .capsule)
+                    .background(Capsule().fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27BackdropShield : 0)))
+                    .glassEffectID("left", in: glass)
                 Button { Haptics.tap(); openLog() } label: {
                     Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
                 }
@@ -91,7 +94,10 @@ struct TabBarView: View {
                 .accessibilityLabel("Log").accessibilityIdentifier("logButton")
                 HStack(spacing: 0) { item(.history, "clock.arrow.circlepath", "History"); item(.settings, "gearshape", "Settings") }
                     .padding(.horizontal, 6).frame(height: 56)
-                    .glassEffect(.regular.interactive(), in: .capsule).glassEffectID("right", in: glass)
+                    .background(Capsule().fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27ChromeScrim : 0)))
+                    .glassEffect(GlassRole.plain.glass, in: .capsule)
+                    .background(Capsule().fill(Theme.bg.opacity(ButtonGlass.shade > 0 ? ButtonGlass.ios27BackdropShield : 0)))
+                    .glassEffectID("right", in: glass)
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 4)
@@ -114,7 +120,7 @@ struct TabBarView: View {
             VStack(spacing: 2) {
                 Image(systemName: selection == t ? Self.icons(t).on : Self.icons(t).off).font(.system(size: 22, weight: Self.iconWeight))
             }
-            .foregroundStyle(selection == t ? Theme.accent : Color.secondary).frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(selection == t ? Theme.accent : Theme.textDim).frame(maxWidth: .infinity, minHeight: 50)
         }
         .hoverEffect(.highlight)
         .accessibilityLabel(label).accessibilityAddTraits(selection == t ? .isSelected : [])

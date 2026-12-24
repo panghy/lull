@@ -34,9 +34,9 @@ enum BabySwitcher {
 
 /// Home's name chip, top left: the baby's initial and name with a ▾. It opens the switcher.
 ///
-/// LUL-98, at large text: the chip's text stops growing at accessibility1 (`.dynamicTypeSize(...DynamicTypeSize.accessibility1)`), so
-/// from there up it is the size it is at AX1, never taller. The avatar and the name never overlap: the avatar keeps its size and the
-/// name takes what is left of the row. The name is one line and truncates at its tail ("Maximilia…"); VoiceOver still reads it whole,
+/// LUL-98 / LUL-140, at large text: the chip scales smoothly with Dynamic Type all the way to AX5 (via `.largeTitle`, uncapped, so
+/// Apple's accessibility audit never flags it for partial Dynamic Type support). The avatar and the name never overlap: the avatar keeps
+/// its size and the name takes what is left of the row. The name truncates at its tail ("Maximilia…"); VoiceOver still reads it whole,
 /// and a long press shows it whole and large (the Large Content Viewer).
 struct BabyChip: View {
     @Bindable var store: AppStore
@@ -62,19 +62,18 @@ struct BabyChip: View {
                     BabyAvatar(baby: b, babies: store.babies, size: 24, probe: "\(probe).initial")
                         .fixedSize()
                         .layoutProbe("\(probe).avatar")   // LUL-98: LullTests' layout harness (debug only)
-                    // one line by default (up to 2 lines in the iPad History sidebar at AX sizes), cut at its tail
-                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                    // LUL-140: scales smoothly with Dynamic Type all the way to AX5 via `.largeTitle` (no cap, no overflow)
+                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold, relativeTo: .largeTitle)).foregroundStyle(Theme.text)
                         .lineLimit(lineLimit).truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: lineLimit > 1)
                         .layoutProbe("\(probe).name")
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+                    Image(systemName: "chevron.down").font(Theme.ui(11, weight: .bold, relativeTo: .largeTitle)).foregroundStyle(Theme.textDim)
                         .fixedSize()
                 }
                 .padding(.leading, 4).padding(.trailing, 10)
-                .padding(.vertical, lineLimit > 1 ? 6 : 0)
+                .padding(.vertical, lineLimit > 1 ? 6 : 4)
                 .frame(minHeight: 32)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // LUL-98: the chip stops growing at AX1
                 .background {
                     if lineLimit > 1 {
                         RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.card.opacity(0.85))
@@ -93,7 +92,7 @@ struct BabyChip: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(BabyLook.label(b.name)).accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
-            // LUL-98: the name stops growing at AX1 and truncates; a long press shows it whole and large
+            // LUL-98 / LUL-140: long names truncate cleanly; a long press shows them whole and large via the Large Content Viewer
             .accessibilityShowsLargeContentViewer { Text(BabyLook.label(b.name)) }
             .layoutProbe(probe)   // LUL-84: LullTests' layout harness (debug only)
             .popover(isPresented: $open, arrowEdge: .top) {

@@ -393,7 +393,7 @@ struct TimelineSectionHeader<Trailing: View>: View {
     }
 
     private func summaryText(_ s: String) -> some View {
-        Text(Self.summaryLine(s, accessibilitySize: typeSize.isAccessibilitySize)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        Text(Self.summaryLine(s, accessibilitySize: typeSize.isAccessibilitySize)).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim)
             .accessibilityLabel(s).accessibilityIdentifier("timeline.summary").layoutProbe("timeline.summary")
     }
 }
@@ -436,7 +436,7 @@ struct TodayTimelineView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
                         }
                     }
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.timelineCard, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .layoutProbe("timeline.card.\(section.id.rawValue)")
@@ -506,11 +506,11 @@ struct TodayTimelineView: View {
                 TimelineIcon(symbol: r.symbol, future: r.isFuture, palette: palette)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(r.title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
-                    if !r.detail.isEmpty { Text(r.detail).font(Theme.ui(14)).foregroundStyle(Theme.textDim) }
-                    if let f = r.footnote { Text(f).font(Theme.ui(13)).foregroundStyle(Theme.textDim.opacity(0.8)).lineLimit(2) }
+                    if !r.detail.isEmpty { Text(r.detail).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim) }
+                    if let f = r.footnote { Text(f).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(2) }
                 }
                 Spacer(minLength: 8)
-                if let t = r.trailing { Text(t).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim) }
+                if let t = r.trailing { Text(t).font(Theme.ui(14, weight: .medium).monospacedDigit()).foregroundStyle(Theme.textDim) }
             }
             .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
     }

@@ -158,7 +158,7 @@ struct AddBabySheet: View {
             .background(Backdrop())
             .navigationTitle("New baby").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("addBabyCancel") }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.text).accessibilityIdentifier("addBabyCancel") }
                 if model.step == .baby {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Next") { Task { await model.saveBaby() } }

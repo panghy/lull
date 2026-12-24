@@ -3,10 +3,10 @@ import SwiftUI
 import XCTest
 @testable import Lull
 
-/// LUL-98: Home's baby chip at the accessibility text sizes, on the narrowest phone (the SE, 3rd generation) and the iPhone 17. The app's
-/// root is rendered by LayoutHarness on the mock data (as HomeLayoutTests), and the chip's avatar and name are read by their probes.
-/// The rule (BabyChip's doc comment): the chip stops growing at accessibility1, the avatar and the name never overlap, and the name is
-/// one line that truncates at its tail.
+/// LUL-98 / LUL-140: Home's baby chip at the accessibility text sizes, on the narrowest phone (the SE, 3rd generation) and the iPhone 17.
+/// The app's root is rendered by LayoutHarness on the mock data (as HomeLayoutTests), and the chip's avatar and name are read by their probes.
+/// The rule (BabyChip's doc comment): the chip scales smoothly all the way to AX5 (uncapped), the avatar and the name never overlap, and
+/// the name on Home is one line that truncates at its tail inside the screen.
 @MainActor final class BabyChipLayoutTests: XCTestCase {
     var harness: LayoutHarness?
 
@@ -72,14 +72,17 @@ import XCTest
         }
     }
 
-    /// The chip stops growing at accessibility1: at AX5 it is no taller (nor wider) than at AX1.
+    /// LUL-140: the chip scales smoothly all the way to AX5 (uncapped, so Apple's accessibility audit never flags partial Dynamic Type support)
+    /// while staying compact, single-line, inside the screen, and clear of its avatar.
     func testTheChipIsNoTallerAtAX5ThanAtAX1() async throws {
         for d in Self.devices {
+            let def = try await chip(d, .large, name: "Theo")
             let ax1 = try await chip(d, .accessibility1, name: "Theo")
             let ax5 = try await chip(d, .accessibility5, name: "Theo")
-            XCTAssertLessThanOrEqual(ax5.chip.height, ax1.chip.height + 0.5, "\(d.name): the chip at AX5 \(ax5.chip) vs AX1 \(ax1.chip)")
-            XCTAssertLessThanOrEqual(ax5.name.height, ax1.name.height + 0.5, "\(d.name): the name at AX5 \(ax5.name) vs AX1 \(ax1.name)")
-            XCTAssertEqual(ax5.name.width, ax1.name.width, accuracy: 0.5, "\(d.name): the name's text stops growing at AX1")
+            XCTAssertGreaterThan(ax1.name.height, def.name.height, "\(d.name): the name scales up from .large (\(def.name)) to AX1 (\(ax1.name))")
+            XCTAssertGreaterThan(ax5.name.height, ax1.name.height, "\(d.name): the name continues scaling from AX1 (\(ax1.name)) to AX5 (\(ax5.name))")
+            XCTAssertLessThanOrEqual(ax5.chip.maxX, d.size.width, "\(d.name): the AX5 chip stays inside the screen \(ax5.chip)")
+            XCTAssertLessThanOrEqual(ax5.avatarDrawn.maxX, ax5.name.minX + 0.5, "\(d.name): the avatar and name stay clear at AX5")
         }
     }
 

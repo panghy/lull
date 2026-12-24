@@ -2,9 +2,9 @@ import SwiftUI
 import XCTest
 @testable import Lull
 
-/// LUL-98 (scope added by P&D): the iPad's sidebar (NavRailView) at the accessibility text sizes. At AX5 its labels truncated to "H…",
-/// "S…", "C…" and ran into their icons (iPad Pro 13"). The rule: the labels stop growing at accessibility1, and a label never overlaps
-/// its icon nor leaves its 64 × 62 item. The rail is rendered alone by LayoutHarness in an iPad Pro 13" window.
+/// LUL-98 / LUL-140 / LUL-151: the iPad's sidebar (NavRailView) at the accessibility text sizes. All 5 rail labels scale uniformly up to
+/// `NavRail.labelTypeLimit` (`.accessibility3`) inside the 72 × 68 AX item (64 × 62 at non-AX) so "Settings" matches its siblings with zero
+/// truncation or icon overlap. The rail is rendered alone by LayoutHarness in an iPad Pro 13" window.
 @MainActor final class NavRailTypeSizeTests: XCTestCase {
     var harness: LayoutHarness?
 
@@ -44,14 +44,27 @@ import XCTest
         }
     }
 
-    /// The labels stop growing at accessibility1: at AX5 each is the size it is at AX1.
+    /// LUL-140 / LUL-151: all 5 rail labels scale uniformly from `.large` → AX1 → `NavRail.labelTypeLimit` (`.accessibility3`), then hold at AX3
+    /// through AX5 so "Settings" matches its siblings with zero shrinking or overflow inside the 76 pt rail pill.
     func testTheLabelsStopGrowingAtAX1() async throws {
-        let ax1 = try await rail(.accessibility1), ax5 = try await rail(.accessibility5)
+        let def = try await rail(.large)
+        let ax1 = try await rail(.accessibility1)
+        let ax3 = try await rail(.accessibility3)
+        let ax5 = try await rail(.accessibility5)
         for i in NavRail.items {
-            let a = try XCTUnwrap(ax1[i.tab]), b = try XCTUnwrap(ax5[i.tab])
-            XCTAssertEqual(b.label.height, a.label.height, accuracy: 0.5, "\(i.tab): the label at AX5 \(b.label) vs AX1 \(a.label)")
-            XCTAssertEqual(b.label.width, a.label.width, accuracy: 0.5, "\(i.tab): the label at AX5 \(b.label) vs AX1 \(a.label)")
+            let l = try XCTUnwrap(def[i.tab])
+            let a1 = try XCTUnwrap(ax1[i.tab])
+            let a3 = try XCTUnwrap(ax3[i.tab])
+            let a5 = try XCTUnwrap(ax5[i.tab])
+            XCTAssertGreaterThan(a1.label.height, l.label.height, "\(i.tab): scales up from .large to AX1")
+            XCTAssertGreaterThan(a3.label.height, a1.label.height, "\(i.tab): continues scaling from AX1 to AX3")
+            XCTAssertEqual(a5.label.height, a3.label.height, accuracy: 0.5, "\(i.tab): holds at AX3 through AX5 (\(a5.label) vs \(a3.label))")
+            XCTAssertEqual(a5.label.width, a3.label.width, accuracy: 0.5, "\(i.tab): width holds at AX3 through AX5 (\(a5.label) vs \(a3.label))")
         }
+        let homeAX5 = try XCTUnwrap(ax5[.home])
+        let settingsAX5 = try XCTUnwrap(ax5[.settings])
+        XCTAssertEqual(settingsAX5.label.height, homeAX5.label.height, accuracy: 0.5,
+                       "Settings scales uniformly with Home at AX5 (\(settingsAX5.label) vs \(homeAX5.label))")
     }
 
     /// At the default size the rail is unchanged: 64 × 62 items, the label under the icon.

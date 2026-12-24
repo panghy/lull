@@ -157,7 +157,7 @@ enum HorizonQuote {
     }
 }
 
-/// The quote, centred under the water between the endpoint times. Decorative: VoiceOver skips it.
+/// The quote, centred under the water between the endpoint times, exposed as static text for VoiceOver.
 struct HorizonQuoteView: View {
     let boxWidth: CGFloat
     let isNight: Bool
@@ -168,24 +168,23 @@ struct HorizonQuoteView: View {
     /// A line of its own instead of the rotating one (the landing screen's fixed day and night lines).
     var fixedText: String? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
         ZStack {
             if HorizonQuote.isShown(boxWidth: boxWidth, dynamicTypeSize: dynamicTypeSize, planningMode: planningMode) {
                 Text(fixedText ?? HorizonQuote.line(isNight: isNight, now: now, calendar: calendar))
-                    .font(Theme.ui(11.5 * l.u, weight: .regular))
-                    .foregroundStyle(palette.dim.opacity(contrast == .increased ? 0.95 : 0.78))
-                    .lineLimit(1).minimumScaleFactor(DayRingGeometry.sweep > 240 ? 0.80 : 0.85)
-                    .dynamicTypeSize(...Theme.ringTypeLimit)
+                    .font(Theme.ui(11.5 * l.u, weight: .regular, relativeTo: .largeTitle))
+                    .foregroundStyle(palette.dim)
+                    .lineLimit(1).minimumScaleFactor(0.65)
                     .frame(maxWidth: l.quoteMaxWidth)
                     .position(x: l.center.x, y: l.quoteY + 7 * l.u)
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityIdentifier("horizonQuote")
             }
         }
         .frame(width: l.boxSize.width, height: l.boxSize.height)
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
