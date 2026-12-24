@@ -30,6 +30,12 @@ extension LullActivityPresentation.Tint {
 
 /// The running number: count up, count down, or the still feeding time of a paused feed.
 struct LullActivityClockText: View {
+    /// LUL-116: how count-up elapsed timers render when no `suffix` (`"late"`) is present.
+    /// `.minutesOnly` renders live abbreviated minutes-only (`"0 min"`, `"14 min"`, `"1 hr, 5 min"`) on Lock Screen and expanded Dynamic Island;
+    /// `.compactMinutesOnly` renders live narrow minutes-only (`"0m"`, `"47m"`, `"1h 5m"`) in the narrow Apple Watch Smart Stack card;
+    /// `.digital` keeps `m:ss` / `h:mm:ss` for Watch Now, Home/Lock widgets, and `"6:00 late"` (`LUL-138`).
+    nonisolated enum CountUpStyle: Equatable, Sendable { case digital, minutesOnly, compactMinutesOnly }
+
     let clock: LullActivityPresentation.Clock
     /// The start of the countdown's range (the bar's), so the text does not reserve room for hours it will never show.
     var countdownFrom: Date?
@@ -37,6 +43,8 @@ struct LullActivityClockText: View {
     var suffix: String? = nil
     /// Optional font for `suffix` so e.g. `"6:00 late"` pairs Inter with Fraunces digits.
     var suffixFont: Font? = nil
+    /// LUL-116: `.minutesOnly` for Lock Screen and expanded Dynamic Island elapsed timers; `.digital` elsewhere.
+    var countUpStyle: CountUpStyle = .digital
     /// How long a count-up runs before it stops: a whole night's sleep (the projection keeps a night's sleep for 18 hours).
     static let countUpSpan: TimeInterval = 18 * 3600
     /// How long a late count-up runs: under ten hours (`0:00:00` max width, exceeding `activeStale` and `morningOverrun`).
@@ -50,12 +58,26 @@ struct LullActivityClockText: View {
                 (Text(timerInterval: from...from.addingTimeInterval(Self.lateCountUpSpan), countsDown: false) + suffixView)
                     .monospacedDigit()
             } else {
-                Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
+                switch countUpStyle {
+                case .minutesOnly:
+                    Fmt.elapsedMinutesText(since: from).monospacedDigit()
+                case .compactMinutesOnly:
+                    Fmt.compactElapsedMinutesText(since: from).monospacedDigit()
+                case .digital:
+                    Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
+                }
             }
         case .countDown(let to):
             Text(timerInterval: min(countdownFrom ?? to.addingTimeInterval(-2 * 3600), to)...to, countsDown: true).monospacedDigit()
         case .paused(let seconds):
-            Text(Fmt.timer(TimeInterval(seconds))).monospacedDigit()
+            switch countUpStyle {
+            case .minutesOnly:
+                Text(Fmt.elapsedMinutes(TimeInterval(seconds))).monospacedDigit()
+            case .compactMinutesOnly:
+                Text(Fmt.compactElapsedMinutes(TimeInterval(seconds))).monospacedDigit()
+            case .digital:
+                Text(Fmt.timer(TimeInterval(seconds))).monospacedDigit()
+            }
         case .none:
             EmptyView()
         }
@@ -149,6 +171,16 @@ struct LullActivityPillButton: View {
 struct LullLockScreenCard: View {
     /// The baby and phase are centred on the 28 pt timer: on its baseline they were pushed down under a tall empty margin.
     static let headerAlignment: VerticalAlignment = .center
+    /// LUL-116: Lock Screen subline font size and 90% minimum scale before dropping `"Awake …"` / `"Asleep …"`.
+    nonisolated static let sublineFontSize: CGFloat = 13
+    nonisolated static let sublineMinScaleBeforeCompaction: CGFloat = 0.9
+    nonisolated static let sublineFallbackMinScale: CGFloat = 0.8
+
+    /// LUL-116: true when `fullWidth` would need `< 90%` scale to fit `availableWidth`, so `"Awake …"` drops first.
+    nonisolated static func shouldDropElapsed(fullWidth: CGFloat, availableWidth: CGFloat) -> Bool {
+        fullWidth * sublineMinScaleBeforeCompaction > availableWidth
+    }
+
     let p: LullActivityPresentation
     var isStale = false
     /// The header row's alignment (`headerAlignment`; tests compare the old baseline alignment).
@@ -232,13 +264,14 @@ struct LullLockScreenCard: View {
                 clock: p.clock,
                 countdownFrom: p.track.lowerBound,
                 suffix: p.clockSuffix,
-                suffixFont: LullActivityFont.ui(15, .semibold, relativeTo: .subheadline)
+                suffixFont: LullActivityFont.ui(15, .semibold, relativeTo: .subheadline),
+                countUpStyle: .minutesOnly
             )
                 .font(LullActivityFont.display(28, .semibold, relativeTo: .title))
                 .foregroundStyle(p.clockColor)
                 .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                .frame(maxWidth: alignment == .leading ? .infinity : (p.clockSuffix != nil ? 175 : 140), alignment: alignment)
+                .frame(maxWidth: alignment == .leading ? .infinity : ((p.clockSuffix != nil || p.usesMinutesOnlyClock) ? 175 : 140), alignment: alignment)
         }
         .accessibilityHidden(true)
     }
@@ -259,36 +292,60 @@ struct LullLockScreenCard: View {
             } else if let t = p.targetLabel, t.hasPrefix("Next feed ~") {
                 Text(t)
             } else if let since = p.asleepSince {
-                Text("Asleep · ") + Text(timerInterval: since...since.addingTimeInterval(14 * 3600), countsDown: false)
+                Text("Asleep · ") + Fmt.elapsedMinutesText(since: since)
             } else if !p.lockScreenTargetCandidates.isEmpty {
-                // LUL-136 / LUL-137 (P&D Option B): test candidates at 100% scale in order; shrink only the last resort so the due time never drops
+                // LUL-116 / LUL-136 / LUL-137: test each non-final candidate at 100% and 90% scale via ViewThatFits;
+                // if a line would need < 90% scale, advance to the next candidate (dropping "Awake …" before shrinking tiny),
+                // allowing only the final candidate to scale down to 0.8x so the item and due time never drop.
+                let scaledCandidates: [(candidate: LullActivityPresentation.LockScreenTargetCandidate, scale: CGFloat)] =
+                    p.lockScreenTargetCandidates.dropLast().flatMap { c in
+                        [(c, 1.0), (c, Self.sublineMinScaleBeforeCompaction)]
+                    }
                 ViewThatFits(in: .horizontal) {
-                    ForEach(Array(p.lockScreenTargetCandidates.dropLast().enumerated()), id: \.offset) { _, candidate in
-                        candidateText(candidate)
+                    ForEach(Array(scaledCandidates.enumerated()), id: \.offset) { _, entry in
+                        candidateText(entry.candidate)
+                            .font(LullActivityFont.ui(Self.sublineFontSize * entry.scale, .medium))
                             .fixedSize(horizontal: true, vertical: false)
-                            .minimumScaleFactor(1.0)
                     }
                     if let last = p.lockScreenTargetCandidates.last {
-                        candidateText(last).minimumScaleFactor(0.8)
+                        candidateText(last)
+                            .font(LullActivityFont.ui(Self.sublineFontSize, .medium))
+                            .minimumScaleFactor(Self.sublineFallbackMinScale)
                     }
                 }
             } else if let fallback = p.targetLabelFallback, let full = p.targetLabel {
-                // LUL-136 / LUL-137: drop volume or start side rather than truncating the time when tight
+                // LUL-116 / LUL-136 / LUL-137: try full line at >= 90%, drop "Awake …" first (keeping item + due time + amount), then drop amount/side
                 ViewThatFits(in: .horizontal) {
-                    targetLineText(full).fixedSize(horizontal: true, vertical: false).minimumScaleFactor(1.0)
-                    targetLineText(fallback).minimumScaleFactor(0.8)
+                    targetLineText(full).font(LullActivityFont.ui(Self.sublineFontSize, .medium)).fixedSize(horizontal: true, vertical: false)
+                    targetLineText(full).font(LullActivityFont.ui(Self.sublineFontSize * Self.sublineMinScaleBeforeCompaction, .medium)).fixedSize(horizontal: true, vertical: false)
+                    if p.elapsed != nil {
+                        Text(full).font(LullActivityFont.ui(Self.sublineFontSize, .medium)).fixedSize(horizontal: true, vertical: false)
+                    }
+                    if p.elapsed != nil {
+                        Text(full).font(LullActivityFont.ui(Self.sublineFontSize * Self.sublineMinScaleBeforeCompaction, .medium)).fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text(fallback).font(LullActivityFont.ui(Self.sublineFontSize, .medium)).minimumScaleFactor(Self.sublineFallbackMinScale)
                 }
             } else if let e = p.elapsed {
-                // LUL-70: "Awake 2 hr, 5 min · Ideal 3:35 PM"
-                LullElapsedText.text(e) + Text(p.targetLabel.map { " · " + $0 } ?? "")
+                // LUL-70 / LUL-116: "Awake 2 hr, 5 min · Ideal 3:35 PM"; if it needs < 90% scale, drop "Awake …" first and keep the target/due time
+                let full = LullElapsedText.text(e) + Text(p.targetLabel.map { " · " + $0 } ?? "")
+                if let t = p.targetLabel {
+                    ViewThatFits(in: .horizontal) {
+                        full.font(LullActivityFont.ui(Self.sublineFontSize, .medium)).fixedSize(horizontal: true, vertical: false)
+                        full.font(LullActivityFont.ui(Self.sublineFontSize * Self.sublineMinScaleBeforeCompaction, .medium)).fixedSize(horizontal: true, vertical: false)
+                        Text(t).font(LullActivityFont.ui(Self.sublineFontSize, .medium)).minimumScaleFactor(Self.sublineFallbackMinScale)
+                    }
+                } else {
+                    full
+                }
             } else if let t = p.targetLabel {
                 Text(t)
             }
             Spacer(minLength: 0)
         }
-        .font(LullActivityFont.ui(13, .medium))
+        .font(LullActivityFont.ui(Self.sublineFontSize, .medium))
         .foregroundStyle(LullPalette.dim)
-        .lineLimit(1).minimumScaleFactor(0.8)
+        .lineLimit(1).minimumScaleFactor(Self.sublineFallbackMinScale)
         .monospacedDigit()
         .accessibilityHidden(true)
     }
@@ -363,10 +420,14 @@ struct LullWatchCard: View {
     static let phaseIconAllowance: CGFloat = 15
     /// The phase as set on the Watch: a "·" stays with the word before it, so "Feeding · Left" breaks as "Feeding ·" / "Left".
     static func phaseText(_ label: String) -> String { label.replacingOccurrences(of: " · ", with: "\u{00A0}· ") }
-    /// The third line ("Paused", "Ideal 2:30p", "~120 ml · was due 2:40p"): 10.5 pt on up to two lines (after its "·"), down to 60%.
-    static let sublineFont = LullActivityFont.ui(10.5, .medium)
+    /// The third line ("Paused", "Ideal 2:30p", "~120 ml · was due 2:40p"): 10.5 pt on up to two lines, down to 60% as last resort.
+    nonisolated static let sublineFontSize: CGFloat = 10.5
+    static let sublineFont = LullActivityFont.ui(sublineFontSize, .medium)
     static let sublineMinScale: CGFloat = 0.6
     static let sublineLineLimit = 2
+    /// LUL-116: minimum legible scale (85%) on the Smart Stack subline before wrapping onto 2 lines or dropping the amount (`"~120 ml"`).
+    nonisolated static let sublineLegibleMinScale: CGFloat = 0.85
+    nonisolated static let sublineLegibleScales: [CGFloat] = [1.0, 0.9, 0.85]
     let p: LullActivityPresentation
 
     var body: some View {
@@ -410,13 +471,23 @@ struct LullWatchCard: View {
                     LullElapsedText.digital(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
                         .lineLimit(1).minimumScaleFactor(Self.sublineMinScale)
                 } else if let sub = Self.subline(p) {
-                    LullWatchFitText(text: Self.phaseText(sub), size: 10.5, weight: .medium, minScale: Self.sublineMinScale)
-                        .foregroundStyle(p.badge != nil ? p.tint.color : LullPalette.dim)
+                    LullWatchSublineFitText(
+                        text: sub,
+                        fallback: Self.sublineFallback(p),
+                        size: Self.sublineFontSize,
+                        weight: .medium,
+                        minScale: Self.sublineMinScale
+                    )
+                    .foregroundStyle(p.badge != nil ? p.tint.color : LullPalette.dim)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if p.clock != .none {
-                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                LullActivityClockText(
+                    clock: p.clock,
+                    countdownFrom: p.track.lowerBound,
+                    countUpStyle: Self.clockCountUpStyle(for: p)
+                )
                     .font(LullActivityFont.display(Self.timerSize, Self.timerWeight, relativeTo: .title2))
                     .foregroundStyle(p.clockColor)
                     .multilineTextAlignment(.trailing)
@@ -424,6 +495,57 @@ struct LullWatchCard: View {
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             }
         }
+    }
+}
+
+extension LullWatchCard {
+    /// LUL-116: Smart Stack count-up elapsed/overdue and paused timers render in compact narrow minutes-only
+    /// (`"0m"`, `"47m"`, `"1h 5m"`) so `>= 1 hr` fits cleanly in a 152 pt card without truncation;
+    /// `LUL-138` past-must-wake (`clockSuffix == "late"`) and countdowns stay digital `m:ss`.
+    nonisolated static func clockCountUpStyle(for p: LullActivityPresentation) -> LullActivityClockText.CountUpStyle {
+        p.usesMinutesOnlyClock ? .compactMinutesOnly : .digital
+    }
+
+    /// LUL-116: drops a bottle/dream-feed amount segment (`"~120 ml"`, `"~4 oz"`) from a Smart Stack subline while preserving
+    /// the due time (`"was due 1:29a · ~120 ml"` / `"~120 ml · was due 1:29a"` → `"was due 1:29a"`). Nil when no amount can be dropped.
+    nonisolated static func sublineWithoutAmount(_ subline: String) -> String? {
+        let parts = subline.components(separatedBy: " · ")
+        guard parts.count >= 2 else { return nil }
+        let kept = parts.filter { !isAmountSegment($0) }
+        guard kept.count < parts.count, !kept.isEmpty else { return nil }
+        return kept.joined(separator: " · ")
+    }
+
+    static func sublineFallback(_ p: LullActivityPresentation) -> String? {
+        guard let sub = subline(p) else { return nil }
+        return sublineWithoutAmount(sub)
+    }
+
+    nonisolated private static func isAmountSegment(_ part: String) -> Bool {
+        let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.range(of: #"^~?\d+(?:\.\d+)?\s*(?:ml|oz)$"#, options: .regularExpression) != nil
+    }
+
+    /// LUL-116: splits a Smart Stack subline cleanly onto two explicit lines for `ViewThatFits(in: .horizontal)`:
+    /// breaks at `" · "` when present (dropping the separator across the line break), else at the most balanced word boundary.
+    nonisolated static func wrappedSubline(_ subline: String) -> String? {
+        let dotParts = subline.components(separatedBy: " · ")
+        if dotParts.count >= 2 {
+            let first = dotParts[0]
+            let rest = dotParts.dropFirst().joined(separator: " · ")
+            return "\(first)\n\(rest)"
+        }
+        let words = subline.split(separator: " ").map(String.init)
+        guard words.count >= 2 else { return nil }
+        var bestSplit = 1
+        var bestMax = Int.max
+        for k in 1..<words.count {
+            let a = words[..<k].joined(separator: " ").count
+            let b = words[k...].joined(separator: " ").count
+            let m = max(a, b)
+            if m < bestMax { bestMax = m; bestSplit = k }
+        }
+        return "\(words[..<bestSplit].joined(separator: " "))\n\(words[bestSplit...].joined(separator: " "))"
     }
 }
 
@@ -445,6 +567,49 @@ struct LullWatchFitText: View {
             }
             Text(text).font(LullActivityFont.ui(size, weight)).lineLimit(2).minimumScaleFactor(minScale)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// LUL-116: Smart Stack subline that wraps cleanly onto two lines or drops the amount (`"~120 ml"`) rather than shrinking below
+/// `LullWatchCard.sublineLegibleMinScale` (85%).
+struct LullWatchSublineFitText: View {
+    let text: String
+    let fallback: String?
+    let size: CGFloat
+    let weight: Font.Weight
+    let minScale: CGFloat
+
+    var body: some View {
+        let oneLine = LullWatchCard.phaseText(text)
+        let twoLine = LullWatchCard.wrappedSubline(text)
+        let fallbackOneLine = fallback.map(LullWatchCard.phaseText)
+        let fallbackTwoLine = fallback.flatMap(LullWatchCard.wrappedSubline)
+        var options: [(text: String, lines: Int, scale: CGFloat)] = []
+        for k in LullWatchCard.sublineLegibleScales { options.append((oneLine, 1, k)) }
+        if let twoLine {
+            for k in LullWatchCard.sublineLegibleScales { options.append((twoLine, 2, k)) }
+        }
+        if let fallbackOneLine {
+            for k in LullWatchCard.sublineLegibleScales { options.append((fallbackOneLine, 1, k)) }
+        }
+        if let fallbackTwoLine {
+            for k in LullWatchCard.sublineLegibleScales { options.append((fallbackTwoLine, 2, k)) }
+        }
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+                Text(opt.text)
+                    .font(LullActivityFont.ui(size * opt.scale, weight))
+                    .lineLimit(opt.lines)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize()
+            }
+            Text(fallbackOneLine ?? oneLine)
+                .font(LullActivityFont.ui(size, weight))
+                .lineLimit(2)
+                .minimumScaleFactor(minScale)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

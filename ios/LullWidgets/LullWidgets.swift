@@ -39,14 +39,15 @@ struct LullLiveActivityWidget: Widget {
                         clock: p.undo == nil ? p.clock : .none,
                         countdownFrom: p.track.lowerBound,
                         suffix: p.undo == nil ? p.clockSuffix : nil,
-                        suffixFont: LullActivityFont.ui(12, .semibold, relativeTo: .caption)
+                        suffixFont: LullActivityFont.ui(12, .semibold, relativeTo: .caption),
+                        countUpStyle: .minutesOnly
                     )
                         .font(LullActivityFont.display(20, .semibold))
                         .foregroundStyle(p.tint.color)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: p.undo == nil && p.clockSuffix != nil ? 120 : 96, alignment: .trailing)
+                        .frame(maxWidth: p.undo == nil && (p.clockSuffix != nil || p.usesMinutesOnlyClock) ? 120 : 96, alignment: .trailing)
                         .padding(.trailing, 4)
                         .accessibilityHidden(true)
                 }

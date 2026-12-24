@@ -93,6 +93,47 @@ nonisolated enum Fmt {
         Text(since, style: .relative)
     }
 
+    /// LUL-116: minutes-only abbreviated format style (`"0 min"`, `"14 min"`, `"1 hr, 5 min"`) for live count-up
+    /// elapsed timers on the Lock Screen and expanded Dynamic Island, with no seconds and no sign, identical in 12h and 24h.
+    static let elapsedMinutesStyle = Date.ComponentsFormatStyle(style: .abbreviated, fields: [.hour, .minute])
+
+    /// LUL-116: live-updating minutes-only elapsed text for Lock Screen and expanded Dynamic Island count-up timers.
+    static func elapsedMinutesText(since: Date) -> Text {
+        Text(TimeDataSource<Range<Date>>.dateRange(startingAt: since), format: elapsedMinutesStyle)
+    }
+
+    /// LUL-116: still minutes-only elapsed wording (`"0 min"`, `"14 min"`, `"1 hr, 5 min"`) for paused nursing feeds
+    /// and deterministic unit tests. Never blank, never includes seconds, identical in 12h and 24h.
+    static func elapsedMinutes(_ seconds: TimeInterval, locale: Locale = .autoupdatingCurrent, calendar: Calendar = .current) -> String {
+        let wholeMinutes = floor(max(0, seconds) / 60) * 60
+        let origin = Date(timeIntervalSinceReferenceDate: 0)
+        let end = origin.addingTimeInterval(wholeMinutes)
+        let style = Date.ComponentsFormatStyle(style: .abbreviated, locale: locale, calendar: calendar, fields: [.hour, .minute])
+        let formatted = style.format(origin..<end)
+        return formatted.isEmpty ? "0 min" : formatted
+    }
+
+    /// LUL-116: compact minutes-only narrow format style (`"0m"`, `"47m"`, `"1h 5m"`) for live count-up
+    /// elapsed timers in narrow surfaces like the Apple Watch Smart Stack (`LullWatchCard`), with no seconds
+    /// and no sign, identical in 12h and 24h.
+    static let compactElapsedMinutesStyle = Date.ComponentsFormatStyle(style: .narrow, fields: [.hour, .minute])
+
+    /// LUL-116: live-updating compact minutes-only elapsed text for Apple Watch Smart Stack count-up timers.
+    static func compactElapsedMinutesText(since: Date) -> Text {
+        Text(TimeDataSource<Range<Date>>.dateRange(startingAt: since), format: compactElapsedMinutesStyle)
+    }
+
+    /// LUL-116: still compact minutes-only elapsed wording (`"0m"`, `"47m"`, `"1h 5m"`) for paused nursing feeds
+    /// on the Apple Watch Smart Stack and deterministic unit tests. Never blank, never includes seconds, identical in 12h and 24h.
+    static func compactElapsedMinutes(_ seconds: TimeInterval, locale: Locale = .autoupdatingCurrent, calendar: Calendar = .current) -> String {
+        let wholeMinutes = floor(max(0, seconds) / 60) * 60
+        let origin = Date(timeIntervalSinceReferenceDate: 0)
+        let end = origin.addingTimeInterval(wholeMinutes)
+        let style = Date.ComponentsFormatStyle(style: .narrow, locale: locale, calendar: calendar, fields: [.hour, .minute])
+        let formatted = style.format(origin..<end)
+        return formatted.isEmpty ? "0m" : formatted
+    }
+
     /// LUL-70: the digital form ("2:05:13") for a line too narrow for `elapsedText` (Watch Now, the Smart Stack); runs up to `elapsedMax`.
     static func elapsedDigital(since: Date) -> Text {
         Text(timerInterval: since...since.addingTimeInterval(elapsedMax), countsDown: false)

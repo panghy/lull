@@ -139,7 +139,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
         lockScreenTargetCandidates = Self.lockScreenTargetCandidates(
             phase, s, style: style, calendar: calendar, includeSide: includeSide,
-            elapsed: elapsed, asleepSince: asleepSince, methodAndTime: reducedTarget
+            elapsed: elapsed, asleepSince: asleepSince, fullLabel: targetLabel, methodAndTime: reducedTarget
         )
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
         undo = s.localUndo
@@ -153,7 +153,7 @@ nonisolated struct LullActivityPresentation: Equatable {
                                          phase: phase, state: s, now: now, calendar: calendar)
         // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
         if s.localUndo == nil, let e = elapsed {
-            accessibilityLabel += ", \(e.word.lowercased()) for \(Self.minutes(now.timeIntervalSince(e.since)))"
+            accessibilityLabel += ", \(e.word.lowercased()) for \(Self.elapsedMinutes(now.timeIntervalSince(e.since)))"
         }
         // LUL-136: VoiceOver appends "Start on the right/left side." when start side is shown on Lock Screen (.full, includeSide, targetDate present)
         if s.localUndo == nil, s.segmentedNight != true, includeSide, style == .full, s.targetDate != nil, s.target == .feedAt || s.target == .feedNow, let side = Self.validatedSuggestedSide(s) {
@@ -196,6 +196,16 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .countDown(let to): .countDown(to: to)
         case .paused(let seconds): .paused(seconds: seconds)
         case .none: .none
+        }
+    }
+
+    /// LUL-116: true when the Lock Screen / expanded Dynamic Island clock uses live minutes-only elapsed format
+    /// (count-up elapsed and paused nursing; never past-must-wake `"late"` and never countdowns).
+    var usesMinutesOnlyClock: Bool {
+        guard clockSuffix == nil else { return false }
+        switch clock {
+        case .countUp, .paused: return true
+        case .countDown, .none: return false
         }
     }
 
@@ -340,6 +350,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         includeSide: Bool,
         elapsed: Elapsed?,
         asleepSince: Date?,
+        fullLabel: String? = nil,
         methodAndTime: String?
     ) -> [LockScreenTargetCandidate] {
         guard style == .full,
@@ -357,6 +368,21 @@ nonisolated struct LullActivityPresentation: Equatable {
         let suffix: String? = isBottle
             ? s.feedAmountMl.map { "~\(s.unit.format($0))" }
             : (includeSide ? validatedSuggestedSide(s).map { "start \($0)" } : nil)
+        // LUL-116: Dream feed sublines drop "Awake …" first when < 90% scale would be needed, never dropping the item or its due time.
+        if s.isDreamFeed == true {
+            let full = fullLabel ?? methodAndTime
+            if suffix != nil {
+                return [
+                    LockScreenTargetCandidate(includeElapsed: true, label: full),
+                    LockScreenTargetCandidate(includeElapsed: false, label: full),
+                    LockScreenTargetCandidate(includeElapsed: false, label: methodAndTime),
+                ]
+            }
+            return [
+                LockScreenTargetCandidate(includeElapsed: true, label: methodAndTime),
+                LockScreenTargetCandidate(includeElapsed: false, label: methodAndTime),
+            ]
+        }
         if let suffix {
             return [
                 LockScreenTargetCandidate(includeElapsed: true, label: "\(timeOnly) · \(suffix)"),
@@ -467,10 +493,10 @@ nonisolated struct LullActivityPresentation: Equatable {
             if phase == .napMustWake, s.targetDate != nil {
                 parts.append("\(label), \(latePhrase(elapsed))")
             } else {
-                let since = minutes(elapsed)
+                let since = elapsedMinutes(elapsed)
                 parts.append([.putDownOverdue, .putDownIdeal, .feedDue, .feedOverdue].contains(phase) ? "\(label), due \(since) ago" : "\(label) for \(since)")
             }
-        case .paused(let seconds): parts.append("\(label), paused at \(minutes(TimeInterval(seconds)))")
+        case .paused(let seconds): parts.append("\(label), paused at \(elapsedMinutes(TimeInterval(seconds)))")
         case .none: parts.append(label)
         }
         if let t = s.targetDate, s.target != nil {
@@ -504,6 +530,17 @@ nonisolated struct LullActivityPresentation: Equatable {
         let h = m / 60, r = m % 60
         let hours = h == 1 ? "1 hour" : "\(h) hours"
         return r == 0 ? "\(hours) late" : "\(hours) \(r) minute\(r == 1 ? "" : "s") late"
+    }
+
+    /// LUL-116: spoken elapsed duration rounded down to whole minutes to match the live minutes-only timer
+    /// ("under a minute", "1 minute", "14 minutes", "1 hour 5 minutes").
+    static func elapsedMinutes(_ seconds: TimeInterval) -> String {
+        let m = Int(max(0, seconds) / 60)
+        if m < 1 { return "under a minute" }
+        if m < 60 { return m == 1 ? "1 minute" : "\(m) minutes" }
+        let h = m / 60, r = m % 60
+        let hours = h == 1 ? "1 hour" : "\(h) hours"
+        return r == 0 ? hours : "\(hours) \(r) minute\(r == 1 ? "" : "s")"
     }
 
     /// "45 minutes", "1 hour 5 minutes", "under a minute".

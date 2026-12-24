@@ -173,8 +173,8 @@ extension LiveActivitiesTests {
             XCTAssertTrue(p.elapsed != nil, "the measured line must carry the elapsed time")
             // the card's ViewThatFits fallback runs at minimumScaleFactor(0.8), so wFallback * 0.8 <= room guarantees time never truncates on SE
             XCTAssertLessThanOrEqual(wFallback * 0.8, room, "\"\(fallback)\" needs \(wFallback) pt at full size, \(room) pt of room: even at the 0.8 floor it overflows")
-            // LUL-136/137 (P&D Option B): awake feed prompt provides ordered candidates whose 100%-scale candidate fits SE and whose last resort drops Awake … while keeping 12:58 PM
-            XCTAssertEqual(p.lockScreenTargetCandidates.count, 4)
+            // LUL-116 / LUL-136 / LUL-137: awake feed prompt provides ordered candidates whose >=90%/100% candidate fits SE and whose last resort drops Awake … while keeping 12:58 PM
+            XCTAssertEqual(p.lockScreenTargetCandidates.count, s.isDreamFeed == true ? 3 : 4)
             let fullScaleFitsSE = p.lockScreenTargetCandidates.dropLast().contains {
                 measure($0.label, elapsed: $0.includeElapsed ? p.elapsed : nil) <= room
             }
