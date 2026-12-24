@@ -121,6 +121,12 @@ final class HistoryEditUITests: LullUITestCase {
         if !row.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("Logged by Sam") && row.label.contains("Took it slowly"), row.label)
+        row.tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "editor opens for partner's entry")
+        let loggedBy = app.staticTexts["loggedBy"].firstMatch
+        if !loggedBy.waitForExistence(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(loggedBy.waitForExistence(timeout: 5), "partner's name shows in editor footer")
+        XCTAssertEqual(loggedBy.label, "Logged by Sam")
     }
 
     /// LUL-55: the editor's bar reads [ × ] [ 🗑 ]  Edit  [ Save ]. The trash is in reach without scrolling, asks before it deletes, and

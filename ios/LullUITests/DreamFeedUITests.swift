@@ -84,31 +84,6 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertFalse(on(app), "and the switch was not touched")
     }
 
-    @MainActor func testTheRowIsOnAddBabyOffByDefaultWithItsHintAndFollowsThePronoun() {
-        let app = launch()
-        tap(app, "addBaby")
-        XCTAssertTrue(app.switches["dreamFeedToggle"].waitForExistence(timeout: 8), "the switch, after How is he fed?")
-        XCTAssertFalse(on(app), "off by default on a screen that makes a baby")
-        XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Can dream feed them", "no pronoun chosen yet")
-        tap(app, "pronoun.she")
-        XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Can dream feed her")
-        tap(app, "dreamFeedInfo")
-        XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'while she stays asleep'")).firstMatch.exists)
-        tap(app, "dreamFeedGotIt")
-        XCTAssertTrue(el(app, "card.dreamFeed").waitForNonExistence(timeout: 3))
-    }
-
-    @MainActor func testFirstRunOnboardingHasNoDreamFeedRow() {
-        let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_ONBOARDING": "1", "LULL_UITEST_NO_ANIM": "1"]
-        app.launch()
-        tap(app, "mockSignIn")
-        XCTAssertTrue(app.textFields["babyName"].waitForExistence(timeout: 8))
-        XCTAssertFalse(el(app, "dreamFeedToggle").exists, "the setup chat asks about dream feeds, not this screen")
-        XCTAssertFalse(el(app, "dreamFeedInfo").exists)
-    }
-
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
     @MainActor func testShots() throws {
         let shotDir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }

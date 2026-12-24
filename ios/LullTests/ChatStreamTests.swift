@@ -1,6 +1,7 @@
 import XCTest
 import SwiftData
 import SwiftUI
+import UIKit
 import Observation
 @testable import Lull
 
@@ -626,5 +627,63 @@ private nonisolated final class ObservationFlag: @unchecked Sendable {
         let size = UIHostingController(rootView: ChatStreamScrollObserver(store: store, onStreamChange: {}))
             .sizeThatFits(in: CGSize(width: 402, height: 500))
         XCTAssertEqual(size, .zero, "zero-size observer never covers chatScroll or breaks row hittability")
+    }
+
+    /// M4-8 companion unit check: default `ThinkingDots()` renders three visible circles (36×22 pt, non-transparent pixels),
+    /// never collapsing to `EmptyView()`. Live Reduce Motion (`-UIAccessibilityReduceMotionEnabled YES`) is guarded on-screen by
+    /// `ChatStreamUITests.testReduceMotionKeepsTheDotsStillButShown`.
+    func testThinkingDotsRenderVisibleCircles() async throws {
+        let host = UIHostingController(rootView: ThinkingDots())
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        let size = host.sizeThatFits(in: CGSize(width: 200, height: 100))
+        XCTAssertGreaterThanOrEqual(size.width, 30, "ThinkingDots must reserve width for the 3 dots: \(size)")
+        XCTAssertGreaterThanOrEqual(size.height, 20, "ThinkingDots must reserve 22 pt height: \(size)")
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .dark
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            window.windowScene = nil
+        }
+        host.view.frame = window.bounds
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let cg = try XCTUnwrap(image.cgImage)
+        let width = cg.width, height = cg.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        var drew = false
+        rgba.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            drew = true
+        }
+        XCTAssertTrue(drew, "failed to create RGBA CGContext for ThinkingDots bitmap")
+        var nonTransparentPixels = 0
+        for i in stride(from: 3, to: rgba.count, by: 4) where rgba[i] > 20 {
+            nonTransparentPixels += 1
+        }
+        XCTAssertGreaterThan(nonTransparentPixels, 20, "ThinkingDots must draw visible circles (got \(nonTransparentPixels) pixels)")
     }
 }

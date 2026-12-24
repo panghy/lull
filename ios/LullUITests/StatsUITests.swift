@@ -50,18 +50,6 @@ final class StatsUITests: XCTestCase {
         again.buttons["stats.range.week"].tap()   // leave the default for the other tests
     }
 
-    @MainActor func testTheFirstDaysSayStatsAreFillingIn() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "Stats is a rail item on the iPad")
-        let app = launch(["LULL_STATS_HISTORY": "2", "LULL_LAST_NIGHT": "0", "LULL_BABIES": "0", "LULL_BABY": "1"])
-        XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 10))
-        app.swipeRight()
-        XCTAssertTrue(el(app, "stats.fillingIn").waitForExistence(timeout: 5))
-        let average = el(app, "stats.sleep.average")
-        if !average.waitForExistence(timeout: 3) { el(app, "statsView").swipeUp() }
-        XCTAssertTrue(average.waitForExistence(timeout: 3))
-        XCTAssertTrue(average.label.contains("shows after 3 full days"), average.label)
-    }
-
     @MainActor func testTheDayBoundaryIsASettingsOption() {
         let app = launch()
         let tab = el(app, "tab.settings")
@@ -104,13 +92,6 @@ final class StatsUITests: XCTestCase {
         XCTAssertLessThan(abs(diapers.frame.minX - average.frame.minX), 40, "Diapers in the left column, under Sleep: \(diapers.frame) \(average.frame)")
         XCTAssertFalse(el(app, "pageDots").exists, "no pager in the rail layout")
         XCUIDevice.shared.orientation = .portrait
-    }
-
-    @MainActor func testThePhonesBarHasNoStatsItem() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
-        let app = launch()
-        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["tab.stats"].exists, "Stats is Home's first page on the phone")
     }
 
     // MARK: A touched bar

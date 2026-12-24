@@ -50,4 +50,11 @@ import SwiftUI
         XCTAssertFalse(StatusTruncation.cut(shown: 40, full: 40.4), "rounding")
         XCTAssertTrue(StatusTruncation.cut(shown: 40, full: 60))
     }
+
+    /// A short planner line is never cut on either phone width, so `StatusText` renders a plain group rather than a tappable button.
+    func testAShortStatusIsNotCutAndNotTappable() {
+        let short = "On track for the afternoon."
+        XCTAssertFalse(StatusTruncation.isTruncated(short, style: .detail, width: se))
+        XCTAssertFalse(StatusTruncation.isTruncated(short, style: .detail, width: pro))
+    }
 }

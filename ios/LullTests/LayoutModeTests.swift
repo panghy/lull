@@ -142,6 +142,7 @@ import SwiftUI
     func testTheRailHasHomeStatsChatLogAndSettingsWithTheirNames() {
         XCTAssertEqual(NavRail.items.map(\.tab), [.home, .stats, .chat, .history, .settings])
         XCTAssertEqual(NavRail.items.map(\.title), ["Home", "Stats", "Chat", "Log", "Settings"])
+        XCTAssertEqual(VerticalBar.tabs(for: .compact), [.home, .chat, .history, .settings], "phone compact bar excludes Stats")
         XCTAssertEqual(TabBarView.icons(.stats).on, "chart.bar.fill")
     }
 

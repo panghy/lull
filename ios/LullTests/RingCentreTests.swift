@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Lull
 
@@ -6,6 +7,7 @@ import XCTest
 /// "Nap overdue" counts up. Whole minutes only.
 @MainActor final class RingCentreTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    var harness: LayoutHarness?
     func t(_ h: Int, _ m: Int = 0, _ s: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m, second: s))! }
 
     func sleep(_ id: String, _ s: Date, _ e: Date?) -> EventDTO { EventDTO(id: id, type: EventKind.sleep, start: s, end: e, updatedAt: s) }
@@ -28,7 +30,11 @@ import XCTest
     func stir(_ at: Date) -> EventDTO { EventDTO(id: "st", type: EventKind.stir, start: at, end: nil, payload: ["level": "stirring"], updatedAt: at) }
     func triple(_ c: RingCentre) -> String { "\(c.label) \(c.seconds.map { Int($0 / 60) } ?? -1) \(c.isCountdown)" }
     override func setUp() { Fmt.use24hOverride = false }
-    override func tearDown() { Fmt.use24hOverride = nil }
+    override func tearDown() async throws {
+        Fmt.use24hOverride = nil
+        if let h = harness { await h.close() }
+        harness = nil
+    }
     func napped() -> [EventDTO] { [sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), t(12, 38))] }
 
     func testWithinAnHourOfTheNextNapItCountsDown() {
@@ -393,5 +399,35 @@ extension RingCentreTests {
         let asleep = HomeModel.make(events: [sleep("s", t(11, 4), nil)], plan: plan(), now: t(11, 46), calendar: cal)
         XCTAssertEqual(RingCentre.elapsedChip(home: asleep, now: t(11, 46)), "☾ Asleep 42m")
         XCTAssertNil(RingCentre.elapsedChip(home: HomeModel.make(events: [], plan: nil, now: t(14), calendar: cal), now: t(14)))
+    }
+
+    /// M4-2 (LUL-70): "Feed now" builds `elapsedLabel == "Since last feed"` (`showsElapsedWord == true`) and renders `stateElapsed` visibly on `DayRingCenter`.
+    func testFeedNowRendersVisibleSinceLastFeedElapsedLabel() async throws {
+        let now = t(13, 13)   // awake since 12:38; nap 2 at 2:55 is > 1 h away; 13:00 feed is due now (< 15 min overdue)
+        let ev = napped() + [bottle("b", t(10, 3))]
+        var feedRow = PlanRow(id: "f", kind: PlanKind.feed, earliest: t(12, 45), likely: t(13, 0), latest: t(13, 15))
+        feedRow.method = "bottle"
+        feedRow.dueNow = true
+        var duePlan = plan()
+        duePlan.rows.append(feedRow)
+        let home = HomeModel.make(events: ev, plan: duePlan, now: now, calendar: cal)
+        let ring = DayRingModel.make(events: ev, plan: duePlan, now: now, calendar: cal, home: home, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(ring.predictedFeeds.first?.isDueNow, true, "due feed is present on the ring")
+
+        let centre = RingCentre(home: home, plan: duePlan, now: now, calendar: cal, feeds: ring.predictedFeeds)
+        XCTAssertEqual(centre.label, "Feed now")
+        XCTAssertTrue(centre.showsElapsedWord, "LUL-70: due feed shows its elapsed qualifier")
+        XCTAssertEqual(centre.elapsedLabel, "Since last feed", "LUL-70: due feed names the timer 'Since last feed'")
+
+        let view = DayRingCenter(home: home, ring: ring, palette: .day, now: now, stale: false, metrics: RingMetrics(side: 362), calendar: cal, plan: duePlan)
+        let h = try LayoutHarness(view, device: .iPhone17Pro, typeSize: .large)
+        harness = h
+        let settled = await h.settle(["stateTitle.text", "stateElapsed", "stateTimer"])
+        XCTAssertTrue(settled, "DayRingCenter settled with stateElapsed: \(h.frames.keys.sorted())")
+        let elapsedFrame = h.frame("stateElapsed")
+        await h.close()
+        harness = nil
+        XCTAssertGreaterThan(elapsedFrame.width, 20, "stateElapsed renders visibly wide: \(elapsedFrame)")
+        XCTAssertGreaterThan(elapsedFrame.height, 8, "stateElapsed renders visibly tall: \(elapsedFrame)")
     }
 }

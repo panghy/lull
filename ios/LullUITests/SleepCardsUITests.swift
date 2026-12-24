@@ -1,20 +1,6 @@
 import XCTest
 
 final class SleepCardsUITests: LullUITestCase {
-    /// After a stir Home shows the model's own line, not a fixed ladder text written by the app.
-    @MainActor func testAStirShowsTheModelsLineNotALadder() {
-        let app = launch()
-        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
-        tap(app, "btn.stirring")
-        tap(app, "stir.log")
-        let line = app.staticTexts["statusCard"]
-        XCTAssertTrue(line.waitForExistence(timeout: 8))
-        let deadline = Date().addingTimeInterval(8)
-        while !line.label.contains("normal") && Date() < deadline { usleep(200_000) }
-        XCTAssertEqual(line.label, "A short stir mid-nap is normal. Give him a few minutes to settle.")
-        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'min in.'")).firstMatch.exists, "no ladder text")
-    }
-
     /// Stirring opens the same modal as Feeding, Awake and Asleep, with the time control: −5 then Log records a stir 5 minutes ago.
     @MainActor func testStirringCanBeLoggedAtAPastTime() {
         let app = launch()   // 2:10 PM

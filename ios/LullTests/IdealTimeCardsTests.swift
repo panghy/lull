@@ -67,8 +67,11 @@ import SwiftData
 
     func testSkipClosesItForThatRow() {
         // the card's Skip goes on the server's own prompt (must_down_by), so the server silences the put-down push too
+        let open = card([nap()], events: [], now: at(14, 15))
+        XCTAssertEqual(open?.actions.first { $0.choice == "skip" }?.label, "Skip")
         let skip = answer("skip", "nap-3:must_down_by", at: at(14, 12))
         XCTAssertNil(card([nap()], events: [skip], now: at(14, 40)))
+        XCTAssertTrue([skip].filter { $0.type == EventKind.sleep }.isEmpty, "Skip logs no sleep")
         XCTAssertEqual(card([nap(), nap("nap-4")], events: [skip], now: at(14, 40))?.id, "nap-4:ideal_down", "another row is asked on its own")
     }
 
@@ -227,8 +230,10 @@ import SwiftData
         clockNow = at(14, 15)
         let s = try makeStore()
         XCTAssertEqual(s.homeDecision(now: clockNow)?.id, "nap-3:ideal_down")
-        s.setDecisionForTesting(DecisionDTO(id: "nap-3:must_down_by", text: "Put Theo down by 2:35.", actions: [], deadline: nil))
-        XCTAssertEqual(s.homeDecision(now: clockNow)?.id, "nap-3:must_down_by", "one card: the server's")
+        s.setDecisionForTesting(DecisionDTO(id: "nap-3:must_down_by", text: "Nap is overdue. Put Theo down by 2:35.", actions: [], deadline: nil))
+        let shown = try XCTUnwrap(s.homeDecision(now: clockNow))
+        XCTAssertEqual(shown.id, "nap-3:must_down_by", "one card: the server's")
+        XCTAssertTrue(shown.text.contains("overdue"), "the server's rendered words win: \(shown.text)")
     }
 
     func testLocalAnswersAreDecisionEventsWithTheIdealPromptAndNoSleepId() throws {

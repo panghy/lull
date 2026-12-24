@@ -280,15 +280,23 @@ import XCTest
     }
 
     /// The first days: no averages before 3 complete logged days; the chart keeps empty slots.
-    func testEarlyData() {
+    func testEarlyData() throws {
         let ev = regularDays(from: 13, to: 14)
         let p = StatsEngine.period(.week, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .wake, calendar: cal)
         XCTAssertEqual(p.days.count, 7)
         XCTAssertEqual(p.loggedSleepDays, 2)
+        XCTAssertEqual(StatsPeriod.minimumDays, 3)
         XCTAssertNil(p.averageTotal, "shows after 3 full days")
         XCTAssertTrue(p.fillingIn)
         let none = StatsEngine.period(.week, offset: 0, events: [], now: t("2026-12-15T14:15"), boundary: .midnight, calendar: cal)
         XCTAssertEqual(none.loggedSleepDays, 0); XCTAssertNil(none.averageMilk); XCTAssertTrue(none.fillingIn)
+        let statsView = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Lull/Stats/StatsView.swift")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: statsView.path), "the app sources are not on this runner")
+        let src = try String(contentsOf: statsView, encoding: .utf8)
+        XCTAssertTrue(src.contains(#"period.fillingIn ? "\(logged) of \(period.days.count) days logged""#), "StatsView shows logged-days note while filling in")
+        XCTAssertTrue(src.contains(#"period.fillingIn ? "shows after \(StatsPeriod.minimumDays) full days""#), "StatsView shows minimum-days note while filling in")
+        XCTAssertTrue(src.contains("stats are filling in"), "StatsFillingIn banner explains early data")
     }
 
     func testDaysInTargetAndUnderTargetNotes() {

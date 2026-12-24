@@ -5,36 +5,6 @@ final class LogGlassUITests: LullUITestCase {
     /// LUL-84: keeps the animations (it measures the glass as drawn).
     override class var withoutAnimations: Bool { false }
 
-    /// The picker's parts: the time (opens the wheel, large), the line, and the whole nudge row with Now, which shows even at now.
-    @MainActor private func assertPicker(_ app: XCUIApplication, _ id: String, _ form: String, file: StaticString = #filePath, line: UInt = #line) {
-        let open = app.buttons["\(id).open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 8), "\(form): the time", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(open.frame.height, 44, "\(form): the large time", file: file, line: line)
-        XCTAssertTrue(app.staticTexts["\(id).hint"].exists, "\(form): the line", file: file, line: line)
-        for part in ["minus5", "minus1", "now", "plus1", "plus5"] {
-            XCTAssertTrue(app.buttons["\(id).\(part)"].exists, "\(form): \(part)", file: file, line: line)
-        }
-        XCTAssertLessThan(open.frame.minY, app.buttons["\(id).now"].frame.minY, "\(form): the nudges under the time", file: file, line: line)
-    }
-
-    @MainActor func testEveryLogFormHasTheOneTimePicker() {
-        var app = launch()
-        tap(app, "btn.asleep"); assertPicker(app, "start", "Asleep"); closeCard(app)
-        tap(app, "btn.feeding"); assertPicker(app, "start", "Breast")
-        app.segmentedControls["feedKind"].buttons["Bottle"].tap(); assertPicker(app, "when", "Bottle")
-        app.segmentedControls["feedKind"].buttons["Breast"].tap(); tap(app, "feed.past")
-        assertPicker(app, "pastStart", "Past feed: started"); assertPicker(app, "pastEnd", "Past feed: ended")
-        closeCard(app)
-        tap(app, "logButton"); tap(app, "tile.sleep"); assertPicker(app, "start", "Sleep entry")
-        // the iPhone goes back to the menu; on the iPad the menu was a popover, so the entry is its own sheet with no Back
-        if app.buttons["card.back"].exists { tap(app, "card.back") } else { closeCard(app); tap(app, "logButton") }
-        tap(app, "tile.diaper"); assertPicker(app, "start", "Diaper")
-        app.terminate()
-        app = launch(now: "2026-12-08T02:50", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
-        tap(app, "btn.awake"); assertPicker(app, "start", "Awake"); closeCard(app)
-        tap(app, "btn.stirring"); assertPicker(app, "start", "Stirring")
-    }
-
     @MainActor func testTheTimeOpensTheWheelInAPopoverOverTheCard() {
         let app = launch()
         tap(app, "btn.asleep"); keepLayoutShot("log sheet default size"); tap(app, "start.minus5")

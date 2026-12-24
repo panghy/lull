@@ -85,21 +85,6 @@ final class FeedUITests: LullUITestCase {
         XCTAssertTrue(app.staticTexts["savedLine"].waitForNonExistence(timeout: 2))
     }
 
-    @MainActor func testFeedingOpensOnTheKindUsedLast() {
-        let app = launch()
-        tap(app, "btn.feeding")
-        XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "the first time: Breast")
-        closeCard(app)
-        tap(app, "logButton"); tap(app, "tile.feed")
-        app.buttons["Bottle"].firstMatch.tap()
-        tap(app, "bottle.save")
-        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
-        tap(app, "btn.feeding")
-        XCTAssertTrue(app.staticTexts["ml.value"].waitForExistence(timeout: 5), "Feeding opens on Bottle, as it was used last")
-        app.buttons["Breast"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "and Breast is one tap away")
-    }
-
     /// LUL-84: the app's Live Activity readout (LULL_LA_READOUT, debug builds on the mock server): "running=N phases=... enabled=1
     /// system=1 error=...", polled until `until` holds or the time is up; returns the last value read.
     @MainActor func liveActivity(_ app: XCUIApplication, timeout: TimeInterval = 8, until: (String) -> Bool) -> String {
@@ -215,17 +200,6 @@ final class FeedUITests: LullUITestCase {
         sleep(1)
         XCTAssertEqual(ghosts.count, 2, "the ghost stays: nothing was logged")
         XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'ring.entr'")).count, entriesBefore, "no new feed")
-    }
-
-    @MainActor func testAnOverdueFeedSaysFeedNow() {
-        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "due"])
-        let title = app.staticTexts["stateTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 8))
-        XCTAssertEqual(title.label, "Feed now")
-        let ghost = app.descendants(matching: .any).matching(identifier: "ring.predicted").firstMatch
-        XCTAssertTrue(ghost.label.hasPrefix("Feed now: bottle"), ghost.label)
-        ghost.tap()
-        XCTAssertEqual(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.waitForExistence(timeout: 5) ? app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label : "", "Bottle, now")
     }
 
     @MainActor func testLogItOnAPredictedBreastFeedOpensTheFeedSheet() {

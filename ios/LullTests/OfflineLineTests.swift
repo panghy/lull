@@ -113,6 +113,13 @@ import SwiftData
         XCTAssertTrue(s.planStaleShown)
         XCTAssertFalse(s.offlineLineShown, "the stale line shows instead")
         XCTAssertEqual(s.staleNote, AppStore.replanOfflineNote, "and says offline")
+        XCTAssertEqual(s.staleNote, "You're offline. The plan refreshes once you're back.", "exact rendered replanNote copy")
+        // a change made offline is kept and the quiet stale line stays (never replaced by offlineLine)
+        s.startFeed(side: "left", at: clockNow)
+        XCTAssertNotNil(s.feed)
+        XCTAssertTrue(s.staleLineShown)
+        XCTAssertFalse(s.offlineLineShown)
+        XCTAssertEqual(s.staleNote, "You're offline. The plan refreshes once you're back.")
         s.lastError = AppStore.blockedMessage(.server(403, "<html>"))
         XCTAssertFalse(s.offlineLineShown)
         s.lastError = nil

@@ -67,6 +67,9 @@ final class ChatStreamUITests: XCTestCase {
         app.launch()
         send(app, "hello")
         XCTAssertTrue(el(app, "chatDots").waitForExistence(timeout: 5))
+        let waiting = el(app, "chatReplyWaiting")
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(waiting.frame.height, 36, "dots must add visible height inside the waiting bubble, not collapse to EmptyView padding")
     }
 
     // MARK: Following a long reply

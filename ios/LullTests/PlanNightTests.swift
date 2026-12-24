@@ -335,4 +335,25 @@ import XCTest
         XCTAssertTrue(isNight([preFiveWake, ev("b30", d(12, 5, 20), nil)], nil, d(12, 5, 25)), "free tier (LUL-124): 04:50 -> 05:20 (30 min) is night")
         XCTAssertFalse(isNight([preFiveWake, ev("b35", d(12, 5, 25), nil)], nil, d(12, 5, 30)), "free tier (LUL-124): 04:50 -> 05:25 (35 min) is nap")
     }
+
+    /// Rendered `dayRing` accessibility value ("day" / "night", HomeView: `h.isNight ? "night" : "day"`) matches the plan/clock rule.
+    func testDayRingAccessibilityValueMatchesDayAndNightRule() throws {
+        let lastNight = ev("lastNight", d(11, 19, 30), d(12, 6, 50))
+        let morningNap = ev("nap1", d(12, 9, 45), d(12, 11, 0))
+        for now in [d(12, 14, 35), d(12, 19, 20)] {
+            let h = HomeModel.make(events: [lastNight, morningNap], plan: nil, now: now, calendar: cal)
+            XCTAssertFalse(h.isNight, "afternoon/evening with last night in log stays on the day ring")
+        }
+        let openSleep = ev("night", d(11, 19, 45), nil)
+        let openPlan = plan(created: d(11, 19, 50), night: NightDTO(sleepEventId: "night", startedAt: d(11, 19, 45)),
+                            bed: bedtime(11, 19, 30, canWake: d(12, 6, 0)))
+        let hNight = HomeModel.make(events: [openSleep], plan: openPlan, now: d(12, 0, 30), calendar: cal)
+        XCTAssertTrue(hNight.isNight, "open plan night at 00:30 uses the night ring")
+        let homeView = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Lull/Home/HomeView.swift")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: homeView.path), "the app sources are not on this runner")
+        let src = try String(contentsOf: homeView, encoding: .utf8)
+        XCTAssertTrue(src.contains(#".accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")"#),
+                      "HomeView exposes dayRing accessibilityValue directly from h.isNight")
+    }
 }

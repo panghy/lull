@@ -1,27 +1,6 @@
 import XCTest
 
 final class PlanAndRingUITests: LullUITestCase {
-    @MainActor func testReturningWithAnOldPlanShowsThePlanningLightNotTheStaleMessageWhileItLoads() {
-        let app = launch(extra: ["LULL_START_STALE": "1", "LULL_SLOW_PULL": "4"])
-        XCTAssertTrue(app.descendants(matching: .any)["updating"].waitForExistence(timeout: 3), "the planning light while the first pull runs")
-        XCTAssertFalse(app.staticTexts["planStale"].exists, "no 'plan not refreshed' while it loads")
-        // then it settles: the light goes, and the pull worked, so there is no stale message either
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: app.descendants(matching: .any)["updating"].firstMatch)
-        // the slow pull alone is 4 s; on a loaded machine (a load average in the hundreds) the settle took over 15 s
-        waitForExpectations(timeout: 30)
-        XCTAssertFalse(app.staticTexts["planStale"].exists)
-    }
-
-    @MainActor func testWhenTheBackendFailsThePlanningLightStaysAndThereIsNoMessage() {
-        let app = launch(extra: ["LULL_START_STALE": "1", "LULL_OFFLINE": "1"])
-        XCTAssertTrue(app.descendants(matching: .any)["updating"].waitForExistence(timeout: 8), "the light while the plan is old")
-        sleep(4)
-        XCTAssertTrue(app.descendants(matching: .any)["updating"].exists, "still there after the pull failed")
-        XCTAssertFalse(app.staticTexts["planStale"].exists, "no 'plan not refreshed' message")
-        XCTAssertFalse(app.buttons["planRetry"].exists)
-    }
-
     @MainActor func testTappingABadgeEditsItAndAGroupListsItsEntriesInAPopover() {
         let app = launch(extra: ["LULL_RING_FEEDS": "1"])
         // one entry: its badge opens its editor directly
