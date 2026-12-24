@@ -225,6 +225,32 @@ import XCTest
             XCTAssertLessThan(sleep.maxY, diaper.minY + 1.0, "AX3 (678) renders stacked rows")
             let stackHeight678 = diaper.maxY - feed.minY
             XCTAssertGreaterThanOrEqual(stackHeight678, 250, "AX3 3-row stack height on 466×678 must stay >= 250 pt (got \(stackHeight678))")
+
+            // Pin the real Folded Duo AX3 modal sheet top (y = 229 < 230) through the clearance guard:
+            // on a settled floating Liquid Glass sheet (`presentedSheetHeight` within the 40 pt chrome tolerance),
+            // `resolvedSheetTopY` honors `229` and forces native trailing inset fallback.
+            let measuredContentHeight = stackHeight678 + LogMenuLayout.topPadding + LogMenuLayout.bottomPadding
+            let fittedHeight = SheetFit.height(content: measuredContentHeight, bottomInset: device678.safeArea.bottom)
+            let settledGlassHeight = fittedHeight + 24
+            let resolvedTopY = try XCTUnwrap(
+                LogMenuLayout.resolvedSheetTopY(
+                    measuredSheetTopY: 229,
+                    presentedSheetHeight: settledGlassHeight,
+                    windowHeight: device678.size.height,
+                    fittedSheetHeight: fittedHeight
+                )
+            )
+            XCTAssertLessThanOrEqual(resolvedTopY, 229, "real Folded Duo AX3 sheet top (y = 229) is honored when settled")
+            XCTAssertFalse(
+                LogMenuLayout.allowsFullWidthOverSideSafeArea(
+                    measuredSheetTopY: 229,
+                    presentedSheetHeight: settledGlassHeight,
+                    fittedSheetHeight: fittedHeight,
+                    windowHeight: device678.size.height,
+                    sideSafeArea: device678.safeArea.right
+                ),
+                "real Folded Duo AX3 sheet top (229 < 230) must fall back to native trailing inset"
+            )
         }
 
         // AX3 at 466×560 (effective usable sheet column height minus floating Liquid Glass chrome):
@@ -351,5 +377,104 @@ import XCTest
         XCTAssertEqual(feed.minX, LogMenuLayout.horizontalPadding, accuracy: 1.0, "pinned menu spans full width leading")
         XCTAssertEqual(diaper.maxX, device.size.width - LogMenuLayout.horizontalPadding, accuracy: 1.0, "pinned menu spans full width trailing")
         XCTAssertLessThanOrEqual(feed.maxY, sheetHeight - bottomInset + 1.0, "LogSheet.menu tiles clear the 34 pt bottom safe area (\(feed))")
+    }
+
+    // MARK: 5. Pure Duo trailing-strip clearance rule & anti-oscillation latch
+
+    func testDuoTrailingStripClearanceRuleBoundariesAndAntiOscillationLatch() {
+        XCTAssertEqual(LogMenuLayout.duoTrailingStripBottomY, 222)
+        XCTAssertEqual(LogMenuLayout.duoTrailingStripClearanceMargin, 8)
+        XCTAssertEqual(LogMenuLayout.duoTrailingStripClearanceY, 230)
+        XCTAssertEqual(LogMenuLayout.presentedSheetHeightTolerance, 40)
+
+        // Exact boundary: sheetTopY == 230 clears the `<` back control by 8 pt; 229.9 falls back to native inset.
+        XCTAssertTrue(LogMenuLayout.allowsFullWidthOverSideSafeArea(sheetTopY: 230, windowHeight: 678, sideSafeArea: 100))
+        XCTAssertFalse(LogMenuLayout.allowsFullWidthOverSideSafeArea(sheetTopY: 229.9, windowHeight: 678, sideSafeArea: 100))
+        // Non-Duo devices (sideSafeArea == 0) are always a complete no-op.
+        XCTAssertFalse(LogMenuLayout.allowsFullWidthOverSideSafeArea(sheetTopY: 498, windowHeight: 874, sideSafeArea: 0))
+        XCTAssertFalse(LogMenuLayout.allowsFullWidthOverSideSafeArea(sheetTopY: 498, windowHeight: 0, sideSafeArea: 100))
+
+        // Unmeasured initial sheet (fittedSheetHeight == 0) NEVER returns measuredSheetTopY (no AX5 initial flash or premature latch).
+        XCTAssertNil(LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 339, windowHeight: 678, fittedSheetHeight: 0))
+        XCTAssertNil(LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: nil, windowHeight: 678, fittedSheetHeight: 0))
+        XCTAssertNil(LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 339, windowHeight: 0, fittedSheetHeight: 180))
+
+        // Transient taller prior detent (e.g., returning via Back from `.large` Feed/Sleep/Diaper -> `.tiles`):
+        // ignores stale `measuredSheetTopY` while `presentedSheetHeight > fittedSheetHeight + 40` and uses computed `windowHeight - fittedSheetHeight`.
+        XCTAssertEqual(
+            LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 58, presentedSheetHeight: 620, windowHeight: 678, fittedSheetHeight: 180),
+            498,
+            "transient .large detent during Back -> .tiles falls back to computed 678 - 180 = 498"
+        )
+        XCTAssertTrue(
+            LogMenuLayout.allowsFullWidthOverSideSafeArea(measuredSheetTopY: 58, presentedSheetHeight: 620, fittedSheetHeight: 180, windowHeight: 678, sideSafeArea: 100)
+        )
+
+        // Real Folded Duo AX3 measured top (y = 229 < 230) vs exact clearance boundary (y = 230).
+        XCTAssertEqual(
+            LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 229, presentedSheetHeight: 434, windowHeight: 678, fittedSheetHeight: 410),
+            229,
+            "real Folded Duo AX3 modal sheet top (229) is honored within chrome tolerance"
+        )
+        XCTAssertFalse(
+            LogMenuLayout.allowsFullWidthOverSideSafeArea(measuredSheetTopY: 229, presentedSheetHeight: 434, fittedSheetHeight: 410, windowHeight: 678, sideSafeArea: 100),
+            "real Folded Duo AX3 (229 < 230) falls back to native trailing inset"
+        )
+        XCTAssertTrue(
+            LogMenuLayout.allowsFullWidthOverSideSafeArea(measuredSheetTopY: 230, presentedSheetHeight: 434, fittedSheetHeight: 410, windowHeight: 678, sideSafeArea: 100),
+            "sheet top at exact 230 pt boundary clears Duo trailing strip"
+        )
+
+        // Settled clamped/glass-inset sheet (`presentedSheetHeight <= fittedSheetHeight + 40`): honors tighter `measuredSheetTopY`.
+        XCTAssertEqual(
+            LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 220, presentedSheetHeight: 452, windowHeight: 678, fittedSheetHeight: 440),
+            220,
+            "settled glass-inset sheet honors tighter measured topY (220 < 238)"
+        )
+        XCTAssertFalse(
+            LogMenuLayout.allowsFullWidthOverSideSafeArea(measuredSheetTopY: 220, presentedSheetHeight: 452, fittedSheetHeight: 440, windowHeight: 678, sideSafeArea: 100)
+        )
+        XCTAssertEqual(LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: nil, windowHeight: 678, fittedSheetHeight: 180), 498)
+        XCTAssertEqual(LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 490, presentedSheetHeight: 188, windowHeight: 678, fittedSheetHeight: 180), 490)
+        XCTAssertEqual(LogMenuLayout.resolvedSheetTopY(measuredSheetTopY: 339, presentedSheetHeight: 339, windowHeight: 678, fittedSheetHeight: 470), 208)
+        XCTAssertTrue(LogMenuLayout.allowsFullWidthOverSideSafeArea(fittedSheetHeight: 180, windowHeight: 678, sideSafeArea: 100))
+        XCTAssertFalse(LogMenuLayout.allowsFullWidthOverSideSafeArea(fittedSheetHeight: 448.1, windowHeight: 678, sideSafeArea: 100))
+
+        // Anti-oscillation latch: unmeasured pass never latches; fallback locks until reset(), dynamicTypeSize, or windowHeight changes.
+        var latch = LogMenuLayout.FullWidthLatch()
+        XCTAssertFalse(latch.update(dynamicTypeSize: .accessibility3, windowHeight: 678, sideSafeArea: 100, sheetTopY: nil))
+        XCTAssertFalse(latch.fellBackToNative, "unmeasured sheet must not prematurely latch fallback")
+        XCTAssertTrue(latch.update(dynamicTypeSize: .accessibility3, windowHeight: 678, sideSafeArea: 100, sheetTopY: 260))
+        XCTAssertFalse(latch.update(dynamicTypeSize: .accessibility3, windowHeight: 678, sideSafeArea: 100, sheetTopY: 229.9))
+        XCTAssertTrue(latch.fellBackToNative)
+        XCTAssertFalse(latch.update(dynamicTypeSize: .accessibility3, windowHeight: 678, sideSafeArea: 100, sheetTopY: 245),
+                       "once fallen back, must not oscillate back to full width at the same Dynamic Type size and window height")
+
+        // Route transition reset() clears latch cleanly (e.g., returning to `.tiles` via Back).
+        latch.reset()
+        XCTAssertFalse(latch.fellBackToNative)
+        XCTAssertTrue(latch.update(dynamicTypeSize: .accessibility3, windowHeight: 678, sideSafeArea: 100, sheetTopY: 260))
+
+        // Dynamic Type change resets latch and re-evaluates cleanly.
+        XCTAssertFalse(latch.update(dynamicTypeSize: .accessibility3, windowHeight: 678, sideSafeArea: 100, sheetTopY: 220))
+        XCTAssertTrue(latch.fellBackToNative)
+        XCTAssertTrue(latch.update(dynamicTypeSize: .large, windowHeight: 678, sideSafeArea: 100, sheetTopY: 498))
+        XCTAssertFalse(latch.fellBackToNative)
+
+        // Window height change (e.g., unfold / rotation) also resets latch cleanly.
+        XCTAssertFalse(latch.update(dynamicTypeSize: .accessibility5, windowHeight: 678, sideSafeArea: 100, sheetTopY: 190))
+        XCTAssertTrue(latch.fellBackToNative)
+        XCTAssertTrue(latch.update(dynamicTypeSize: .accessibility5, windowHeight: 951, sideSafeArea: 100, sheetTopY: 460))
+        XCTAssertFalse(latch.fellBackToNative)
+
+        // LogTiles.usesRows with full folded Duo panel width (466 - 32 = 434 pt).
+        let fullDuoPanelWidth = LogMenuLayout.panelWidth(containerWidth: 466)
+        XCTAssertEqual(fullDuoPanelWidth, 434)
+        for size in [DynamicTypeSize.xSmall, .small, .medium, .large, .xLarge, .xxLarge] {
+            XCTAssertFalse(LogTiles.usesRows(size, width: fullDuoPanelWidth), "434 pt folded Duo uses 3-tile grid at \(size)")
+        }
+        for size in [DynamicTypeSize.xxxLarge, .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5] {
+            XCTAssertTrue(LogTiles.usesRows(size, width: fullDuoPanelWidth), "434 pt folded Duo uses rows at \(size)")
+        }
     }
 }
