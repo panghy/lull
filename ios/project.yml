@@ -264,7 +264,10 @@ targets:
   LullTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [LullTests]
+    sources:
+      - path: LullTests
+      # LUL-84: shared with LullUITests (ChatComposerUITests) so ComposerProbeVerdictTests runs in LullTests with zero duplication
+      - path: LullUITests/ProbeVerdict.swift
     dependencies:
       - target: Lull
     settings:

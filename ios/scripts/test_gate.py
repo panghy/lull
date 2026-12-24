@@ -415,6 +415,10 @@ DEFAULT_UNIT_STAGGER = 0         # unit suite starts with 0 s stagger delay (Z4)
 # iPad-only and opt-in shot-only LullUITests classes skipped by default on the full-suite phone filter (when --only is NOT
 # passed and --include-device-tier is NOT passed). All of them still run in pad (IPadUITests, DuoLayoutUITests) or when
 # explicitly targeted via --only / --tier change.
+#
+# GUARD (P&D / LUL-84): ONLY 100% iPad-only or env-gated shot-only classes may be listed here. NEVER add a real iPhone test
+# to any class in PHONE_SKIP_CLASSES, and NEVER add a mixed class here — test_gate_test.py enforces that every test method
+# of every class in PHONE_SKIP_CLASSES is strictly iPad-gated or env-gated in its Swift source.
 PHONE_SKIP_CLASSES = (
     "IPadUITests",
     "DuoLayoutUITests",
@@ -422,6 +426,7 @@ PHONE_SKIP_CLASSES = (
     "LiveActivityUITests",
     "Lul55ShotsUITests",
     "LargeTextAuditShots",
+    "OpenSleepShotsUITests",
 )
 
 

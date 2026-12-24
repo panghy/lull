@@ -466,7 +466,7 @@ tier_run() { # out_dir [flags...]: phone, pad and unit, short tests, no stagger
 rc=0; out="$(tier_run "$tmp/t19a" --tier change --areas "stats chat" --primary-os 27.3)" || rc=$?
 [ "$rc" -eq 0 ] || fail "19: a change run passes: $out"
 [ "$(cut -d' ' -f1 "$tmp/state/args" | sort | tr '\n' ' ')" = "pad-27.3 phone-27.3 unit-27.3 " ] || fail "19: change runs one version: $(cat "$tmp/state/args")"
-want="ChatComposerUITests ChatRetryUITests ChatStreamUITests ChatSuggestionUITests ChatUITests ComposerProbeVerdictTests StatsUITests "
+want="ChatComposerUITests ChatRetryUITests ChatStreamUITests ChatSuggestionUITests ChatUITests StatsUITests "
 [ "$(only_of phone-27.3)" = "$want" ] || fail "19: the phone runs the areas' classes: $(only_of phone-27.3)"
 [ "$(only_of pad-27.3)" = "ChatComposerUITests StatsUITests/testOnTheIPadStatsIsARailItem " ] || fail "19: the iPad runs the areas' iPad tests: $(only_of pad-27.3)"
 args_of unit-27.3 | grep -q -- "-only-testing:LullTests" || fail "19: and the unit suite: $(args_of unit-27.3)"
@@ -715,7 +715,7 @@ for bad in abc 08; do
 done
 
 # 26. Z4 (LUL-84): full-suite phone skips iPad-only and opt-in shot-only classes; pad and --only still run them; serial mode keeps LUL-102
-PHONE_SKIP_LIST="IPadUITests DuoLayoutUITests AppStoreScreenshotTests LiveActivityUITests Lul55ShotsUITests LargeTextAuditShots"
+PHONE_SKIP_LIST="IPadUITests DuoLayoutUITests AppStoreScreenshotTests LiveActivityUITests Lul55ShotsUITests LargeTextAuditShots OpenSleepShotsUITests"
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/z4skip" --tier full)" || rc=$?
 [ "$rc" -eq 0 ] || fail "26: full run passes: $out"

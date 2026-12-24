@@ -644,6 +644,7 @@ class GateSpeedupTests(unittest.TestCase):
         "LiveActivityUITests",
         "Lul55ShotsUITests",
         "LargeTextAuditShots",
+        "OpenSleepShotsUITests",
     )
 
     def test_z1_settle_defaults_and_overrides(self):
