@@ -284,15 +284,16 @@ final class WatchAsleepAndHoldTests: XCTestCase {
         for (h, compact) in [(CGFloat(223), true), (248, false), (251, false)] {
             XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: h, compact: compact), h, "screen height \(h)")
         }
-        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
+        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 38); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 42)
         XCTAssertEqual(NowLayout.headerLeading(compact: true), 8); XCTAssertEqual(NowLayout.headerLeading(compact: false), 8)
         XCTAssertEqual(NowLayout.headerTop(compact: true), 25); XCTAssertEqual(NowLayout.headerTop(compact: false), 28)
-        XCTAssertEqual(WatchHero.clockSize(compact: true), 22); XCTAssertEqual(WatchHero.clockWidth(compact: true), 76)
-        XCTAssertEqual(WatchHero.clockSize(compact: false), 26); XCTAssertEqual(WatchHero.clockWidth(compact: false), 98)
+        XCTAssertEqual(WatchHero.titleSize(compact: true), 17); XCTAssertEqual(WatchHero.detailSize(compact: true), 13)
+        XCTAssertEqual(WatchHero.titleSize(compact: false), 19); XCTAssertEqual(WatchHero.detailSize(compact: false), 14)
     }
 
-    func testTheTimerColumnHasAConstantReservedWidth() {
-        XCTAssertGreaterThan(WatchHero.clockWidth(compact: true), 0)
-        XCTAssertGreaterThan(WatchHero.clockWidth(compact: false), WatchHero.clockWidth(compact: true))
+    func testCalmStackHeroUsesTwoCleanSizesAcrossCompactAndStandard() {
+        XCTAssertGreaterThan(WatchHero.titleSize(compact: true), WatchHero.detailSize(compact: true))
+        XCTAssertGreaterThan(WatchHero.titleSize(compact: false), WatchHero.titleSize(compact: true))
+        XCTAssertGreaterThan(WatchHero.heroHeight(compact: false), WatchHero.heroHeight(compact: true))
     }
 }

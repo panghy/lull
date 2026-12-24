@@ -27,6 +27,8 @@ nonisolated enum WatchAODRing {
         var label: String
         /// `12:—` under an hour, `1h26m` from an hour (`ComplicationFormatter.reducedTimer`): one redraw a minute, never live seconds.
         var timer: String
+        /// LUL-134: small label directly under the big number in `"Feed now"` / `"Dream feed now"` (`"since feed"`, `"awake"`, or `"asleep"`).
+        var timerLabel: String? = nil
         var subline: String?
         var tint: LullActivityPresentation.Tint
         var arc: Arc
@@ -52,10 +54,15 @@ nonisolated enum WatchAODRing {
             case .none: nil
             }
             let timer = since.map { ComplicationFormatter.reducedTimer(target: $0, now: now) } ?? ""
+            let timerLabel: String? = since != nil ? s.clockLabel.flatMap { WatchAODRing.allowedTimerLabels.contains($0) ? $0 : nil } : nil
             let subline: String?, spokenSubline: String?
             if s.segmentedNightBand != nil, let sub = s.subline, sub.hasPrefix("Next feed ~") {
                 subline = sub
                 spokenSubline = s.spokenSubline ?? sub
+            } else if timerLabel != nil {
+                // LUL-134: keep "Due 9:15a" under the labelled timer on AOD (never replace with the elapsed line)
+                subline = s.subline.map(WatchAODRing.sentenceCase)
+                spokenSubline = s.spokenSubline ?? subline
             } else if let start = s.elapsedSince, let word = s.elapsedWord {
                 // LUL-70's elapsed line, kept wrist down as on Watch Now (E&R), in whole minutes (no seconds); VoiceOver hears the units
                 let elapsed = max(0, now.timeIntervalSince(start))
@@ -70,11 +77,17 @@ nonisolated enum WatchAODRing {
             else if let band = s.segmentedNightBand { arc = .segmentedNight(band) }
             else if let range = s.track.bar { arc = .progress(LullZoneBar.filled(range, at: now)) }
             else { arc = .halo }
-            var parts = [label.replacingOccurrences(of: " · ", with: ", ")]
-            if let since { parts.append(WatchAODRing.spokenMinutes(ComplicationFormatter.totalMinutes(target: since, now: now))) }
-            if let spokenSubline { parts.append(spokenSubline) }
-            return Model(label: label, timer: timer, subline: subline, tint: s.isOverdue ? .overdue : s.tint, arc: arc, overdue: s.isOverdue,
-                         spoken: parts.joined(separator: ", "))
+            let spoken: String
+            if timerLabel != nil {
+                spoken = s.heroAccessibilityLabel(at: now)
+            } else {
+                var parts = [label.replacingOccurrences(of: " · ", with: ", ")]
+                if let since { parts.append(WatchAODRing.spokenMinutes(ComplicationFormatter.totalMinutes(target: since, now: now))) }
+                if let spokenSubline { parts.append(spokenSubline) }
+                spoken = parts.joined(separator: ", ")
+            }
+            return Model(label: label, timer: timer, timerLabel: timerLabel, subline: subline, tint: s.isOverdue ? .overdue : s.tint, arc: arc, overdue: s.isOverdue,
+                         spoken: spoken)
         }
     }
 
@@ -127,6 +140,9 @@ nonisolated enum WatchAODRing {
         "Nap overdue", "Bedtime overdue", "Overdue",
         "Feed in", "Dream feed in", "Feed now", "Feed overdue", "Dream feed now", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right",
     ]
+
+    /// LUL-134 (CISO): the only small timer labels the AOD ring may draw directly under the big number.
+    static let allowedTimerLabels: Set<String> = ["since feed", "awake", "asleep"]
 
     /// A subline is a formatted time with an optional fixed prefix ("Wake by 3:00p", "Ideal 15:35", "10:49a") and optional fixed feed suffix
     /// (" · start R", " · ~115 ml", " · ~4 oz"), or the elapsed word and a duration ("Awake 1h 20m", "Asleep 42m").

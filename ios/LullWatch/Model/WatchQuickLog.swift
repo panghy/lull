@@ -43,6 +43,10 @@ nonisolated struct WatchGridSlot: Equatable, Sendable {
     var title: String
     var subtitle: String
     var symbol: String
+    /// LUL-134: true when `subtitle` carries the sand-accented breast start side (`"Start R"` / `"Start L"`).
+    var subtitleAccent: Bool = false
+    /// LUL-134: expanded VoiceOver wording for `subtitle` when abbreviated (e.g. `"Start on the right side"`).
+    var spokenSubtitle: String? = nil
 }
 
 /// What an Undo reverses.
@@ -122,11 +126,17 @@ nonisolated enum WatchQuickLog {
         let breast: WatchGridSlot
         if state.mode == .nursing, case .countUp(let from) = state.clock {
             breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Feeding · \(WatchFmt.duration(now.timeIntervalSince(from)))", symbol: "heart.fill")
+        } else if let side = state.suggestedStartSide {
+            // LUL-134: start side ("Start R" / "Start L", sand) lives on the Breast tile across all feed states, never in the hero
+            let short = side == "left" ? "L" : "R"
+            breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Start \(short)", symbol: "heart.fill",
+                                   subtitleAccent: true, spokenSubtitle: "Start on the \(side) side")
         } else {
             breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Start", symbol: "heart.fill")
         }
         guard state.isAsleep else {
-            return [bottle, breast, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "Wet · Dirty · Both ›", symbol: "drop.fill")]
+            return [bottle, breast, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "Wet · Dirty · Both ›", symbol: "drop.fill",
+                                                  spokenSubtitle: "wet, dirty or both")]
         }
         let stir = WatchGridSlot(kind: .action(.stir), title: "Stir", subtitle: "1-tap log", symbol: "waveform")
         return [bottle, breast, stir, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "3 types", symbol: "drop.fill")]

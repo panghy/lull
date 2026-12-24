@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// Debug builds only: `LULL_WATCH_DEMO=<scenario>` fills the Watch with made-up data and no network, so each screen can be looked at (and
-/// photographed) in the simulator. Scenarios: awake (cue zone), precue, nap, overdue, night (asleep overnight), hold (mid-hold), holdhint (quick-tap cue), wakein, timetowake, dreamfeed, dreamoverdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect.
+/// photographed) in the simulator. Scenarios: awake (cue zone), awakenap (awake 1h 15m, nap ahead), precue, nap, napnow, overdue, night (asleep overnight), hold (mid-hold), holdhint (quick-tap cue), wakein, timetowake, wakenow, dreamfeed, dreamoverdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect, feedin, feedinbottle, feednow, feednowbreast, feednowfallback, feedoverdue.
 /// LUL-53: asleeplong (asleep 1 h 26 m, wake ahead), feedin, bedtimein, noplan (awake, no plan), nursingright, nursingnoside (no side), breastrunright (the breast sheet on the right), and
 /// `LULL_WATCH_AOD=1` for the wrist-down look on any scenario. The baby is always the made-up "Arden" (CISO: mock data only).
 enum WatchDemo {
@@ -68,7 +68,7 @@ enum WatchDemo {
             let id = UUID().uuidString.lowercased()
             events = [ev(EventKind.sleep, 38, payload: ["location": "crib"], id: id), ev(EventKind.bottle, 70, end: 70, payload: ["takenMl": 120])]
             snap.plans[arden.id] = plan(sleepId: id, likely: 25 * 60, latest: 52 * 60)
-        case "night", "hold", "holdhint", "wakein", "timetowake", "dreamfeed", "dreamoverdue":
+        case "night", "hold", "holdhint", "wakein", "timetowake", "wakenow", "dreamfeed", "dreamoverdue":
             // asleep: bedtime row with put-down limits only (no wake gradient) overnight, else a real wake / dream feed target
             let id = UUID().uuidString.lowercased()
             let started: Double = scenario == "night" || scenario == "hold" || scenario == "holdhint" ? 190 : 100
@@ -80,6 +80,7 @@ enum WatchDemo {
             switch scenario {
             case "wakein": bed.gradient = Gradient(shouldWakeBy: now.addingTimeInterval(24 * 60), mustWakeBy: now.addingTimeInterval(54 * 60)); rows = [bed]
             case "timetowake": bed.gradient = Gradient(shouldWakeBy: now.addingTimeInterval(-6 * 60), mustWakeBy: now.addingTimeInterval(24 * 60)); rows = [bed]
+            case "wakenow": bed.gradient = Gradient(shouldWakeBy: now.addingTimeInterval(-36 * 60), mustWakeBy: now.addingTimeInterval(-6 * 60)); rows = [bed]
             case "dreamfeed", "dreamoverdue":
                 let at: Double = scenario == "dreamfeed" ? 35 : -20
                 rows.append(PlanRow(id: "dream", kind: PlanKind.dreamFeed, earliest: now.addingTimeInterval((at - 15) * 60), likely: now.addingTimeInterval(at * 60),
@@ -87,6 +88,13 @@ enum WatchDemo {
             default: break
             }
             snap.plans[arden.id] = PlanUpdate(plan: PlanDTO(rows: rows))
+        case "awakenap":
+            // LUL-134: Awake 1h 15m with planned nap >60m away ("Awake" / "1h 15m · nap ~...")
+            events = [ev(EventKind.sleep, 135, end: 75, payload: ["location": "crib"])]
+            snap.plans[arden.id] = plan(likely: 105 * 60, latest: 125 * 60)
+        case "napnow":
+            events = [ev(EventKind.sleep, 185, end: 125, payload: ["location": "crib"])]
+            snap.plans[arden.id] = plan(likely: -5 * 60, latest: 20 * 60)
         case "overdue":
             events = [ev(EventKind.sleep, 200, end: 150, payload: ["location": "crib"])]
             snap.plans[arden.id] = plan(likely: -40 * 60, latest: -8 * 60)
@@ -103,12 +111,42 @@ enum WatchDemo {
             let id = UUID().uuidString.lowercased()
             events = [ev(EventKind.sleep, 86, payload: ["location": "crib"], id: id)]
             snap.plans[arden.id] = plan(sleepId: id, likely: -86 * 60, latest: 75 * 60)
-        case "feedin":
-            events = [ev(EventKind.sleep, 120, end: 60, payload: ["location": "crib"])]
+        case "feedin", "feedinbottle":
+            var evs = [ev(EventKind.sleep, 120, end: 60, payload: ["location": "crib"])]
+            if scenario == "feedinbottle" {
+                evs += [ev(EventKind.bottle, 180, end: 180, payload: ["takenMl": 115, "milk": "formula"]),
+                        ev(EventKind.bottle, 1440, end: 1440, payload: ["takenMl": 115, "milk": "formula"]),
+                        ev(EventKind.bottle, 2880, end: 2880, payload: ["takenMl": 115, "milk": "formula"])]
+            }
+            events = evs
             var rows = plan(likely: 90 * 60, latest: 110 * 60).plan?.rows ?? []
-            rows.append(PlanRow(id: "f1", kind: PlanKind.feed, earliest: now.addingTimeInterval(10 * 60), likely: now.addingTimeInterval(25 * 60),
-                                latest: now.addingTimeInterval(45 * 60), hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil))
+            var f = PlanRow(id: "f1", kind: PlanKind.feed, earliest: now.addingTimeInterval(10 * 60), likely: now.addingTimeInterval(25 * 60),
+                            latest: now.addingTimeInterval(45 * 60), hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil,
+                            volumeMl: scenario == "feedinbottle" ? VolumeRange(min: 110, max: 120) : nil)
+            if scenario == "feedinbottle" { f.method = "bottle" }
+            rows.append(f)
             snap.plans[arden.id] = PlanUpdate(plan: PlanDTO(rows: rows))
+        case "feednow", "feednowfallback", "feednowbreast", "feedoverdue":
+            // LUL-134: Feed now counting 2h 55m since last feed ("since feed"), breast start side on Breast tile, or fallback awake 1h 15m ("awake")
+            var feedEvents = [ev(EventKind.sleep, 135, end: 75, payload: ["location": "crib"])]
+            if scenario == "feednow" || scenario == "feedoverdue" {
+                let fedAt = now.addingTimeInterval(-175 * 60)
+                feedEvents.append(EventDTO(id: UUID().uuidString, type: EventKind.bottle, start: fedAt, end: fedAt,
+                                           payload: ["takenMl": 120, "milk": "formula"], source: "tap", updatedAt: fedAt))
+            } else if scenario == "feednowbreast" {
+                let fedAt = now.addingTimeInterval(-175 * 60)
+                feedEvents.append(EventDTO(id: UUID().uuidString, type: EventKind.breast, start: fedAt, end: fedAt.addingTimeInterval(15 * 60),
+                                           payload: ["sides": .array([.string("left"), .string("right")])], source: "tap", updatedAt: fedAt))
+                if let i = snap.babies.firstIndex(where: { $0.id == arden.id }) { snap.babies[i].feedingTypes = ["breast", "formula"] }
+            }
+            events = feedEvents
+            var rows = plan(likely: 90 * 60, latest: 110 * 60).plan?.rows ?? []
+            let offset: TimeInterval = scenario == "feedoverdue" ? -20 * 60 : -5 * 60
+            var f = PlanRow(id: "f-due", kind: PlanKind.feed, earliest: now.addingTimeInterval(offset - 10 * 60), likely: now.addingTimeInterval(offset),
+                            latest: now.addingTimeInterval(offset + 20 * 60), hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+            if scenario == "feednowbreast" { f.method = "breast" }
+            rows.append(f)
+            snap.plans[arden.id] = PlanUpdate(plan: PlanDTO(rows: rows, createdAt: now))
         case "bedtimein":
             events = [ev(EventKind.sleep, 200, end: 150, payload: ["location": "crib"])]
             snap.plans[arden.id] = plan(likely: 40 * 60, latest: 60 * 60, kind: PlanKind.bedtime)

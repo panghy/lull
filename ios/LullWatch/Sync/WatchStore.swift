@@ -92,7 +92,7 @@ final class WatchStore {
     var hasSeveralBabies: Bool { snapshot.babies.count > 1 }
     var needsReconnect: Bool { !isSignedIn }
 
-    private var snapshotCalendar: Calendar {
+    var snapshotCalendar: Calendar {
         guard let tz = snapshot.timeZone.flatMap(TimeZone.init(identifier:)) else { return .current }
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = tz

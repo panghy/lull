@@ -48,10 +48,11 @@ final class Lul79WatchNoBarTests: XCTestCase {
         XCTAssertEqual(bed.complication(now: now).phaseLabel, "Bedtime soon")
     }
 
-    /// No bar on Watch Now when there is no end; the pane never scrolls, so its slot stays (clear) and the pill and tiles never jump.
+    /// No bar on Watch Now when there is no end or outside bounded sleep/wake countdowns (LUL-134); the pane never scrolls, so its slot stays (clear) and the pill and tiles never jump.
     func testWatchNowDrawsTheBarOnlyWhenItHasAnEnd() throws {
         let src = try String(contentsOfFile: Self.root + "LullWatch/Views/NowView.swift", encoding: .utf8)
-        XCTAssertTrue(src.contains("if state.track.showsBar {\n                LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)"), "the bar only with an end")
+        XCTAssertTrue(src.contains("if calm.showsBar {\n                LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)"), "the bar only on bounded sleep/wake countdowns")
         XCTAssertTrue(src.contains("Color.clear.frame(height: Self.barHeight)"), "its slot stays, so nothing below moves")
+        XCTAssertEqual(WatchNowCalmStack.barPhases, ["Time to wake", "Wake in", "Nap in", "Bedtime in"])
     }
 }

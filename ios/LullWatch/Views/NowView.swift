@@ -7,6 +7,7 @@ struct NowView: View {
     let store: WatchStore
     @Environment(\.isLuminanceReduced) private var systemDimmed
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sheet: WatchSheetKind?
     @State private var showBabies = false
 
@@ -61,40 +62,26 @@ struct NowView: View {
     }
 
     /// Wrist up: the state, the pill and the tiles, on the 20 s timeline.
+    /// Non-accessibility sizes use the exact fixed-height layout (no ScrollView); accessibility sizes wrap in a vertical ScrollView
+    /// so `WatchHero` keeps its natural height and never shrinks Line 1 or collides with `BabyHeader`.
     private var wristUp: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let state = store.nowState(at: context.date)
-            let gap = NowLayout.sectionSpacing(compact: compact)
+            let isAX = NowLayout.usesAccessibilityScroll(for: dynamicTypeSize)
             GeometryReader { _ in
                 ZStack(alignment: .top) {
                     WatchBackground(tint: state.tint, dimmed: dimmed)
-                    VStack(spacing: gap) {
-                        // LUL-149: baby-name row sits directly above WatchHero on its exact leading edge, clear of the system clock row.
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(alignment: .bottom, spacing: 5) {
-                                BabyHeader(
-                                    store: store,
-                                    tapTargetHeight: NowLayout.babyTapTargetHeight(compact: compact),
-                                    bottomInset: NowLayout.babyToHeroSpacing
-                                ) { showBabies = true }
-                                if store.pendingCount > 0 {
-                                    offlineIndicator
-                                        .padding(.bottom, NowLayout.babyToHeroSpacing)
-                                        .layoutPriority(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .frame(height: NowLayout.heroTop(compact: compact), alignment: .bottomLeading)
-                            .padding(.leading, NowLayout.heroInnerLeading)
-                            .padding(.trailing, NowLayout.heroInnerTrailing)
-                            WatchHero(state: state, dimmed: dimmed, compact: compact)
+                    if isAX {
+                        ScrollView(.vertical) {
+                            nowColumn(state: state, now: context.date, accessibilityLayout: true)
+                                .padding(.bottom, 8)
                         }
-                        primary(state)
-                        tiles(state, now: context.date)
+                        .ignoresSafeArea(edges: .top)
+                    } else {
+                        nowColumn(state: state, now: context.date, accessibilityLayout: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .ignoresSafeArea(edges: .top)
                     }
-                    .padding(.horizontal, NowLayout.horizontalPadding)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .ignoresSafeArea(edges: .top)
                     if let pill = store.undoPill, !dimmed {
                         VStack { Spacer(); UndoPillView(pill: pill) { store.undo() }.padding(.horizontal, NowLayout.horizontalPadding).padding(.bottom, 2).accessibilityIdentifier("undoPill") }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -104,6 +91,39 @@ struct NowView: View {
             .ignoresSafeArea(edges: .top)
             .animation(.easeOut(duration: 0.2), value: store.undoPill)
         }
+    }
+
+    private func nowColumn(state: WatchNowState, now: Date, accessibilityLayout isAX: Bool) -> some View {
+        let gap = NowLayout.sectionSpacing(compact: compact)
+        return VStack(spacing: gap) {
+            // LUL-149: baby-name row sits directly above WatchHero on its exact leading edge, clear of the system clock row.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 5) {
+                    BabyHeader(
+                        store: store,
+                        tapTargetHeight: isAX ? nil : NowLayout.babyTapTargetHeight(compact: compact),
+                        bottomInset: isAX ? 0 : NowLayout.babyToHeroSpacing
+                    ) { showBabies = true }
+                    if store.pendingCount > 0 {
+                        offlineIndicator
+                            .padding(.bottom, isAX ? 0 : NowLayout.babyToHeroSpacing)
+                            .layoutPriority(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, isAX ? NowLayout.babyRowTop(compact: compact) : 0)
+                .padding(.bottom, isAX ? NowLayout.babyToHeroSpacing : 0)
+                .frame(minHeight: NowLayout.heroTop(compact: compact),
+                       maxHeight: isAX ? nil : NowLayout.heroTop(compact: compact),
+                       alignment: .bottomLeading)
+                .padding(.leading, NowLayout.heroInnerLeading)
+                .padding(.trailing, NowLayout.heroInnerTrailing)
+                WatchHero(state: state, dimmed: dimmed, compact: compact, now: now, calendar: store.snapshotCalendar)
+            }
+            primary(state)
+            tiles(state, now: now)
+        }
+        .padding(.horizontal, NowLayout.horizontalPadding)
     }
 
     /// Press and hold for 2 seconds (see `HoldToConfirmButton`); the tiles below stay single-tap.
@@ -148,7 +168,10 @@ struct NowView: View {
                             Image(systemName: slot.symbol).font(.system(size: 12, weight: .semibold))
                             Text(slot.title).font(LullActivityFont.ui(14, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                         }
-                        Text(slot.subtitle).font(LullActivityFont.ui(10.5, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.55)
+                        Text(slot.subtitle)
+                            .font(LullActivityFont.ui(10.5, slot.subtitleAccent ? .semibold : .medium))
+                            .foregroundStyle(slot.subtitleAccent ? LullPalette.sand : LullPalette.dim)
+                            .lineLimit(1).minimumScaleFactor(slot.subtitleAccent ? 0.8 : 0.55)
                     }
                 }
             }
@@ -159,7 +182,7 @@ struct NowView: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(slot.title), \(slot.subtitle)")
+        .accessibilityLabel("\(slot.title), \(slot.spokenSubtitle ?? slot.subtitle)")
         .accessibilityIdentifier("watchTile")
     }
 
@@ -180,6 +203,8 @@ struct NowView: View {
 /// Pure vertical-fit and header-alignment math for the Now pane. It never scrolls, so the Digital Crown pages straight to History.
 enum NowLayout {
     static let usesScrollView = false
+    /// Accessibility text sizes allow vertical scrolling so `WatchHero` keeps its natural intrinsic height without squeezing Line 1 or overlapping `BabyHeader`.
+    static func usesAccessibilityScroll(for size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
     /// Outer VStack horizontal inset from the screen edge.
     static let horizontalPadding: CGFloat = 4
     /// `WatchHero`'s own horizontal padding inside the outer VStack (leading 4 -> 8 pt from screen edge; trailing 10 -> 14 pt).
@@ -211,10 +236,10 @@ enum NowLayout {
     static func primaryHeight(compact: Bool) -> CGFloat { compact ? 38 : 42 }
     static func tileHeight(compact: Bool) -> CGFloat { compact ? 36 : 42 }
 
-    /// Total height of the stacked content: header slot (`heroTop`), hero (header [+ full-width feed subline] + 4 + bar),
+    /// Total height of the stacked content: header slot (`heroTop`), calm-stack hero (2 lines + 4 + bar),
     /// primary pill, two tile rows, and 3 section gaps.
-    static func totalHeight(screenHeight: CGFloat, compact: Bool, fullWidthSubline: Bool = false) -> CGFloat {
-        let hero = WatchHero.heroHeight(compact: compact, fullWidthSubline: fullWidthSubline)
+    static func totalHeight(screenHeight: CGFloat, compact: Bool) -> CGFloat {
+        let hero = WatchHero.heroHeight(compact: compact)
         let gap = sectionSpacing(compact: compact)
         return heroTop(compact: compact) + hero + primaryHeight(compact: compact) + tileHeight(compact: compact) * 2 + gap * 3
     }
@@ -230,84 +255,65 @@ struct WatchBackground: View {
     }
 }
 
-/// The phase, its one target and the timer, with the zone bar under them. The header row has one constant height and the timer one constant
-/// frame, so a tick never moves the bar, the pill or the tiles.
+/// LUL-134 (Option A Calm Stack): left-aligned 2-line Watch `Now` hero with 2 sizes (no icon, no right-aligned split timer):
+/// Line 1 = state title in state accent colour; Line 2 = white bold number + quiet grey context words.
+/// Wraps cleanly onto a 3rd line at largest Watch text sizes without shrinking or clipping.
 struct WatchHero: View {
     let state: WatchNowState
     let dimmed: Bool
     var compact = false
+    var now: Date = Date()
+    var calendar: Calendar = .current
 
-    static func headerRowHeight(compact: Bool) -> CGFloat { compact ? 34 : 38 }
-    /// Compact `phase + clock` row height when a full-width feed subline row sits underneath it (LUL-136 / LUL-137).
-    static func fullWidthHeaderRowHeight(compact: Bool) -> CGFloat { compact ? 26 : 30 }
-    static let fullWidthSublineHeight: CGFloat = 13
-    static let fullWidthSublineSpacing: CGFloat = 2
-    static func clockSize(compact: Bool) -> CGFloat { compact ? 22 : 26 }
-    static func clockHeight(compact: Bool) -> CGFloat { compact ? 30 : 34 }
-    /// The timer column's constant width: tabular SF Rounded digits, wide enough for "1:00:00" at the clock size.
-    static func clockWidth(compact: Bool) -> CGFloat { compact ? 76 : 98 }
+    static func titleSize(compact: Bool) -> CGFloat { compact ? 17 : 19 }
+    static func detailSize(compact: Bool) -> CGFloat { compact ? 13 : 14 }
+    static func headerRowHeight(compact: Bool) -> CGFloat { compact ? 38 : 42 }
+    static let titleMinimumScale: CGFloat = 0.6
+    static let axTitleMinimumScale: CGFloat = 0.85
+    static let minTitleOverDetailDelta: CGFloat = 3
     static let barHeight: CGFloat = 3
     static let barSpacing: CGFloat = 4
 
-    /// True when the subline carries a start side or bottle volume (`sublineFallback != nil`) and needs the full hero width under `phase + clock`.
-    static func usesFullWidthSubline(_ state: WatchNowState) -> Bool {
-        state.subline != nil && state.sublineFallback != nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var compactTitleSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .headline) private var standardTitleSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .footnote) private var compactDetailSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .footnote) private var standardDetailSize: CGFloat = 14
+
+    /// Guarantees Line 1 title stays strictly larger than Line 2 detail at every Dynamic Type size,
+    /// even when `.footnote` scales faster than `.headline` at watchOS accessibility sizes.
+    static func effectiveTitleSize(titleScaled: CGFloat, detailScaled: CGFloat) -> CGFloat {
+        max(titleScaled, detailScaled + minTitleOverDetailDelta)
     }
 
-    static func heroHeight(compact: Bool, fullWidthSubline: Bool = false) -> CGFloat {
-        if fullWidthSubline {
-            return fullWidthHeaderRowHeight(compact: compact) + fullWidthSublineSpacing + fullWidthSublineHeight + barSpacing + barHeight
-        }
-        return headerRowHeight(compact: compact) + barSpacing + barHeight
+    static func heroHeight(compact: Bool) -> CGFloat {
+        headerRowHeight(compact: compact) + barSpacing + barHeight
     }
 
     var body: some View {
-        let fullWidth = Self.usesFullWidthSubline(state)
+        let calm = WatchNowCalmStack.from(state: state, now: now, calendar: calendar)
+        let isAX = dynamicTypeSize.isAccessibilitySize
+        let detailPt = compact ? compactDetailSize : standardDetailSize
+        let titlePt = Self.effectiveTitleSize(titleScaled: compact ? compactTitleSize : standardTitleSize, detailScaled: detailPt)
         VStack(alignment: .leading, spacing: Self.barSpacing) {
-            VStack(alignment: .leading, spacing: fullWidth ? Self.fullWidthSublineSpacing : 0) {
-                HStack(alignment: .center, spacing: 4) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 3) {
-                            Image(systemName: state.symbol).font(.system(size: 12, weight: .semibold))
-                            Text(state.phaseLabel).font(LullActivityFont.ui(compact ? 13 : 14, .semibold)).lineLimit(1).minimumScaleFactor(0.5)
-                        }
-                        .foregroundStyle(state.tint.color)
-                        // LUL-53 (CISO): the elapsed line and the subline are fixed strings and times, so they are not private; the name is
-                        if !fullWidth {
-                            if state.isFeedPhase, let sub = state.subline {
-                                WatchFeedSubline(primary: WatchAODRing.sentenceCase(sub), fallback: state.sublineFallback.map(WatchAODRing.sentenceCase))
-                            } else if let since = state.elapsedSince, let word = state.elapsedWord {
-                                // LUL-70: "Awake 2 hr, 5 min" in place of the subline, ticked by the system
-                                // digital ("Awake 2:05:13"): the words would not fit beside the clock column on one line
-                                LullElapsedText.digital(LullActivityPresentation.Elapsed(word: word, since: since))
-                                    .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62)
-                            } else if let sub = state.subline {
-                                WatchFeedSubline(primary: WatchAODRing.sentenceCase(sub), fallback: state.sublineFallback.map(WatchAODRing.sentenceCase))
-                            }
-                        }
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    if state.clock != .none {
-                        LullActivityClockText(clock: state.clock, countdownFrom: state.track.lowerBound)
-                            .font(.system(size: Self.clockSize(compact: compact), weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(state.isOverdue ? LullPalette.overdue : LullPalette.text)
-                            .lineLimit(1).minimumScaleFactor(0.68)
-                            // a reserved column (room for "1:00:00"): the phase label beside it is laid out against a constant width, so it
-                            // never regrows or shifts on a tick, or when 59:59 becomes 1:00:00
-                            .frame(width: Self.clockWidth(compact: compact),
-                                   height: fullWidth ? Self.fullWidthHeaderRowHeight(compact: compact) : Self.clockHeight(compact: compact),
-                                   alignment: .trailing)
-                    }
-                }
-                .frame(height: fullWidth ? Self.fullWidthHeaderRowHeight(compact: compact) : Self.headerRowHeight(compact: compact))
-                if fullWidth, let sub = state.subline {
-                    WatchFeedSubline(primary: WatchAODRing.sentenceCase(sub), fallback: state.sublineFallback.map(WatchAODRing.sentenceCase))
-                        .frame(maxWidth: .infinity, minHeight: Self.fullWidthSublineHeight, maxHeight: Self.fullWidthSublineHeight, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(calm.title)
+                    .font(.custom("Inter", fixedSize: titlePt).weight(.semibold))
+                    .foregroundStyle(calm.tint.color)
+                    .lineLimit(isAX ? 2 : 1)
+                    .minimumScaleFactor(isAX ? Self.axTitleMinimumScale : Self.titleMinimumScale)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                if calm.line2 != .none {
+                    line2Text(calm.line2)
+                        .monospacedDigit()
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            // LUL-79: no end, no bar; the pane never scrolls, so the slot stays (clear) and the pill and tiles never jump
-            if state.track.showsBar {
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.headerRowHeight(compact: compact), alignment: .leading)
+            // LUL-79 + LUL-134: only bounded countdown phases draw the bar; the slot stays (clear) so pill and tiles never jump
+            if calm.showsBar {
                 LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)
                     .frame(height: Self.barHeight)
                     .opacity(dimmed ? 0.6 : 1)
@@ -317,30 +323,37 @@ struct WatchHero: View {
         }
         .padding(.leading, NowLayout.heroInnerLeading).padding(.trailing, NowLayout.heroInnerTrailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(state.phaseLabel)\((state.spokenSubline ?? state.subline.map(WatchAODRing.sentenceCase)).map { ", \($0)" } ?? "")")
+        .accessibilityLabel(calm.spoken)
     }
-}
 
-/// LUL-136 / LUL-137: shows the full feed subline (`"Feed 10:30a · start R"`, `"Feed 10:30a · ~115 ml"`) when it fits on one line;
-/// on narrow/compact wrists (41/42 mm), drops the side or volume to the time-only fallback so the time is never truncated.
-struct WatchFeedSubline: View {
-    let primary: String
-    let fallback: String?
+    private func emphasis(_ text: Text) -> Text {
+        text
+            .font(.system(size: compact ? compactDetailSize : standardDetailSize, weight: .bold, design: .rounded))
+            .foregroundStyle(LullPalette.text)
+    }
 
-    var body: some View {
-        if let fallback {
-            ViewThatFits(in: .horizontal) {
-                Text(primary)
-                    .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                Text(fallback)
-                    .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim)
-                    .lineLimit(1).minimumScaleFactor(0.62)
-            }
-        } else {
-            Text(primary)
-                .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim)
-                .lineLimit(1).minimumScaleFactor(0.62)
+    private func muted(_ text: String) -> Text {
+        Text(text)
+            .font(LullActivityFont.ui(Self.detailSize(compact: compact), .medium, relativeTo: .footnote))
+            .foregroundStyle(LullPalette.dim)
+    }
+
+    private func line2Text(_ line2: WatchNowCalmStack.Line2) -> Text {
+        switch line2 {
+        case .emphasisThenMuted(let e, let m):
+            return emphasis(Text(e)) + muted(m)
+        case .mutedThenEmphasis(let m, let e):
+            return muted(m) + emphasis(Text(e))
+        case .mutedOnly(let m):
+            return muted(m)
+        case .liveTimer(let from, let m):
+            let timer = Text(timerInterval: from...from.addingTimeInterval(LullActivityClockText.countUpSpan), countsDown: false)
+            return emphasis(timer) + muted(m)
+        case .liveLate(let from, let eSuffix, let m):
+            let timer = Text(timerInterval: from...from.addingTimeInterval(LullActivityClockText.countUpSpan), countsDown: false)
+            return emphasis(timer) + emphasis(Text(eSuffix)) + muted(m)
+        case .none:
+            return Text("")
         }
     }
 }
