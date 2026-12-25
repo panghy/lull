@@ -8,7 +8,7 @@ import { latestPlanRow } from "@/lib/planner/plans";
 
 import { fakePlanner, savePlan } from "../fake-planner";
 import { grantTestSubscription, request, setupApi } from "../harness";
-import { APNS_TOPIC, setupNudges } from "../nudges-harness";
+import { APNS_TOPIC, PUBLIC_BASE_URL, setupNudges } from "../nudges-harness";
 
 // The planner is scripted: these tests are about what the server does with a plan.
 // The scripted planner takes the place of `replan` and `onPlanSaved`. The rest of the real
@@ -134,6 +134,9 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
       ["dream_feed", "pending"],
     ]);
     const dreamMessage = nudges.qstash.scheduled().at(-1)!;
+    for (const scheduledMsg of nudges.qstash.scheduled()) {
+      expect(scheduledMsg.failureCallback).toBe(`${PUBLIC_BASE_URL}/api/jobs/qstash-failure`);
+    }
 
     // 20 minutes later the planner moves the nap. The dream feed stays where it was.
     ctx.setNow(t("12:20"));

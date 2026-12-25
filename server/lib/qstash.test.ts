@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   bodyHash,
   createQStashClient,
+  failureCallbackUrl,
   publicBaseUrl,
   QStashError,
   qstashFromEnv,
@@ -97,6 +98,31 @@ describe("QStash client: publish", () => {
         body: BODY,
       },
     ]);
+  });
+
+  it("sends Upstash-Failure-Callback when failureCallback is provided", async () => {
+    const { client, sent } = clientWith(() => Response.json({ messageId: "msg_fc" }));
+
+    const id = await client.publish({
+      url: URL,
+      body: BODY,
+      notBefore: NOW,
+      deduplicationId: "nudge-fc",
+      failureCallback: "https://lull.family/api/jobs/qstash-failure",
+    });
+
+    expect(id).toBe("msg_fc");
+    expect(sent[0]!.headers["upstash-failure-callback"]).toBe(
+      "https://lull.family/api/jobs/qstash-failure",
+    );
+  });
+
+  it("omits Upstash-Failure-Callback when failureCallback is not provided", async () => {
+    const { client, sent } = clientWith(() => Response.json({ messageId: "msg_nofc" }));
+
+    await client.publish({ url: URL, body: BODY, notBefore: NOW, deduplicationId: "n" });
+
+    expect(sent[0]!.headers["upstash-failure-callback"]).toBeUndefined();
   });
 
   it("uses the regional URL Upstash gives with the token", async () => {
@@ -257,5 +283,19 @@ describe("publicBaseUrl", () => {
   it("is nothing for a value that is not an origin", () => {
     expect(publicBaseUrl({ PUBLIC_BASE_URL: "lull.family" })).toBeUndefined();
     expect(publicBaseUrl({ PUBLIC_BASE_URL: "https://lull.family/api" })).toBeUndefined();
+  });
+});
+
+describe("failureCallbackUrl", () => {
+  it("builds the failure callback route from a base URL with or without trailing slashes", () => {
+    expect(failureCallbackUrl("https://lull.family")).toBe(
+      "https://lull.family/api/jobs/qstash-failure",
+    );
+    expect(failureCallbackUrl("https://lull.family/")).toBe(
+      "https://lull.family/api/jobs/qstash-failure",
+    );
+    expect(failureCallbackUrl("https://lull.family///")).toBe(
+      "https://lull.family/api/jobs/qstash-failure",
+    );
   });
 });

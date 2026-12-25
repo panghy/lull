@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createAppleVerifier } from "@/lib/auth/apple";
 import { device, family, member } from "@/lib/db/schema";
@@ -233,6 +233,99 @@ describe("POST /api/auth/apple", () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe("invalid_request");
+  });
+
+  describe("rate limiting", () => {
+    it("allows requests 1..30 per IP and returns 429 on request 31 before readJson and apple.verify", async () => {
+      const ip = "203.0.113.10";
+      const identityToken = await ctx.apple.token({ sub: "rate-limit-sub" });
+
+      for (let i = 0; i < 30; i += 1) {
+        const res = await request("POST", "/api/auth/apple", {
+          headers: { "x-forwarded-for": ip },
+          body: { identityToken },
+        });
+        expect(res.status, `request ${i + 1}`).toBe(200);
+      }
+
+      const verifySpy = vi.spyOn(ctx.apple.verifier, "verify");
+      try {
+        const limited = await request("POST", "/api/auth/apple", {
+          headers: { "x-forwarded-for": ip },
+          body: { identityToken },
+        });
+        expect(limited.status).toBe(429);
+        expect(limited.body).toEqual({
+          error: { code: "rate_limited", message: expect.any(String) },
+        });
+        const retryAfter = limited.headers.get("retry-after");
+        expect(retryAfter).toMatch(/^[1-9]\d*$/);
+        expect(Number(retryAfter)).toBeGreaterThanOrEqual(1);
+        expect(verifySpy).not.toHaveBeenCalled();
+
+        // Also runs before readJson: malformed JSON still gets 429, not 400.
+        const limitedBadJson = await request("POST", "/api/auth/apple", {
+          headers: { "x-forwarded-for": ip },
+          rawBody: "{not json",
+        });
+        expect(limitedBadJson.status).toBe(429);
+        expect(limitedBadJson.body.error.code).toBe("rate_limited");
+        expect(verifySpy).not.toHaveBeenCalled();
+      } finally {
+        verifySpy.mockRestore();
+      }
+    });
+
+    it("does not affect a different x-forwarded-for IP", async () => {
+      const identityToken = await ctx.apple.token({ sub: "rate-limit-ip-isolation" });
+
+      for (let i = 0; i < 30; i += 1) {
+        const res = await request("POST", "/api/auth/apple", {
+          headers: { "x-forwarded-for": "203.0.113.20" },
+          body: { identityToken },
+        });
+        expect(res.status).toBe(200);
+      }
+
+      const blocked = await request("POST", "/api/auth/apple", {
+        headers: { "x-forwarded-for": "203.0.113.20" },
+        body: { identityToken },
+      });
+      expect(blocked.status).toBe(429);
+
+      const otherIp = await request("POST", "/api/auth/apple", {
+        headers: { "x-forwarded-for": "203.0.113.21" },
+        body: { identityToken },
+      });
+      expect(otherIp.status).toBe(200);
+    });
+
+    it("allows the original IP again after advancing the clock by 15 minutes", async () => {
+      const ip = "203.0.113.30";
+      const identityToken = await ctx.apple.token({ sub: "rate-limit-window" });
+
+      for (let i = 0; i < 30; i += 1) {
+        const res = await request("POST", "/api/auth/apple", {
+          headers: { "x-forwarded-for": ip },
+          body: { identityToken },
+        });
+        expect(res.status).toBe(200);
+      }
+
+      const blocked = await request("POST", "/api/auth/apple", {
+        headers: { "x-forwarded-for": ip },
+        body: { identityToken },
+      });
+      expect(blocked.status).toBe(429);
+
+      await ctx.advance(15 * 60_000);
+      const freshToken = await ctx.apple.token({ sub: "rate-limit-window" });
+      const allowedAgain = await request("POST", "/api/auth/apple", {
+        headers: { "x-forwarded-for": ip },
+        body: { identityToken: freshToken },
+      });
+      expect(allowedAgain.status).toBe(200);
+    });
   });
 });
 
