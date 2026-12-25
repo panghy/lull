@@ -33,6 +33,14 @@ struct DayRingLayout: Equatable {
     /// of the time labels at 171 u and the window line at 126 u). A "…" group marker is the same size. Outlines and glyph strokes are 1.6 u.
     var badgeRadius: CGFloat { 13 * u }
     var badgeStroke: CGFloat { 1.6 * u }
+    /// LUL-164: logged night wake dot radius on the segmented night ring (5.5 u drawn, 6.5 u hole cutout).
+    var wakeDotRadius: CGFloat { 5.5 * u }
+    var wakeHoleRadius: CGFloat { 6.5 * u }
+    /// LUL-164: thin sand outer ring around a feed badge that absorbed a nearby night wake.
+    /// Centerline sits at 15.0 u (clean dark gap outside the 13 u badge, clear of the 126 u window line and 171 u time labels).
+    var mergedWakeRingRadius: CGFloat { badgeRadius + 2.0 * u }
+    func mergedWakeRingLineWidth(increasedContrast: Bool) -> CGFloat { (increasedContrast ? 1.8 : 1.4) * u }
+    func mergedWakeHoleRadius(increasedContrast: Bool) -> CGFloat { mergedWakeRingRadius + mergedWakeRingLineWidth(increasedContrast: increasedContrast) / 2 }
     var runningFeedWidth: CGFloat { 10 * u }
     /// The centre text block: 62% of the box's width, centred on the ring's centre.
     var centerBlockWidth: CGFloat { 0.62 * boxWidth }
@@ -257,6 +265,17 @@ struct DayRingLayout: Equatable {
     var dueGhostOffsetDegrees: Double { degrees(badgeRadius + u) }
     /// One badge's width along the track.
     var badgeWidthDegrees: Double { degrees(2 * badgeRadius) }
+    /// LUL-164: angular threshold in degrees below which a night wake merges into a feed badge on the drawn ring:
+    /// `(badgeRadius + wakeDotRadius) / radius * (180 / .pi)` = `(13 + 5.5) / 146 * 180 / π ≈ 7.26008°`.
+    var wakeFeedMergeDegrees: Double { degrees(badgeRadius + wakeDotRadius) }
+    /// Floating-point boundary epsilon (degrees) so an exact-threshold wake never merges due to IEEE-754 rounding drift.
+    static let wakeFeedMergeEpsilonDegrees: Double = 1e-9
+
+    /// Circular angular distance in degrees on `[0, 180]`, accounting for wrap-around across 0°/360°.
+    static func circularAngularDistanceDegrees(_ a: Double, _ b: Double) -> Double {
+        let diff = abs(a - b).truncatingRemainder(dividingBy: 360)
+        return min(diff, 360 - diff)
+    }
 
     /// Where a planned time's label goes: where it is, or, within one badge width of a badge, moved to one width from the nearest badge on
     /// its own side; nil (hidden) when that spot is near a badge too.

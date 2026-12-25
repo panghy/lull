@@ -75,7 +75,9 @@ struct WatchAODRingView: View {
                 pip(fraction: f, diameter: d, width: w, tint: tint)
             }
         case .segmentedNight(let band):
-            // LUL-111: faint bedtime-to-morning night band with real logged sleep stretches, hollow planned feed markers, and filled logged markers.
+            // LUL-111 / LUL-164: faint bedtime-to-morning night band with real logged sleep stretches, hollow planned feed markers,
+            // filled logged markers, and thin sand outer rings on feed badges that absorbed a nearby wake.
+            let wakeMerge = WatchAODRing.resolveSegmentedNightWakes(band: band, diameter: Double(d), lineWidth: Double(w))
             ZStack {
                 Circle().inset(by: w / 2).stroke(LullPalette.lavender.opacity(0.18), lineWidth: w)
                 ForEach(Array(band.sleepStretches.enumerated()), id: \.offset) { _, stretch in
@@ -84,25 +86,57 @@ struct WatchAODRingView: View {
                         .stroke(LullPalette.lavender, style: StrokeStyle(lineWidth: w * 0.72, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
-                ForEach(Array(band.plannedFeeds.enumerated()), id: \.offset) { _, f in
-                    bandMarker(fraction: f, diameter: d, width: w, size: w * 1.15, fill: .black, stroke: LullPalette.mint, strokeWidth: 1.5)
+                ForEach(Array(band.plannedFeeds.enumerated()), id: \.offset) { idx, f in
+                    bandMarker(fraction: f, diameter: d, width: w, size: w * CGFloat(WatchAODRing.feedBadgeScale),
+                               fill: .black, stroke: LullPalette.mint, strokeWidth: 1.5,
+                               insetStrokeWhenMerged: true, hasMergedWake: wakeMerge.mergedPlannedFeedIndices.contains(idx))
                 }
-                ForEach(Array(band.loggedFeeds.enumerated()), id: \.offset) { _, f in
-                    bandMarker(fraction: f, diameter: d, width: w, size: w * 1.15, fill: LullPalette.mint, stroke: .black, strokeWidth: 1)
+                ForEach(Array(band.loggedFeeds.enumerated()), id: \.offset) { idx, f in
+                    bandMarker(fraction: f, diameter: d, width: w, size: w * CGFloat(WatchAODRing.feedBadgeScale),
+                               fill: LullPalette.mint, stroke: .black, strokeWidth: 1,
+                               insetStrokeWhenMerged: false, hasMergedWake: wakeMerge.mergedLoggedFeedIndices.contains(idx))
                 }
-                ForEach(Array(band.loggedWakes.enumerated()), id: \.offset) { _, f in
-                    bandMarker(fraction: f, diameter: d, width: w, size: w * 0.95, fill: LullPalette.sand, stroke: .black, strokeWidth: 1)
+                ForEach(Array(wakeMerge.standaloneWakeFractions.enumerated()), id: \.offset) { _, f in
+                    bandMarker(fraction: f, diameter: d, width: w, size: w * CGFloat(WatchAODRing.wakeDotScale),
+                               fill: LullPalette.sand, stroke: .black, strokeWidth: 1)
                 }
             }
         }
     }
 
-    private func bandMarker(fraction f: Double, diameter d: CGFloat, width w: CGFloat, size: CGFloat, fill: Color, stroke: Color, strokeWidth: CGFloat) -> some View {
+    @ViewBuilder
+    private func bandMarker(fraction f: Double, diameter d: CGFloat, width w: CGFloat, size: CGFloat,
+                            fill: Color, stroke: Color, strokeWidth: CGFloat,
+                            insetStrokeWhenMerged: Bool = false, hasMergedWake: Bool = false) -> some View {
         let r = d / 2 - w / 2
         let angle = 2 * Double.pi * min(1, max(0, f)) - Double.pi / 2
-        return Circle().fill(fill).overlay(Circle().stroke(stroke, lineWidth: strokeWidth))
-            .frame(width: size, height: size)
-            .position(x: d / 2 + r * CGFloat(cos(angle)), y: d / 2 + r * CGFloat(sin(angle)))
+        let point = CGPoint(x: d / 2 + r * CGFloat(cos(angle)), y: d / 2 + r * CGFloat(sin(angle)))
+        if hasMergedWake {
+            let wakeRingWidth = CGFloat(WatchAODRing.mergedWakeRingLineWidth)
+            let wakeGap = CGFloat(WatchAODRing.mergedWakeGap)
+            let backingDiameter = size + 2 * wakeGap
+            let outerRingDiameter = size + 2 * wakeGap + wakeRingWidth
+            ZStack {
+                Circle().fill(Color.black)
+                    .frame(width: backingDiameter, height: backingDiameter)
+                Circle().stroke(LullPalette.sand, lineWidth: wakeRingWidth)
+                    .frame(width: outerRingDiameter, height: outerRingDiameter)
+                Circle().fill(fill)
+                    .overlay {
+                        if insetStrokeWhenMerged {
+                            Circle().strokeBorder(stroke, lineWidth: strokeWidth)
+                        } else {
+                            Circle().stroke(stroke, lineWidth: strokeWidth)
+                        }
+                    }
+                    .frame(width: size, height: size)
+            }
+            .position(point)
+        } else {
+            Circle().fill(fill).overlay(Circle().stroke(stroke, lineWidth: strokeWidth))
+                .frame(width: size, height: size)
+                .position(point)
+        }
     }
 
     /// The arc's end: a dot in the tint with a black ring, so it stands off the arc.

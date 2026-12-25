@@ -122,6 +122,74 @@ struct DayRingModel: Equatable {
         let hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
         return min(max(raw, lo), hi)
     }
+
+    /// LUL-164: resolved night-wake and feed-badge merge state on the under-8-weeks segmented night ring.
+    /// Any wake whose circular angular distance to a feed badge (logged single/clustered feed or planned hollow feed) is
+    /// strictly less than `layout.wakeFeedMergeDegrees` (`badgeRadius + wakeDotRadius` on the drawn ring) is absorbed into
+    /// the nearest such feed badge (thin sand outer ring, no separate visual wake dot; VoiceOver keeps both elements).
+    struct SegmentedNightWakeMerge: Equatable {
+        /// Indices into `DayRingModel.markers(layout:)` that absorbed at least one wake.
+        var mergedMarkerIndices: Set<Int>
+        /// `predictedFeeds` IDs that absorbed at least one wake.
+        var mergedPredictedFeedIDs: Set<String>
+        /// `nightWakes` IDs absorbed into a feed badge.
+        var absorbedWakeIDs: Set<String>
+        /// Clamped ring degrees for wakes that remain standalone visual sand dots.
+        var standaloneWakeDegrees: [Double]
+
+        static let empty = SegmentedNightWakeMerge(
+            mergedMarkerIndices: [],
+            mergedPredictedFeedIDs: [],
+            absorbedWakeIDs: [],
+            standaloneWakeDegrees: []
+        )
+    }
+
+    func segmentedNightWakeMerge(layout l: DayRingLayout) -> SegmentedNightWakeMerge {
+        guard isNight && segmentedNight else { return .empty }
+        let markers = self.markers(layout: l)
+        let entryByID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        enum FeedBadgeRef { case marker(Int); case predicted(String) }
+        var feedBadges: [(ref: FeedBadgeRef, degrees: Double)] = []
+        feedBadges.reserveCapacity(markers.count + predictedFeeds.count)
+        for (idx, mk) in markers.enumerated() where mk.ids.contains(where: { entryByID[$0]?.kind.isFeed == true }) {
+            feedBadges.append((.marker(idx), mk.degrees))
+        }
+        for f in predictedFeeds {
+            feedBadges.append((.predicted(f.id), ghostDegrees(f, layout: l)))
+        }
+
+        let markerLo = DayRingGeometry.startDegrees + l.badgeEndClearance
+        let markerHi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
+        let threshold = l.wakeFeedMergeDegrees
+
+        var mergedMarkers: Set<Int> = []
+        var mergedPredicted: Set<String> = []
+        var absorbed: Set<String> = []
+        var standalone: [Double] = []
+
+        for w in nightWakes {
+            let d = min(max(degrees(at: w.at), markerLo), markerHi)
+            if let nearest = feedBadges.min(by: {
+                DayRingLayout.circularAngularDistanceDegrees(d, $0.degrees) < DayRingLayout.circularAngularDistanceDegrees(d, $1.degrees)
+            }), DayRingLayout.circularAngularDistanceDegrees(d, nearest.degrees) + DayRingLayout.wakeFeedMergeEpsilonDegrees < threshold {
+                absorbed.insert(w.id)
+                switch nearest.ref {
+                case .marker(let idx): mergedMarkers.insert(idx)
+                case .predicted(let id): mergedPredicted.insert(id)
+                }
+            } else {
+                standalone.append(d)
+            }
+        }
+        return SegmentedNightWakeMerge(
+            mergedMarkerIndices: mergedMarkers,
+            mergedPredictedFeedIDs: mergedPredicted,
+            absorbedWakeIDs: absorbed,
+            standaloneWakeDegrees: standalone
+        )
+    }
     /// Now is inside a put-down window (the chip is then sand). A wake window does not change the chip.
     var windowIsOpen: Bool { windows.contains { $0.kind == .putDown && now >= $0.opens && now <= $0.closes } }
 
@@ -365,16 +433,20 @@ struct DayRing: View {
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
         let markers = m.markers(layout: l)
         let entryByID = Dictionary(m.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let markerLo = DayRingGeometry.startDegrees + l.badgeEndClearance
-        let markerHi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
-        let standaloneWakeDegrees: [Double] = ringStyle.fillsLoggedMarkers ? m.nightWakes.compactMap { w in
-            let d = min(max(m.degrees(at: w.at), markerLo), markerHi)
-            return markers.contains { abs($0.degrees - d) < l.badgeWidthDegrees * 0.75 } ? nil : d
-        } : []
+        let wakeMerge = ringStyle.fillsLoggedMarkers ? m.segmentedNightWakeMerge(layout: l) : .empty
+        let wakeRingRadius = l.mergedWakeRingRadius
+        let wakeRingWidth = l.mergedWakeRingLineWidth(increasedContrast: increasedContrast)
+        let mergedHoleRadius = l.mergedWakeHoleRadius(increasedContrast: increasedContrast)
         // each badge is cut out of the ring layer, so the backdrop shows through it (also over a sleep it covers)
-        let markerHoles: [(CGPoint, CGFloat)] = markers.map { (l.point(.degrees($0.degrees), radius: l.radius), l.badgeRadius) }
-            + m.predictedFeeds.map { (l.point(.degrees(m.ghostDegrees($0, layout: l)), radius: l.radius), l.badgeRadius) }
-            + standaloneWakeDegrees.map { (l.point(.degrees($0), radius: l.radius), 6.5 * u) }
+        let markerHoles: [(CGPoint, CGFloat)] = markers.enumerated().map { idx, mk in
+            let r = wakeMerge.mergedMarkerIndices.contains(idx) ? mergedHoleRadius : l.badgeRadius
+            return (l.point(.degrees(mk.degrees), radius: l.radius), r)
+        }
+            + m.predictedFeeds.map { f in
+                let r = wakeMerge.mergedPredictedFeedIDs.contains(f.id) ? mergedHoleRadius : l.badgeRadius
+                return (l.point(.degrees(m.ghostDegrees(f, layout: l)), radius: l.radius), r)
+            }
+            + wakeMerge.standaloneWakeDegrees.map { (l.point(.degrees($0), radius: l.radius), l.wakeHoleRadius) }
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
@@ -464,6 +536,11 @@ struct DayRing: View {
                     let hr = l.badgeRadius + 3 * u
                     B.stroke(Path(ellipseIn: CGRect(x: c.x - hr, y: c.y - hr, width: 2 * hr, height: 2 * hr)), with: .color(tint.opacity(0.4)), lineWidth: 2 * u)
                 }
+                if wakeMerge.mergedPredictedFeedIDs.contains(f.id) {
+                    // LUL-164: planned hollow feed badge absorbed a nearby night wake — draw thin sand outer ring
+                    B.stroke(Path(ellipseIn: CGRect(x: c.x - wakeRingRadius, y: c.y - wakeRingRadius, width: 2 * wakeRingRadius, height: 2 * wakeRingRadius)),
+                             with: .color(p.sand), lineWidth: wakeRingWidth)
+                }
                 B.fill(Path(ellipseIn: CGRect(x: c.x - l.badgeRadius, y: c.y - l.badgeRadius, width: 2 * l.badgeRadius, height: 2 * l.badgeRadius)), with: .color(p.bg.opacity(ringStyle.drawsNightBand ? 1.0 : 0.72)))
                 B.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(tint),
                            style: prominent ? line : StrokeStyle(lineWidth: lw, lineCap: .round, dash: [2.6 * u, 2.6 * u]))
@@ -476,7 +553,7 @@ struct DayRing: View {
                     B.fill(moon, with: .color(p.lavender))
                 }
             }
-            for mk in markers {
+            for (idx, mk) in markers.enumerated() {
                 let c = l.point(.degrees(mk.degrees), radius: l.radius)
                 let r = l.badgeRadius - lw / 2
                 let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
@@ -484,6 +561,10 @@ struct DayRing: View {
                     // its popover is open: a sand ring around it
                     let hr = l.badgeRadius + 3 * u
                     B.stroke(Path(ellipseIn: CGRect(x: c.x - hr, y: c.y - hr, width: 2 * hr, height: 2 * hr)), with: .color(p.sand), lineWidth: 2 * u)
+                } else if wakeMerge.mergedMarkerIndices.contains(idx) {
+                    // LUL-164: feed badge absorbed a nearby night wake — draw thin sand outer ring
+                    B.stroke(Path(ellipseIn: CGRect(x: c.x - wakeRingRadius, y: c.y - wakeRingRadius, width: 2 * wakeRingRadius, height: 2 * wakeRingRadius)),
+                             with: .color(p.sand), lineWidth: wakeRingWidth)
                 }
                 if mk.isGroup {
                     // drawn like a badge: the dark disc (cut out), the tinted outline and three tinted dots, level whatever its angle on the ring
@@ -520,8 +601,8 @@ struct DayRing: View {
                     B.stroke(s == nil ? RingGlyphs.stir(at: c, u: u) : RingGlyphs.check(at: c, u: u), with: .color(glyphColor), style: line)
                 }
             }
-            for d in standaloneWakeDegrees {
-                let c = l.point(.degrees(d), radius: l.radius), wr = 5.5 * u
+            for d in wakeMerge.standaloneWakeDegrees {
+                let c = l.point(.degrees(d), radius: l.radius), wr = l.wakeDotRadius
                 B.fill(Path(ellipseIn: CGRect(x: c.x - wr, y: c.y - wr, width: 2 * wr, height: 2 * wr)), with: .color(p.sand))
             }
             Self.applyEndpointDissolve(&B, layout: l, increasedContrast: increasedContrast, end: Self.dissolvesEnd(m))

@@ -14,6 +14,88 @@ nonisolated enum WatchAODRing {
     /// The halo: the phase tint at 30%, the progress stroke's width, no pip and no grey track behind it.
     static let haloOpacity: Double = 0.3
 
+    /// LUL-164: segmented night ring marker geometry (multipliers of ring `lineWidth`) and thin sand outer ring for wake-merged feeds.
+    static let feedBadgeScale: Double = 1.15
+    static let wakeDotScale: Double = 0.95
+    static let mergedWakeRingLineWidth: Double = 1.5
+    static let mergedWakeGap: Double = 1.0
+    /// Floating-point boundary epsilon (degrees) so an exact-threshold wake never merges due to IEEE-754 rounding drift.
+    static let wakeFeedMergeEpsilonDegrees: Double = 1e-9
+
+    /// Drawn ring track radius for a Watch AOD ring of outer `diameter` and stroke `lineWidth`.
+    static func segmentedNightRingRadius(diameter: Double, lineWidth: Double) -> Double {
+        max(0, diameter / 2 - lineWidth / 2)
+    }
+
+    /// LUL-164: angular threshold in degrees below which a wake dot merges into a feed badge on the drawn Watch ring:
+    /// `(badgeRadius + wakeRadius) / ringRadius * (180 / .pi)`.
+    static func wakeFeedMergeDegrees(diameter: Double, lineWidth: Double) -> Double {
+        let r = segmentedNightRingRadius(diameter: diameter, lineWidth: lineWidth)
+        guard r > 0 else { return 0 }
+        let badgeRadius = lineWidth * feedBadgeScale / 2
+        let wakeRadius = lineWidth * wakeDotScale / 2
+        return ((badgeRadius + wakeRadius) / r) * (180 / .pi)
+    }
+
+    /// Circular angular distance in degrees on `[0, 180]`, accounting for wrap-around across 0°/360°.
+    static func circularAngularDistanceDegrees(_ a: Double, _ b: Double) -> Double {
+        let diff = abs(a - b).truncatingRemainder(dividingBy: 360)
+        return min(diff, 360 - diff)
+    }
+
+    /// LUL-164: resolved wake-before-feed merge state for a `SegmentedNightBand` on a Watch ring of `(diameter, lineWidth)`.
+    struct SegmentedNightWakeMerge: Equatable, Sendable {
+        var mergedLoggedFeedIndices: Set<Int>
+        var mergedPlannedFeedIndices: Set<Int>
+        var absorbedWakeIndices: Set<Int>
+        var standaloneWakeFractions: [Double]
+    }
+
+    static func resolveSegmentedNightWakes(
+        band: WatchNowState.SegmentedNightBand,
+        diameter: Double,
+        lineWidth: Double
+    ) -> SegmentedNightWakeMerge {
+        let threshold = wakeFeedMergeDegrees(diameter: diameter, lineWidth: lineWidth)
+        func deg(_ f: Double) -> Double { min(1, max(0, f)) * 360 }
+
+        enum FeedRef { case logged(Int); case planned(Int) }
+        var feedBadges: [(ref: FeedRef, degrees: Double)] = []
+        feedBadges.reserveCapacity(band.loggedFeeds.count + band.plannedFeeds.count)
+        for (i, f) in band.loggedFeeds.enumerated() {
+            feedBadges.append((.logged(i), deg(f)))
+        }
+        for (i, f) in band.plannedFeeds.enumerated() {
+            feedBadges.append((.planned(i), deg(f)))
+        }
+
+        var mergedLogged: Set<Int> = []
+        var mergedPlanned: Set<Int> = []
+        var absorbed: Set<Int> = []
+        var standalone: [Double] = []
+
+        for (wi, wf) in band.loggedWakes.enumerated() {
+            let wd = deg(wf)
+            if let nearest = feedBadges.min(by: {
+                circularAngularDistanceDegrees(wd, $0.degrees) < circularAngularDistanceDegrees(wd, $1.degrees)
+            }), circularAngularDistanceDegrees(wd, nearest.degrees) + wakeFeedMergeEpsilonDegrees < threshold {
+                absorbed.insert(wi)
+                switch nearest.ref {
+                case .logged(let i): mergedLogged.insert(i)
+                case .planned(let i): mergedPlanned.insert(i)
+                }
+            } else {
+                standalone.append(wf)
+            }
+        }
+        return SegmentedNightWakeMerge(
+            mergedLoggedFeedIndices: mergedLogged,
+            mergedPlannedFeedIndices: mergedPlanned,
+            absorbedWakeIndices: absorbed,
+            standaloneWakeFractions: standalone
+        )
+    }
+
     struct Model: Equatable, Sendable {
         enum Arc: Equatable, Sendable {
             /// 0...1 of the ring, in the phase tint at full opacity, with the pip.

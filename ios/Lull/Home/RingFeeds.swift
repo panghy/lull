@@ -182,6 +182,10 @@ struct RingTarget: Identifiable, Equatable {
     var hint: String
     /// For UI tests; never shown.
     var identifier: String
+    /// Chronological tie-breaker when two targets clamp to the same anchor clearance angle.
+    var sortTime: Date? = nil
+    /// Whether finger taps land on this target (false for visually absorbed wakes that stay separate VoiceOver elements).
+    var hitTestable: Bool = true
 
     static let hitSize: CGFloat = 44
     /// A feed, diaper or stir badge, or a "…" marker (the "Feeds, diapers and stirs" rotor's stops).
@@ -191,8 +195,38 @@ struct RingTarget: Identifiable, Equatable {
 extension DayRingModel {
     /// The tap targets for one size, in time order (VoiceOver reads them so, with the sleeps).
     func targets(layout l: DayRingLayout, calendar: Calendar, unit: VolumeUnit = .ml) -> [RingTarget] {
-        (sleepTargets(layout: l, calendar: calendar) + entryTargets(layout: l, calendar: calendar, unit: unit) + predictedTargets(layout: l, calendar: calendar))
-            .sorted { $0.degrees < $1.degrees }
+        (sleepTargets(layout: l, calendar: calendar)
+         + nightWakeTargets(layout: l, calendar: calendar)
+         + entryTargets(layout: l, calendar: calendar, unit: unit)
+         + predictedTargets(layout: l, calendar: calendar))
+            .sorted { a, b in
+                if abs(a.degrees - b.degrees) < 1e-9, let ta = a.sortTime, let tb = b.sortTime, ta != tb {
+                    return ta < tb
+                }
+                return a.degrees < b.degrees
+            }
+    }
+
+    /// LUL-164: one VoiceOver element per logged night wake in segmented night mode, in chronological order.
+    /// Absorbed wakes remain separate VoiceOver elements ("Woke 1:55 AM") even when their visual dot merges into a feed badge.
+    func nightWakeTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
+        guard isNight && segmentedNight else { return [] }
+        let merge = segmentedNightWakeMerge(layout: l)
+        let lo = DayRingGeometry.startDegrees + l.badgeEndClearance
+        let hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
+        return nightWakes.sorted { $0.at < $1.at }.map { w in
+            let d = min(max(degrees(at: w.at), lo), hi)
+            let absorbed = merge.absorbedWakeIDs.contains(w.id)
+            return RingTarget(id: "wake-\(w.id)",
+                              action: .sleep(id: w.id, isOpen: false),
+                              center: l.point(.degrees(d), radius: l.radius),
+                              degrees: d,
+                              label: "Woke \(RingText.time(w.at, calendar: calendar))",
+                              hint: "Edits it",
+                              identifier: "ring.wake",
+                              sortTime: w.at,
+                              hitTestable: !absorbed)
+        }
     }
 
     /// A ghost per predicted feed: "Predicted bottle, about 120 millilitres, most likely 2:40 PM, between 2:25 and 2:55 PM".
@@ -201,7 +235,7 @@ extension DayRingModel {
             let d = ghostDegrees(f, layout: l)
             return RingTarget(id: "predicted-\(f.id)", action: .predicted(rowID: f.id), center: l.point(.degrees(d), radius: l.radius), degrees: d,
                               label: PredictedFeedCard(prediction: f, now: now, suggestedSide: nil, calendar: calendar).voiceOver,
-                              hint: "Double-tap for details", identifier: "ring.predicted")
+                              hint: "Double-tap for details", identifier: "ring.predicted", sortTime: f.isDueNow ? now : f.at)
         }
     }
 
@@ -211,22 +245,24 @@ extension DayRingModel {
             let es = m.ids.compactMap { byID[$0] }
             guard let first = es.first else { return nil }
             let c = l.point(.degrees(m.degrees), radius: l.radius)
+            let avgTime = Date(timeIntervalSinceReferenceDate: es.map { $0.at.timeIntervalSinceReferenceDate }.reduce(0, +) / Double(es.count))
             if m.isGroup {
                 return RingTarget(id: "entries-\(i)", action: .entries(ids: m.ids), center: c, degrees: m.degrees,
-                                  label: RingEntryText.groupLabel(es, calendar: calendar), hint: "Double-tap to list them", identifier: "ring.entries")
+                                  label: RingEntryText.groupLabel(es, calendar: calendar), hint: "Double-tap to list them", identifier: "ring.entries", sortTime: avgTime)
             }
             if first.kind.isStir {
                 return RingTarget(id: "entry-\(i)", action: .stir(id: first.id), center: c, degrees: m.degrees,
-                                  label: RingEntryText.label(first, calendar: calendar, unit: unit), hint: "Double-tap for details", identifier: "ring.stir")
+                                  label: RingEntryText.label(first, calendar: calendar, unit: unit), hint: "Double-tap for details", identifier: "ring.stir", sortTime: first.at)
             }
             return RingTarget(id: "entry-\(i)", action: .entry(id: first.id), center: c, degrees: m.degrees,
-                              label: RingEntryText.label(first, calendar: calendar, unit: unit), hint: "Double-tap to edit", identifier: "ring.entry")
+                              label: RingEntryText.label(first, calendar: calendar, unit: unit), hint: "Double-tap to edit", identifier: "ring.entry", sortTime: first.at)
         }
     }
 
     /// The target a tap at `p` is for, or nil: a point target (a feed, a badge) whose 44 pt area holds it, the nearest first; else the
     /// nearest arc within 22 pt.
     static func target(at p: CGPoint, in ts: [RingTarget], layout l: DayRingLayout) -> RingTarget? {
+        let tappable = ts.filter(\.hitTestable)
         let reach = RingTarget.hitSize / 2
         func dist(_ t: RingTarget) -> CGFloat {
             guard let arc = t.arc else { return hypot(t.center.x - p.x, t.center.y - p.y) }
@@ -237,9 +273,9 @@ extension DayRingModel {
             let q = l.point(.degrees(min(max(a, arc.lowerBound), arc.upperBound)), radius: l.radius)
             return hypot(q.x - p.x, q.y - p.y)
         }
-        let points = ts.filter { $0.arc == nil && dist($0) <= reach }
+        let points = tappable.filter { $0.arc == nil && dist($0) <= reach }
         if let best = points.min(by: { dist($0) < dist($1) }) { return best }
-        return ts.filter { $0.arc != nil && dist($0) <= reach }.min { dist($0) < dist($1) }
+        return tappable.filter { $0.arc != nil && dist($0) <= reach }.min { dist($0) < dist($1) }
     }
 }
 
@@ -255,7 +291,7 @@ struct DayRingHitLayer: View {
     /// way and cut a hole, so a feed on a sleep could not be tapped).
     static func area(targets: [RingTarget], layout: DayRingLayout) -> Path {
         let r = RingTarget.hitSize / 2
-        return targets.reduce(into: Path()) { p, t in
+        return targets.filter(\.hitTestable).reduce(into: Path()) { p, t in
             let shape = t.arc.map {
                 layout.arc(from: .degrees($0.lowerBound), to: .degrees($0.upperBound), radius: layout.radius)
                     .strokedPath(StrokeStyle(lineWidth: RingTarget.hitSize, lineCap: .round))
@@ -273,7 +309,7 @@ struct DayRingHitLayer: View {
                     if let t = DayRingModel.target(at: p, in: targets, layout: layout) { Haptics.tap(); onTap(t) }
                 }
                 .accessibilityHidden(true)
-            ForEach(targets) { t in
+            ForEach(Array(targets.enumerated()), id: \.element.id) { idx, t in
                 Color.clear
                     .frame(width: RingTarget.hitSize, height: RingTarget.hitSize)
                     .contentShape(Circle())
@@ -281,6 +317,7 @@ struct DayRingHitLayer: View {
                     .accessibilityElement()
                     .accessibilityLabel(t.label).accessibilityHint(t.hint).accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier(t.identifier)
+                    .accessibilitySortPriority(-Double(idx + 1))
                     .accessibilityAction { onTap(t) }
                     .accessibilityRotorEntry(id: t.id, in: rotor)
                     .position(t.center)
