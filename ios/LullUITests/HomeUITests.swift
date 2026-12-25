@@ -89,8 +89,15 @@ final class HomeUITests: LullUITestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 8))
         // the mock's clock runs on from 2:40
         XCTAssertNotNil(summary.label.range(of: #"^2:4\d PM$"#, options: .regularExpression), "the time only: \(summary.label)")
-        // above the centre's own elements, which read the rest once
-        XCTAssertLessThanOrEqual(summary.frame.minY, title.frame.minY)
+        // above the centre's own elements, which read the rest once; match LayoutHarness's 0.5 pt sub-pixel
+        // tolerance (VoiceOver order is guaranteed by DayRing's .accessibilitySortPriority(1) on ringSummary)
+        let summaryMinY = summary.frame.minY
+        let titleMinY = title.frame.minY
+        XCTAssertLessThanOrEqual(
+            summaryMinY,
+            titleMinY + 0.5,
+            "ringSummary minY (\(summaryMinY)) should align at or above stateTitle minY (\(titleMinY)) within 0.5 pt"
+        )
         // the knob is gone: nothing on the ring stands for now but the summary (and the drawn shading's edge)
         XCTAssertFalse(app.descendants(matching: .any)["ring.now"].exists)
         // more than an hour before the nap, the centre shows the elapsed time: RingCentreTests.testMoreThanAnHourAwayItShowsTheElapsedTime
