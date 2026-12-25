@@ -640,7 +640,12 @@ describe("edit_plan_rows (LUL-68)", () => {
   });
   const draftWith = (
     rows: PlanRow[] | null,
-    extra: { purpose?: string; planSent?: boolean; correctionPending?: boolean; openSleep?: unknown } = {},
+    extra: {
+      purpose?: string;
+      correctionPending?: boolean;
+      openSleep?: unknown;
+      events?: unknown[];
+    } = {},
   ): TurnDraft =>
     ({
       context: {
@@ -648,13 +653,12 @@ describe("edit_plan_rows (LUL-68)", () => {
         timeZone: TZ,
         volumeUnit: "ml",
         baby: { id: "baby-1" },
-        events: [],
+        events: extra.events ?? [],
         recentMilkFeeds: priorBottlesForEdit,
         day: { openSleep: extra.openSleep ?? null, lastWakeAt: null, napsToday: [] },
         plan: null,
       },
       purpose: extra.purpose ?? "chat",
-      ...(extra.planSent ? { planSent: true } : {}),
       ...(extra.correctionPending ? { correctionPending: true } : {}),
       rows,
       events: new Map(),
@@ -752,17 +756,112 @@ describe("edit_plan_rows (LUL-68)", () => {
     expect(both).toMatchObject({ ok: false, error: expect.stringContaining("remove") });
   });
 
-  it("is not for a new plan: a re-plan needs update_plan first or a pending correction (review 5)", async () => {
-    const edit = { edits: [{ rowId: "feed-2", remove: true }] };
-    const refused = await runTool(draftWith(rowsOf(), { purpose: "plan" }), "edit_plan_rows", edit);
-    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("not for a new plan") });
-    expect(refused).toMatchObject({ error: expect.stringContaining("Send update_plan") });
-    expect(refused.ok ? undefined : toolRuleField(refused.error)).toBe("edits");
-    for (const extra of [{ planSent: true }, { correctionPending: true }]) {
-      const out = await runTool(draftWith(rowsOf(), { purpose: "plan", ...extra }), "edit_plan_rows", edit);
-      expect(out.ok).toBe(true);
+  it("LUL-177: allows Step-1 edit_plan_rows on purpose: 'plan' when a plan exists, while still refusing empty plans or removing all rows", async () => {
+    const edit = {
+      edits: [{ rowId: "feed-2", remove: true }],
+      statusLine: "Morning nap in progress; next nap around 12:15 PM.",
+    };
+    const d = draftWith(rowsOf(), { purpose: "plan" });
+    const ok = await runTool(d, "edit_plan_rows", edit);
+    expect(ok).toMatchObject({ ok: true, result: { saved: true, removed: ["feed-2"] } });
+    expect(d.planChanged).toBe(true);
+    expect(d.statusLine).toBe("Morning nap in progress; next nap around 12:15 PM.");
+    expect(d.rows!.map((r) => r.id)).toEqual(["nap-1", "nap-2", "feed-3"]);
+
+    // Still refuses when there is no plan yet (null or []) — onboarding / first plan.
+    for (const empty of [null, [] as PlanRow[]]) {
+      const refused = await runTool(draftWith(empty, { purpose: "plan" }), "edit_plan_rows", edit);
+      expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("update_plan first") });
+      expect(refused.ok ? undefined : toolRuleField(refused.error)).toBe("edits");
     }
+
+    // Still refuses when edits would remove every row of the plan.
+    const oneRow: PlanRow[] = [rowsOf()[1]!];
+    const allRemoved = await runTool(draftWith(oneRow, { purpose: "plan" }), "edit_plan_rows", edit);
+    expect(allRemoved).toMatchObject({ ok: false, error: expect.stringContaining("remove every row") });
+    expect(allRemoved.ok ? undefined : toolRuleField(allRemoved.error)).toBe("edits");
+
+    // Chat turns continue to work as before.
     expect((await runTool(draftWith(rowsOf()), "edit_plan_rows", edit)).ok).toBe(true);
+  });
+
+  it("LUL-177: allows removing or editing a row with a stale ended sleepEventId (stripping it on edit), while keeping active and unknown sleepEventIds protected", async () => {
+    const staleId = "11111111-1111-4111-8111-111111111111";
+    const endedSleep = {
+      id: staleId,
+      type: "sleep",
+      startAt: new Date(ny("08:57")),
+      endAt: new Date(ny("09:40")),
+      deletedAt: null,
+    };
+    const activeSleep = {
+      id: staleId,
+      type: "sleep",
+      startAt: new Date(ny("08:57")),
+      endAt: null,
+      deletedAt: null,
+    };
+    const deletedEndedSleep = {
+      id: staleId,
+      type: "sleep",
+      startAt: new Date(ny("08:57")),
+      endAt: new Date(ny("09:40")),
+      deletedAt: new Date(ny("09:45")),
+    };
+
+    // Ended sleep: row can be removed.
+    const dRemove = draftWith(rowsOf(), { purpose: "plan", events: [endedSleep] });
+    const removed = await runTool(dRemove, "edit_plan_rows", {
+      edits: [{ rowId: "nap-1", remove: true }],
+    });
+    expect(removed).toMatchObject({ ok: true, result: { saved: true, removed: ["nap-1"] } });
+    expect(dRemove.rows!.map((r) => r.id)).toEqual(["feed-2", "nap-2", "feed-3"]);
+
+    // Ended sleep: row can be edited instead of removed, and its stale sleepEventId is stripped.
+    const dEdit = draftWith(rowsOf(), { purpose: "plan", events: [endedSleep] });
+    const edited = await runTool(dEdit, "edit_plan_rows", {
+      edits: [
+        {
+          rowId: "nap-1",
+          earliest: "2026-12-08T10:15:00-05:00",
+          likely: "2026-12-08T10:30:00-05:00",
+          latest: "2026-12-08T10:45:00-05:00",
+          why: "Re-planned morning nap.",
+        },
+      ],
+    });
+    expect(edited).toMatchObject({ ok: true, result: { saved: true, changed: ["nap-1"] } });
+    const nap1 = dEdit.rows!.find((r) => r.id === "nap-1")!;
+    expect(nap1.likely).toBe(ny("10:30"));
+    expect(nap1.why).toBe("Re-planned morning nap.");
+    expect(nap1.sleepEventId).toBeUndefined();
+    expect("sleepEventId" in nap1).toBe(false);
+
+    // Active open sleep (endAt === null): still protected from both removal and time edits.
+    const activeRemove = await runTool(
+      draftWith(rowsOf(), { purpose: "plan", events: [activeSleep], openSleep: activeSleep }),
+      "edit_plan_rows",
+      { edits: [{ rowId: "nap-1", remove: true }] },
+    );
+    expect(activeRemove).toMatchObject({ ok: false, error: expect.stringContaining("cannot be removed") });
+    const activeMove = await runTool(
+      draftWith(rowsOf(), { purpose: "plan", events: [activeSleep], openSleep: activeSleep }),
+      "edit_plan_rows",
+      { edits: [{ rowId: "nap-1", likely: "2026-12-08T09:10:00-05:00" }] },
+    );
+    expect(activeMove).toMatchObject({ ok: false, error: expect.stringContaining("set_sleep_gradient") });
+
+    // Unknown sleepEventId (events: []) or soft-deleted sleep: remains protected as in-progress.
+    for (const events of [[], [deletedEndedSleep]]) {
+      const unkRemove = await runTool(draftWith(rowsOf(), { purpose: "plan", events }), "edit_plan_rows", {
+        edits: [{ rowId: "nap-1", remove: true }],
+      });
+      expect(unkRemove).toMatchObject({ ok: false, error: expect.stringContaining("cannot be removed") });
+      const unkMove = await runTool(draftWith(rowsOf(), { purpose: "plan", events }), "edit_plan_rows", {
+        edits: [{ rowId: "nap-1", likely: "2026-12-08T09:10:00-05:00" }],
+      });
+      expect(unkMove).toMatchObject({ ok: false, error: expect.stringContaining("set_sleep_gradient") });
+    }
   });
 
   it("ties the sleep in progress first: its row cannot be moved or removed, and loses its put-down zone (review 2)", async () => {

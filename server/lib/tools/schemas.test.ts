@@ -392,4 +392,13 @@ describe("tool arguments", () => {
     expect(ok("get_profile", {})).toBe(true);
     expect(ok("get_profile", { anything: 1 })).toBe(false);
   });
+
+  it("LUL-177: describes edit_plan_rows for small changes to an existing plan and update_plan when shifted or missing", () => {
+    expect(TOOL_DESCRIPTIONS.edit_plan_rows).toContain(
+      "Use it for small changes to the plan as it is now, or to fix the rows a server check " +
+        "names. If the day has shifted, or there is no plan yet, send update_plan with the whole " +
+        "plan.",
+    );
+    expect(TOOL_DESCRIPTIONS.edit_plan_rows).not.toContain("a re-plan sends update_plan first");
+  });
 });
