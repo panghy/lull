@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import React from "react";
@@ -634,5 +635,58 @@ describe("lull.family Apple Watch homepage updates (LUL-161)", () => {
       }
       expect({ file, width, height }).toEqual({ file, width: 410, height: 502 });
     }
+  });
+
+  it("updates front watch-awake.webp alt text for v1.1.2 without mentioning awake duration (LUL-176)", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const html = renderHome();
+    const mainHtml = extractElements(html, "main")[0]!;
+    const watchSection = extractElements(mainHtml, "section").find((sec) =>
+      /\bid="apple-watch"/.test(extractOpeningTag(sec)),
+    );
+    expect(watchSection).toBeDefined();
+
+    const frontWatches = extractDivsMatching(
+      watchSection!,
+      (tag) => /\bclass="[^"]*\blull-watch-front\b/.test(tag),
+    );
+    expect(frontWatches).toHaveLength(1);
+    const frontWatch = frontWatches[0]!;
+    expect(frontWatch).toContain('src="/screenshots/watch-awake.webp"');
+
+    const altMatch = /\balt="([^"]*)"/.exec(frontWatch);
+    expect(altMatch?.[1]).toBe(
+      "Lull Apple Watch home screen showing next nap countdown, Asleep button, and Bottle, Breast, and Diaper quick logging",
+    );
+    expect(frontWatch).not.toMatch(/awake duration/i);
+  });
+
+  it("refreshes watch-awake.webp to a valid 410x502 WebP distinct from the pre-v1.1.2 asset (LUL-176)", () => {
+    const PRE_V1_1_2_WATCH_AWAKE_SHA256 =
+      "83ed0be43e521ccc5f1c7ebe011433c8367e4348006997a460a4cc0c1fc3d49c";
+    const filePath = path.resolve(import.meta.dirname, "../public/screenshots/watch-awake.webp");
+    const buf = fs.readFileSync(filePath);
+
+    expect(buf.length).toBeGreaterThanOrEqual(30);
+    expect(buf.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(buf.subarray(8, 12).toString("ascii")).toBe("WEBP");
+    const chunk = buf.subarray(12, 16).toString("ascii");
+    let width = 0;
+    let height = 0;
+    if (chunk === "VP8 ") {
+      width = buf.readUInt16LE(26) & 0x3fff;
+      height = buf.readUInt16LE(28) & 0x3fff;
+    } else if (chunk === "VP8X") {
+      width = 1 + buf.readUIntLE(24, 3);
+      height = 1 + buf.readUIntLE(27, 3);
+    } else if (chunk === "VP8L") {
+      const bits = buf.readUInt32LE(21);
+      width = (bits & 0x3fff) + 1;
+      height = ((bits >> 14) & 0x3fff) + 1;
+    }
+    expect({ width, height }).toEqual({ width: 410, height: 502 });
+
+    const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+    expect(sha256).not.toBe(PRE_V1_1_2_WATCH_AWAKE_SHA256);
   });
 });
