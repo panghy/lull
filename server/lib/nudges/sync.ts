@@ -17,7 +17,7 @@ import type { Db, Tx } from "../db/client";
 import { baby, family, nudge, plan, type DreamFeedPreference } from "../db/schema";
 import { getDeps, type Deps } from "../deps";
 import { visibleLength, writtenName, type BabyNaming } from "../pronoun";
-import type { QStashClient } from "../qstash";
+import { failureCallbackUrl, type QStashClient } from "../qstash";
 
 import { KIND_RULES, MAX_NAME_IN_ALERT, nudgeCopy } from "./kinds";
 import {
@@ -466,12 +466,21 @@ function overdueActPoint(
  * `again` is set for a nudge that may have had a message before: QStash drops a message whose
  * deduplication id it saw in the last 10 minutes, so the second one needs its own id.
  */
+function failureCallbackFromJobUrl(jobUrl: string): string | undefined {
+  try {
+    return failureCallbackUrl(new URL(jobUrl).origin);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function publishNudges(
   db: Db,
   services: NudgeServices,
   rows: NudgeRecord[],
   again?: Date,
 ): Promise<number> {
+  const failureCallback = failureCallbackFromJobUrl(services.jobUrl);
   const results = await Promise.all(
     rows.map(async (row) => {
       try {
@@ -480,6 +489,7 @@ export async function publishNudges(
           body: JSON.stringify({ nudgeId: row.id, babyId: row.babyId }),
           notBefore: row.fireAt,
           deduplicationId: again ? `nudge-${row.id}-${again.getTime()}` : `nudge-${row.id}`,
+          ...(failureCallback ? { failureCallback } : {}),
         });
         await db.update(nudge).set({ qstashId: messageId }).where(eq(nudge.id, row.id));
         return true;

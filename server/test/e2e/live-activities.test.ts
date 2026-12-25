@@ -324,6 +324,9 @@ describe("Live Activities E2E", () => {
     // Verify QStash scheduled live-activity jobs
     const laMessages = nudges.qstash.scheduled().filter((m) => m.url === `${PUBLIC_BASE_URL}/api/jobs/live-activity`);
     expect(laMessages.length).toBeGreaterThanOrEqual(4);
+    for (const msg of laMessages) {
+      expect(msg.failureCallback).toBe(`${PUBLIC_BASE_URL}/api/jobs/qstash-failure`);
+    }
     const storedJobs = await ctx.db
       .select()
       .from(liveActivityJob)

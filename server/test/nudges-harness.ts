@@ -45,6 +45,7 @@ export interface QStashMessageRecord {
   body: string;
   notBefore: Date;
   deduplicationId: string | null;
+  failureCallback: string | null;
   retries: number;
   state: "scheduled" | "delivered" | "cancelled" | "failed";
   /** One entry per call of our route. */
@@ -152,6 +153,7 @@ function createQStashMock(ctx: ApiTestContext, log: NudgeTestContext["note"]): Q
           body: String(init?.body ?? ""),
           notBefore: new Date(notBefore * 1000),
           deduplicationId,
+          failureCallback: headers.get("upstash-failure-callback"),
           retries: Number(headers.get("upstash-retries") ?? 3),
           state: "scheduled",
           deliveries: [],

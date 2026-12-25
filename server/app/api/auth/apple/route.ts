@@ -4,7 +4,11 @@ import { resolveEntitlement } from "@/lib/billing/entitlement";
 import { isManagedTier } from "@/lib/billing/products";
 import { getDeps } from "@/lib/deps";
 import { json, parse, readJson, route } from "@/lib/http";
+import { clientIp, enforceRateLimit } from "@/lib/rate-limit";
 import { babyJson, deviceJson, familyJson, memberJson } from "@/lib/serialize";
+
+const AUTH_APPLE_LIMIT = 30;
+const AUTH_APPLE_WINDOW_MS = 15 * 60_000;
 
 /**
  * Sign in with Apple. The app sends the identity token Apple gave it. The answer carries the
@@ -14,6 +18,7 @@ import { babyJson, deviceJson, familyJson, memberJson } from "@/lib/serialize";
  * encrypted, to revoke the authorization at delete account. That step never fails a sign-in.
  */
 export const POST = route(async (request) => {
+  enforceRateLimit(`auth:apple:ip:${clientIp(request)}`, AUTH_APPLE_LIMIT, AUTH_APPLE_WINDOW_MS);
   const { identityToken, nonce, authorizationCode, ...input } = parse(
     signInSchema,
     await readJson(request),

@@ -4,6 +4,9 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { Pool } from "pg";
 
 import * as schema from "./schema";
+import { normalizeDatabaseUrl } from "./url.mjs";
+
+export { normalizeDatabaseUrl };
 
 /**
  * The database handle the app code uses. Production backs it with `pg`; tests back it with
@@ -33,7 +36,7 @@ export function getDb(): Db {
     if (!connectionString) throw new DbUnconfiguredError();
 
     const pool = new Pool({
-      connectionString,
+      connectionString: normalizeDatabaseUrl(connectionString),
       max: 5,
       idleTimeoutMillis: 5_000,
       connectionTimeoutMillis: 10_000,
