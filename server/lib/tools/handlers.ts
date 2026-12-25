@@ -89,10 +89,8 @@ export interface TurnDraft {
   modelCanWake: string[];
   /** The model changed the plan with a call that passed the checks. */
   planChanged: boolean;
-  /** The model called update_plan, valid or not. */
+  /** The model called update_plan or edit_plan_rows, valid or not. */
   planAttempted: boolean;
-  /** An update_plan call went through in this turn (edit_plan_rows may then fix its rows). */
-  planSent?: boolean;
   /** The server sent the plan back with a bounds problem; edit_plan_rows may fix it. */
   correctionPending?: boolean;
   statusLine?: string;
@@ -445,7 +443,6 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
   const sorted = [...kept.rows].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
   draft.rows = carryGradients(sorted, draft.rows);
   draft.planChanged = true;
-  draft.planSent = true;
   // Home shows plain text: markdown around the words is taken off (LUL-82).
   if (args.statusLine) draft.statusLine = plainStatusText(args.statusLine) || undefined;
   // A sleep the model ties to the bedtime row is the night's; one it ties to a nap row is not.
@@ -476,28 +473,30 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
 }
 
 /**
- * Changes or removes only the named rows of the working plan (LUL-68). Every other row keeps
- * its object as it is, so a correction never rewrites what was right. The edited rows get the
- * same per-row checks as update_plan; the turn runs the bounds check on the result.
+ * Changes or removes only the named rows of the working plan (LUL-68, LUL-177). Every other row
+ * keeps its object as it is, so a small adjustment or correction never rewrites what was right.
+ * The edited rows get the same per-row checks as update_plan; the turn runs the bounds check on
+ * the result.
  *
- * It fixes a plan, it never makes one: in a re-plan it needs an update_plan earlier in the
- * turn or a correction the server asked for; a chat turn may edit the plan in force.
+ * It edits an existing plan, never makes a first one: it refuses when there is no plan yet or
+ * when edits would remove every row.
  */
 function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolOutcome {
   draft.planAttempted = true;
   if (!draft.rows || draft.rows.length === 0) {
-    // Both refusals start with the field (edits) so the refusal log can name it (LUL-80).
+    // Refusals start with the field (edits) so the refusal log can name it (LUL-80).
     return fail("edits: there is no plan yet to edit. Call update_plan first.");
-  }
-  if (draft.purpose !== "chat" && !draft.planSent && !draft.correctionPending) {
-    return fail(
-      "edits: edit_plan_rows fixes rows of a plan sent in this turn; it is not for a new plan. Send " +
-        "update_plan with the whole plan.",
-    );
   }
   // The sleep in progress is tied to its row first, as update_plan and set_sleep_gradient do:
   // whether a row has started decides what may change.
   const rows = linkOpenSleep(draft.rows, dayOf(draft).openSleep);
+  const endedSleepIds = new Set(
+    eventsOf(draft)
+      .filter((e) => e.type === "sleep" && e.endAt !== null && e.deletedAt === null)
+      .map((e) => e.id),
+  );
+  const isInProgressSleep = (row: PlanRow) =>
+    Boolean(row.sleepEventId && !endedSleepIds.has(row.sleepEventId));
   const now = draft.context.now.getTime();
   const unit = volumeUnitOf(draft.context);
   const hasBottleHistory = hasBottleVolumeHistory(
@@ -525,7 +524,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
       if (changesTime || changesOther) {
         return fail(`${at}: remove takes no other field; send either remove or the new values`);
       }
-      if (row.sleepEventId) {
+      if (isInProgressSleep(row)) {
         return fail(`${at}: ${row.id} is the sleep in progress and cannot be removed`);
       }
       removed.add(row.id);
@@ -536,7 +535,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
         `${at}: nothing to change; set earliest, likely, latest, volumeMl, why or dueNow, or remove`,
       );
     }
-    if (changesTime && row.sleepEventId) {
+    if (changesTime && isInProgressSleep(row)) {
       return fail(
         `${at}: ${row.id} is the sleep in progress: its start is no longer a plan. Say when it ` +
           "should end with set_sleep_gradient.",
@@ -579,6 +578,10 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
       ...(edit.why !== undefined ? { why: edit.why } : {}),
       ...(edit.dueNow === true ? { dueNow: true } : {}),
     };
+    if (next.sleepEventId && endedSleepIds.has(next.sleepEventId)) {
+      const { sleepEventId: _staleSleep, ...withoutStaleSleep } = next;
+      next = withoutStaleSleep;
+    }
     const [earliest, likely, latest] = [next.earliest, next.likely, next.latest].map((t) =>
       Date.parse(t),
     ) as [number, number, number];

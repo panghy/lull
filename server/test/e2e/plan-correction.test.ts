@@ -474,29 +474,231 @@ describe("LUL-68: the bounds check answers in the tool result", () => {
     expect(answer.error).toContain("feed-3 at 12:50 falls inside nap-2");
   });
 
-  it("review 5: a re-plan cannot start with edit_plan_rows: it must send update_plan", async () => {
+  it("LUL-177: Step-1 edit_plan_rows on purpose: 'plan' completes without a repair retry and persists statusLine", async () => {
     const s = scenario();
     const session = await ctx.signInReady();
     ctx.setNow(utc("09:00"));
     ctx.openrouter.script(calls(plan(s.rows(s.fixed)), s.zones, reply("Milo is napping.")));
     await push(session.token, s.events);
 
+    ctx.openrouter.chats.length = 0;
     ctx.setNow(utc("09:05"));
     ctx.openrouter.script(
       calls(
         tool("edit_plan_rows", {
           edits: [{ rowId: "feed-3", earliest: at("11:00"), likely: at("11:10"), latest: at("11:20") }],
+          statusLine: "Milo is napping. Midday feed around 11:10 AM.",
+        }),
+        reply("Moved midday feed to 11:10 AM."),
+      ),
+    );
+    const res = await push(session.token, [event("cue", at("09:04"), { kind: "yawning" })]);
+
+    expect(res.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(ctx.openrouter.pending()).toBe(0);
+    expect(res.body.update.plan.status).toBe("fresh");
+    expect(res.body.update.statusLine).toBe("Milo is napping. Midday feed around 11:10 AM.");
+    const rows = (await request("GET", "/api/plan", { token: session.token })).body.plan.rows as any[];
+    expect(rows.find((r) => r.id === "feed-3").likely).toBe(utc("11:10"));
+    expect((await savedState(session.baby.id)).statusLine).toBe(
+      "Milo is napping. Midday feed around 11:10 AM.",
+    );
+
+    const logged = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id))
+      .orderBy(llmCall.createdAt);
+    expect(logged.at(-1)).toMatchObject({ step: 1, retryReason: null, validation: "ok" });
+  });
+
+  it("LUL-177: Step-1 edit_plan_rows moving a nap 40 minutes later while leaving the next nap untouched triggers bounds correction", async () => {
+    const night = event("sleep", at("19:30", -1), { location: "crib" }, at("07:00"));
+    const bottle = event("feed_bottle", at("07:15"), { milk: "formula", takenMl: 120 });
+    const morningNap = event("sleep", at("08:50"), { location: "crib" }, at("09:30"));
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("10:00"));
+    const initialRows = [
+      row("nap-2", "nap", at("12:25"), at("12:40"), at("12:55"), "Midday nap."),
+      feedRow("feed-3", at("13:25"), at("13:30"), at("13:45"), "After midday nap."),
+      row("nap-3", "nap", at("15:15"), at("15:30"), at("15:45"), "Afternoon nap."),
+      row("bedtime", "bedtime", at("18:45"), at("19:00"), at("19:15"), "Bedtime."),
+      feedRow("feed-n1", at("23:15"), at("23:30"), at("23:59"), "Night feed."),
+    ];
+    ctx.openrouter.script(
+      calls(
+        plan(initialRows, "Next nap around 12:40 PM."),
+        gradient("nap-2", {
+          cueFrom: at("12:30"),
+          idealDown: at("12:40"),
+          mustDownBy: at("12:55"),
+          canWakeFrom: at("13:20"),
+          shouldWakeBy: at("13:40"),
+        }),
+        reply("Midday nap around 12:40 PM."),
+      ),
+    );
+    const seeded = await push(session.token, [night, bottle, morningNap]);
+    expect(seeded.body.update.plan.status).toBe("fresh");
+
+    // Step-1 edit_plan_rows moves nap-2 40 minutes later (12:40 -> 13:20) and leaves feed-3 & nap-3 untouched.
+    // Wake window from 09:30 to 13:20 is 230 min (> 210 min limit) AND feed-3 (13:30) now lands inside nap-2 (13:20–14:00).
+    ctx.openrouter.chats.length = 0;
+    ctx.setNow(utc("10:05"));
+    ctx.openrouter.script(
+      calls(
+        tool("edit_plan_rows", {
+          edits: [{ rowId: "nap-2", earliest: at("13:05"), likely: at("13:20"), latest: at("13:35") }],
+          statusLine: "Midday nap pushed to 1:20 PM.",
+        }),
+        reply("Pushed midday nap to 1:20 PM."),
+      ),
+      calls(
+        tool("edit_plan_rows", {
+          edits: [
+            { rowId: "nap-2", earliest: at("12:40"), likely: at("12:55"), latest: at("13:10") },
+            { rowId: "feed-3", earliest: at("13:45"), likely: at("14:00"), latest: at("14:15") },
+          ],
+          statusLine: "Midday nap around 12:55 PM; feed at 2:00 PM.",
         }),
       ),
-      calls(reply("No change.")),
     );
-    await push(session.token, [event("cue", at("09:04"), { kind: "yawning" })]);
+    const res = await push(session.token, [event("cue", at("10:04"), { kind: "rubbing_eyes" })]);
 
-    const answer = JSON.parse(toolResult(ctx.openrouter.chats.at(-1)!, "edit_plan_rows")!);
-    expect(answer.error).toMatch(/not for a new plan/);
-    expect(answer.error).toMatch(/send update_plan/i);
-    const rows = (await request("GET", "/api/plan", { token: session.token })).body.plan.rows as any[];
-    expect(rows.find((r) => r.id === "feed-3").likely).toBe(utc("11:30"));
+    expect(res.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.pending()).toBe(0);
+    const check = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "edit_plan_rows")!);
+    expect(check).toMatchObject({ saved: true, check: "failed" });
+    expect(check.error).toContain("nap-2");
+    expect(check.error).toContain("feed-3");
+    expect(res.body.update.plan.status).toBe("fresh");
+    expect(res.body.update.statusLine).toBe("Midday nap around 12:55 PM; feed at 2:00 PM.");
+    const savedRows = res.body.update.plan.rows as any[];
+    expect(savedRows.find((r) => r.id === "nap-2").likely).toBe(utc("12:55"));
+    expect(savedRows.find((r) => r.id === "feed-3").likely).toBe(utc("14:00"));
+    expect(savedRows.find((r) => r.id === "nap-3").likely).toBe(utc("15:30"));
+
+    const logged = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id))
+      .orderBy(llmCall.createdAt);
+    const turnCalls = logged.slice(-2);
+    expect(turnCalls.map((c) => [c.step, c.retryReason])).toEqual([
+      [1, null],
+      [2, "bounds"],
+    ]);
+    expect(turnCalls[0]!.validation).toContain("bounds:");
+    expect(turnCalls[0]!.validation).toContain("wake_window");
+    expect(turnCalls[0]!.validation).toContain("feed_inside_nap");
+    expect(turnCalls[0]!.validation).not.toContain("repair");
+  });
+
+  it("LUL-177: Step-1 edit_plan_rows on purpose: 'plan' runs end-of-step missing-feed check", async () => {
+    const night = event("sleep", at("19:30", -1), { location: "crib" }, at("07:00"));
+    const bottle = event("feed_bottle", at("07:15"), { milk: "formula", takenMl: 120 });
+    const nap = event("sleep", at("08:57"), { location: "crib" });
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("09:00"));
+    const initialRows = [
+      row("nap-1", "nap", at("08:45"), at("08:57"), at("09:15"), "Morning nap.", {
+        sleepEventId: nap.id,
+      }),
+      feedRow("feed-2", at("09:40"), at("09:45"), at("10:00"), "Feed when he wakes."),
+      row("nap-2", "nap", at("11:50"), at("12:15"), at("12:30"), "Midday nap."),
+      row("nap-3", "nap", at("15:15"), at("15:30"), at("15:45"), "Afternoon nap."),
+      row("bedtime", "bedtime", at("18:45"), at("19:00"), at("19:15"), "Bedtime."),
+    ];
+    const zones = gradient("nap-1", {
+      sleepEventId: nap.id,
+      canWakeFrom: at("09:40"),
+      mustWakeBy: at("10:30"),
+    });
+    ctx.openrouter.script(calls(plan(initialRows, "Milo is napping."), zones, reply("Milo is napping.")));
+    const seeded = await push(session.token, [night, bottle, nap]);
+    expect(seeded.body.update.plan.status).toBe("fresh");
+
+    ctx.openrouter.chats.length = 0;
+    ctx.setNow(utc("09:05"));
+    ctx.openrouter.script(
+      calls(
+        tool("edit_plan_rows", {
+          edits: [{ rowId: "feed-2", remove: true }],
+          statusLine: "Milo is napping.",
+        }),
+        reply("Removed feed."),
+      ),
+      calls(plan(initialRows, "Milo is napping. Feed around 9:45 AM.")),
+    );
+    const res = await push(session.token, [event("cue", at("09:04"), { kind: "yawning" })]);
+
+    expect(res.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const check = JSON.parse(toolResult(ctx.openrouter.chats[1]!, "edit_plan_rows")!);
+    expect(check).toMatchObject({ saved: true, check: "failed" });
+    expect(check.error).toMatch(/no predicted milk feed/i);
+    expect(res.body.update.plan.status).toBe("fresh");
+    expect(res.body.update.plan.rows.map((r: { id: string }) => r.id)).toContain("feed-2");
+    expect(res.body.update.statusLine).toBe("Milo is napping. Feed around 9:45 AM.");
+
+    const logged = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id))
+      .orderBy(llmCall.createdAt);
+    expect(logged.slice(-2).map((c) => [c.step, c.retryReason])).toEqual([
+      [1, null],
+      [2, "bounds"],
+    ]);
+    expect(logged.at(-2)!.validation).toBe("bounds: missing_feeds");
+  });
+
+  it("LUL-177: malformed Step-1 edit_plan_rows marks planAttempted consistently and triggers shifted fallback", async () => {
+    const night = event("sleep", at("19:30", -1), { location: "crib" }, at("07:00"));
+    const nap1 = event("sleep", at("09:00"), { location: "crib" }, at("09:45"));
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    const initialRows = [
+      row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), "Midday nap."),
+      row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+      row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+    ];
+    ctx.openrouter.script(
+      calls(
+        plan(initialRows, "Next nap around 12:45 PM."),
+        gradient("nap-2", { idealDown: at("12:40"), mustDownBy: at("13:00") }),
+        reply("Next nap around 12:45 PM."),
+      ),
+    );
+    const first = await push(session.token, [night, nap1]);
+    expect(first.body.update.plan.status).toBe("fresh");
+
+    // He falls asleep at 12:57 (17 min after 12:40 idealDown). The model sends schema-invalid
+    // edit_plan_rows ({ edits: [] }) twice so parseArguments rejects it before editPlanRows runs.
+    ctx.openrouter.chats.length = 0;
+    ctx.setNow(utc("12:57"));
+    const malformed = tool("edit_plan_rows", { edits: [] });
+    ctx.openrouter.script(calls(malformed), calls(malformed), calls(reply("Could not update.")));
+    const nap2 = event("sleep", at("12:57"), { location: "crib" });
+    const second = await push(session.token, [nap2]);
+
+    expect(second.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(3);
+    expect(second.body.update.plan.status).toBe("shifted");
+    const savedNap2 = second.body.update.plan.rows.find((r: { id: string }) => r.id === "nap-2");
+    expect(savedNap2).toMatchObject({ likely: utc("13:02"), sleepEventId: nap2.id });
+    const logged = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id))
+      .orderBy(llmCall.createdAt);
+    expect(logged.slice(-3).map((c) => c.validation)).toEqual([
+      "edit_plan_rows: repair",
+      "edit_plan_rows: dropped",
+      "ok",
+    ]);
   });
 
   const card = tool("show_decision", {
