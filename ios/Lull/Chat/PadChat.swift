@@ -1,4 +1,139 @@
 import SwiftUI
+import UIKit
+
+/// LUL-157: pure classifier for iPadOS's minimized residual keyboard strip (e.g. the 81 pt full-width frame
+/// iPadOS 27 posts after Hide Keyboard while keeping the composer as first responder, which leaves SwiftUI's
+/// default keyboard safe area stuck ~61 pt above the home indicator).
+nonisolated enum PadMinimizedKeyboard {
+    static let maxMinimizedHeight: CGFloat = 120
+    static let minVisibleHeight: CGFloat = 0.5
+
+    enum Event: Sendable, Equatable {
+        case willShow
+        case willChangeFrame
+        case willHide
+    }
+
+    static func isMinimized(
+        keyboardFrameInWindow: CGRect,
+        windowBounds: CGRect,
+        event: Event
+    ) -> Bool {
+        guard event != .willHide else { return false }
+        guard !windowBounds.isNull, !windowBounds.isEmpty,
+              !keyboardFrameInWindow.isNull, !keyboardFrameInWindow.isEmpty
+        else {
+            return false
+        }
+        let overlap = keyboardFrameInWindow.intersection(windowBounds)
+        return !overlap.isNull
+            && overlap.height > minVisibleHeight
+            && overlap.height <= maxMinimizedHeight
+    }
+}
+
+/// Holds a weak reference to the owning `UIWindow` for multi-window / Stage Manager iPad coordinate conversion.
+private final class PadWindowBox {
+    weak var window: UIWindow?
+}
+
+private struct PadWindowAnchor: UIViewRepresentable {
+    let box: PadWindowBox
+
+    final class AnchorView: UIView {
+        weak var box: PadWindowBox?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            box?.window = window
+        }
+    }
+
+    func makeUIView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.backgroundColor = .clear
+        view.box = box
+        box.window = view.window
+        return view
+    }
+
+    func updateUIView(_ view: AnchorView, context: Context) {
+        view.box = box
+        if let window = view.window { box.window = window }
+    }
+}
+
+/// LUL-157: iPad-only Chat column modifier. Keeps SwiftUI's native keyboard avoidance whenever the full software
+/// keyboard is up, and ignores `.keyboard` safe area ONLY while UIKit reports the minimized residual strip.
+/// Pass-through on iPhone so compact / Duo behavior is completely unchanged.
+private struct PadChatKeyboardAvoidance: ViewModifier {
+    let enabled: Bool
+    @State private var minimized = false
+    @State private var windowBox = PadWindowBox()
+    @Environment(\.tabActive) private var tabActive
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content
+                .background {
+                    PadWindowAnchor(box: windowBox)
+                        .allowsHitTesting(false)
+                }
+                .ignoresSafeArea(minimized ? .keyboard : [])
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                    handle(note, event: .willChangeFrame)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                    handle(note, event: .willShow)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+                    handle(note, event: .willHide)
+                }
+                .onChange(of: tabActive) { _, active in
+                    if !active { setMinimized(false) }
+                }
+        } else {
+            content
+        }
+    }
+
+    private var resolvedWindow: UIWindow? {
+        windowBox.window ?? UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first
+    }
+
+    private func handle(_ notification: Notification, event: PadMinimizedKeyboard.Event) {
+        guard tabActive else { return }
+        guard event != .willHide else {
+            setMinimized(false)
+            return
+        }
+        guard let screenFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let window = resolvedWindow
+        else {
+            setMinimized(false)
+            return
+        }
+        let frameInWindow = window.convert(screenFrame, from: nil)
+        let next = PadMinimizedKeyboard.isMinimized(
+            keyboardFrameInWindow: frameInWindow,
+            windowBounds: window.bounds,
+            event: event
+        )
+        setMinimized(next)
+    }
+
+    private func setMinimized(_ next: Bool) {
+        guard next != minimized else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            minimized = next
+        }
+    }
+}
 
 /// Chat on the iPad: the conversation in a column, and in wide landscape a Today-at-a-glance panel beside it (a small ring, the status and
 /// the actions). On the iPhone it is the plain page.
@@ -15,7 +150,10 @@ struct PadChatPage<Chat: View>: View {
         // The conversation is one view in one place in every layout (the glance panel comes and goes beside it), so a draft survives a rotation.
         let layout = PadChat.layout(mode)
         HStack(spacing: 0) {
-            chat().frame(maxWidth: .infinity)
+            // LUL-157: on iPad, keep native keyboard avoidance for the real keyboard and ignore `.keyboard` only for the minimized residual strip.
+            chat()
+                .frame(maxWidth: .infinity)
+                .modifier(PadChatKeyboardAvoidance(enabled: UIDevice.current.userInterfaceIdiom == .pad))
             if layout == .columnWithGlance {
                 // LUL-155: keep the divider and Today-at-a-glance pinned to the full window height while only the Chat column avoids the keyboard.
                 Rectangle().fill(Theme.line).frame(width: 1)
