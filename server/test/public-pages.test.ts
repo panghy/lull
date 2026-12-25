@@ -383,6 +383,162 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).not.toContain("invite up to 6 caregivers");
   });
 
+  it("renders refreshed /support FAQ with 8 anchored cards, shared metadata description, and App Store compliance (LUL-180)", () => {
+    const expectedDescription =
+      "Help with Lull on iPhone, iPad, and Apple Watch: setup, subscriptions, billing grace periods, caregiver sharing, Live Activities, and account management.";
+    expect(expectedDescription.length).toBe(153);
+
+    // Shared SUPPORT_DESCRIPTION across metadata, OpenGraph, and Twitter; canonical kept; no FAQPage JSON-LD.
+    expect(supportMetadata.description).toBe(expectedDescription);
+    expect((supportMetadata.openGraph as Record<string, unknown> | undefined)?.description).toBe(
+      expectedDescription,
+    );
+    expect((supportMetadata.twitter as Record<string, unknown> | undefined)?.description).toBe(
+      expectedDescription,
+    );
+    expect(supportMetadata.alternates?.canonical).toBe("/support");
+
+    const source = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../app/support/page.tsx"),
+      "utf8",
+    );
+    expect(source).toContain("const SUPPORT_DESCRIPTION =");
+    expect(source).not.toContain("FAQPage");
+    expect(source).not.toContain("application/ld+json");
+
+    const html = render(SupportPage);
+    expect(html).not.toContain("FAQPage");
+    expect(html).not.toContain("application/ld+json");
+
+    // Extract main section and verify exact 8 stable card IDs in locked order.
+    const mainMatch = html.match(/<main>([\s\S]*?)<\/main>/);
+    expect(mainMatch?.[1]).toBeTruthy();
+    const mainHtml = mainMatch?.[1] ?? "";
+
+    const cardIds = Array.from(mainHtml.matchAll(/<div\s+id="([^"]+)"/g), (m) => m[1] ?? "");
+    expect(cardIds).toEqual([
+      "apple-watch",
+      "subscription",
+      "restore",
+      "billing",
+      "caregivers",
+      "notifications",
+      "byok",
+      "delete-account",
+    ]);
+
+    const decodeEntities = (value: string) =>
+      value
+        .replace(/&amp;/g, "&")
+        .replace(/&#x27;|&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">");
+
+    const h2Texts = Array.from(mainHtml.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g), (m) =>
+      decodeEntities((m[1] ?? "").replace(/<[^>]+>/g, "").trim()),
+    );
+    expect(h2Texts).toEqual([
+      "Apple Watch app & complications",
+      "Manage or cancel a subscription",
+      "Restore Purchases",
+      "Payment issues, grace periods & free mode",
+      "Share Lull with caregivers",
+      "Live Activities & reminders",
+      "Using your own OpenRouter key (optional BYOK)",
+      "Delete your account",
+      "Medical questions",
+    ]);
+
+    const mainText = decodeEntities(mainHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+
+    // Header & footer intact.
+    expect(html).toContain('href="mailto:hello@lull.family"');
+    expect(mainText).toContain("Medical questions");
+    expect(mainText).toContain("Lull is a sleep planning and tracking tool, not medical advice.");
+
+    // Card 1: Apple Watch app & complications
+    expect(mainText).toContain("watchOS 26 or later");
+    expect(mainText).toContain("Automatic App Install");
+    expect(mainText).toContain("Available Apps → Lull");
+    expect(mainText).toContain("circular, corner, or rectangular");
+    expect(mainText).toContain("Smart Stack");
+    expect(mainText).toContain("Always-On ring");
+    expect(mainText).toContain("latest version");
+
+    // Card 2: Manage or cancel a subscription
+    expect(mainText).toContain("Settings → Subscription → Manage Subscription");
+    expect(mainText).toContain("iOS Settings → Apple Account → Subscriptions");
+    expect(mainText).toContain("end of your current billing period");
+    expect(mainText).toContain("manual logging stays free forever");
+
+    // Card 3: Restore Purchases
+    expect(mainText).toContain("family owner can open Settings → Subscription and tap Restore Purchases");
+    expect(mainText).toContain(
+      "Invited caregivers do not need to restore — they inherit the family's plan automatically.",
+    );
+
+    // Card 4: Payment issues, grace periods & free mode
+    expect(mainText).toContain("16-day Billing Grace Period");
+    expect(mainText).toContain("tap Update on the banner");
+    expect(mainText).toContain("7-day grace period");
+    expect(mainText).toContain(
+      "manual logging, full history, past chats, and caregiver sync remain free forever",
+    );
+    expect(html).toContain('href="https://reportaproblem.apple.com"');
+
+    // Card 5: Share Lull with caregivers
+    expect(mainText).toContain("One Lull subscription covers up to 6 caregivers total in the same family");
+    expect(mainText).toContain("Apple Family Sharing is not needed");
+    expect(mainText).toContain("Settings → Caregivers → Add a caregiver");
+    expect(mainText).toContain("QR code or share link");
+    expect(mainText).toContain("single-use and valid for 24 hours");
+
+    // Card 6: Live Activities & reminders
+    expect(mainText).toContain("Lock Screen / Dynamic Island");
+    expect(mainText).toContain("Settings → Notifications");
+    expect(mainText).toContain("Live Activities toggle");
+    expect(mainText).toContain("Off in iOS Settings");
+    expect(mainText).toContain("Open Settings");
+
+    // Card 7: Using your own OpenRouter key (optional BYOK)
+    expect(mainText).toContain("Settings → Model & key");
+    expect(mainText).toContain("Settings → Subscription → Use my own OpenRouter key");
+    expect(mainText).toContain("encrypted on Lull's server and never stored on your phone");
+    expect(mainText).toContain("OpenRouter privacy settings");
+    expect(mainText).toContain("zero-data-retention");
+    expect(mainText).toContain("Switch back to Lull's included AI");
+    expect(mainText).toContain("permanently deletes your saved key");
+
+    // Card 8: Delete your account
+    expect(mainText).toContain("Settings → Account → Delete account");
+    expect(mainText).toContain("Deleting your account does not cancel an Apple subscription");
+
+    // Negative guards: zero CSV import / competitor import mentions.
+    expect(mainText).not.toMatch(/\bcsv\b|napper|huckleberry/i);
+
+    // Negative guards: zero raw model IDs or vendor names.
+    expect(mainText).not.toMatch(
+      /claude|anthropic|openai|gpt-|gemini|haiku|sonnet|opus|deepseek|llama|mistral|qwen/i,
+    );
+    expect(mainText).not.toMatch(/\b(?:anthropic|openai|google|meta-llama|deepseek|mistralai|x-ai)\//i);
+
+    // Guideline 3.1.1 neutrality: zero external OpenRouter or non-Apple payment/credit-purchase links.
+    expect(html).not.toMatch(/openrouter\.ai/i);
+    expect(mainText).not.toMatch(
+      /\b(?:buy|purchase|add)\s+credits\b|\btop\s+up\b|stripe\.com|billing portal/i,
+    );
+    const externalHrefs = Array.from(html.matchAll(/href="(https?:\/\/[^"]+)"/g), (m) => m[1] ?? "");
+    const allowedExternalHrefs = new Set([
+      "https://github.com/panghy/lull",
+      "https://reportaproblem.apple.com",
+      APP_STORE_URL,
+    ]);
+    for (const href of externalHrefs) {
+      expect(allowedExternalHrefs.has(href)).toBe(true);
+    }
+  });
+
   it("configures root Smart App Banner, SEO metadata, viewport themeColor, and per-route canonicals", () => {
     delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
     const rootMetadata = generateMetadata();
