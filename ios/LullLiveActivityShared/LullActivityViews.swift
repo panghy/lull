@@ -483,17 +483,40 @@ struct LullWatchCard: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if p.clock != .none {
-                LullActivityClockText(
-                    clock: p.clock,
-                    countdownFrom: p.track.lowerBound,
-                    countUpStyle: Self.clockCountUpStyle(for: p)
-                )
+                clockView
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var clockView: some View {
+        if let suffix = Self.clockSuffix(for: p), case .countUp(let from) = p.clock {
+            VStack(alignment: .trailing, spacing: 1) {
+                Fmt.digitalElapsedText(since: from)
                     .font(LullActivityFont.display(Self.timerSize, Self.timerWeight, relativeTo: .title2))
+                    .monospacedDigit()
                     .foregroundStyle(p.clockColor)
                     .multilineTextAlignment(.trailing)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(Self.timerMinScale)
+                Text(suffix)
+                    .font(Self.sublineFont)
+                    .foregroundStyle(p.clockColor)
+                    .lineLimit(1)
+                    .fixedSize()
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+        } else {
+            LullActivityClockText(
+                clock: p.clock,
+                countdownFrom: p.track.lowerBound,
+                countUpStyle: Self.clockCountUpStyle(for: p)
+            )
+            .font(LullActivityFont.display(Self.timerSize, Self.timerWeight, relativeTo: .title2))
+            .foregroundStyle(p.clockColor)
+            .multilineTextAlignment(.trailing)
+            .lineLimit(1).minimumScaleFactor(Self.timerMinScale)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
     }
 }
@@ -504,6 +527,15 @@ extension LullWatchCard {
     /// `LUL-138` past-must-wake (`clockSuffix == "late"`) and countdowns stay digital `m:ss`.
     nonisolated static func clockCountUpStyle(for p: LullActivityPresentation) -> LullActivityClockText.CountUpStyle {
         p.usesMinutesOnlyClock ? .compactMinutesOnly : .digital
+    }
+
+    /// LUL-168: bounded minimum scale for Smart Stack timers so `h:mm:ss` rollovers scale cleanly inside the right half without ellipsis or left bleed.
+    nonisolated static let timerMinScale: CGFloat = 0.6
+
+    /// LUL-168: Smart Stack late suffix, matching LUL-138 (`LullActivityPresentation.clockSuffix`) for live count-up timers past must-wake.
+    nonisolated static func clockSuffix(for p: LullActivityPresentation) -> String? {
+        guard case .countUp = p.clock else { return nil }
+        return p.clockSuffix
     }
 
     /// LUL-116: drops a bottle/dream-feed amount segment (`"~120 ml"`, `"~4 oz"`) from a Smart Stack subline while preserving
