@@ -267,11 +267,15 @@ end
 def run_altool_upload_with_resume_recovery
   captured = nil
   begin
-    AscSigningHelpers.with_captured_ui_output do |lines|
-      captured = lines
-      yield
+    AscSigningHelpers.with_space_free_tmpdir do
+      AscSigningHelpers.with_captured_ui_output do |lines|
+        captured = lines
+        yield
+      end
     end
     false
+  rescue AscSigningHelpers::Error => e
+    UI.user_error!(e.message)
   rescue => e
     altool_lines = (captured || []).select { |l| l.include?("[altool]") }
     combined = (altool_lines + [e.message.to_s]).join("\n")

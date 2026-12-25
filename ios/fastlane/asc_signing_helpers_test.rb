@@ -708,4 +708,201 @@ class AscSigningHelpersTest < Minitest::Test
     ipa = write_stored_zip(File.join(@dir, "Lull-bplist.ipa"), [["Payload/Lull.app/Info.plist", bplist]])
     assert_equal({ app_version: "1.0", build_number: "2612161122" }, AscSigningHelpers.ipa_bundle_versions(ipa))
   end
+
+  # --- LUL-178: with_space_free_tmpdir ---
+
+  def with_temp_space_free_root
+    root = Dir.mktmpdir("lull-tmpdir-test-", "/tmp")
+    yield root
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  def test_with_space_free_tmpdir_sets_scratch_dir_under_darwin_tmp_dir_restores_and_cleans_up
+    with_temp_space_free_root do |root|
+      darwin_dir = File.join(root, "darwin-t")
+      FileUtils.mkdir_p(darwin_dir)
+
+      original_tmpdir = "/var/tmp/My Workspace/tmp with spaces"
+      env = { "TMPDIR" => original_tmpdir }
+      seen_tmpdir = nil
+      yielded_tmpdir = nil
+
+      result = AscSigningHelpers.with_space_free_tmpdir(env: env, darwin_tmp_dir: "#{darwin_dir}/\n") do |dir|
+        yielded_tmpdir = dir
+        seen_tmpdir = env["TMPDIR"]
+        assert_equal seen_tmpdir, yielded_tmpdir
+        assert Dir.exist?(seen_tmpdir)
+        refute_match(/\s/, seen_tmpdir)
+        assert_equal File.realpath(darwin_dir), File.realpath(File.dirname(seen_tmpdir))
+        assert File.basename(seen_tmpdir).start_with?("lull-altool-")
+        :upload_ok
+      end
+
+      assert_equal :upload_ok, result
+      assert_equal original_tmpdir, env["TMPDIR"]
+      refute Dir.exist?(seen_tmpdir)
+    end
+  end
+
+  def test_with_space_free_tmpdir_restores_and_cleans_up_when_block_raises
+    with_temp_space_free_root do |root|
+      darwin_dir = File.join(root, "darwin-t")
+      FileUtils.mkdir_p(darwin_dir)
+
+      original_tmpdir = "/var/folders/with space/T"
+      env = { "TMPDIR" => original_tmpdir }
+      seen_tmpdir = nil
+
+      err = assert_raises(RuntimeError) do
+        AscSigningHelpers.with_space_free_tmpdir(env: env, darwin_tmp_dir: darwin_dir) do
+          seen_tmpdir = env["TMPDIR"]
+          assert Dir.exist?(seen_tmpdir)
+          refute_match(/\s/, seen_tmpdir)
+          raise "altool upload failed"
+        end
+      end
+
+      assert_equal "altool upload failed", err.message
+      assert_equal original_tmpdir, env["TMPDIR"]
+      refute Dir.exist?(seen_tmpdir)
+    end
+  end
+
+  def test_with_space_free_tmpdir_deletes_tmpdir_key_when_originally_unset
+    with_temp_space_free_root do |root|
+      darwin_dir = File.join(root, "darwin-t")
+      FileUtils.mkdir_p(darwin_dir)
+
+      env = {}
+      seen_tmpdir = nil
+
+      AscSigningHelpers.with_space_free_tmpdir(env: env, darwin_tmp_dir: darwin_dir) do
+        seen_tmpdir = env["TMPDIR"]
+        assert Dir.exist?(seen_tmpdir)
+        refute_match(/\s/, seen_tmpdir)
+      end
+
+      refute env.key?("TMPDIR")
+      refute Dir.exist?(seen_tmpdir)
+
+      env_raise = {}
+      seen_on_raise = nil
+      assert_raises(RuntimeError) do
+        AscSigningHelpers.with_space_free_tmpdir(env: env_raise, darwin_tmp_dir: darwin_dir) do
+          seen_on_raise = env_raise["TMPDIR"]
+          assert Dir.exist?(seen_on_raise)
+          raise "boom"
+        end
+      end
+
+      refute env_raise.key?("TMPDIR")
+      refute Dir.exist?(seen_on_raise)
+    end
+  end
+
+  def test_with_space_free_tmpdir_uses_getconf_runner_and_falls_back_cleanly
+    with_temp_space_free_root do |root|
+      darwin_dir = File.join(root, "darwin-t")
+      fallback_dir = File.join(root, "fallback-t")
+      spaced_dir = File.join(root, "has spaces")
+      FileUtils.mkdir_p(darwin_dir)
+      FileUtils.mkdir_p(fallback_dir)
+      FileUtils.mkdir_p(spaced_dir)
+
+      ok_status = Object.new.tap { |s| s.define_singleton_method(:success?) { true } }
+      fail_status = Object.new.tap { |s| s.define_singleton_method(:success?) { false } }
+
+      # 1. Uses getconf DARWIN_USER_TEMP_DIR output when valid and space-free.
+      calls = []
+      env = { "TMPDIR" => spaced_dir }
+      seen_from_getconf = nil
+      AscSigningHelpers.with_space_free_tmpdir(
+        env: env,
+        fallback_dir: fallback_dir,
+        command_runner: ->(*cmd) { calls << cmd; ["#{darwin_dir}/\n", "", ok_status] }
+      ) do
+        seen_from_getconf = env["TMPDIR"]
+        assert_equal File.realpath(darwin_dir), File.realpath(File.dirname(seen_from_getconf))
+        refute_match(/\s/, seen_from_getconf)
+      end
+      assert_equal [["getconf", "DARWIN_USER_TEMP_DIR"]], calls
+      assert_equal spaced_dir, env["TMPDIR"]
+      refute Dir.exist?(seen_from_getconf)
+
+      # 2. Falls back to space-free fallback_dir when getconf fails, is empty, raises ENOENT, or returns a path with spaces.
+      fallback_runners = [
+        ->(*_cmd) { ["", "getconf: Unrecognized variable", fail_status] },
+        ->(*_cmd) { ["   \n", "", ok_status] },
+        ->(*_cmd) { raise Errno::ENOENT, "No such file or directory - getconf" },
+        ->(*_cmd) { ["#{spaced_dir}\n", "", ok_status] },
+        ->(*_cmd) { [File.join(root, "does-not-exist"), "", ok_status] }
+      ]
+
+      fallback_runners.each do |runner|
+        env_fb = { "TMPDIR" => spaced_dir }
+        seen_fb = nil
+        AscSigningHelpers.with_space_free_tmpdir(
+          env: env_fb,
+          fallback_dir: fallback_dir,
+          command_runner: runner
+        ) do
+          seen_fb = env_fb["TMPDIR"]
+          assert Dir.exist?(seen_fb)
+          refute_match(/\s/, seen_fb)
+          assert_equal File.realpath(fallback_dir), File.realpath(File.dirname(seen_fb))
+        end
+        assert_equal spaced_dir, env_fb["TMPDIR"]
+        refute Dir.exist?(seen_fb)
+      end
+
+      # 3. Raises a clear AscSigningHelpers::Error instead of passing a space-containing TMPDIR when both primary and fallback fail.
+      env_err = { "TMPDIR" => spaced_dir }
+      err = assert_raises(AscSigningHelpers::Error) do
+        AscSigningHelpers.with_space_free_tmpdir(
+          env: env_err,
+          fallback_dir: spaced_dir,
+          command_runner: ->(*_cmd) { ["#{spaced_dir}\n", "", ok_status] }
+        ) do
+          flunk "block must not execute when no space-free temp dir is available"
+        end
+      end
+      assert_includes err.message, "space-free"
+      assert_equal spaced_dir, env_err["TMPDIR"]
+
+      # 4. Rejects a whitespace-containing prefix, cleans up any created scratch dir, and leaves TMPDIR untouched.
+      env_bad_prefix = { "TMPDIR" => spaced_dir }
+      before_entries = Dir.children(darwin_dir).sort
+      assert_raises(AscSigningHelpers::Error) do
+        AscSigningHelpers.with_space_free_tmpdir(
+          env: env_bad_prefix,
+          darwin_tmp_dir: darwin_dir,
+          prefix: "lull bad prefix-"
+        ) do
+          flunk "block must not execute when scratch dir contains whitespace"
+        end
+      end
+      assert_equal spaced_dir, env_bad_prefix["TMPDIR"]
+      assert_equal before_entries, Dir.children(darwin_dir).sort
+    end
+  end
+
+  def test_fastfile_run_altool_upload_with_resume_recovery_uses_space_free_tmpdir
+    fastfile = File.read(File.expand_path("Fastfile", __dir__))
+
+    helper_match = fastfile.match(/^def run_altool_upload_with_resume_recovery\b(.*?)^end$/m)
+    assert helper_match, "Fastfile must define run_altool_upload_with_resume_recovery"
+    helper_body = helper_match[1]
+    assert_includes helper_body, "AscSigningHelpers.with_space_free_tmpdir"
+    assert_includes helper_body, "AscSigningHelpers.with_captured_ui_output"
+    assert_includes helper_body, "AscSigningHelpers.harmless_altool_resume_error?"
+
+    beta_match = fastfile.match(/^  lane :beta\b(.*?)^  end$/m)
+    assert beta_match, "Fastfile must define lane :beta"
+    assert_includes beta_match[1], "run_altool_upload_with_resume_recovery"
+
+    release_match = fastfile.match(/^  lane :release\b(.*?)^  end$/m)
+    assert release_match, "Fastfile must define lane :release"
+    assert_includes release_match[1], "run_altool_upload_with_resume_recovery"
+  end
 end

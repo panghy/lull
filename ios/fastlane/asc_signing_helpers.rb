@@ -14,6 +14,7 @@ module AscSigningHelpers
   DEFAULT_JSON_PATH = File.join(Dir.home, ".appstoreconnect", "fastlane_api_key.json")
   BASE_ARGS = "-allowProvisioningUpdates".freeze
   SYSTEM_RSYNC_PATH = "/usr/bin/rsync".freeze
+  FALLBACK_SPACE_FREE_TMPDIR = "/tmp".freeze
   ALTOOL_RESUME_KEY = "CDUploaderStateInfoResumeFilePath".freeze
   ALTOOL_UPLOAD_SUCCEEDED_REGEX = /UPLOAD SUCCEEDED/i
   ALTOOL_ERROR_LINE_REGEX = Regexp.union(
@@ -251,6 +252,107 @@ module AscSigningHelpers
         env.delete("PATH")
       end
       FileUtils.rm_rf(shim_dir) if shim_dir
+    end
+  end
+
+  def normalize_dir_path(path)
+    return nil if path.nil?
+    trimmed = path.to_s.strip
+    return nil if trimmed.empty?
+    stripped = trimmed.sub(%r{/+\z}, "")
+    stripped.empty? ? "/" : stripped
+  end
+
+  def usable_space_free_dir?(path)
+    candidate = normalize_dir_path(path)
+    return false if candidate.nil? || candidate.match?(/\s/)
+    return false unless File.directory?(candidate) && File.writable?(candidate)
+
+    begin
+      !File.realpath(candidate).match?(/\s/)
+    rescue SystemCallError
+      false
+    end
+  end
+
+  def read_darwin_user_temp_dir(command_runner: nil)
+    runner = command_runner || Open3.method(:capture3)
+    stdout, _stderr, status = runner.call("getconf", "DARWIN_USER_TEMP_DIR")
+    return nil unless status && status.respond_to?(:success?) && status.success?
+
+    normalize_dir_path(stdout)
+  rescue SystemCallError
+    nil
+  end
+
+  def resolve_space_free_tmpdir_base(
+    darwin_tmp_dir: nil,
+    fallback_dir: FALLBACK_SPACE_FREE_TMPDIR,
+    command_runner: nil
+  )
+    primary = if darwin_tmp_dir.nil?
+                read_darwin_user_temp_dir(command_runner: command_runner)
+              else
+                normalize_dir_path(darwin_tmp_dir)
+              end
+    return primary if usable_space_free_dir?(primary)
+
+    fallback = normalize_dir_path(fallback_dir)
+    return fallback if usable_space_free_dir?(fallback)
+
+    raise Error,
+          "Unable to resolve a writable space-free temp directory for altool upload " \
+          "(darwin_tmp_dir=#{primary.inspect}, fallback_dir=#{fallback.inspect})"
+  end
+
+  # Runs a block (e.g. altool upload) with TMPDIR pointed at a fresh space-free scratch directory
+  # under DARWIN_USER_TEMP_DIR (falling back to /tmp), restoring TMPDIR and deleting the scratch
+  # directory on exit even if the block raises.
+  def with_space_free_tmpdir(
+    env: ENV,
+    darwin_tmp_dir: nil,
+    prefix: "lull-altool-",
+    fallback_dir: FALLBACK_SPACE_FREE_TMPDIR,
+    command_runner: nil
+  )
+    if prefix.to_s.match?(/\s/)
+      raise Error, "altool temp dir prefix must not contain whitespace: #{prefix.inspect}"
+    end
+
+    base_dir = resolve_space_free_tmpdir_base(
+      darwin_tmp_dir: darwin_tmp_dir,
+      fallback_dir: fallback_dir,
+      command_runner: command_runner
+    )
+
+    had_tmpdir = env.key?("TMPDIR")
+    prev_tmpdir = env["TMPDIR"]
+    scratch_dir = nil
+    swapped = false
+
+    begin
+      scratch_dir = Dir.mktmpdir(prefix, base_dir)
+      resolved_scratch = begin
+        File.realpath(scratch_dir)
+      rescue SystemCallError
+        scratch_dir
+      end
+      if scratch_dir.match?(/\s/) || resolved_scratch.match?(/\s/)
+        raise Error, "Created altool scratch temp directory contains whitespace: #{scratch_dir.inspect}"
+      end
+
+      env["TMPDIR"] = scratch_dir
+      swapped = true
+      yield(scratch_dir)
+    ensure
+      if swapped
+        if had_tmpdir
+          env["TMPDIR"] = prev_tmpdir
+        else
+          env.delete("TMPDIR")
+        end
+      end
+      FileUtils.rm_rf(scratch_dir) if scratch_dir
     end
   end
 

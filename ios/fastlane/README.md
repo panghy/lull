@@ -41,10 +41,11 @@ without an Xcode GUI login. Credentials resolve in this order:
 
 Inline keys are written to a `0600` temp `.p8` that is deleted when the build ends, even on failure. `asc_api_key` (metadata/TestFlight upload) uses the same resolution.
 
-Release builds also handle three Mac Studio / Xcode 26 sharp edges automatically:
+Release builds also handle four Mac Studio / Xcode 26 sharp edges automatically:
 
 - **System `rsync` shim:** When Homebrew `rsync` precedes `/usr/bin/rsync` on `PATH`, `build_app` temporarily prepends a single-binary `rsync -> /usr/bin/rsync` shim so `xcodebuild -exportArchive` succeeds without affecting other tools, then restores `PATH` and removes the temp shim dir.
 - **Masked `gym` signing output:** `-authenticationKeyPath`, `-authenticationKeyID`, and `-authenticationKeyIssuerID` are redacted to `[REDACTED]` in Fastlane's `Summary for gym` table and command logs while `xcodebuild` still receives the real flags.
+- **Space-free `altool` `TMPDIR`:** `beta` and `release` wrap `altool` uploads in a fresh scratch directory under `DARWIN_USER_TEMP_DIR` (falling back to `/tmp`), restoring the caller's `TMPDIR` and deleting the scratch directory on exit so workspace paths with spaces do not break uploads.
 - **Harmless `altool` resume warning:** If `altool` confirms `UPLOAD SUCCEEDED` and only logs `CDUploaderStateInfoResumeFilePath`, `beta` and `release` recover cleanly (completing TestFlight wait/changelog/group distribution or App Store submission) while still failing closed on any other error. `Fastfile` also sets `skip_docs` so local runs do not overwrite this `README.md`.
 
 ### Optional Environment Variables
