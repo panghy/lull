@@ -887,7 +887,7 @@ export default function HomePage() {
               <div className="lull-watch-case lull-watch-front">
                 <img
                   src="/screenshots/watch-awake.webp"
-                  alt="Lull Apple Watch home screen showing awake duration, next nap countdown, Asleep button, and Bottle, Breast, and Diaper quick logging"
+                  alt="Lull Apple Watch home screen showing next nap countdown, Asleep button, and Bottle, Breast, and Diaper quick logging"
                   width={410}
                   height={502}
                   className="lull-watch-screen"
