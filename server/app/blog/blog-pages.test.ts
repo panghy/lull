@@ -20,9 +20,10 @@ describe("/blog pages", () => {
         { slug: "best-i-phone-baby-sleep-planners-under-15-a-month-naps-and-bedtime-compared" },
         { slug: "best-baby-nap-and-bedtime-planners-for-i-pad-with-free-trials" },
         { slug: "best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter" },
+        { slug: "best-shared-baby-care-apps-for-six-caregivers-under-15-a-month-total" },
       ]),
     );
-    expect(generateStaticParams()).toHaveLength(4);
+    expect(generateStaticParams()).toHaveLength(5);
   });
 
   it("gives the post a share image for its large-image card (child openGraph replaces the root's)", async () => {
@@ -62,6 +63,7 @@ describe("/blog pages", () => {
     const html = renderToStaticMarkup(BlogIndexPage());
     expect(html).toContain(`href="/blog/${SLUG}"`);
     expect(html).toContain('href="/blog/best-free-shared-baby-tracker-apps-for-parents-and-a-babysitter"');
+    expect(html).toContain('href="/blog/best-shared-baby-care-apps-for-six-caregivers-under-15-a-month-total"');
   });
 
   it("renders the babysitter shared-tracker post with safe links and its comparison table", async () => {
@@ -74,5 +76,31 @@ describe("/blog pages", () => {
     expect(html).toContain("<table");
     expect(html).not.toMatch(/<script|<iframe|\son[a-z]+=/i);
     expect(html).not.toContain("utm_source=openai");
+  });
+
+  it("renders the six-caregivers under-$15 post with table, ordered list, and safe external links", async () => {
+    const slug = "best-shared-baby-care-apps-for-six-caregivers-under-15-a-month-total";
+    const metadata = await generateMetadata(params(slug));
+    expect(metadata.alternates?.canonical).toBe(`/blog/${slug}`);
+
+    const html = renderToStaticMarkup(await BlogPostPage(params(slug)));
+    expect(html).toContain("<h1");
+    expect(html).toContain("Best Shared Baby Care Apps for Six Caregivers Under $15 a Month Total");
+    expect(html).toContain("<table");
+    expect(html).toContain("<ol");
+    expect(html).not.toMatch(/<script|<iframe|\son[a-z]+=/i);
+    expect(html).not.toMatch(/utm_/i);
+
+    const article = /<article>([\s\S]*)<\/article>/.exec(html)?.[1] ?? "";
+    const anchors = [...article.matchAll(/<a\s[^>]*href="(https?:[^"]+)"[^>]*>/g)];
+    expect(anchors.length).toBeGreaterThan(15);
+    for (const [tag, href] of anchors) {
+      if (new URL(href!).hostname === "lull.family") {
+        expect(tag).not.toContain("nofollow");
+      } else {
+        expect(tag).toContain('rel="nofollow noopener"');
+        expect(tag).toContain('target="_blank"');
+      }
+    }
   });
 });
