@@ -950,7 +950,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       }
       // Also when the call never reaches the tool: a plan the model tried to send and could
       // not get through must not leave the old plan looking fresh.
-      if (name === "update_plan") draft.planAttempted = true;
+      if (name === "update_plan" || name === "edit_plan_rows") draft.planAttempted = true;
       const parsed = parseArguments(name, call.function.arguments);
       if (!parsed.ok) {
         const kind = parsed.issues.length > 0 ? "schema" : "json";

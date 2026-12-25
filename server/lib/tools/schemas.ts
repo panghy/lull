@@ -376,9 +376,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "latest say when a sleep or feed starts, never when it ends.",
   edit_plan_rows:
     "Change or remove only the named rows of the plan as it is now; every other row stays as it " +
-    "is. Use it to fix the rows a server check names, instead of sending update_plan again. It " +
-    "is not for a new plan: a re-plan sends update_plan first. earliest, likely and latest say " +
-    "when a sleep or feed starts, never when it ends.",
+    "is. Use it for small changes to the plan as it is now, or to fix the rows a server check " +
+    "names. If the day has shifted, or there is no plan yet, send update_plan with the whole " +
+    "plan. earliest, likely and latest say when a sleep or feed starts, never when it ends.",
   set_sleep_gradient:
     "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake " +
     "zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it " +
