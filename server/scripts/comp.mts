@@ -9,6 +9,8 @@
  */
 import { Pool } from "pg";
 
+import { normalizeDatabaseUrl } from "../lib/db/url.mjs";
+
 const VALID_TIERS = ["byok", "standard", "pro"] as const;
 const VALID_REASONS = ["founder", "friends_family", "beta_tester", "support"] as const;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,7 +32,7 @@ async function main(): Promise<void> {
     throw new Error("Set DATABASE_URL_UNPOOLED or DATABASE_URL before running comp CLI.");
   }
 
-  const pool = new Pool({ connectionString, max: 1 });
+  const pool = new Pool({ connectionString: normalizeDatabaseUrl(connectionString), max: 1 });
   try {
     if (sub === "set") {
       const familyId = flagValue(rest, "--family");

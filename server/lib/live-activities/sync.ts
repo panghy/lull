@@ -16,7 +16,7 @@ import {
 import { getDeps, type Deps } from "../deps";
 import type { PlanRow } from "../planner/types";
 import type { ApnsClient } from "../push/apns";
-import type { QStashClient } from "../qstash";
+import { failureCallbackUrl, type QStashClient } from "../qstash";
 
 import {
   computeLiveActivityJobs,
@@ -739,6 +739,14 @@ export async function syncLiveActivityJobs(
     return { publish: created, publishAgain: orphans, cancel: dropped };
   });
 
+  const failureCallback = (() => {
+    try {
+      return failureCallbackUrl(new URL(services.jobUrl).origin);
+    } catch {
+      return undefined;
+    }
+  })();
+
   const publishBatch = async (
     rows: (typeof liveActivityJob.$inferSelect)[],
     again?: Date,
@@ -751,6 +759,7 @@ export async function syncLiveActivityJobs(
             body: JSON.stringify({ jobId: row.id, babyId: row.babyId }),
             notBefore: new Date(Math.ceil(row.fireAt.getTime() / 1000) * 1000),
             deduplicationId: again ? `la-job-${row.id}-${again.getTime()}` : `la-job-${row.id}`,
+            ...(failureCallback ? { failureCallback } : {}),
           });
           await db
             .update(liveActivityJob)

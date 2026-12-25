@@ -17,6 +17,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 
+import { normalizeDatabaseUrl } from "../lib/db/url.mjs";
+
 /** Which database to migrate, or why not to. */
 function target(): { connectionString: string } | { skip: string } {
   // Migrations use the direct connection. The pooled one (DATABASE_URL) is for the app.
@@ -50,7 +52,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  const pool = new Pool({ connectionString: decision.connectionString, max: 1 });
+  const pool = new Pool({
+    connectionString: normalizeDatabaseUrl(decision.connectionString),
+    max: 1,
+  });
   try {
     await migrate(drizzle(pool), {
       migrationsFolder: path.resolve(import.meta.dirname, "../drizzle"),

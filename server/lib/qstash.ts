@@ -32,6 +32,8 @@ export interface QStashMessage {
   notBefore: Date;
   /** Publishing the same id again within 10 minutes adds no second message. */
   deduplicationId: string;
+  /** Optional URL QStash calls when all delivery retries are exhausted. */
+  failureCallback?: string;
 }
 
 /** A call to QStash failed. Holds only what is safe to log. */
@@ -122,6 +124,9 @@ export function createQStashClient(config: QStashConfig): QStashClient {
           "upstash-not-before": String(Math.floor(message.notBefore.getTime() / 1000)),
           "upstash-deduplication-id": message.deduplicationId,
           "upstash-retries": String(DELIVERY_RETRIES),
+          ...(message.failureCallback
+            ? { "upstash-failure-callback": message.failureCallback }
+            : {}),
         },
         body: message.body,
       });
@@ -218,4 +223,9 @@ export function publicBaseUrl(env: BaseUrlEnv = process.env as BaseUrlEnv): stri
   const domain = env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
   if (env.VERCEL_ENV === "production" && domain) return `https://${domain}`;
   return undefined;
+}
+
+/** Builds the QStash failure-callback route URL for a given public origin. */
+export function failureCallbackUrl(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}/api/jobs/qstash-failure`;
 }

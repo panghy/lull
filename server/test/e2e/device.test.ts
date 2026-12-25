@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { signIn, updateDevice } from "@/lib/account";
 import type { Db, Tx } from "@/lib/db/client";
 import { device } from "@/lib/db/schema";
+import { resetRateLimitsForTests } from "@/lib/rate-limit";
 
 import { request, setupApi } from "../harness";
 
@@ -244,6 +245,7 @@ describe("PATCH /api/device", () => {
       // clears the token on one of those rows and then writes its own row. Whichever order the
       // rows come in, the two requests must take turns.
       for (let round = 0; round < ROUNDS; round += 1) {
+        resetRateLimitsForTests();
         const older = await ctx.signIn("sub-a");
         const newer = await ctx.signIn("sub-a");
         const [holder, taker] = round % 2 === 0 ? [newer, older] : [older, newer];

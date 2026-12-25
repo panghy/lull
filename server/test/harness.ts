@@ -296,6 +296,11 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     load: () => import("@/app/api/jobs/live-activity/route"),
   },
   {
+    pattern: /^\/api\/jobs\/qstash-failure$/,
+    params: [],
+    load: () => import("@/app/api/jobs/qstash-failure/route"),
+  },
+  {
     pattern: /^\/api\/live-activities$/,
     params: [],
     load: () => import("@/app/api/live-activities/route"),
