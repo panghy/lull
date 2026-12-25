@@ -176,7 +176,7 @@ mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 DD="$OUT_DIR/dd"
 has_suite_pre() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
-PAD_TESTS="IPadUITests DuoLayoutUITests Lul170WideAX5ScrollUITests
+PAD_TESTS="IPadUITests DuoLayoutUITests Lul157PadChatKeyboardHideUITests Lul170WideAX5ScrollUITests
   LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
   LogPanelUITests/testOnTheIPadAPopoverFromThePlus
   StatsUITests/testOnTheIPadStatsIsARailItem
