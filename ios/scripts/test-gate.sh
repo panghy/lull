@@ -184,7 +184,8 @@ PAD_TESTS="IPadUITests DuoLayoutUITests Lul170WideAX5ScrollUITests
   UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
   HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
   LogTileContrastUITests ChatComposerUITests
-  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear"
+  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear
+  Lul179SettingsAboutUITests"
 # Stamps, so that --resume keeps only results of this code, this build and these options (LUL-62 review):
 #   CODE_ID  the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume), plus a hash of
 #            uncommitted changes there and of untracked files' contents. OUT_DIR/head; OUT_DIR/sha records the commit for the report.

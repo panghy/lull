@@ -253,8 +253,10 @@ extension SettingsModel: KeyCardModel {
 
 struct SettingsView: View {
     @State private var model: SettingsModel
+    @State private var aboutSupport: AboutSupportModel
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.inTab) private var inTab
     @Environment(\.tabActive) private var tabActive
     @Bindable private var store = AppEnvironment.shared.store
@@ -283,10 +285,12 @@ struct SettingsView: View {
     @State private var liveOn = true
     @State private var liveSystemOn = true
 
-    init(api: APIClient, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
+    init(api: APIClient, aboutSupport: AboutSupportModel? = nil, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         let m = SettingsModel(api: api)
         m.connector = AppEnvironment.shared.connector
-        _model = State(initialValue: m); self.onSignOut = onSignOut
+        _model = State(initialValue: m)
+        _aboutSupport = State(initialValue: aboutSupport ?? AboutSupportModel())
+        self.onSignOut = onSignOut
     }
 
     /// The same card as onboarding's key step.
@@ -573,12 +577,40 @@ struct SettingsView: View {
                     .accessibilityIdentifier("about.terms")
                 Link("Support", destination: BillingCopy.supportURL).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("about.support")
+                Button {
+                    emailSupport()
+                } label: {
+                    Text("Email Support").foregroundStyle(Theme.text)
+                }
+                .accessibilityIdentifier("about.emailSupport")
+                if let notice = aboutSupport.mailUnavailableNotice {
+                    Text(notice)
+                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("about.emailSupportNotice")
+                }
                 Link("Rate Lull on the App Store", destination: BillingCopy.writeReviewURL).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("about.rateLull")
                 if billing.status?.overrideReason == "founder" && !SettingsPart.showsModelKey(for: billing.status) {
                     NavigationLink("Debug: last 50 calls") { DebugView(model: model) }
                         .accessibilityIdentifier("about.founderDebug")
                 }
+                Button {
+                    aboutSupport.copyVersion()
+                } label: {
+                    LabelValueRow(
+                        label: Text("Version").foregroundStyle(Theme.text),
+                        value: Text(aboutSupport.versionCopied ? "Copied" : aboutSupport.versionDisplay)
+                            .foregroundStyle(aboutSupport.versionCopied ? Theme.accent : Theme.textDim)
+                            .monospacedDigit()
+                            .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    )
+                }
+                .accessibilityIdentifier("about.version")
+                .accessibilityLabel(aboutSupport.versionAccessibilityLabel)
+                .accessibilityValue(aboutSupport.versionCopied ? "Copied" : "")
+                .accessibilityHint("Double-tap to copy")
             } header: { SettingsGlass.header("About", id: "about") } footer: {
                 Text(BillingCopy.nonMedicalDisclosure)
                     .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
@@ -734,8 +766,28 @@ struct SettingsView: View {
         }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }
+        .onAppear { aboutSupport.dismissTransientNotices() }
         // the page stays alive between visits: after a failed load, showing it again tries again
-        .onChange(of: tabActive) { _, active in if active { Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() } } }
+        .onChange(of: tabActive) { _, active in
+            if active {
+                aboutSupport.dismissTransientNotices()
+                Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() }
+            }
+        }
+    }
+
+    private func emailSupport() {
+        let info = SupportEmailBuilder.currentInfo(watchState: AppEnvironment.shared.watchBridge.watchSupportState)
+        let support = aboutSupport
+        guard let url = SupportEmailBuilder.mailtoURL(for: info) else {
+            support.handleMailOpenResult(accepted: false, info: info)
+            return
+        }
+        openURL(url) { accepted in
+            Task { @MainActor in
+                support.handleMailOpenResult(accepted: accepted, info: info)
+            }
+        }
     }
 
     /// After optional BYOK turned on or off: the billing answer decides whether Model & key shows, the iPad split leaves a hidden

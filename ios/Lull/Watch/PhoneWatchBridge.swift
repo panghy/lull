@@ -110,6 +110,15 @@ final class PhoneWatchBridge {
     /// The active Watch has confirmed it stored a token.
     var watchProvisionedAck: Bool { isAcked(currentId) }
 
+    /// Read-only non-PII Apple Watch pairing status for `Settings → About` support diagnostics (LUL-179).
+    /// Unsupported devices (e.g. iPad, where `WCSession.isSupported()` is false) report `isActivated == false`
+    /// through `SystemWatchTransport`, mapping cleanly to `"unavailable"`.
+    var watchSupportState: String {
+        guard transport.isActivated else { return "unavailable" }
+        guard transport.isPaired else { return "not paired" }
+        return transport.isWatchAppInstalled ? "installed" : "paired (not installed)"
+    }
+
     private func isAcked(_ id: String) -> Bool {
         let acked = ackedWatchIds
         if acked.contains(id) { return true }
