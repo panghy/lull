@@ -130,6 +130,15 @@ nonisolated enum Fmt {
         Text(TimeDataSource<Range<Date>>.dateRange(startingAt: since), format: compactElapsedMinutesStyle)
     }
 
+    /// LUL-168: live positional digital timer style (`"0:00"`, `"6:04"`, `"1:12:04"`) for the Apple Watch Smart Stack
+    /// past-must-wake timer, ticking every second without reserving 10-hour `"0:00:00"` width under an hour.
+    static let digitalElapsedStyle: Date.ComponentsFormatStyle = .timeDuration
+
+    /// LUL-168: live-updating digital elapsed text for the Apple Watch Smart Stack past-must-wake timer.
+    static func digitalElapsedText(since: Date) -> Text {
+        Text(TimeDataSource<Range<Date>>.dateRange(startingAt: since), format: digitalElapsedStyle)
+    }
+
     /// LUL-116: still compact minutes-only elapsed wording (`"0m"`, `"47m"`, `"1h 5m"`) for paused nursing feeds
     /// on the Apple Watch Smart Stack and deterministic unit tests. Never blank, never includes seconds, identical in 12h and 24h.
     static func compactElapsedMinutes(_ seconds: TimeInterval, locale: Locale = .autoupdatingCurrent, calendar: Calendar = .current) -> String {
