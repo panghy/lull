@@ -191,3 +191,33 @@ describe("published post: free shared baby tracker apps for parents and a babysi
     for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
   });
 });
+
+describe("published post: shared baby care apps for six caregivers under $15 a month", () => {
+  const SIX_CAREGIVERS = "best-shared-baby-care-apps-for-six-caregivers-under-15-a-month-total";
+
+  // Pins the verbatim 2026-12-25 agency download plus a single trailing newline (no utm_ tags or
+  // legacy app names were present in the supplied file, so zero edits were needed).
+  it("keeps the agency article text verbatim with no tracking parameters", () => {
+    const source = POST_SOURCES[SIX_CAREGIVERS] ?? "";
+    expect(createHash("sha256").update(source).digest("hex")).toBe(
+      "25180fd92e326521c44284fa9c2616b47c603707cba97eb0d2c59fb155255e6e",
+    );
+    expect(source).not.toMatch(/utm_/i);
+  });
+
+  it("parses with its title, date, table, ordered list, and only https links", () => {
+    const post = getPost(SIX_CAREGIVERS);
+    expect(post).toBeDefined();
+    expect(post!.title).toBe("Best Shared Baby Care Apps for Six Caregivers Under $15 a Month Total");
+    expect(post!.date).toBe("2026-12-19");
+    expect(post!.blocks.some((block) => block.type === "table")).toBe(true);
+    expect(post!.blocks.some((block) => block.type === "list" && block.ordered)).toBe(true);
+
+    const hrefs = links(post!.blocks);
+    expect(hrefs.length).toBeGreaterThan(15);
+    for (const href of hrefs) {
+      expect(href).toMatch(/^https:\/\//);
+      expect(href).not.toMatch(/utm_/i);
+    }
+  });
+});
