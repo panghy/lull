@@ -721,6 +721,7 @@ struct HomeView: View {
         let available = WideRingFit.availableHeight(sizeHeight: size.height, hasZoneBar: zoneBar != nil)
         let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: available))
         let topGap = WideRingFit.topGap(slack: available - metrics.boxHeight)
+        let scrollsStatus = dynamicTypeSize.isAccessibilitySize
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone
@@ -735,10 +736,16 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity)
             VStack(spacing: 12) {
-                // the status and the buttons at the top, the cards (and later the day's timeline) under them
-                statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                // LUL-170: up to .xxxLarge the status and buttons stay pinned above the scroll; at accessibility sizes
+                // (.accessibility1 and up) they become the first item inside homeScroll so the full timeline stays reachable.
+                if !scrollsStatus {
+                    statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                }
                 ScrollView {
                     VStack(spacing: 12) {
+                        if scrollsStatus {
+                            statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                        }
                         scrollingCards(h, now: now, stale: stale)
                         TodayTimelineView(store: store, open: openTimeline)
                     }
@@ -747,12 +754,15 @@ struct HomeView: View {
                 .scrollIndicators(.hidden)
                 .refreshable { await store.pullToRefresh() }
                 .accessibilityIdentifier("homeScroll")
-                // LUL-44: no floating crop line above the bottom edge: the cards scroll under the home indicator to the screen's edge
-                .ignoresSafeArea(.container, edges: .bottom)
+                .frame(minHeight: 0, maxHeight: .infinity)
             }
             .frame(width: side)
+            .frame(maxHeight: .infinity, alignment: .top)
             .padding(.top, 14)
+            // LUL-44: no floating crop line above the bottom edge: the cards scroll under the home indicator to the screen's edge
+            .ignoresSafeArea(.container, edges: .bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
     }
 
