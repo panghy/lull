@@ -87,7 +87,7 @@ final class DuoLayoutUITests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         let line = app.descendants(matching: .any)["staleLine"].firstMatch
         let deadline = Date().addingTimeInterval(15)
-        while line.exists && Date() < deadline { usleep(300_000) }
+        while line.exists && Date() < deadline { usleep(50_000) }
         XCTAssertFalse(line.exists, "pulling down on railColumnLayout homeScroll must run store.pullToRefresh() and clear staleLine")
         keepLayoutShot("portrait pull to refresh")
     }
@@ -174,23 +174,52 @@ final class DuoLayoutUITests: XCTestCase {
     }
 
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
-    /// One snapshot (LUL-62 P5): `isHittable` is asked only of the elements that could be the leftmost or the rightmost, in that order.
-    @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
+    /// One snapshot (LUL-62 P5 / LUL-182 A4): `isHittable` is asked only of the elements that could be the leftmost or the rightmost,
+    /// in that order, using a resilient live-element resolver so SwiftUI List/Form/ScrollView index shifts do not trigger the
+    /// element-by-element fallback while hidden/occluded elements from inactive tabs are still excluded by real `isHittable`.
+    private func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.maxX - b.maxX) <= 1
+            && abs(a.minY - b.minY) <= 1 && abs(a.maxY - b.maxY) <= 1
+    }
+
+    @MainActor private func resolveLiveElement(_ app: XCUIApplication, for c: ScannedElement) -> XCUIElement? {
+        if let e = app.element(for: c) { return e }
+        if !c.identifier.isEmpty {
+            for e in app.descendants(matching: c.type).matching(identifier: c.identifier).allElementsBoundByIndex {
+                guard e.exists else { continue }
+                let f = e.frame
+                if e.identifier == c.identifier && framesMatch(f, c.frame) { return e }
+            }
+        }
+        if !c.label.isEmpty {
+            for e in app.descendants(matching: c.type).matching(NSPredicate(format: "label == %@", c.label)).allElementsBoundByIndex {
+                guard e.exists else { continue }
+                let f = e.frame
+                if e.identifier == c.identifier && framesMatch(f, c.frame) { return e }
+            }
+        }
+        return nil
+    }
+
+    @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat, window: CGRect) -> (left: CGFloat, right: CGFloat) {
         guard let scanned = app.scan(contentTypes) else { return contentBoundsElementByElement(app, railRight: railRight) }
         let candidates = scanned.filter {
-            !$0.frame.isEmpty && !($0.identifier.hasPrefix("tab.") || $0.identifier == "logButton" || $0.frame.maxX <= railRight + 1)
+            !$0.frame.isEmpty
+                && !($0.identifier.hasPrefix("tab.") || $0.identifier == "logButton" || $0.frame.maxX <= railRight + 1)
+                && !($0.frame.maxY <= window.minY || $0.frame.minY >= window.maxY || $0.frame.minX >= window.maxX)
         }
-        /// The first hittable one in that order; `stale` if one is not the same element any more (the screen changed since the scan).
-        func first(_ sorted: [ScannedElement]) -> (found: ScannedElement?, stale: Bool) {
+        /// The first hittable one in that order; `stale` if an element cannot be resolved live (the screen changed since the scan).
+        func first(_ sorted: [ScannedElement]) -> (frame: CGRect?, stale: Bool) {
             for c in sorted {
-                guard let e = app.element(for: c) else { return (nil, true) }
-                if e.isHittable { return (c, false) }
+                guard let e = resolveLiveElement(app, for: c) else { return (nil, true) }
+                if e.isHittable { return (e.frame, false) }
             }
             return (nil, false)
         }
-        let l = first(candidates.sorted { $0.frame.minX < $1.frame.minX }), r = first(candidates.sorted { $0.frame.maxX > $1.frame.maxX })
+        let l = first(candidates.sorted { $0.frame.minX < $1.frame.minX })
+        let r = first(candidates.sorted { $0.frame.maxX > $1.frame.maxX })
         if l.stale || r.stale { return contentBoundsElementByElement(app, railRight: railRight) }
-        return (l.found?.frame.minX ?? .infinity, r.found?.frame.maxX ?? -.infinity)
+        return (l.frame?.minX ?? .infinity, r.frame?.maxX ?? -.infinity)
     }
     let contentTypes: [XCUIElement.ElementType] = [.staticText, .textField, .button, .switch, .image]
 
@@ -213,16 +242,16 @@ final class DuoLayoutUITests: XCTestCase {
         let railRight = app.buttons["tab.home"].frame.maxX
         var frames: [String: CGRect] = [:], bounds: [String: (CGFloat, CGFloat)] = [:]
         XCTAssertTrue(el(app, "homeScroll").waitForExistence(timeout: 8))
-        frames["home"] = el(app, "homeScroll").frame; bounds["home"] = contentBounds(app, railRight: railRight)
+        frames["home"] = el(app, "homeScroll").frame; bounds["home"] = contentBounds(app, railRight: railRight, window: w)
         keepLayoutShot("portrait home")
         app.buttons["tab.chat"].tap(); XCTAssertTrue(el(app, "chatScroll").waitForExistence(timeout: 8)); el(app, "chatScroll").waitForSettledFrame()
-        frames["chat"] = el(app, "chatScroll").frame; bounds["chat"] = contentBounds(app, railRight: railRight)
+        frames["chat"] = el(app, "chatScroll").frame; bounds["chat"] = contentBounds(app, railRight: railRight, window: w)
         keepLayoutShot("portrait chat")
         app.buttons["tab.history"].tap(); XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8)); el(app, "logList").waitForSettledFrame()
-        frames["history"] = el(app, "logList").frame; bounds["history"] = contentBounds(app, railRight: railRight)
+        frames["history"] = el(app, "logList").frame; bounds["history"] = contentBounds(app, railRight: railRight, window: w)
         keepLayoutShot("portrait history")
         app.buttons["tab.settings"].tap(); XCTAssertTrue(el(app, "settingsForm").waitForExistence(timeout: 8)); el(app, "settingsForm").waitForSettledFrame()
-        frames["settings"] = el(app, "settingsForm").frame; bounds["settings"] = contentBounds(app, railRight: railRight)
+        frames["settings"] = el(app, "settingsForm").frame; bounds["settings"] = contentBounds(app, railRight: railRight, window: w)
         keepLayoutShot("portrait settings")
         // every tab's page is the same size and place
         let rights = frames.values.map(\.maxX)

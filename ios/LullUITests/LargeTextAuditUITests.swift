@@ -241,14 +241,19 @@ final class GlassContrastUITests: XCTestCase {
         let scale = CGFloat(cg.width) / image.size.width
         let r = frame.insetBy(dx: inset, dy: inset)
         let x0 = Int(r.minX * scale), y0 = Int(r.minY * scale), w = Int(r.width * scale), h = Int(r.height * scale)
-        var data = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
-        let ctx = CGContext(data: &data, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+        let rx0 = max(0, x0), ry0 = max(0, y0)
+        let rx1 = min(cg.width, x0 + w), ry1 = min(cg.height, y0 + h)
+        let cw = rx1 - rx0, ch = ry1 - ry0
+        guard cw > 0, ch > 0, let cropped = cg.cropping(to: CGRect(x: rx0, y: ry0, width: cw, height: ch)) else { return 0 }
+        var data = [UInt8](repeating: 0, count: cw * ch * 4)
+        let ctx = CGContext(data: &data, width: cw, height: ch, bitsPerComponent: 8, bytesPerRow: cw * 4,
                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: cw, height: ch))
         func lin(_ c: UInt8) -> Double { let v = Double(c) / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         var lums: [Double] = []
-        for yy in max(0, y0)..<min(cg.height, y0 + h) { for xx in max(0, x0)..<min(cg.width, x0 + w) {
-            let i = (yy * cg.width + xx) * 4
+        lums.reserveCapacity(cw * ch)
+        for yy in 0..<ch { for xx in 0..<cw {
+            let i = (yy * cw + xx) * 4
             lums.append(0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2]))
         } }
         guard !lums.isEmpty else { return 0 }
@@ -292,7 +297,8 @@ final class GlassContrastUITests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 10)); app.buttons["btn.asleep"].tap()
         let picked = app.buttons["loc.crib"], other = app.buttons["loc.contact"]
-        XCTAssertTrue(picked.waitForExistence(timeout: 8)); sleep(1)
+        XCTAssertTrue(picked.waitForExistence(timeout: 8))
+        picked.waitForSettledFrame(interval: 0.1, timeout: 3); usleep(350_000)
         let shot = XCUIScreen.main.screenshot()
         let p = edgeContrast(shot, picked.frame), o = edgeContrast(shot, other.frame)
         print("EDGE picked \(String(format: "%.2f", p)) other \(String(format: "%.2f", o))")
@@ -300,9 +306,15 @@ final class GlassContrastUITests: XCTestCase {
         XCTAssertGreaterThan(p, o + 1, "picked stands apart from unpicked")
     }
 
-    @MainActor func check(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, inset: CGFloat = 6, _ what: String) {
-        sleep(1)
-        let shot = XCUIScreen.main.screenshot()
+    @MainActor @discardableResult func check(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, inset: CGFloat = 6, _ what: String, shot existingShot: XCUIScreenshot? = nil) -> XCUIScreenshot {
+        let shot: XCUIScreenshot
+        if let existingShot {
+            shot = existingShot
+        } else {
+            if let first = ids.first { app.buttons[first].firstMatch.waitForSettledFrame(interval: 0.1, timeout: 3) }
+            usleep(350_000)
+            shot = XCUIScreen.main.screenshot()
+        }
         for id in ids {
             let b = app.buttons[id].firstMatch
             XCTAssertTrue(b.exists, "\(what): \(id)")
@@ -310,6 +322,7 @@ final class GlassContrastUITests: XCTestCase {
             print("CONTRAST \(what) \(id) \(String(format: "%.2f", c))")
             XCTAssertGreaterThanOrEqual(c, minimum, "\(what): \(id)'s label on its glass")
         }
+        return shot
     }
     @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
@@ -319,8 +332,9 @@ final class GlassContrastUITests: XCTestCase {
     }
 
     /// Any element's text on what is behind it (a label, a title), as `check` does for buttons.
-    @MainActor func checkText(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, _ what: String) {
-        sleep(2)
+    @MainActor @discardableResult func checkText(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, _ what: String) -> XCUIScreenshot {
+        if let first = ids.first { app.descendants(matching: .any)[first].firstMatch.waitForSettledFrame(interval: 0.1, timeout: 3) }
+        usleep(400_000)
         let shot = XCUIScreen.main.screenshot()
         for id in ids {
             let e = app.descendants(matching: .any)[id].firstMatch
@@ -329,6 +343,7 @@ final class GlassContrastUITests: XCTestCase {
             print("CONTRAST \(what) \(id) \(String(format: "%.2f", c))")
             XCTAssertGreaterThanOrEqual(c, minimum, "\(what): \(id) on the glass sheet")
         }
+        return shot
     }
 
     /// Screenshots for the iOS 27 glass review (LUL-62): the bottle and sleep sheets by day and at night (the night mock's sleep is
@@ -371,15 +386,15 @@ final class GlassContrastUITests: XCTestCase {
             app.buttons["logButton"].tap(); app.buttons["tile.feed"].tap()
             XCTAssertTrue(app.segmentedControls["feedKind"].waitForExistence(timeout: 8))
             app.segmentedControls["feedKind"].buttons["Bottle"].tap()
-            checkText(app, ["card.title", "card.eyebrow", "when.readout", "when.hint", "ml.value"], "bottle, \(when)")
-            check(app, ["bottle.save", "ml.120"], "bottle, \(when)")
+            let bottleShot = checkText(app, ["card.title", "card.eyebrow", "when.readout", "when.hint", "ml.value"], "bottle, \(when)")
+            check(app, ["bottle.save", "ml.120"], "bottle, \(when)", shot: bottleShot)
             app.terminate()
             app = launch(extra)
             app.buttons["logButton"].tap(); app.buttons["tile.sleep"].tap()
             XCTAssertTrue(app.buttons["sleep.save"].waitForExistence(timeout: 8))
-            checkText(app, ["card.title", "card.eyebrow", "start.readout", "start.hint"], "sleep, \(when)")
+            let sleepShot = checkText(app, ["card.title", "card.eyebrow", "start.readout", "start.hint"], "sleep, \(when)")
             // Log sleep is measured by day only (at night the mock's sleep is still open; since LUL-112 a new open sleep asks instead of overlapping)
-            check(app, when == "day" ? ["sleep.save", "start.minus5"] : ["start.minus5"], "sleep, \(when)")
+            check(app, when == "day" ? ["sleep.save", "start.minus5"] : ["start.minus5"], "sleep, \(when)", shot: sleepShot)
             app.terminate()
         }
     }
@@ -392,7 +407,7 @@ final class GlassContrastUITests: XCTestCase {
         app.buttons["btn.asleep"].tap()
         XCTAssertTrue(app.buttons["start.plus1"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
-        sleep(2)
+        app.buttons["start.plus1"].waitForSettledFrame(interval: 0.1, timeout: 3); usleep(400_000)
         let shot = XCUIScreen.main.screenshot()
         for id in ["start.plus1", "start.plus5", "start.minus1"] {
             print("CONTRAST at now \(id) \(String(format: "%.2f", contrast(shot, app.buttons[id].frame, inset: 6)))")
@@ -433,7 +448,7 @@ final class GlassContrastUITests: XCTestCase {
         XCTAssertEqual(still.value as? String, "0", "Still asleep is off: the sleep ended now")
         XCTAssertTrue(app.descendants(matching: .any)["overlapWarning"].waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled, "off while it overlaps")
-        sleep(2)
+        save.waitForSettledFrame(interval: 0.1, timeout: 3); usleep(400_000)
         let shot = XCUIScreen.main.screenshot()
         assertDimmed(contrast(shot, save.frame, inset: 6), than: contrast(shot, app.buttons["start.minus5"].frame, inset: 6), "Log sleep")
     }
@@ -444,11 +459,11 @@ final class GlassContrastUITests: XCTestCase {
         let app = launch(["LULL_SHEET": "chat"])
         let send = app.buttons["chatSend"]
         XCTAssertTrue(send.waitForExistence(timeout: 10)); XCTAssertFalse(send.isEnabled, "nothing to send")
-        sleep(2)
+        send.waitForSettledFrame(interval: 0.1, timeout: 3); usleep(400_000)
         let off = contrast(XCUIScreen.main.screenshot(), send.frame, inset: 4)
         app.textFields["chatInput"].tap(); app.textFields["chatInput"].typeText("How is the day going")
         XCTAssertTrue(send.isEnabled)
-        sleep(2)
+        usleep(500_000)
         let on = contrast(XCUIScreen.main.screenshot(), send.frame, inset: 4)
         assertDimmed(off, than: on, "Send")
     }
@@ -460,10 +475,10 @@ final class GlassContrastUITests: XCTestCase {
         app.buttons["btn.asleep"].tap(); XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 8)); app.buttons["confirm.asleep"].tap()
         let awake = app.buttons["btn.awake"]
         XCTAssertTrue(awake.waitForExistence(timeout: 8)); XCTAssertFalse(awake.isEnabled, "locked while the plan comes")
-        sleep(1)
+        awake.waitForSettledFrame(interval: 0.1, timeout: 3); usleep(350_000)
         let off = contrast(XCUIScreen.main.screenshot(), awake.frame, inset: 6)
         XCTAssertTrue(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: awake)], timeout: 20) == .completed)
-        sleep(1)
+        usleep(500_000)
         assertDimmed(off, than: contrast(XCUIScreen.main.screenshot(), awake.frame, inset: 6), "Awake, locked")
     }
 
@@ -471,16 +486,16 @@ final class GlassContrastUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
         var app = launch()
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 10))
-        check(app, ["btn.asleep", "btn.feeding"], "day")
-        check(app, ["logButton"], minimum: 3, inset: 14, "day")
+        let dayShot = check(app, ["btn.asleep", "btn.feeding"], "day")
+        check(app, ["logButton"], minimum: 3, inset: 14, "day", shot: dayShot)
         app.buttons["btn.asleep"].tap()
         XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 8))
         check(app, ["confirm.asleep"], "the Asleep card")
         app.terminate()
         app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
         XCTAssertTrue(app.buttons["btn.awake"].waitForExistence(timeout: 10))
-        check(app, ["btn.stirring", "btn.awake"], "night")
-        check(app, ["logButton"], minimum: 3, inset: 14, "night")
+        let nightShot = check(app, ["btn.stirring", "btn.awake"], "night")
+        check(app, ["logButton"], minimum: 3, inset: 14, "night", shot: nightShot)
     }
 }
 

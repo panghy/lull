@@ -1,0 +1,26 @@
+# Path -> area allowlist for --tier change --changed <git-ref> (LUL-182 A4).
+# One row per line: path_or_prefix<TAB>area,area
+# Prefix rules end with "/" and match any file beneath that directory; exact file rules have no trailing "/".
+# Most specific matching rule wins (longest path match).
+#
+# FAIL-SAFE RULE (P&D mandatory): any changed file under ios/ that does NOT match a row here (including
+# ios/Lull/App/*, ios/Lull/Theme/*, ios/Lull/Models/*, ios/Lull/Store/*, ios/Lull/API/*, ios/project.yml,
+# ios/scripts/*, ios/LullWidgets/*, ios/LullWatch/*, and shared UI test helpers) automatically falls back
+# to --tier full and prints the exact unmapped file(s) that triggered the fallback.
+ios/Lull/Chat/PadChat.swift	chat,layout
+ios/Lull/Chat/	chat
+ios/Lull/Home/DoctorLine.swift	home,chat,onboarding
+ios/Lull/Home/PadRingPopovers.swift	home,layout
+ios/Lull/Home/	home
+ios/Lull/Log/LogViews.swift	log,history,layout
+ios/Lull/Log/HistoryWeek.swift	history
+ios/Lull/Log/HistoryWeekViews.swift	history
+ios/Lull/Log/EventForm.swift	log,history
+ios/Lull/Log/	log
+ios/Lull/Settings/KeyCard.swift	settings,onboarding
+ios/Lull/Settings/	settings
+ios/Lull/Babies/	settings,home
+ios/Lull/Billing/	settings,onboarding
+ios/Lull/Onboarding/	onboarding
+ios/Lull/Stats/	stats
+ios/Lull/Notifications/	home,settings

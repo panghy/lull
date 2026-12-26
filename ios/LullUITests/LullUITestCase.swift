@@ -35,7 +35,7 @@ class LullUITestCase: XCTestCase {
         XCTAssertTrue(el.waitForExistence(timeout: 8), "\(id) not found", file: file, line: line)
         // the sleep buttons are locked for up to 15 s while the plan for the last change is on its way: wait for them
         let deadline = Date().addingTimeInterval(16)
-        while !el.isEnabled && Date() < deadline { usleep(200_000) }
+        while !el.isEnabled && Date() < deadline { usleep(50_000) }
         el.tap()
     }
 
@@ -47,7 +47,7 @@ class LullUITestCase: XCTestCase {
         let end = Date().addingTimeInterval(5)
         while Date() < end {
             if let c = chips.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return c }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
         return chips.firstMatch
     }
@@ -56,7 +56,7 @@ class LullUITestCase: XCTestCase {
     @MainActor func waitEnabled(_ e: XCUIElement) {
         XCTAssertTrue(e.waitForExistence(timeout: 8))
         let deadline = Date().addingTimeInterval(16)
-        while !e.isEnabled && Date() < deadline { usleep(200_000) }
+        while !e.isEnabled && Date() < deadline { usleep(50_000) }
     }
 
     /// How far a card's main action must stay above the screen's bottom edge: 30 pt, clear of the home indicator, on a phone that has
@@ -94,14 +94,14 @@ class LullUITestCase: XCTestCase {
             let f = keyboard.exists ? keyboard.frame : .null
             if !f.isEmpty, f == last { return true }
             last = f
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         return false
     }
 
     @MainActor func waitHittable(_ el: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let end = Date().addingTimeInterval(timeout)
-        while Date() < end { if el.exists && el.isHittable { return true }; RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        while Date() < end { if el.exists && el.isHittable { return true }; RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         return false
     }
 }
@@ -144,7 +144,7 @@ extension XCUIApplication {
         while Date() < end {
             let f = windows.firstMatch.frame
             if !f.isEmpty && (landscape ? f.width > f.height : f.height > f.width) { return true }
-            usleep(100_000)
+            usleep(50_000)
         }
         let f = windows.firstMatch.frame
         return !f.isEmpty && (landscape ? f.width > f.height : f.height > f.width)

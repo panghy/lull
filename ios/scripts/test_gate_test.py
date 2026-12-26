@@ -648,12 +648,12 @@ class GateSpeedupTests(unittest.TestCase):
     )
 
     def test_z1_settle_defaults_and_overrides(self):
-        self.assertEqual(test_gate.DEFAULT_SETTLE_MAX, 90)
-        self.assertEqual(test_gate.DEFAULT_SMOKE_SETTLE_MAX, 45)
+        self.assertEqual(test_gate.DEFAULT_SETTLE_MAX, 30)
+        self.assertEqual(test_gate.DEFAULT_SMOKE_SETTLE_MAX, 15)
         self.assertEqual(test_gate.DEFAULT_SETTLE_POLL, 3)
 
-        self.assertEqual(test_gate.settle_cap(is_smoke=False), 90)
-        self.assertEqual(test_gate.settle_cap(is_smoke=True), 45)
+        self.assertEqual(test_gate.settle_cap(is_smoke=False), 30)
+        self.assertEqual(test_gate.settle_cap(is_smoke=True), 15)
         # Explicit LULL_GATE_SETTLE_MAX overrides both primary and smoke defaults
         self.assertEqual(test_gate.settle_cap(is_smoke=False, override="120"), 120)
         self.assertEqual(test_gate.settle_cap(is_smoke=True, override="120"), 120)
@@ -723,11 +723,17 @@ class GateSpeedupTests(unittest.TestCase):
 
     def test_shell_script_defaults_match_python_constants(self):
         script = (HERE / "test-gate.sh").read_text()
-        self.assertIn('SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-90}"', script)
-        self.assertIn('SMOKE_SETTLE_MAX="${LULL_GATE_SMOKE_SETTLE_MAX:-${LULL_GATE_SETTLE_MAX:-45}}"', script)
+        self.assertIn('SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-30}"', script)
+        self.assertIn('SMOKE_SETTLE_MAX="${LULL_GATE_SMOKE_SETTLE_MAX:-${LULL_GATE_SETTLE_MAX:-15}}"', script)
         self.assertIn('SETTLE_STEP="${LULL_GATE_SETTLE_POLL:-${LULL_GATE_SETTLE_STEP:-3}}"', script)
         self.assertIn('SMOKE_STAGGER="${LULL_GATE_SMOKE_STAGGER:-${LULL_GATE_STAGGER:-5}}"', script)
         self.assertIn('UNIT_STAGGER="${LULL_GATE_UNIT_STAGGER:-${LULL_GATE_STAGGER:-0}}"', script)
+        # LUL-182 A4: phone (critical path) always starts first, including on --tier full primary
+        self.assertNotIn('order="pad phone unit"', script)
+        # NIT-1: OPTS_ID hashes PHONE_SKIP_METHODS and PAD_SKIP_METHODS so toggling shot/perf env vars invalidates --resume
+        opts_line = next((l for l in script.splitlines() if l.startswith("OPTS_ID=")), "")
+        self.assertIn("PHONE_SKIP_METHODS", opts_line)
+        self.assertIn("PAD_SKIP_METHODS", opts_line)
 
     _PAD_GATE_RE = re.compile(
         r"(?:XCTSkipUnless\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*==\s*\.pad"
@@ -917,6 +923,323 @@ class GateSpeedupTests(unittest.TestCase):
         launch_idx = body.find("launchAt(")
         self.assertGreater(launch_idx, 0)
         self.assertLess(skip_match.start(), launch_idx, "LULL_SHOT_DIR skip must run before launchAt()")
+
+
+class MethodSkipTests(unittest.TestCase):
+    """LUL-182 A4: deterministic, source-verified method-level pre-skips for unconditional shot/perf/idiom XCTSkips."""
+
+    EXPECTED_PHONE_SKIP_METHODS = [
+        "BabyChipAXUITests/testShots",
+        "BackfillUITests/testShots",
+        "BadgeEditorPlacementUITests/testALowBadgesEditorOpensBesideItOrAsTheCardNeverOverIt",
+        "BadgeEditorPlacementUITests/testAtAccessibility5NowAndTheNoteAreReachableAndSaveStaysHittable",
+        "BadgeEditorPlacementUITests/testScreenshotOfABesidePopoverInLandscape",
+        "CaregiverUITests/testCaregiverSettingsShots",
+        "CaregiverUITests/testShots",
+        "ChatComposerUITests/testIPadLandscapeKeyboardKeepsHeaderRailAndInputVisible",
+        "ChatRetryUITests/testShotRetry",
+        "ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread",
+        "DreamFeedUITests/testShots",
+        "DynamicTypeUITests/testShots",
+        "FeedUITests/testScreenshotsOfTheLogSheet",
+        "GlassContrastUITests/testGlassReviewShots",
+        "HomeFitUITests/testShots",
+        "HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing",
+        "HomeUITests/testScreenshotsOfHome",
+        "HomeUITests/testScreenshotsOfThePlanNotices",
+        "LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear",
+        "LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet",
+        "LogPanelUITests/testLogPanelShots",
+        "LogPanelUITests/testOnTheIPadAPopoverFromThePlus",
+        "Lul157PadChatKeyboardHideUITests/testLandscapeHideKeyboardRestoresComposerAndRefocusLiftsIt",
+        "Lul157PadChatKeyboardHideUITests/testPortraitHideKeyboardRestoresComposerAndRefocusLiftsIt",
+        "Lul170WideAX5ScrollUITests/testWideLandscapeAX3ScrollsStatusAndReachesLastTimelineRow",
+        "Lul170WideAX5ScrollUITests/testWideLandscapeAX5ScrollsStatusAndReachesLastTimelineRow",
+        "Lul170WideAX5ScrollUITests/testWideLandscapeDefaultScrollsToLastTimelineRowWithPinnedStatus",
+        "Lul179SettingsAboutUITests/testAboutSectionAccessibleInIPadLandscapeSplit",
+        "Lul78EndCardUITests/testPhoneShots",
+        "Lul81BottleFollowUpUITests/testPhoneShots",
+        "MarginAuditUITests/testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin",
+        "MarginAuditUITests/testShots",
+        "OnboardingUITests/testScreenshotsOfOnboardingMonetization",
+        "PlanAndRingUITests/testScreenshotsOfThePlanningLight",
+        "PlanAndRingUITests/testScreenshotsOfTheRingTaps",
+        "RemindersHintUITests/testTheIPadShowsTheFullCard",
+        "RemindersHintUITests/testTheIPadsFullCardIsOneAccessibilityElement",
+        "RemindersHintUITests/testTheSheetsFirstOpenFrames",
+        "StatsUITests/testOnTheIPadStatsIsARailItem",
+        "StatsUITests/testShotsOfTheDiapers",
+        "TimeSelectorUITests/testScreenshotsOfTheTimeSelector",
+        "UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn",
+        "UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn",
+        "UndoCapsuleUITests/testShotTheCapsuleOverTheNightSky",
+        "VerticalBarUITests/testShots",
+    ]
+
+    EXPECTED_PAD_SKIP_METHODS = [
+        "DuoLayoutUITests/testDeviceShots",
+        "DuoLayoutUITests/testHistorySplitShots",
+        "DuoLayoutUITests/testSettingsSplitShots",
+        "DuoLayoutUITests/testShots",
+        "IPadUITests/testScreenshotOfTheGlancePlanningLight",
+        "IPadUITests/testScreenshotsOfTheOfflineLine",
+        "IPadUITests/testScreenshotsOfTheRingPopovers",
+    ]
+
+    def test_phone_skip_methods_finds_all_45_unconditional_skips(self):
+        methods = test_gate.phone_skip_methods(IOS / "LullUITests", env={})
+        self.assertEqual(methods, self.EXPECTED_PHONE_SKIP_METHODS)
+        skip_cls = set(test_gate.PHONE_SKIP_CLASSES)
+        self.assertFalse([m for m in methods if m.split("/")[0] in skip_cls],
+                         "whole-class phone skips must not be duplicated at method level")
+
+    def test_pad_skip_methods_finds_unconditional_shot_skips_for_pad_tests(self):
+        methods = test_gate.pad_skip_methods(IOS / "LullUITests", pad_entries=pad_tests(), env={})
+        self.assertEqual(methods, self.EXPECTED_PAD_SKIP_METHODS)
+
+    def test_conditional_runtime_guards_and_real_tests_are_never_pre_skipped(self):
+        phone = set(test_gate.phone_skip_methods(IOS / "LullUITests", env={}))
+        pad = set(test_gate.pad_skip_methods(IOS / "LullUITests", pad_entries=pad_tests(), env={}))
+        must_never_skip = (
+            "ChatComposerUITests/testADragDownJustAfterASendKeepsTheKeyboardDown",
+            "ChatComposerUITests/testTheFieldIsEmptyTheMomentAMessageIsSentAndStaysEmpty",
+            "ChatComposerUITests/testATapOnTheMessagesJustAfterAHardwareKeyboardSendPutsTheKeyboardAway",
+            "BabiesUITests/testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear",
+            "VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus",
+            "VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlusWhenTheLayoutChanges",
+            "ChatStreamUITests/testADroppedConnectionStillEndsWithTheSavedReplyAndOneSentMessage",
+            "HomeUITests/testHomeHasTheTabBarAndNoCueChips",
+            "DuoLayoutUITests/testEveryTabFillsTheSameContentAreaBesideTheRail",
+        )
+        for tid in must_never_skip:
+            self.assertNotIn(tid, phone, f"phone must NEVER pre-skip {tid}")
+            self.assertNotIn(tid, pad, f"pad must NEVER pre-skip {tid}")
+
+    def test_synthetic_conditional_or_post_launch_skips_are_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "SampleUITests.swift").write_text(
+                "final class SampleUITests: XCTestCase {\n"
+                "    func testConditionalRuntimeGuard() throws {\n"
+                "        let app = XCUIApplication(); app.launch()\n"
+                "        if app.keyboards.count > 0 { throw XCTSkip(\"gesture failed\") }\n"
+                "    }\n"
+                "    func testConditionalIdiomAndVersion() throws {\n"
+                "        let fold = UIDevice.current.userInterfaceIdiom == .pad && true\n"
+                "        if fold { throw XCTSkip(\"conditional\") }\n"
+                "    }\n"
+                "    func testOptionalShotCaptureWithoutSkip() {\n"
+                "        let app = XCUIApplication(); app.launch()\n"
+                "        if let d = ProcessInfo.processInfo.environment[\"LULL_SHOT_DIR\"] { print(d) }\n"
+                "    }\n"
+                "    func testTopLevelShotSkip() throws {\n"
+                "        guard let d = ProcessInfo.processInfo.environment[\"LULL_SHOT_DIR\"], !d.isEmpty else {\n"
+                "            throw XCTSkip(\"LULL_SHOT_DIR not set\")\n"
+                "        }\n"
+                "        print(d)\n"
+                "    }\n"
+                "    func testTopLevelPadOnly() throws {\n"
+                "        guard UIDevice.current.userInterfaceIdiom == .pad else {\n"
+                "            throw XCTSkip(\"iPad only\")\n"
+                "        }\n"
+                "    }\n"
+                "    func testTopLevelPhoneOnly() throws {\n"
+                "        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, \"phone only\")\n"
+                "    }\n"
+                "}\n"
+            )
+            self.assertEqual(
+                test_gate.phone_skip_methods(d, env={}),
+                ["SampleUITests/testTopLevelPadOnly", "SampleUITests/testTopLevelShotSkip"],
+            )
+            self.assertEqual(
+                test_gate.pad_skip_methods(d, pad_entries=["SampleUITests"], env={}),
+                ["SampleUITests/testTopLevelPhoneOnly", "SampleUITests/testTopLevelShotSkip"],
+            )
+
+    def test_setting_env_var_unskips_only_matching_methods(self):
+        with_shot = set(test_gate.phone_skip_methods(IOS / "LullUITests", env={"LULL_SHOT_DIR": "/tmp/s"}))
+        self.assertNotIn("VerticalBarUITests/testShots", with_shot)
+        self.assertNotIn("RemindersHintUITests/testTheSheetsFirstOpenFrames", with_shot)
+        self.assertIn("ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread", with_shot)
+        self.assertIn("StatsUITests/testOnTheIPadStatsIsARailItem", with_shot)
+
+        with_runner_perf = set(test_gate.phone_skip_methods(IOS / "LullUITests", env={"TEST_RUNNER_LULL_PERF": "1"}))
+        self.assertNotIn("ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread", with_runner_perf)
+        self.assertIn("VerticalBarUITests/testShots", with_runner_perf)
+
+        pad_with_shots = set(test_gate.pad_skip_methods(
+            IOS / "LullUITests", pad_entries=pad_tests(), env={"TEST_RUNNER_LULL_SHOTS_DIR": "/tmp/s"}
+        ))
+        self.assertNotIn("IPadUITests/testScreenshotsOfTheRingPopovers", pad_with_shots)
+        self.assertIn("DuoLayoutUITests/testShots", pad_with_shots)
+
+    def test_cli_phone_and_pad_skip_methods(self):
+        env = {k: v for k, v in os.environ.items()
+               if not any(tag in k for tag in ("LULL_SHOT", "LULL_PERF", "LULL_LA_SHOTS", "LULL_APPSTORE"))}
+        out_phone = subprocess.run(
+            [sys.executable, str(HERE / "test_gate.py"), "phone-skip-methods", str(IOS / "LullUITests")],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(out_phone.returncode, 0, out_phone.stderr)
+        self.assertEqual(out_phone.stdout.splitlines(), self.EXPECTED_PHONE_SKIP_METHODS)
+
+        out_pad = subprocess.run(
+            [sys.executable, str(HERE / "test_gate.py"), "pad-skip-methods", str(IOS / "LullUITests"), *pad_tests()],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(out_pad.returncode, 0, out_pad.stderr)
+        self.assertEqual(out_pad.stdout.splitlines(), self.EXPECTED_PAD_SKIP_METHODS)
+
+
+PATH_AREAS = HERE / "gate/path-areas.tsv"
+
+
+class ChangedTierTests(unittest.TestCase):
+    """LUL-182 A4: fail-safe --changed <git-ref> per-change tier mapping and automatic fallback to --tier full."""
+
+    def setUp(self):
+        self.areas = test_gate.read_areas(AREAS.read_text())
+        self.rules = test_gate.read_path_areas(PATH_AREAS.read_text(), known_areas={a for a, _ in self.areas})
+
+    def test_path_areas_file_is_valid_and_points_to_existing_repo_paths(self):
+        self.assertTrue(self.rules)
+        repo_root = IOS.parent
+        for pattern, areas in self.rules:
+            self.assertTrue(areas)
+            target = repo_root / pattern.rstrip("/")
+            self.assertTrue(target.exists(), f"path-areas.tsv entry does not exist: {pattern}")
+
+    def test_malformed_path_areas_rows_are_refused(self):
+        known = {"chat", "home", "stats"}
+        for bad in (
+            "ios/Lull/Chat/\n",
+            "ios/Lull/Chat/\t\n",
+            "ios/Lull/Chat/\tunknown\n",
+            "ios/Lull/Chat/\tchat\nios/Lull/Chat/\thome\n",
+            "/ios/Lull/Chat/\tchat\n",
+        ):
+            with self.assertRaises(ValueError, msg=bad):
+                test_gate.read_path_areas(bad, known_areas=known)
+
+    def test_mapped_ios_paths_pick_exact_minimal_areas(self):
+        cases = [
+            (["ios/Lull/Stats/StatsView.swift"], ["stats"]),
+            (["ios/Lull/Chat/ChatView.swift"], ["chat"]),
+            (["ios/Lull/Chat/PadChat.swift"], ["chat", "layout"]),
+            (["ios/Lull/Home/HomeView.swift", "ios/Lull/Log/LogSheet.swift"], ["home", "log"]),
+            (["ios/Lull/Log/LogViews.swift"], ["log", "history", "layout"]),
+            (["ios/Lull/Home/DoctorLine.swift"], ["chat", "home", "onboarding"]),
+            (["ios/Lull/Settings/KeyCard.swift"], ["settings", "onboarding"]),
+            (["ios/Lull/Log/HistoryWeek.swift"], ["history"]),
+            (["ios/Lull/Log/EventForm.swift"], ["log", "history"]),
+            (["ios/Lull/Settings/SettingsView.swift"], ["settings"]),
+            (["ios/Lull/Onboarding/OnboardingView.swift"], ["onboarding"]),
+            (["ios/LullUITests/StatsUITests.swift"], ["stats"]),
+            (["ios/LullUITests/LargeTextAuditUITests.swift"], ["log", "text"]),
+            (["server/src/index.ts", "docs/notes.md", "ios/Lull/Stats/StatsModel.swift"], ["stats"]),
+        ]
+        for paths, expected in cases:
+            mode, areas, unmapped = test_gate.resolve_changed_paths(
+                paths, self.rules, self.areas, IOS / "LullUITests"
+            )
+            self.assertEqual((mode, areas, unmapped), ("areas", expected, []), msg=paths)
+
+    def test_non_ios_only_changes_return_none(self):
+        for paths in ([], ["server/src/index.ts", "docs/README.md", ".github/workflows/ci.yml"]):
+            mode, areas, unmapped = test_gate.resolve_changed_paths(
+                paths, self.rules, self.areas, IOS / "LullUITests"
+            )
+            self.assertEqual((mode, areas, unmapped), ("none", [], []), msg=paths)
+
+    def test_shared_core_and_unmapped_ios_paths_always_fallback_to_full(self):
+        must_fallback = [
+            "ios/Lull/App/RootView.swift",
+            "ios/Lull/Theme/Theme.swift",
+            "ios/Lull/Models/DTO.swift",
+            "ios/Lull/Model/Legacy.swift",
+            "ios/Lull/Store/AppStore.swift",
+            "ios/Lull/API/APIClient.swift",
+            "ios/project.yml",
+            "ios/scripts/test-gate.sh",
+            "ios/LullWidgets/LullWidgets.swift",
+            "ios/LullWatch/App/WatchApp.swift",
+            "ios/LullUITests/LullUITestCase.swift",
+            "ios/LullUITests/SnapshotScan.swift",
+            "ios/UnknownArea/NewFile.swift",
+        ]
+        for path in must_fallback:
+            mode, areas, unmapped = test_gate.resolve_changed_paths(
+                ["ios/Lull/Stats/StatsView.swift", path], self.rules, self.areas, IOS / "LullUITests"
+            )
+            self.assertEqual(mode, "full", f"{path} MUST trigger fallback to --tier full")
+            self.assertEqual(areas, [])
+            self.assertEqual(unmapped, [path], f"exact unmapped file must be reported for {path}")
+
+    def test_committed_rename_from_unmapped_core_path_falls_back_to_full(self):
+        """MUST-1: git diff must pass --no-renames so `git mv ios/Lull/App/Core.swift ios/Lull/Stats/Core.swift`
+        preserves the old unmapped path and falls back to --tier full."""
+        with tempfile.TemporaryDirectory() as d:
+            repo = pathlib.Path(d) / "repo"
+            (repo / "ios/Lull/App").mkdir(parents=True)
+            (repo / "ios/Lull/Stats").mkdir(parents=True)
+            (repo / "ios/Lull/App/Core.swift").write_text("struct Core { let x = 1 }\n")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], check=True)
+            base_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+            subprocess.run(["git", "-C", str(repo), "mv", "ios/Lull/App/Core.swift", "ios/Lull/Stats/Core.swift"], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "rename"], check=True)
+
+            out = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--git-ref", base_sha, repo)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines(), ["MODE\tfull", "UNMAPPED\tios/Lull/App/Core.swift"])
+
+    def test_cli_changed_areas_files_from_and_git_ref(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            mapped_f = p / "mapped.txt"
+            mapped_f.write_text("server/a.ts\nios/Lull/Stats/StatsView.swift\n")
+            out = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--files-from", mapped_f)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines(), ["MODE\tareas", "AREAS\tstats"])
+
+            fallback_f = p / "fallback.txt"
+            fallback_f.write_text("ios/Lull/Stats/StatsView.swift\nios/Lull/App/RootView.swift\n")
+            out = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--files-from", fallback_f)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines(), ["MODE\tfull", "UNMAPPED\tios/Lull/App/RootView.swift"])
+
+            none_f = p / "none.txt"
+            none_f.write_text("docs/a.md\nserver/b.ts\n")
+            out = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--files-from", none_f)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines()[0], "MODE\tnone")
+
+            # Real git repo with committed + uncommitted changes
+            repo = p / "repo"
+            (repo / "ios/Lull/Stats").mkdir(parents=True)
+            (repo / "ios/Lull/Stats/StatsView.swift").write_text("v1\n")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], check=True)
+            base_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            (repo / "ios/Lull/Stats/StatsView.swift").write_text("v2\n")
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "stats"], check=True)
+            out = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--git-ref", base_sha, repo)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines(), ["MODE\tareas", "AREAS\tstats"])
+
+            # Uncommitted shared file triggers fallback
+            (repo / "ios/Lull/App").mkdir(parents=True)
+            (repo / "ios/Lull/App/RootView.swift").write_text("dirty\n")
+            out = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--git-ref", base_sha, repo)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines(), ["MODE\tfull", "UNMAPPED\tios/Lull/App/RootView.swift"])
+
+            # Invalid git ref is refused with exit 2
+            bad_ref = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--git-ref", "no-such-ref-xyz", repo)
+            self.assertEqual(bad_ref.returncode, 2)
 
 
 if __name__ == "__main__":

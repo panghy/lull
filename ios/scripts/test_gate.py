@@ -10,6 +10,9 @@
     test_gate.py smoke FILE SUITE                                     the smoke set's tests for phone or pad (--tier full)
     test_gate.py serial-batches SRC_DIR FILTER ...                    serial UI batches with ConnectHardwareKeyboard resets (LUL-102)
     test_gate.py phone-skip-classes                                   iPad-only and opt-in shot-only classes skipped on phone (LUL-84 Z4)
+    test_gate.py phone-skip-methods SRC_DIR                           unconditional shot/perf/iPad-only methods skipped on phone (LUL-182 A4)
+    test_gate.py pad-skip-methods SRC_DIR [PAD_ENTRY ...]             unconditional shot/perf/phone-only methods skipped on pad (LUL-182 A4)
+    test_gate.py changed-areas PATH_AREAS AREAS UI_DIR (--git-ref REF ROOT | --files-from FILE)  fail-safe --changed area resolver (LUL-182 A4)
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
 ("suite os exit t0 t1") and <suite>-<os>.xcresult. The last line is "RESULT: PASS" only if every expected job reported, exited 0,
@@ -404,13 +407,23 @@ def serial_ui_batches(filters, all_classes=(), keyboard_classes=KEYBOARD_DEPENDE
     return batches
 
 
-# --- Z1 + Z4 gate-script speedups (LUL-84 / LUL-62) ---------------------------------------------------------------------------
-DEFAULT_SETTLE_MAX = 90          # primary / default pass settle cap (s); lowered from 480 s (Z1)
-DEFAULT_SMOKE_SETTLE_MAX = 45    # secondary smoke pass (--tier full, os != primary) settle cap (s) (Z1)
+# --- Z1 + Z4 + A4 gate-script speedups (LUL-84 / LUL-62 / LUL-182) ------------------------------------------------------------
+DEFAULT_SETTLE_MAX = 30          # primary / default pass settle cap (s); lowered from 90 s (LUL-182 A4)
+DEFAULT_SMOKE_SETTLE_MAX = 15    # secondary smoke pass (--tier full, os != primary) settle cap (s) (LUL-182 A4)
 DEFAULT_SETTLE_POLL = 3          # settle load-poll interval (s); lowered from 10 s (Z1)
 DEFAULT_STAGGER = 30             # primary / default suite stagger (s)
 DEFAULT_SMOKE_STAGGER = 5        # secondary smoke pass suite stagger (s) (Z4)
 DEFAULT_UNIT_STAGGER = 0         # unit suite starts with 0 s stagger delay (Z4)
+
+# Opt-in environment variables whose absence unconditionally skips screenshot / perf test methods.
+OPT_IN_SKIP_ENV_VARS = (
+    "LULL_SHOT_DIR",
+    "LULL_SHOTS_DIR",
+    "LULL_PERF",
+    "LULL_SHOT_MARKERS",
+    "LULL_LA_SHOTS",
+    "LULL_APPSTORE_SHOTS_DIR",
+)
 
 # iPad-only and opt-in shot-only LullUITests classes skipped by default on the full-suite phone filter (when --only is NOT
 # passed and --include-device-tier is NOT passed). All of them still run in pad (IPadUITests, DuoLayoutUITests) or when
@@ -452,7 +465,7 @@ def _parse_positive_number(raw, name):
 
 
 def settle_cap(is_smoke=False, override="", smoke_override=""):
-    """Resolves the settle cap (s): 90 s primary / 45 s smoke by default, overridable via env."""
+    """Resolves the settle cap (s): 30 s primary / 15 s smoke by default, overridable via env."""
     if is_smoke and smoke_override not in (None, ""):
         return _parse_positive_int(smoke_override, "LULL_GATE_SMOKE_SETTLE_MAX")
     if override not in (None, ""):
@@ -493,6 +506,486 @@ def phone_skip_flags(suite, only="", tier="", is_smoke=False, include_device_tie
     if suite != "phone" or only or tier == "change" or is_smoke or include_device_tier:
         return []
     return [f"-skip-testing:LullUITests/{c}" for c in PHONE_SKIP_CLASSES]
+
+
+# --- A4 method-level pre-skips (LUL-182): source-verified unconditional shot/perf/idiom XCTSkips ------------------------------
+_CLASS_OR_EXT_RE = re.compile(r"^(?:(?:final|open|public|private|fileprivate)\s+)*(?:class|extension)\s+(\w+)\b")
+_MEMBER_FUNC_RE = re.compile(
+    r"^\s*(?:@[\w.]+(?:\([^)]*\))?\s+|override\s+|private\s+|fileprivate\s+|public\s+|internal\s+|open\s+|static\s+|class\s+)*func\s+(\w+)\s*\("
+)
+_PROP_DECL_RE = re.compile(r"\b(?:var|let)\s+(\w+)\b")
+_OPT_IN_ENV_RE = re.compile(r'"(' + "|".join(OPT_IN_SKIP_ENV_VARS) + r')"')
+_LOCAL_ENV_BIND_RE = re.compile(
+    r'^\s*(?:let|var)\s+(\w+)\s*(?::[^=]+)?=.*?"(' + "|".join(OPT_IN_SKIP_ENV_VARS) + r')"'
+)
+_PAD_ONLY_GUARD_RE = re.compile(
+    r"(?:XCTSkipUnless\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*==\s*\.pad\b"
+    r"|XCTSkipIf\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*(?:==\s*\.phone|!=\s*\.pad)\b"
+    r"|guard\s+UIDevice\.current\.userInterfaceIdiom\s*==\s*\.pad\s+else\s*\{\s*throw\s+XCTSkip\b)",
+    re.S,
+)
+_PHONE_ONLY_GUARD_RE = re.compile(
+    r"(?:XCTSkipUnless\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*==\s*\.phone\b"
+    r"|XCTSkipIf\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*(?:==\s*\.pad|!=\s*\.phone)\b"
+    r"|guard\s+UIDevice\.current\.userInterfaceIdiom\s*==\s*\.phone\s+else\s*\{\s*throw\s+XCTSkip\b)",
+    re.S,
+)
+_PREAMBLE_STOP_RE = re.compile(r"^\s*(?:if\b|for\b|while\b|switch\b|do\s*\{|repeat\b)")
+
+
+def _strip_comments_and_brace_delta(line, in_block_comment):
+    """Returns (code_without_comments, brace_delta, in_block_comment) while ignoring braces inside string literals."""
+    out = []
+    delta = 0
+    i = 0
+    n = len(line)
+    in_str = False
+    esc = False
+    while i < n:
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ""
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            break
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+        out.append(ch)
+        i += 1
+    return "".join(out), delta, in_block_comment
+
+
+def _scan_ui_classes(src_dir):
+    """Parses all Swift files in src_dir into {class_name: (methods_dict, env_props_dict)}.
+
+    methods_dict maps member function name -> source code (comments stripped).
+    env_props_dict maps property name -> opt-in env var name (from OPT_IN_SKIP_ENV_VARS).
+    """
+    classes = {}
+    root = pathlib.Path(src_dir)
+    if not root.is_dir():
+        return classes
+    for path in sorted(root.glob("*.swift")):
+        in_block_comment = False
+        depth = 0
+        cur_class = None
+        class_seen_open = False
+        cur_func = None
+        func_seen_open = False
+        func_lines = []
+        for raw in path.read_text().splitlines():
+            code, delta, in_block_comment = _strip_comments_and_brace_delta(raw, in_block_comment)
+            prev_depth = depth
+            depth = max(0, depth + delta)
+            if cur_class is None:
+                if prev_depth == 0:
+                    m = _CLASS_OR_EXT_RE.match(code)
+                    if m:
+                        cur_class = m.group(1)
+                        classes.setdefault(cur_class, ({}, {}))
+                        class_seen_open = depth > 0
+                continue
+            if not class_seen_open and depth > 0:
+                class_seen_open = True
+            methods, env_props = classes[cur_class]
+            if cur_func is None:
+                if prev_depth == 1:
+                    fm = _MEMBER_FUNC_RE.match(code)
+                    if fm:
+                        cur_func = fm.group(1)
+                        func_lines = [code]
+                        func_seen_open = "{" in code
+                        if func_seen_open and depth <= 1:
+                            methods[cur_func] = (methods[cur_func] + "\n" if cur_func in methods else "") + "\n".join(func_lines)
+                            cur_func = None
+                    else:
+                        em = _OPT_IN_ENV_RE.search(code)
+                        if em:
+                            pm = _PROP_DECL_RE.search(code)
+                            if pm:
+                                env_props[pm.group(1)] = em.group(1)
+            else:
+                func_lines.append(code)
+                if not func_seen_open and "{" in code:
+                    func_seen_open = True
+                if func_seen_open and depth <= 1:
+                    methods[cur_func] = (methods[cur_func] + "\n" if cur_func in methods else "") + "\n".join(func_lines)
+                    cur_func = None
+            if class_seen_open and depth == 0:
+                cur_class = None
+                class_seen_open = False
+    return classes
+
+
+def _extract_body_lines(func_source):
+    """Returns the lines inside the outermost `{ ... }` of a function definition."""
+    lines = func_source.splitlines()
+    start_idx = None
+    for i, line in enumerate(lines):
+        brace = line.find("{")
+        if brace != -1:
+            after = line[brace + 1:]
+            body = [after] + lines[i + 1:]
+            start_idx = i
+            break
+    if start_idx is None:
+        return []
+    while body and not body[-1].strip():
+        body.pop()
+    if body and body[-1].rstrip().endswith("}"):
+        body[-1] = body[-1].rstrip()[:-1]
+    return body
+
+
+def _unconditional_preamble(func_source):
+    """Returns the top-of-function preamble before any branching (`if`/`for`/`while`/`switch`/`do`) or `XCUIApplication` launch."""
+    body_lines = _extract_body_lines(func_source)
+    preamble = []
+    in_guard_else = False
+    guard_depth = 0
+    for line in body_lines:
+        s = line.strip()
+        if not s:
+            continue
+        if in_guard_else:
+            preamble.append(line)
+            guard_depth += s.count("{") - s.count("}")
+            if guard_depth <= 0:
+                in_guard_else = False
+                guard_depth = 0
+            continue
+        if _PREAMBLE_STOP_RE.match(s) or "XCUIApplication(" in s or ".launch()" in s:
+            break
+        preamble.append(line)
+        if s.startswith("guard ") and "{" in s:
+            d = s.count("{") - s.count("}")
+            if d > 0:
+                in_guard_else = True
+                guard_depth = d
+    return "\n".join(preamble)
+
+
+def _direct_unconditional_guards(func_source, env_props):
+    """Returns (idioms: set['pad_only'|'phone_only'], env_vars: set[str]) for unconditional top-of-function XCTSkip guards only."""
+    preamble = _unconditional_preamble(func_source)
+    idioms = set()
+    env_vars = set()
+    if _PAD_ONLY_GUARD_RE.search(preamble):
+        idioms.add("pad_only")
+    if _PHONE_ONLY_GUARD_RE.search(preamble):
+        idioms.add("phone_only")
+
+    if "XCTSkip" not in preamble:
+        return idioms, env_vars
+
+    bound = dict(env_props)
+    for line in preamble.splitlines():
+        bm = _LOCAL_ENV_BIND_RE.match(line)
+        if bm:
+            bound[bm.group(1)] = bm.group(2)
+
+    for gm in re.finditer(r"\bguard\b(.*?)\belse\s*\{([^}]*)\}", preamble, re.S):
+        cond, else_body = gm.group(1), gm.group(2)
+        if "XCTSkip" not in else_body:
+            continue
+        for em in _OPT_IN_ENV_RE.finditer(cond):
+            env_vars.add(em.group(1))
+        for var, ev in bound.items():
+            if re.search(rf"\b{re.escape(var)}\b", cond):
+                env_vars.add(ev)
+
+    for sm in re.finditer(r"\bXCTSkip(?:If|Unless)\s*\(([^;]*?)\)", preamble, re.S):
+        args = sm.group(1)
+        for em in _OPT_IN_ENV_RE.finditer(args):
+            env_vars.add(em.group(1))
+        for var, ev in bound.items():
+            if re.search(rf"\b{re.escape(var)}\b", args):
+                env_vars.add(ev)
+
+    return idioms, env_vars
+
+
+def _calls_helper_unconditionally(func_source, helper_name):
+    """True when func_source calls helper_name(...) before any `XCUIApplication(` launch and outside any `if` branch."""
+    call_re = re.compile(rf"\b{re.escape(helper_name)}\s*\(")
+    body_lines = _extract_body_lines(func_source)
+    if_depth = 0
+    for line in body_lines:
+        s = line.strip()
+        if not s:
+            continue
+        if "XCUIApplication(" in s:
+            break
+        if if_depth > 0:
+            if_depth += s.count("{") - s.count("}")
+            if if_depth < 0:
+                if_depth = 0
+            continue
+        if re.match(r"^(?:if|switch)\b", s):
+            if_depth = s.count("{") - s.count("}")
+            continue
+        if call_re.search(s):
+            return True
+    return False
+
+
+def _env_var_is_set(var, env):
+    return bool(env.get(var) or env.get(f"TEST_RUNNER_{var}"))
+
+
+def _class_method_guards(methods, env_props):
+    """Returns {test_method_name: (idioms, env_vars)} for every test method in one class."""
+    direct = {name: _direct_unconditional_guards(src, env_props) for name, src in methods.items()}
+    helper_guards = {
+        name: (set(idioms), set(envs))
+        for name, (idioms, envs) in direct.items()
+        if not name.startswith("test")
+    }
+    changed = True
+    while changed:
+        changed = False
+        for name, src in methods.items():
+            if name.startswith("test"):
+                continue
+            idioms, envs = helper_guards[name]
+            for h, (h_idioms, h_envs) in helper_guards.items():
+                if h == name or (not h_idioms and not h_envs):
+                    continue
+                if _calls_helper_unconditionally(src, h):
+                    before = (len(idioms), len(envs))
+                    idioms.update(h_idioms)
+                    envs.update(h_envs)
+                    if (len(idioms), len(envs)) != before:
+                        changed = True
+
+    setup_idioms, setup_envs = set(), set()
+    for s in ("setUp", "setUpWithError"):
+        if s in helper_guards:
+            setup_idioms.update(helper_guards[s][0])
+            setup_envs.update(helper_guards[s][1])
+
+    out = {}
+    for name, src in methods.items():
+        if not name.startswith("test"):
+            continue
+        idioms = set(direct[name][0]) | setup_idioms
+        envs = set(direct[name][1]) | setup_envs
+        for h, (h_idioms, h_envs) in helper_guards.items():
+            if (h_idioms or h_envs) and _calls_helper_unconditionally(src, h):
+                idioms.update(h_idioms)
+                envs.update(h_envs)
+        out[name] = (idioms, envs)
+    return out
+
+
+def phone_skip_methods(src_dir, env=None, exclude_classes=PHONE_SKIP_CLASSES):
+    """Deterministic, source-verified list of `Class/testMethod` that ALWAYS unconditionally skip on iPhone in default gate runs."""
+    env = os.environ if env is None else env
+    excluded = set(exclude_classes)
+    classes = _scan_ui_classes(src_dir)
+    out = []
+    for cls in sorted(classes):
+        if cls in excluded:
+            continue
+        methods, env_props = classes[cls]
+        guards = _class_method_guards(methods, env_props)
+        for m in sorted(guards):
+            idioms, envs = guards[m]
+            if "pad_only" in idioms or any(not _env_var_is_set(v, env) for v in envs):
+                out.append(f"{cls}/{m}")
+    return out
+
+
+def pad_skip_methods(src_dir, pad_entries=None, env=None):
+    """Deterministic, source-verified list of `Class/testMethod` that ALWAYS unconditionally skip on iPad in default gate runs."""
+    env = os.environ if env is None else env
+    classes = _scan_ui_classes(src_dir)
+    allowed_classes = None
+    allowed_methods = None
+    if pad_entries is not None:
+        allowed_classes = {e for e in pad_entries if "/" not in e}
+        allowed_methods = {e for e in pad_entries if "/" in e}
+    out = []
+    for cls in sorted(classes):
+        methods, env_props = classes[cls]
+        guards = _class_method_guards(methods, env_props)
+        for m in sorted(guards):
+            tid = f"{cls}/{m}"
+            if allowed_classes is not None and cls not in allowed_classes and tid not in allowed_methods:
+                continue
+            idioms, envs = guards[m]
+            if "phone_only" in idioms or any(not _env_var_is_set(v, env) for v in envs):
+                out.append(tid)
+    return out
+
+
+# --- A4 fail-safe --changed <git-ref> per-change tier (LUL-182) ---------------------------------------------------------------
+def read_path_areas(text, known_areas=None):
+    """gate/path-areas.tsv: "path_or_prefix<TAB>area,area" per line, # comments. Returns [(pattern, [areas])].
+    Malformed rows, duplicates, leading slashes, or unknown areas raise ValueError."""
+    rows, seen = [], set()
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            raise ValueError(f"line {n}: want path_or_prefix<TAB>area,area: {line!r}")
+        pat = parts[0]
+        if pat.startswith("/") or ".." in pat.split("/"):
+            raise ValueError(f"line {n}: invalid relative path {pat!r}")
+        if pat in seen:
+            raise ValueError(f"line {n}: {pat} is listed twice")
+        areas = [a.strip() for a in parts[1].split(",") if a.strip()]
+        if not areas or not all(AREA_NAME.match(a) for a in areas):
+            raise ValueError(f"line {n}: invalid area list {parts[1]!r}")
+        if known_areas is not None:
+            unknown = [a for a in areas if a not in known_areas]
+            if unknown:
+                raise ValueError(f"line {n}: unknown area {' '.join(unknown)}")
+        seen.add(pat)
+        rows.append((pat, areas))
+    return rows
+
+
+def _ui_test_file_areas(rel_path, areas, ui_tests_dir):
+    """If rel_path is `ios/LullUITests/<Name>.swift` declaring >=1 UI test class and EVERY declared test class belongs to areas.tsv,
+    returns those areas; otherwise returns None (shared helper / missing file -> fail-safe fallback to --tier full)."""
+    prefix = "ios/LullUITests/"
+    if not (rel_path.startswith(prefix) and rel_path.endswith(".swift")):
+        return None
+    name = rel_path[len(prefix):]
+    if "/" in name:
+        return None
+    fp = pathlib.Path(ui_tests_dir) / name
+    if not fp.is_file():
+        return None
+    class_to_area = {c: area for area, classes in areas for c in classes}
+    found = {}
+    current = None
+    for line in fp.read_text().splitlines():
+        m = TYPE_DECL.match(line)
+        if m:
+            current = m.group(1)
+            continue
+        f = TEST_FUNC.search(line)
+        if f and current:
+            found.setdefault(current, set()).add(f.group(1))
+    if not found:
+        return None
+    matched = []
+    for cls in found:
+        if cls not in class_to_area:
+            return None
+        matched.append(class_to_area[cls])
+    return matched
+
+
+def resolve_changed_paths(paths, rules, areas, ui_tests_dir):
+    """Maps changed repo-relative paths to (mode, [areas], [unmapped_ios_paths]).
+
+    - Non-iOS paths (not under `ios/`) are ignored.
+    - If 0 `ios/` paths changed: returns ("none", [], []).
+    - Longest matching allowlist rule in `rules` wins; single UI test files map via their test classes in `areas`.
+    - FAIL-SAFE: if ANY `ios/` path is unmapped, returns ("full", [], sorted_unmapped).
+    """
+    ios_paths = []
+    seen = set()
+    for raw in paths:
+        p = raw.strip().lstrip("./")
+        if not p or p in seen:
+            continue
+        seen.add(p)
+        if p.startswith("ios/"):
+            ios_paths.append(p)
+    if not ios_paths:
+        return "none", [], []
+
+    area_order = [a for a, _ in areas]
+    chosen = set()
+    unmapped = []
+    sorted_rules = sorted(rules, key=lambda r: len(r[0]), reverse=True)
+    for p in ios_paths:
+        matched = None
+        for pat, rule_areas in sorted_rules:
+            if pat.endswith("/") and p.startswith(pat):
+                matched = rule_areas
+                break
+            if not pat.endswith("/") and p == pat:
+                matched = rule_areas
+                break
+        if matched is None:
+            matched = _ui_test_file_areas(p, areas, ui_tests_dir)
+        if matched is None:
+            unmapped.append(p)
+        else:
+            chosen.update(matched)
+
+    if unmapped:
+        return "full", [], sorted(unmapped)
+    ordered = [a for a in area_order if a in chosen]
+    return "areas", ordered, []
+
+
+def git_changed_paths(repo_root, git_ref):
+    """Returns changed repo-relative paths from `git diff --name-only --no-renames <ref>...HEAD` plus uncommitted/untracked `git status --porcelain`."""
+    diff = subprocess.run(
+        ["git", "-C", str(repo_root), "diff", "--name-only", "--no-renames", "-z", f"{git_ref}...HEAD"],
+        capture_output=True,
+    )
+    if diff.returncode != 0:
+        err = diff.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"git diff {git_ref}...HEAD failed: {err}")
+    paths = [p for p in diff.stdout.decode("utf-8", errors="replace").split("\0") if p]
+
+    status = subprocess.run(
+        ["git", "-C", str(repo_root), "status", "--porcelain", "-z", "-uall"],
+        capture_output=True,
+    )
+    if status.returncode != 0:
+        err = status.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"git status failed: {err}")
+    tokens = status.stdout.decode("utf-8", errors="replace").split("\0")
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        xy = entry[:2]
+        path = entry[3:]
+        if path:
+            paths.append(path)
+        if ("R" in xy or "C" in xy) and i < len(tokens):
+            if tokens[i]:
+                paths.append(tokens[i])
+            i += 1
+    return paths
 
 
 def _cli_rows(read, path):
@@ -540,6 +1033,38 @@ def main(argv):
             print(f"{'reset' if reset else 'keep'}\t{' '.join(targets)}")
     elif cmd == "phone-skip-classes":  # phone-skip-classes: one class per line (LUL-84 Z4)
         print("\n".join(PHONE_SKIP_CLASSES))
+    elif cmd == "phone-skip-methods":  # phone-skip-methods SRC_DIR: one Class/testMethod per line (LUL-182 A4)
+        methods = phone_skip_methods(argv[2])
+        if methods:
+            print("\n".join(methods))
+    elif cmd == "pad-skip-methods":    # pad-skip-methods SRC_DIR [PAD_ENTRY ...]: one Class/testMethod per line (LUL-182 A4)
+        entries = argv[3:] if len(argv) > 3 else None
+        methods = pad_skip_methods(argv[2], pad_entries=entries)
+        if methods:
+            print("\n".join(methods))
+    elif cmd == "changed-areas":       # changed-areas PATH_AREAS AREAS UI_DIR (--git-ref REF ROOT | --files-from FILE)
+        areas = _cli_rows(read_areas, argv[3])
+        known = {a for a, _ in areas}
+        rules = _cli_rows(lambda t: read_path_areas(t, known_areas=known), argv[2])
+        ui_dir = argv[4]
+        source = argv[5]
+        try:
+            if source == "--files-from":
+                raw_paths = pathlib.Path(argv[6]).read_text().splitlines()
+            elif source == "--git-ref":
+                raw_paths = git_changed_paths(argv[7], argv[6])
+            else:
+                raise ValueError(f"unknown changed-areas source {source}")
+        except (OSError, ValueError) as e:
+            print(f"--changed: {e}", file=sys.stderr)
+            sys.exit(2)
+        mode, chosen, unmapped = resolve_changed_paths(raw_paths, rules, areas, ui_dir)
+        print(f"MODE\t{mode}")
+        if mode == "areas":
+            print("AREAS\t" + " ".join(chosen))
+        elif mode == "full":
+            for u in unmapped:
+                print(f"UNMAPPED\t{u}")
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))
