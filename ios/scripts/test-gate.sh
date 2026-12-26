@@ -4,8 +4,11 @@
 #   ios/scripts/test-gate.sh [options] OUT_DIR
 #
 #   --os "26.5 27.3"            iOS runtimes to test on (default: both). Each OS gets its own iPhone and iPad.
-#   --suites "phone pad unit watch"   which suites to run (default: all four). watch runs once, on the newest watchOS, with the
-#                               first --os version (--tier full: with the smoke pass, below)
+#   --suites "phone pad duo unit watch"   which suites to run (default: all five). watch runs once, on the newest watchOS, with the
+#                               first --os version (--tier full: with the smoke pass, below). duo runs VerticalBarUITests on the folded
+#                               iPhone Duo simulator (iOS 27.1+ primary only, skipped on smoke passes); when both unit and duo run in the
+#                               same OS pass, duo chains in unit's simulator slot after unit shuts down and deletes its sim (~0 s critical-path
+#                               cost, peak concurrent sims stays at 3)
 #   --phone-workers N           parallel simulator clones for the iPhone UI suite (default 2; raise it only after measuring peak swap)
 #   --pad-workers N             parallel simulator clones for the iPad UI suite (default 1)
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
@@ -41,6 +44,9 @@
 # -skip-testing on the default full-suite filter so iPhone does not pay ~76 runtime skips; they still run in pad or with --only).
 # The iPad UI suite is the iPad classes plus every iPad-only test in the shared classes (PAD_TESTS below); the phone-layout tests
 # are not run on the iPad.
+# The folded iPhone Duo UI suite (LUL-184, duo-27.3) chains after unit for ~0 s critical-path cost to give live folded-Duo
+# vertical-bar strip UI coverage (LUL-148), while LullTests/VerticalBarTabsTests is the real LUL-30 (24f7b57a) regression guard
+# because the iOS 27.3 simulator does not reproduce the iOS 27.1 duplicate-+ bug. VerticalBarUITests also stays on phone unchanged.
 # The device tier (LUL-84, gate/device-tier.tsv) is left out of both: tests whose subject needs a device the gate does not run (an
 # iPad mini, an iPhone SE); on the gate's devices they launch and then skip. The run prints
 # each with its device and reason; --include-device-tier runs them, as does naming one in --only.
@@ -69,7 +75,7 @@ OS_GIVEN=0
 # --tier full's defaults (Clement, LUL-84): everything on 27.3, the smoke pass on 26.5. Review if the users' iOS mix moves to 26.
 FULL_PRIMARY_OS_DEFAULT="27.3"
 FULL_OSES_DEFAULT="27.3 26.5"
-SUITES="phone pad unit watch"
+SUITES="phone pad duo unit watch"
 PHONE_WORKERS=2
 PAD_WORKERS=1
 ONLY=""
@@ -127,6 +133,7 @@ PAD_TESTS="IPadUITests DuoLayoutUITests Lul157PadChatKeyboardHideUITests Lul170W
 PHONE_SKIP_METHODS="$(python3 "$GATE_PY" phone-skip-methods "$IOS_DIR/LullUITests")" || exit 2
 # shellcheck disable=SC2086 # PAD_TESTS is whitespace-delimited entries
 PAD_SKIP_METHODS="$(python3 "$GATE_PY" pad-skip-methods "$IOS_DIR/LullUITests" $PAD_TESTS)" || exit 2
+DUO_SKIP_METHODS="$(python3 "$GATE_PY" duo-skip-methods "$IOS_DIR/LullUITests")" || exit 2
 # the tiers (LUL-84 / LUL-182 A4): checked before any work; a bad combination is refused, never read as the default gate
 AREAS_FILE="$(dirname "$GATE_PY")/gate/areas.tsv"
 SMOKE_FILE="$(dirname "$GATE_PY")/gate/smoke.tsv"
@@ -228,11 +235,13 @@ case "$SMOKE_STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_SMOKE_STAGGER mus
 UNIT_STAGGER="${LULL_GATE_UNIT_STAGGER:-${LULL_GATE_STAGGER:-0}}"
 case "$UNIT_STAGGER" in 0) ;; ''|*[!0-9]*|0*) echo "LULL_GATE_UNIT_STAGGER must be a whole number of seconds: \"$UNIT_STAGGER\"" >&2; exit 2 ;; esac
 for s in $SUITES; do
-  case "$s" in phone|pad|unit|watch) ;; *) echo "unknown suite $s (phone, pad, unit, watch)" >&2; exit 2 ;; esac
+  case "$s" in phone|pad|duo|unit|watch) ;; *) echo "unknown suite $s (phone, pad, duo, unit, watch)" >&2; exit 2 ;; esac
 done
 case "$OUT_ARG" in /*) OUT_DIR="$OUT_ARG" ;; *) OUT_DIR="$PWD/$OUT_ARG" ;; esac
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
+STOP_FILE="$OUT_DIR/.stopping"
+rm -f "$STOP_FILE"
 DD="$OUT_DIR/dd"
 has_suite_pre() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 # Stamps, so that --resume keeps only results of this code, this build and these options (LUL-62 review):
@@ -251,10 +260,10 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] swap-limit=[$SWAP_LIMIT_GB] min-free=[$MIN_FREE_PCT] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) skip-methods:$(printf "%s\n--\n%s" "$PHONE_SKIP_METHODS" "$PAD_SKIP_METHODS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" "$PATH_AREAS_FILE" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] swap-limit=[$SWAP_LIMIT_GB] min-free=[$MIN_FREE_PCT] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) skip-methods:$(printf "%s\n--\n%s\n--\n%s" "$PHONE_SKIP_METHODS" "$PAD_SKIP_METHODS" "$DUO_SKIP_METHODS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" "$PATH_AREAS_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
-  case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
+  case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre duo || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
                watch) has_suite_pre watch && BUILD_WANT="$BUILD_WANT $b" ;; esac
 done
 if [ "$RESUME" = 1 ]; then
@@ -287,6 +296,8 @@ our_child() { # only a process that is still this gate's child (a finished job's
   [ "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')" = "$$" ]
 }
 
+jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+
 kill_tree() { # PID [SIGNAL]: the xcodebuild a run_job subshell started (and, with KILL, the subshell too)
   our_child "$1" || return 0
   # pkill -P reaches only direct children: the subshell's xcodebuild, which ends its own test runner. The subshell itself is left to
@@ -295,9 +306,26 @@ kill_tree() { # PID [SIGNAL]: the xcodebuild a run_job subshell started (and, wi
   if [ "${2:-TERM}" = KILL ]; then kill -KILL "$1" 2>/dev/null || true; fi
 }
 
-cleanup() { # this run's test jobs, the memory sampler, and every simulator this run made (by name)
+cleanup() { # this run's test jobs, the memory sampler, and every simulator this run made (by name or duo-sim.id)
+  [ -n "${STOP_FILE:-}" ] && : > "$STOP_FILE" 2>/dev/null || true
   for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
+  for p in "${JOB_PIDS[@]:-}"; do
+    [ -n "$p" ] && our_child "$p" && kill -TERM "$p" 2>/dev/null || true
+  done
+  local deadline=$(( $(date +%s) + 3 ))
+  while jobs_running && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.1; done
+  for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p" KILL; done
+  for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && wait "$p" 2>/dev/null || true; done
   [ -n "$MEM_PID" ] && kill "$MEM_PID" 2>/dev/null || true
+  local f u
+  for f in "$OUT_DIR"/run-*/*/duo-sim.id; do
+    [ -f "$f" ] || continue
+    while read -r u; do
+      [ -n "$u" ] || continue
+      xcrun simctl shutdown "$u" >/dev/null 2>&1 || true
+      xcrun simctl delete "$u" >/dev/null 2>&1 || true
+    done < "$f"
+  done
   xcrun simctl list devices -j | python3 "$GATE_PY" own-sims "$TAG" | while read -r u; do
     [ -n "$u" ] || continue
     xcrun simctl shutdown "$u" >/dev/null 2>&1 || true
@@ -330,7 +358,7 @@ T_BUILD0="$(now)"
 if [ "$SKIP_BUILD" = 0 ]; then
   rm -f "$DD/head"   # a build that does not finish leaves no stamp
   xcodegen generate --quiet
-  if has_suite phone || has_suite pad || has_suite unit; then
+  if has_suite phone || has_suite pad || has_suite duo || has_suite unit; then
     xcodebuild build-for-testing -scheme Lull -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" \
       CODE_SIGNING_ALLOWED=NO -quiet > "$OUT_DIR/build-ios.log" 2>&1 \
       || { tail -40 "$OUT_DIR/build-ios.log"; echo "iOS build failed" >&2; exit 1; }
@@ -350,7 +378,7 @@ WATCH_XCTESTRUN="$(ls "$DD"/Build/Products/LullWatch_*watchsimulator*.xctestrun 
 
 # what each UI job runs: the device tier's skips (both UI suites, every version) and filters_for (per suite and version)
 DEVICE_SKIPS=()
-if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad; }; then
+if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad || has_suite duo; }; then
   while IFS=$'\t' read -r t device reason; do
     [ -n "$t" ] || continue
     named=0; for o in $ONLY; do [ "$o" = "$t" ] && named=1; done
@@ -360,12 +388,45 @@ if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad; }; then
   done <<< "$DEVICE_TIER"
 fi
 is_smoke_pass() { [ "$TIER" = full ] && [ "$1" != "$PRIMARY_OS" ]; }
+duo_os_supported() { # iPhone Duo vertical bar requires iOS 27.1+ (never runs on iOS 26.5)
+  case "$1" in *.*) ;; *) return 1 ;; esac
+  local major="${1%%.*}" rest="${1#*.}" minor
+  minor="${rest%%.*}"
+  case "$major:$minor" in
+    ''|*:|:*|*[!0-9:]*) return 1 ;;
+  esac
+  [ "$major" -gt 27 ] || { [ "$major" -eq 27 ] && [ "$minor" -ge 1 ]; }
+}
 in_area() { local c; for c in $AREA_CLASSES; do [ "$c" = "$1" ] && return 0; done; return 1; }
-filters_for() { # suite os -> FILTERS (and PHONE_SKIPS / PAD_SKIPS for unconditional pre-skips): empty FILTERS means nothing to run
+filters_for() { # suite os -> FILTERS (and PHONE_SKIPS / PAD_SKIPS / DUO_SKIPS for unconditional pre-skips): empty FILTERS means nothing to run
   local suite="$1" os="$2" t
   FILTERS=()
   PHONE_SKIPS=()
   PAD_SKIPS=()
+  DUO_SKIPS=()
+  if [ "$suite" = duo ]; then
+    if is_smoke_pass "$os" || ! duo_os_supported "$os"; then
+      return 0
+    fi
+    if [ -n "$ONLY" ]; then
+      for t in $ONLY; do
+        case "$t" in VerticalBarUITests|VerticalBarUITests/*) FILTERS+=("-only-testing:LullUITests/$t") ;; esac
+      done
+    elif [ "$TIER" = change ]; then
+      if in_area VerticalBarUITests; then
+        FILTERS+=("-only-testing:LullUITests/VerticalBarUITests")
+        if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
+          for t in $DUO_SKIP_METHODS; do DUO_SKIPS+=("-skip-testing:LullUITests/$t"); done
+        fi
+      fi
+    else
+      FILTERS+=("-only-testing:LullUITests/VerticalBarUITests")
+      if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
+        for t in $DUO_SKIP_METHODS; do DUO_SKIPS+=("-skip-testing:LullUITests/$t"); done
+      fi
+    fi
+    return 0
+  fi
   if is_smoke_pass "$os"; then
     if [ "$suite" = phone ]; then for t in $SMOKE_PHONE; do FILTERS+=("-only-testing:LullUITests/$t"); done
     else for t in $SMOKE_PAD; do FILTERS+=("-only-testing:LullUITests/$t"); done; fi
@@ -398,11 +459,11 @@ filters_for() { # suite os -> FILTERS (and PHONE_SKIPS / PAD_SKIPS for unconditi
   return 0   # the last in_area may be false: under set -e that must not end the job that asked
 }
 # whether a suite runs on this version: --tier full's other versions run the unit suite and the smoke set (phone, pad), the watch
-# suite rides with WATCH_WITH only, and a suite whose selection is empty (--tier change with no iPad test in its areas) does not run
+# suite rides with WATCH_WITH only, duo runs on primary iOS 27.1+ only (never smoke), and a suite whose selection is empty does not run
 suite_runs() { # suite os
   has_suite "$1" || return 1
   case "$1" in
-    phone|pad) filters_for "$1" "$2"; [ "${#FILTERS[@]}" -gt 0 ] ;;
+    phone|pad|duo) filters_for "$1" "$2"; [ "${#FILTERS[@]}" -gt 0 ] ;;
     watch) [ "$2" = "$WATCH_WITH" ] ;;
     *) return 0 ;;
   esac
@@ -478,6 +539,8 @@ run_job() { # suite os udid rundir
            args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${PAD_SKIPS[@]+"${PAD_SKIPS[@]}"} ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
            [ "$PAD_WORKERS" -gt 1 ] && args+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PAD_WORKERS")
            [ "$PAD_WORKERS" -le 1 ] && args+=(-parallel-testing-enabled NO) ;;
+    duo)   filters_for duo "$os"
+           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${DUO_SKIPS[@]+"${DUO_SKIPS[@]}"} ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"} -parallel-testing-enabled NO) ;;
     unit)  args=(-xctestrun "$IOS_XCTESTRUN" -only-testing:LullTests -parallel-testing-enabled NO) ;;
     watch) args=(-xctestrun "$WATCH_XCTESTRUN" -parallel-testing-enabled NO) ;;
   esac
@@ -491,6 +554,28 @@ run_job() { # suite os udid rundir
     > "$rd/$suite-$os-attachments.log" 2>&1 || echo "attachments export failed (exit $?)" >> "$rd/$suite-$os-attachments.log"
 }
 
+run_unit_then_duo() { # os unit_udid rundir t_settled: LUL-184 chained slot so peak concurrent sims stays at 3
+  local os="$1" unit_sim="$2" rd="$3" t_settled="$4" duo_sim
+  run_job unit "$os" "$unit_sim" "$rd"
+  xcrun simctl shutdown "$unit_sim" >/dev/null 2>&1 || true
+  xcrun simctl delete "$unit_sim" >/dev/null 2>&1 || true
+  [ ! -f "$rd/memory-guard" ] && [ ! -f "$STOP_FILE" ] || return 0
+  duo_sim="$(sim_for duo "$os")"
+  echo "$duo_sim" > "$rd/duo-sim.id"
+  reset_hardware_keyboard
+  xcrun simctl boot "$duo_sim" >/dev/null 2>&1 || true
+  xcrun simctl bootstatus "$duo_sim" -b >/dev/null 2>&1 || true
+  if [ -f "$rd/memory-guard" ] || [ -f "$STOP_FILE" ]; then
+    xcrun simctl shutdown "$duo_sim" >/dev/null 2>&1 || true
+    xcrun simctl delete "$duo_sim" >/dev/null 2>&1 || true
+    return 0
+  fi
+  echo "start duo $os +$(python3 -c 'import sys; print(round(float(sys.argv[2]) - float(sys.argv[1])))' "$t_settled" "$(now)")s: chained after unit, load $(load_now)" >> "$rd/starts.log"
+  run_job duo "$os" "$duo_sim" "$rd"
+  xcrun simctl shutdown "$duo_sim" >/dev/null 2>&1 || true
+  xcrun simctl delete "$duo_sim" >/dev/null 2>&1 || true
+}
+
 sim_for() { # suite os -> udid (a fresh simulator)
   local suite="$1" os="$2" rt
   if [ "$suite" = watch ]; then
@@ -502,6 +587,7 @@ sim_for() { # suite os -> udid (a fresh simulator)
   case "$suite" in
     phone) make_sim "$TAG-iphone-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" ;;
     pad) make_sim "$TAG-ipad-$os" com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M4 "$rt" ;;
+    duo) make_sim "$TAG-duo-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-Duo "$rt" ;;
     unit) make_sim "$TAG-unit-$os" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" ;;
   esac
 }
@@ -601,8 +687,6 @@ stagger() {
   fi
 }
 
-jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
-
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version the suites
 # run side by side, started one after the other (stagger): the iPhone always starts first (critical path, ahead of iPad).
 # The watch suite rides with WATCH_WITH.
@@ -616,11 +700,27 @@ for k in $(seq 1 "$REPEAT"); do
     [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
     kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    order="phone pad unit"
-    for suite in $order; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    EXPECTED_NEW=()
+    CHAIN_DUO=0
+    if suite_runs unit "$os" && ! kept unit "$os" && suite_runs duo "$os" && ! kept duo "$os"; then
+      CHAIN_DUO=1
+      order="phone pad unit"
+    else
+      order="phone pad duo unit"
+    fi
+    for suite in $order; do
+      if suite_runs "$suite" "$os" && ! kept "$suite" "$os"; then
+        JOBS+=("$suite $os $(sim_for "$suite" "$os")")
+        EXPECTED_NEW+=("$suite $os")
+      fi
+    done
+    [ "$CHAIN_DUO" = 1 ] && EXPECTED_NEW+=("duo $os")
     if suite_runs watch "$os"; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
-      kept watch "$wv" || JOBS+=("watch $wv $(sim_for watch "$wv")")
+      if ! kept watch "$wv"; then
+        JOBS+=("watch $wv $(sim_for watch "$wv")")
+        EXPECTED_NEW+=("watch $wv")
+      fi
     fi
     if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
       RAN_ANY=1
@@ -634,8 +734,8 @@ for k in $(seq 1 "$REPEAT"); do
     [ "${#JOBS[@]}" -gt 0 ] || continue
     if [ -n "$KEEP" ]; then
       # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
-      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.part-"*.xcresult "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
-      rm -f "$RD/memory-guard" "$RD/memory-guard-at-end" "$RD/summary.txt"
+      for j in "${EXPECTED_NEW[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.part-"*.xcresult "$RD/$1-$2.log" "$RD/$1-$2.time" "$RD/$1-$2-attachments" "$RD/$1-$2-attachments.log"; done
+      rm -f "$RD/duo-sim.id" "$RD/memory-guard" "$RD/memory-guard-at-end" "$RD/summary.txt"
     else
       rm -rf "$RD"; mkdir -p "$RD"
       echo "$RUN_STAMP" > "$RD/head"
@@ -643,10 +743,10 @@ for k in $(seq 1 "$REPEAT"); do
     GUARD_SINCE=""
     mem_sampler "$RD" &
     MEM_PID=$!
-    { [ -z "$KEEP" ] || printf "%s\n" "$KEEP"; printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}'; } > "$RD/expected"   # the summary fails any job that does not report
+    { [ -z "$KEEP" ] || printf "%s\n" "$KEEP"; printf "%s\n" "${EXPECTED_NEW[@]}"; } > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
     # LUL-102: disable Simulator hardware keyboard before booting UI simulators so the on-screen keyboard stays up
-    for j in "${JOBS[@]}"; do set -- $j; case "$1" in phone|pad) reset_hardware_keyboard; break ;; esac; done
+    for j in "${JOBS[@]}"; do set -- $j; case "$1" in phone|pad|duo) reset_hardware_keyboard; break ;; esac; done
     # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl bootstatus "$3" -b >/dev/null 2>&1 || true; done
@@ -672,7 +772,11 @@ for k in $(seq 1 "$REPEAT"); do
       fi
       first_job=0
       echo "start $1 $2 +$(python3 -c 'import sys; print(round(float(sys.argv[2]) - float(sys.argv[1])))' "$T_SETTLED" "$(now)")s: load $SETTLE_LOAD" >> "$RD/starts.log"
-      run_job "$1" "$2" "$3" "$RD" &
+      if [ "$1" = unit ] && [ "$CHAIN_DUO" = 1 ]; then
+        run_unit_then_duo "$2" "$3" "$RD" "$T_SETTLED" &
+      else
+        run_job "$1" "$2" "$3" "$RD" &
+      fi
       JOB_PIDS+=($!)
     done
     # poll (no signals): stop the jobs as soon as the memory guard writes its reason
@@ -708,8 +812,12 @@ for k in $(seq 1 "$REPEAT"); do
     } | tee "$RD/summary.txt"
     grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
     T_BUILD0="$T_BUILD1"  # the build is counted once
-    # free the memory before the next version
-    for j in "${JOBS[@]}"; do set -- $j; xcrun simctl shutdown "$3" >/dev/null 2>&1 || true; xcrun simctl delete "$3" >/dev/null 2>&1 || true; done
+    # free the memory before the next version (unit sim in chained mode was already deleted before duo booted)
+    for j in "${JOBS[@]}"; do
+      set -- $j
+      [ "$1" = unit ] && [ "$CHAIN_DUO" = 1 ] && continue
+      xcrun simctl shutdown "$3" >/dev/null 2>&1 || true; xcrun simctl delete "$3" >/dev/null 2>&1 || true
+    done
     # the memory guard stopped this version: run nothing more
     if [ -f "$RD/memory-guard" ]; then echo "memory guard: $(cat "$RD/memory-guard"); stopping the gate" >&2; break 2; fi
   done

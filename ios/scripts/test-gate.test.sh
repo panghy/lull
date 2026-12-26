@@ -24,9 +24,9 @@ case "$1 $2" in
       for f in "$state"/sim-*; do [ -e "$f" ] || continue; printf '%s{"name":"%s","udid":"%s"}' "$sep" "$(cat "$f")" "${f##*/sim-}"; sep=","; done
       echo ']}}'
     fi ;;
-  "simctl create") u="$(printf '%08X-0000-0000-0000-%012d' $RANDOM $RANDOM)"; echo "$3" > "$state/sim-$u"; echo "$u" ;;
-  "simctl delete") rm -f "$state/sim-$3"; echo "deleted $3" >> "$state/log" ;;
-  "simctl boot") echo "boot $3" >> "$state/kbd" ;;
+  "simctl create") u="$(printf '%08X-0000-0000-0000-%012d' $RANDOM $RANDOM)"; echo "$3" > "$state/sim-$u"; echo "create $u $3 $4 $5" >> "$state/events"; echo "$u" ;;
+  "simctl delete") rm -f "$state/sim-$3"; echo "deleted $3" >> "$state/log"; echo "delete $3" >> "$state/events" ;;
+  "simctl boot") echo "boot $3" >> "$state/kbd"; echo "boot $3" >> "$state/events" ;;
   "simctl "*) ;;
   "xcresulttool get") echo '{"passedTests":3,"failedTests":0,"skippedTests":0,"testFailures":[]}' ;;
   "xcresulttool export")   # export attachments --path X --output-path Y
@@ -861,5 +861,148 @@ bad_flag "--changed goes with --tier change" --changed HEAD
 bad_flag "--changed goes with --tier change" --tier full --changed HEAD
 bad_flag "--changed and --areas do not go together" --tier change --changed HEAD --areas stats
 bad_flag "--changed and --changed-files do not go together" --tier change --changed HEAD --changed-files "$tmp/changed-stats.txt"
+
+# 29. LUL-184: chained duo-27.3 gate row (runs VerticalBarUITests on folded iPhone Duo after unit deletes its sim)
+# 29a. --tier full on 27.3 26.5 with default SUITES: duo runs on 27.3 ONLY (never 26.5), skips only VerticalBarUITests/testShots,
+# deletes unit sim BEFORE duo sim is created/booted, keeps VerticalBarUITests on phone unchanged, and reports duo-27.3 + RESULT: PASS
+: > "$tmp/state/args"; : > "$tmp/state/events"
+mkdir -p "$tmp/d29a/dd/Build/Products"
+touch "$tmp/d29a/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun" \
+      "$tmp/d29a/dd/Build/Products/LullWatch_watchsimulator27.0-arm64.xctestrun"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --tier full "$tmp/d29a" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "29a: --tier full with default SUITES passes: $out"
+echo "$out" | grep -q "^RESULT: PASS" || fail "29a: RESULT PASS: $out"
+grep -q "^duo-27.3 " "$tmp/d29a/run-1/27.3/summary.txt" || fail "29a: summary shows duo-27.3: $(cat "$tmp/d29a/run-1/27.3/summary.txt")"
+grep -qx "duo 27.3" "$tmp/d29a/run-1/27.3/expected" || fail "29a: duo 27.3 in expected: $(cat "$tmp/d29a/run-1/27.3/expected")"
+grep -q "duo" "$tmp/d29a/run-1/26.5/expected" && fail "29a: duo must NEVER run on 26.5 smoke pass: $(cat "$tmp/d29a/run-1/26.5/expected")"
+[ "$(grep -c '^duo-' "$tmp/state/args")" -eq 1 ] || fail "29a: duo ran once (27.3 only): $(cat "$tmp/state/args")"
+args_of duo-27.3 | grep -q -- "-only-testing:LullUITests/VerticalBarUITests\( \|$\)" \
+  || fail "29a: duo-27.3 runs VerticalBarUITests: $(args_of duo-27.3)"
+args_of duo-27.3 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests/testShots\( \|$\)" \
+  || fail "29a: duo-27.3 pre-skips VerticalBarUITests/testShots: $(args_of duo-27.3)"
+args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests\( \|$\)" \
+  && fail "29a: VerticalBarUITests stays on phone unchanged: $(args_of phone-27.3)"
+grep -q "^start duo 27.3 +[0-9]*s: chained after unit, load " "$tmp/d29a/run-1/27.3/starts.log" \
+  || fail "29a: starts.log notes duo chained after unit: $(cat "$tmp/d29a/run-1/27.3/starts.log")"
+awk '
+  $1 == "create" && $3 ~ /-unit-27\.3$/ { unit_u = $2 }
+  $1 == "delete" && unit_u != "" && $2 == unit_u && !unit_del { unit_del = NR }
+  $1 == "create" && $3 ~ /-duo-27\.3$/ && $4 == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" && $5 == "com.apple.CoreSimulator.SimRuntime.iOS-27-3" { duo_u = $2; duo_create = NR }
+  $1 == "boot" && duo_u != "" && $2 == duo_u && !duo_boot { duo_boot = NR }
+  END { exit !(unit_del > 0 && duo_create > 0 && duo_boot > 0 && unit_del < duo_create && duo_create < duo_boot) }
+' "$tmp/state/events" || fail "29a: unit sim must be deleted BEFORE duo iPhone-Duo sim is created and booted: $(cat "$tmp/state/events")"
+
+# 29b. Memory guard firing during unit prevents duo from creating or booting
+: > "$tmp/state/args"; : > "$tmp/state/events"
+mkdir -p "$tmp/d29b/dd/Build/Products"
+touch "$tmp/d29b/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 \
+  FAKE_FREE_PCT=5 FAKE_TEST_SECONDS=120 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --os 27.3 --suites "unit duo" "$tmp/d29b" 2>&1)" || rc=$?
+[ "$rc" -ne 0 ] || fail "29b: memory guard during unit must fail the gate: $out"
+echo "$out" | grep -q "^RESULT: FAIL" || fail "29b: RESULT FAIL: $out"
+grep -q "iPhone-Duo" "$tmp/state/events" && fail "29b: duo sim must NOT be created/booted after memory guard fires: $(cat "$tmp/state/events")"
+grep -q "^duo-" "$tmp/state/args" && fail "29b: duo xcodebuild must NOT run after memory guard fires: $(cat "$tmp/state/args")"
+grep -q "duo-27.3.*did not report" "$tmp/d29b/run-1/27.3/summary.txt" \
+  || fail "29b: duo-27.3 reported as did not report: $(cat "$tmp/d29b/run-1/27.3/summary.txt")"
+
+# 29c. --suites duo runs standalone cleanly (resets hardware keyboard before boot; ignores malformed OSes like 27 and 27.)
+: > "$tmp/state/args"; : > "$tmp/state/events"; : > "$tmp/state/kbd"
+mkdir -p "$tmp/d29c/dd/Build/Products"
+touch "$tmp/d29c/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --suites duo "$tmp/d29c" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "29c: --suites duo standalone passes: $out"
+echo "$out" | grep -q "^RESULT: PASS" || fail "29c: RESULT PASS: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | tr '\n' ' ')" = "duo-27.3 " ] || fail "29c: only duo-27.3 ran: $(cat "$tmp/state/args")"
+grep -q "^defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false$" "$tmp/state/kbd" \
+  || fail "29c: standalone duo resets hardware keyboard before boot: $(cat "$tmp/state/kbd")"
+# SHOULD-1: malformed OS versions ("27", "27.") never run duo
+: > "$tmp/state/args"
+mkdir -p "$tmp/d29c2/dd/Build/Products"
+touch "$tmp/d29c2/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --os "27 27. 27.3" --suites duo "$tmp/d29c2" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "29c2: malformed OSes skipped cleanly for duo: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | tr '\n' ' ')" = "duo-27.3 " ] || fail "29c2: only 27.3 ran duo, not 27 or 27.: $(cat "$tmp/state/args")"
+
+# 29d. --resume works in both directions: (1) unit green, duo missing -> runs duo standalone; (2) duo green, unit missing -> runs unit standalone
+make_repo "$tmp/r29d"
+mkdir -p "$tmp/r29d/ios/LullUITests"
+cp "$here/../LullUITests/VerticalBarUITests.swift" "$tmp/r29d/ios/LullUITests/"
+git -C "$tmp/r29d" add -A && git -C "$tmp/r29d" -c user.name=t -c user.email=t@t commit -qm add-vb
+: > "$tmp/state/args"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$tmp/r29d/ios/scripts/test-gate.sh" --os 27.3 --suites "unit duo" "$tmp/o29d" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "29d: baseline unit+duo passes: $out"
+rm -f "$tmp/o29d/run-1/27.3/duo-27.3.time" "$tmp/o29d/run-1/27.3/summary.txt"
+: > "$tmp/state/args"; j29=$(jobs_now)
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$tmp/r29d/ios/scripts/test-gate.sh" --resume --os 27.3 --suites "unit duo" "$tmp/o29d" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] && echo "$out" | grep -q "^RESULT: PASS" || fail "29d: resumed duo standalone passes: $out"
+[ $(( $(jobs_now) - j29 )) -eq 1 ] || fail "29d: only duo ran on resume ($(( $(jobs_now) - j29 )) jobs): $(cat "$tmp/state/args")"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | tr '\n' ' ')" = "duo-27.3 " ] || fail "29d: resumed job is duo-27.3: $(cat "$tmp/state/args")"
+echo "$out" | grep -q "resumed: kept unit 27.3" || fail "29d: summary says unit 27.3 was kept: $out"
+# SHOULD-2: reverse --resume: duo already green, unit missing -> keeps duo-27.3 and runs unit-27.3 standalone
+rm -f "$tmp/o29d/run-1/27.3/unit-27.3.time" "$tmp/o29d/run-1/27.3/summary.txt"
+: > "$tmp/state/args"; : > "$tmp/state/events"; j29b=$(jobs_now)
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$tmp/r29d/ios/scripts/test-gate.sh" --resume --os 27.3 --suites "unit duo" "$tmp/o29d" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] && echo "$out" | grep -q "^RESULT: PASS" || fail "29d-rev: resumed unit standalone passes: $out"
+[ $(( $(jobs_now) - j29b )) -eq 1 ] || fail "29d-rev: only unit ran on reverse resume ($(( $(jobs_now) - j29b )) jobs): $(cat "$tmp/state/args")"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | tr '\n' ' ')" = "unit-27.3 " ] || fail "29d-rev: resumed job is unit-27.3: $(cat "$tmp/state/args")"
+echo "$out" | grep -q "resumed: kept duo 27.3" || fail "29d-rev: summary says duo 27.3 was kept: $out"
+grep -q "iPhone-Duo" "$tmp/state/events" && fail "29d-rev: must NOT create/boot iPhone-Duo when duo is already green: $(cat "$tmp/state/events")"
+
+# 29e. --tier change --areas chat omits duo, while --tier change --areas layout includes duo (chained after unit)
+: > "$tmp/state/args"
+mkdir -p "$tmp/d29e1/dd/Build/Products"
+touch "$tmp/d29e1/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --tier change --areas chat --primary-os 27.3 --suites "phone pad duo unit" "$tmp/d29e1" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "29e: --areas chat passes: $out"
+grep -q "^duo-" "$tmp/state/args" && fail "29e: --areas chat must omit duo: $(cat "$tmp/state/args")"
+grep -qx "duo 27.3" "$tmp/d29e1/run-1/27.3/expected" && fail "29e: --areas chat must not expect duo: $(cat "$tmp/d29e1/run-1/27.3/expected")"
+
+: > "$tmp/state/args"
+mkdir -p "$tmp/d29e2/dd/Build/Products"
+touch "$tmp/d29e2/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --tier change --areas layout --primary-os 27.3 --suites "phone pad duo unit" "$tmp/d29e2" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "29e: --areas layout passes: $out"
+grep -q "^duo-27.3 " "$tmp/state/args" || fail "29e: --areas layout must include duo-27.3: $(cat "$tmp/state/args")"
+args_of duo-27.3 | grep -q -- "-only-testing:LullUITests/VerticalBarUITests\( \|$\)" \
+  || fail "29e: --areas layout duo runs VerticalBarUITests: $(args_of duo-27.3)"
+
+# 29f. MUST-2: SIGTERM during chained unit must NOT spawn an orphan iPhone-Duo simulator or duo xcodebuild after exit
+: > "$tmp/state/args"; : > "$tmp/state/events"
+rm -f "$tmp/state"/sim-*
+mkdir -p "$tmp/d29f/dd/Build/Products"
+touch "$tmp/d29f/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 \
+  FAKE_TEST_SECONDS_unit=30 FAKE_TEST_SECONDS_duo=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --os 27.3 --suites "unit duo" "$tmp/d29f" > "$tmp/d29f.out" 2>&1 &
+gate_pid=$!
+wait_end=$(( $(date +%s) + 10 ))
+while [ "$(date +%s)" -lt "$wait_end" ] && ! grep -q "^unit-27.3 " "$tmp/state/args" 2>/dev/null; do
+  sleep 0.1
+done
+grep -q "^unit-27.3 " "$tmp/state/args" || { kill -KILL "$gate_pid" 2>/dev/null || true; fail "29f: unit-27.3 never started: $(cat "$tmp/d29f.out")"; }
+kill -TERM "$gate_pid" 2>/dev/null || true
+rc=0; wait "$gate_pid" || rc=$?
+sleep 0.6
+[ "$rc" -ne 0 ] || fail "29f: SIGTERM must exit non-zero: $(cat "$tmp/d29f.out")"
+grep -q "iPhone-Duo" "$tmp/state/events" && fail "29f: SIGTERM during chained unit must NOT create/boot orphan iPhone-Duo sim: $(cat "$tmp/state/events")"
+grep -q "^duo-" "$tmp/state/args" && fail "29f: SIGTERM during chained unit must NOT run duo xcodebuild: $(cat "$tmp/state/args")"
+ls "$tmp/state"/sim-* >/dev/null 2>&1 && fail "29f: SIGTERM must leave no orphan simulators: $(ls "$tmp/state"/sim-*)"
 
 echo "test-gate.test.sh: all passed"
