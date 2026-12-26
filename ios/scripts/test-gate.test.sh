@@ -424,7 +424,9 @@ for t in $tier_tests; do
   echo "$out" | grep -q "device tier, not run: $t (" || fail "18: the run says $t is left out, and why: $out"
 done
 echo "$out" | grep -q "launches, then skips on a window 380 pt wide or more" || fail "18: with the reason: $out"
-grep -q "VerticalBarUITests" "$tmp/state/args" && fail "18: the LUL-30 guards run on the iPhone (no skip), and the iPad runs no VerticalBarUITests test: $(cat "$tmp/state/args")"
+args_of phone-26.5 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus" && fail "18: the LUL-30 guards must run on the iPhone (no skip): $(args_of phone-26.5)"
+args_of phone-26.5 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests\( \|$\)" && fail "18: VerticalBarUITests class must NOT be skipped on iPhone: $(args_of phone-26.5)"
+args_of pad-26.5 | grep -q -- "-only-testing:LullUITests/VerticalBarUITests" && fail "18: the iPad runs no VerticalBarUITests test: $(args_of pad-26.5)"
 args_of pad-26.5 | grep -q -- "-only-testing:LullUITests/IPadUITests " || fail "18: the iPad list is still run: $(args_of pad-26.5)"
 args_of phone-26.5 | grep -q -- "-only-testing:LullUITests " || fail "18: the phone runs every UI class: $(args_of phone-26.5)"
 : > "$tmp/state/args"
@@ -555,14 +557,14 @@ for c in $(grep '^unit' "$here/gate/smoke.tsv" | cut -f2); do
   grep -q "LullUITests/$c\b" "$tmp/t20a.args" && fail "20: $c is a unit class, never a UI filter"
 done
 
-# 21. --tier full's order (LUL-84 Mac, Dec 21: the iPad ran 22.0 min beside unit and watch, 15.7 in full4): on the primary the iPad
-# suite starts first; the watch suite runs once, with the first other version (the smoke pass, where the load is low; it has its own
-# watch simulator, paired with no iPhone, so the iOS pass it rides with does not matter). Without --tier nothing changes.
+# 21. --tier full's order (LUL-182 A4): on the primary the iPhone suite starts first (critical path, ahead of iPad); the watch
+# suite runs once, with the first other version (the smoke pass, where the load is low; it has its own watch simulator, paired
+# with no iPhone, so the iOS pass it rides with does not matter). Without --tier nothing changes.
 starts_of() { sed -n 's/^start \([a-z]*\) .*/\1/p' "$1/starts.log" | tr '\n' ' '; }
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t21a" --tier full --suites "phone pad unit watch")" || rc=$?
 [ "$rc" -eq 0 ] || fail "21: a full run passes: $out"
-[ "$(starts_of "$tmp/t21a/run-1/27.3")" = "pad phone unit " ] || fail "21: the iPad starts first on the primary: $(starts_of "$tmp/t21a/run-1/27.3")"
+[ "$(starts_of "$tmp/t21a/run-1/27.3")" = "phone pad unit " ] || fail "21: the iPhone starts first on the primary (critical path): $(starts_of "$tmp/t21a/run-1/27.3")"
 [ "$(starts_of "$tmp/t21a/run-1/26.5")" = "phone pad unit watch " ] || fail "21: the smoke pass, then the watch: $(starts_of "$tmp/t21a/run-1/26.5")"
 [ "$(grep -c '^watch-' "$tmp/state/args")" = 1 ] || fail "21: the watch suite runs once: $(jobs_in_order)"
 grep -q "watch-with=\[26.5\]" "$tmp/t21a/opts" || fail "21: the run records where the watch suite runs: $(cat "$tmp/t21a/opts")"
@@ -571,12 +573,12 @@ grep -q "^start watch 27.0 " <<< "$out" || fail "21: the summary shows the watch
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t21b" --tier full --primary-os 26.5 --suites "phone pad unit watch")" || rc=$?
 [ "$rc" -eq 0 ] || fail "21b: passes: $out"
-[ "$(starts_of "$tmp/t21b/run-1/26.5")" = "pad phone unit " ] && [ "$(starts_of "$tmp/t21b/run-1/27.3")" = "phone pad unit watch " ] \
-  || fail "21b: iPad first on 26.5, the watch with 27.3: $(starts_of "$tmp/t21b/run-1/26.5")/ $(starts_of "$tmp/t21b/run-1/27.3")"
+[ "$(starts_of "$tmp/t21b/run-1/26.5")" = "phone pad unit " ] && [ "$(starts_of "$tmp/t21b/run-1/27.3")" = "phone pad unit watch " ] \
+  || fail "21b: iPhone first on 26.5, the watch with 27.3: $(starts_of "$tmp/t21b/run-1/26.5")/ $(starts_of "$tmp/t21b/run-1/27.3")"
 # one version only: no smoke pass, so the watch suite still runs, once, with the primary
 : > "$tmp/state/args"
 rc=0; out="$(tier_run "$tmp/t21c" --tier full --os 27.3 --suites "phone pad unit watch")" || rc=$?
-[ "$rc" -eq 0 ] && [ "$(starts_of "$tmp/t21c/run-1/27.3")" = "pad phone unit watch " ] \
+[ "$rc" -eq 0 ] && [ "$(starts_of "$tmp/t21c/run-1/27.3")" = "phone pad unit watch " ] \
   || fail "21c: one version: the watch with it: $(starts_of "$tmp/t21c/run-1/27.3") $out"
 [ "$(grep -c '^watch-' "$tmp/state/args")" = 1 ] || fail "21c: once: $(jobs_in_order)"
 # --repeat 2: once per run
@@ -691,11 +693,11 @@ rc=0; out="$(env -u LULL_GATE_STAGGER -u LULL_GATE_SMOKE_STAGGER -u LULL_GATE_UN
   FAKE_TEST_SECONDS_phone=7 FAKE_TEST_SECONDS_pad=0.2 FAKE_TEST_SECONDS_unit=0.2 \
   bash "$here/test-gate.sh" --skip-build --tier full --suites "phone pad unit" "$tmp/z4stagger" 2>&1)" || rc=$?
 [ "$rc" -eq 0 ] || fail "25: Z4 stagger run passes: $out"
-# Primary (27.3): pad +0s (finishes in 0.2s), phone starts right away, unit starts with 0s stagger beside running phone
-p27_phone="$(sed -n 's/^start phone 27.3 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/27.3/starts.log")"
+# Primary (27.3): phone +0s (runs 7s), pad starts after phone ends, unit starts with 0s stagger right after pad
+p27_pad="$(sed -n 's/^start pad 27.3 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/27.3/starts.log")"
 p27_unit="$(sed -n 's/^start unit 27.3 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/27.3/starts.log")"
-[ -n "$p27_phone" ] && [ -n "$p27_unit" ] && [ $((p27_unit - p27_phone)) -le 1 ] \
-  || fail "25: primary unit must not pay 30 s stagger after phone: $(cat "$tmp/z4stagger/run-1/27.3/starts.log")"
+[ -n "$p27_pad" ] && [ -n "$p27_unit" ] && [ $((p27_unit - p27_pad)) -le 1 ] \
+  || fail "25: primary unit must not pay 30 s stagger after pad: $(cat "$tmp/z4stagger/run-1/27.3/starts.log")"
 # Smoke (26.5): phone +0s (runs 7s), pad waits default 5 s smoke stagger (not 30 s), unit waits 0 s after pad
 s26_pad="$(sed -n 's/^start pad 26.5 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/26.5/starts.log")"
 s26_unit="$(sed -n 's/^start unit 26.5 +\([0-9]*\)s.*/\1/p' "$tmp/z4stagger/run-1/26.5/starts.log")"
@@ -749,5 +751,115 @@ for cls in $PHONE_SKIP_LIST; do
 done
 [ "$(grep -c '^defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false$' "$tmp/state/kbd")" -ge 5 ] \
   || fail "26: LUL-102 serial keyboard resets preserved (pre-boot + 4 keyboard classes): $(grep -c '^defaults ' "$tmp/state/kbd")"
+
+# 27. LUL-182 A4: method-level pre-skips for unconditional shot/perf/idiom XCTSkips on phone and pad (only when --only is empty and env unset)
+: > "$tmp/state/args"
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR -u LULL_SHOTS_DIR -u TEST_RUNNER_LULL_SHOTS_DIR -u LULL_PERF -u TEST_RUNNER_LULL_PERF \
+  PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --tier full --suites "phone pad unit" "$tmp/a4skip" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "27: A4 full run with method pre-skips passes: $out"
+for m in ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread \
+         ChatComposerUITests/testIPadLandscapeKeyboardKeepsHeaderRailAndInputVisible \
+         VerticalBarUITests/testShots \
+         StatsUITests/testOnTheIPadStatsIsARailItem \
+         RemindersHintUITests/testTheSheetsFirstOpenFrames; do
+  args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/$m\( \|$\)" \
+    || fail "27: phone-27.3 must pre-skip $m: $(args_of phone-27.3)"
+done
+for m in IPadUITests/testScreenshotsOfTheRingPopovers DuoLayoutUITests/testShots; do
+  args_of pad-27.3 | grep -q -- "-skip-testing:LullUITests/$m\( \|$\)" \
+    || fail "27: pad-27.3 must pre-skip $m: $(args_of pad-27.3)"
+done
+# NEVER pre-skip conditional runtime guard or real tests
+for keep in ChatComposerUITests/testADragDownJustAfterASendKeepsTheKeyboardDown VerticalBarUITests/testTheVerticalBarKeepsExactlyOnePlus; do
+  grep -q -- "-skip-testing:LullUITests/$keep\( \|$\)" "$tmp/state/args" \
+    && fail "27: must NEVER pre-skip $keep: $(cat "$tmp/state/args")"
+done
+# Setting shot/perf env vars unskips only the matching methods
+: > "$tmp/state/args"
+mkdir -p "$tmp/a4env/dd/Build/Products"; touch "$tmp/a4env/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env TEST_RUNNER_LULL_SHOT_DIR=/tmp/shots TEST_RUNNER_LULL_PERF=1 \
+  PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$here/test-gate.sh" --skip-build --tier full --os 27.3 --suites "phone pad unit" "$tmp/a4env" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "27: env override run passes: $out"
+args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests/testShots" \
+  && fail "27: TEST_RUNNER_LULL_SHOT_DIR must unskip VerticalBarUITests/testShots"
+args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread" \
+  && fail "27: TEST_RUNNER_LULL_PERF=1 must unskip perf test"
+args_of pad-27.3 | grep -q -- "-skip-testing:LullUITests/DuoLayoutUITests/testShots" \
+  && fail "27: TEST_RUNNER_LULL_SHOT_DIR must unskip DuoLayoutUITests/testShots on pad"
+args_of phone-27.3 | grep -q -- "-skip-testing:LullUITests/StatsUITests/testOnTheIPadStatsIsARailItem" \
+  || fail "27: iPad-only method still pre-skipped on phone when only shot/perf env set"
+# NIT-1: toggling LULL_SHOT_DIR across --resume must be refused (OPTS_ID tracks skip methods)
+make_repo "$tmp/r27"
+mkdir -p "$tmp/r27/ios/LullUITests"
+cp "$here/../LullUITests/VerticalBarUITests.swift" "$tmp/r27/ios/LullUITests/"
+git -C "$tmp/r27" add -A && git -C "$tmp/r27" -c user.name=t -c user.email=t@t commit -qm add-ui
+rc=0; out="$(env -u LULL_SHOT_DIR -u TEST_RUNNER_LULL_SHOT_DIR PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$tmp/r27/ios/scripts/test-gate.sh" --os 26.5 --suites "phone unit" "$tmp/o27" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "27: resume baseline passes: $out"
+rc=0; out="$(env TEST_RUNNER_LULL_SHOT_DIR=/tmp/shots PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" \
+  LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$tmp/r27/ios/scripts/test-gate.sh" --resume --os 26.5 --suites "phone unit" "$tmp/o27" 2>&1)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "other options" || fail "27: toggling TEST_RUNNER_LULL_SHOT_DIR across --resume must be refused (rc=$rc): $out"
+# --only must NOT add method pre-skips
+: > "$tmp/state/args"
+rc=0; out="$(tier_gate "$tmp/a4only" --only "VerticalBarUITests/testShots ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread")" || rc=$?
+[ "$rc" -eq 0 ] || fail "27: --only run passes: $out"
+args_of phone-26.5 | grep -q -- "-skip-testing:LullUITests/VerticalBarUITests/testShots" && fail "27: --only must NOT skip VerticalBarUITests/testShots"
+args_of phone-26.5 | grep -q -- "-skip-testing:LullUITests/ChatStreamUITests/testPerfStreamingCostPerTokenInAFullThread" && fail "27: --only must NOT skip perf test"
+
+# 28. LUL-182 A4: fail-safe --tier change --changed <git-ref> / --changed-files <path>
+printf 'server/src/app.ts\nios/Lull/Stats/StatsView.swift\n' > "$tmp/changed-stats.txt"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/a4c1" --tier change --changed-files "$tmp/changed-stats.txt")" || rc=$?
+[ "$rc" -eq 0 ] || fail "28: mapped --changed-files run passes: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sort | tr '\n' ' ')" = "pad-27.3 phone-27.3 unit-27.3 " ] \
+  || fail "28: --changed defaults --primary-os to 27.3 and runs 1 OS: $(cat "$tmp/state/args")"
+[ "$(only_of phone-27.3)" = "StatsUITests " ] || fail "28: phone runs only StatsUITests: $(only_of phone-27.3)"
+[ "$(only_of pad-27.3)" = "StatsUITests/testOnTheIPadStatsIsARailItem " ] || fail "28: pad runs only stats iPad test: $(only_of pad-27.3)"
+# explicit --primary-os is honored with --changed-files
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/a4c1b" --tier change --changed-files "$tmp/changed-stats.txt" --primary-os 26.5)" || rc=$?
+[ "$rc" -eq 0 ] || fail "28b: explicit --primary-os passes: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sort | tr '\n' ' ')" = "pad-26.5 phone-26.5 unit-26.5 " ] \
+  || fail "28b: explicit --primary-os 26.5 honored: $(cat "$tmp/state/args")"
+# FAIL-SAFE: any unmapped/shared iOS file falls back to --tier full and names the exact file
+printf 'ios/Lull/Stats/StatsView.swift\nios/Lull/App/RootView.swift\n' > "$tmp/changed-fallback.txt"
+: > "$tmp/state/args"
+rc=0; out="$(tier_run "$tmp/a4c2" --tier change --changed-files "$tmp/changed-fallback.txt")" || rc=$?
+[ "$rc" -eq 0 ] || fail "28c: fallback to --tier full passes: $out"
+echo "$out" | grep -q "ios/Lull/App/RootView.swift" || fail "28c: must print exact unmapped file: $out"
+echo "$out" | grep -q "falling back to --tier full" || fail "28c: must report fallback to --tier full: $out"
+[ "$(cut -d' ' -f1 "$tmp/state/args" | sed 's/^[a-z]*-//' | uniq | tr '\n' ' ')" = "27.3 26.5 " ] \
+  || fail "28c: fallback ran full primary 27.3 + smoke 26.5: $(cat "$tmp/state/args")"
+[ "$(only_of phone-27.3)" = " " ] || fail "28c: fallback primary phone runs full suite: $(args_of phone-27.3)"
+# 0 iOS files changed: reports clearly, runs 0 jobs, exits 0
+printf 'server/src/index.ts\ndocs/README.md\n' > "$tmp/changed-none.txt"
+j28=$(jobs_now)
+rc=0; out="$(tier_run "$tmp/a4c3" --tier change --changed-files "$tmp/changed-none.txt")" || rc=$?
+[ "$rc" -eq 0 ] || fail "28d: non-iOS only exits 0: $out"
+[ "$(jobs_now)" -eq "$j28" ] || fail "28d: non-iOS only runs 0 test jobs"
+echo "$out" | grep -q "no iOS files changed" || fail "28d: reports 0 iOS files changed clearly: $out"
+# Real --changed <git-ref> in a temp git repo
+make_repo "$tmp/r28"
+mkdir -p "$tmp/r28/ios/Lull/Stats"
+echo "let s = 1" > "$tmp/r28/ios/Lull/Stats/StatsView.swift"
+git -C "$tmp/r28" add -A && git -C "$tmp/r28" -c user.name=t -c user.email=t@t commit -qm base28
+base28="$(git -C "$tmp/r28" rev-parse HEAD)"
+echo "let s = 2" > "$tmp/r28/ios/Lull/Stats/StatsView.swift"
+git -C "$tmp/r28" -c user.name=t -c user.email=t@t commit -qam edit-stats
+: > "$tmp/state/args"
+mkdir -p "$tmp/o28/dd/Build/Products"; touch "$tmp/o28/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=0.2 FAKE_TEST_SECONDS=0.2 LULL_GATE_STAGGER=0 \
+  bash "$tmp/r28/ios/scripts/test-gate.sh" --skip-build --tier change --changed "$base28" --suites "phone unit" "$tmp/o28" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "28e: real --changed <git-ref> passes: $out"
+[ "$(only_of phone-27.3)" = "StatsUITests " ] || fail "28e: real --changed picked StatsUITests: $(only_of phone-27.3)"
+# Refused flag combinations for --changed
+bad_flag "--changed goes with --tier change" --changed HEAD
+bad_flag "--changed goes with --tier change" --tier full --changed HEAD
+bad_flag "--changed and --areas do not go together" --tier change --changed HEAD --areas stats
+bad_flag "--changed and --changed-files do not go together" --tier change --changed HEAD --changed-files "$tmp/changed-stats.txt"
 
 echo "test-gate.test.sh: all passed"
