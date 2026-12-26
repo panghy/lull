@@ -340,12 +340,44 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab.home"].label == "Home" && app.staticTexts["Home"].waitForExistence(timeout: 5), "labels under the icons of the portrait bar")
     }
 
+    /// Settings beside the rail follows `SettingsPart.usesSplit` (`LayoutMode.hasSecondPane`, threshold 720 pt content width):
+    /// - When portrait content width >= 720 pt (11" / 13" iPads), Settings uses the split layout (sections sidebar + detail form)
+    ///   starting beside the rail and reaching the window's trailing edge.
+    /// - When portrait content width < 720 pt (iPad mini portrait: 744 pt window - 98 pt rail = 646 pt < 720 pt;
+    ///   frame-relative `window.maxX - railRight` = 658 pt < 720 pt), Settings stays a single-column `settingsForm` (no split sidebar)
+    ///   filling the full content area beside the rail with no width cap (LUL-59).
     @MainActor func testPortraitSettingsFillsTheContentAreaWithNoCap() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
-        app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.buttons["settingsPart.babies"].waitForExistence(timeout: 8), "the sections list: the content area is 720 pt or more")
-        XCTAssertGreaterThanOrEqual(app.buttons["settingsPart.babies"].frame.minX, app.buttons["tab.settings"].frame.maxX - 1)
+        XCTAssertTrue(app.waitForOrientation(landscape: false), "iPad in portrait")
+        let window = app.windows.firstMatch.waitForSettledFrame()
+        let settingsTab = app.buttons["tab.settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 8))
+        let railRight = settingsTab.waitForSettledFrame().maxX
+        settingsTab.tap()
+        // Frame-relative content width beside the left rail; aligns with `LayoutMode.secondPaneMinContent`
+        // (`SettingsSplitUITestThreshold.minContentWidth`, 720 pt) across all iPad portrait sizes
+        // (iPad mini 658 < 720; 11"/13" iPads 734..946 >= 720).
+        let contentWidth = Double(window.maxX - railRight)
+        if contentWidth >= SettingsSplitUITestThreshold.minContentWidth {
+            let babies = app.buttons["settingsPart.babies"]
+            XCTAssertTrue(babies.waitForExistence(timeout: 8), "the sections list: the content area is 720 pt or more")
+            XCTAssertGreaterThanOrEqual(babies.frame.minX, railRight - 1)
+            let detailForm = app.descendants(matching: .any)["settingsForm"].firstMatch
+            XCTAssertTrue(detailForm.waitForExistence(timeout: 5), "the split detail form beside the sections list")
+            let detailFrame = detailForm.waitForSettledFrame()
+            XCTAssertGreaterThanOrEqual(detailFrame.minX, babies.frame.maxX - 1, "the detail sits beside the sections list")
+            // In portrait on 11"/13" iPads the detail pane is 380..592 pt wide (< splitDetail's 720 pt cap),
+            // so the detail form reaches the trailing edge of the window.
+            XCTAssertGreaterThanOrEqual(detailFrame.maxX, window.maxX - 2, "the split detail reaches the window's trailing edge")
+        } else {
+            let form = app.descendants(matching: .any)["settingsForm"].firstMatch
+            XCTAssertTrue(form.waitForExistence(timeout: 8), "single-column settings form when content area is under 720 pt")
+            XCTAssertFalse(app.buttons["settingsPart.babies"].exists, "Settings must not split below the 720 pt content-width threshold")
+            let formFrame = form.waitForSettledFrame()
+            XCTAssertGreaterThanOrEqual(formFrame.minX, railRight - 1, "single-column settings starts beside the rail, not under it")
+            XCTAssertGreaterThanOrEqual(formFrame.maxX, window.maxX - 2, "single-column settings fills the content area with no cap")
+        }
     }
 
     @MainActor func testPortraitPutsTheStatusOnItsOwnRowAboveTheButtons() throws {
@@ -428,12 +460,65 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["signOut"].waitForExistence(timeout: 5))
     }
 
+    /// Settings splits into sections sidebar + detail pane when content width >= 720 pt (`SettingsPart.usesSplit`).
+    /// - When portrait content width >= 720 pt (11" / 13" iPads), verifies the split sidebar sections directly in portrait.
+    /// - When portrait content width < 720 pt (iPad mini portrait: 744 pt - 98 pt rail = 646 pt < 720 pt;
+    ///   `window.maxX - railRight` = 658 pt < 720 pt), verifies the single-column `settingsForm` shows Settings sections inline,
+    ///   then rotates to landscape (1133 pt - 98 pt rail = 1035 pt >= 720 pt) and asserts the exact same split sidebar assertions (LUL-59).
     @MainActor func testPortraitSettingsShowsTheSectionsAndTheDetail() throws {
         XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = try launch()
-        app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.buttons["settingsPart.babies"].waitForExistence(timeout: 8), "sections on the left")
-        XCTAssertTrue(app.buttons["settingsPart.model"].exists || app.buttons["settingsPart.account"].exists)
+        XCTAssertTrue(app.waitForOrientation(landscape: false), "iPad in portrait")
+        let window = app.windows.firstMatch.waitForSettledFrame()
+        let settingsTab = app.buttons["tab.settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 8))
+        let railRight = settingsTab.waitForSettledFrame().maxX
+        settingsTab.tap()
+        // Frame-relative content width beside the left rail; aligns with `LayoutMode.secondPaneMinContent`
+        // (`SettingsSplitUITestThreshold.minContentWidth`, 720 pt) across all iPad portrait sizes
+        // (iPad mini 658 < 720; 11"/13" iPads 734..946 >= 720).
+        let contentWidth = Double(window.maxX - railRight)
+        if contentWidth >= SettingsSplitUITestThreshold.minContentWidth {
+            XCTAssertTrue(app.buttons["settingsPart.babies"].waitForExistence(timeout: 8), "sections on the left")
+            XCTAssertTrue(app.buttons["settingsPart.model"].exists || app.buttons["settingsPart.account"].exists)
+        } else {
+            let form = app.descendants(matching: .any)["settingsForm"].firstMatch
+            XCTAssertTrue(form.waitForExistence(timeout: 8), "single-column settings form when content area is under 720 pt")
+            XCTAssertFalse(app.buttons["settingsPart.babies"].exists, "Settings must not split below the 720 pt content-width threshold")
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "single-column Settings navigation title")
+            XCTAssertTrue(app.descendants(matching: .any)["settingsSection.babies"].firstMatch.waitForExistence(timeout: 5), "Babies section header in single column")
+            XCTAssertTrue(app.buttons["addBaby"].waitForExistence(timeout: 5), "Babies section content inline in single column")
+            XCTAssertTrue(app.descendants(matching: .any)["settingsSection.statsSettings"].firstMatch.waitForExistence(timeout: 5), "Stats section header in single column")
+
+            // Single-column Settings pushes detail pages via NavigationLink (`keyRow` -> `keyPage`) and pops back to the list.
+            let keyRow = app.descendants(matching: .any)["keyRow"].firstMatch
+            for _ in 0..<8 where !(keyRow.exists && keyRow.isHittable) { form.swipeUp(velocity: .slow) }
+            XCTAssertTrue(keyRow.exists && keyRow.isHittable, "OpenRouter key row reachable in single-column Settings")
+            keyRow.tap()
+            let keyNavBar = app.navigationBars["OpenRouter key"]
+            let debugLink = app.descendants(matching: .any)["debugLink"].firstMatch
+            XCTAssertTrue(keyNavBar.waitForExistence(timeout: 5), "tapping keyRow pushes the OpenRouter key detail page")
+            XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5), "Change key shown on OpenRouter key detail page")
+            XCTAssertTrue(debugLink.waitForExistence(timeout: 5), "Debug link shown on OpenRouter key detail page")
+            let back = keyNavBar.buttons.element(boundBy: 0)
+            XCTAssertTrue(back.waitForExistence(timeout: 5), "Back button on OpenRouter key detail page")
+            back.tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Back returns to single-column Settings")
+            XCTAssertTrue(form.waitForExistence(timeout: 5), "single-column Settings form visible after Back")
+            XCTAssertTrue(debugLink.waitForNonExistence(timeout: 5), "pushed detail page is dismissed after Back")
+
+            // Rotate to landscape where iPad mini content width is 1035 pt (>= 720 pt) and assert the exact split sidebar + detail.
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(app.waitForOrientation(landscape: true), "iPad mini rotated to landscape")
+            app.windows.firstMatch.waitForSettledFrame()
+            let babies = app.buttons["settingsPart.babies"]
+            XCTAssertTrue(babies.waitForExistence(timeout: 8), "sections on the left in landscape split")
+            XCTAssertTrue(app.buttons["settingsPart.model"].exists || app.buttons["settingsPart.account"].exists)
+            let detailHeading = app.staticTexts["settingsDetailHeading"]
+            XCTAssertTrue(detailHeading.waitForExistence(timeout: 5), "split detail heading beside the sections list")
+            XCTAssertGreaterThan(detailHeading.frame.minX, babies.frame.maxX - 1, "split detail sits to the right of the sections list")
+        }
     }
 
     /// A page pushed from the detail (Debug: last 50 calls) stays in the detail column; the sections stay on the left. The detail form is at most 720 pt wide.

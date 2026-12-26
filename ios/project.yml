@@ -268,6 +268,8 @@ targets:
       - path: LullTests
       # LUL-84: shared with LullUITests (ChatComposerUITests) so ComposerProbeVerdictTests runs in LullTests with zero duplication
       - path: LullUITests/ProbeVerdict.swift
+      # LUL-59: shared with LullUITests (IPadUITests) so SettingsSplitTests enforces exact parity with LayoutMode.secondPaneMinContent
+      - path: LullUITests/SettingsSplitThreshold.swift
     dependencies:
       - target: Lull
     settings:

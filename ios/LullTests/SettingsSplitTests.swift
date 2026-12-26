@@ -57,4 +57,12 @@ import XCTest
         XCTAssertEqual(SettingsPart.account.blocks, [.caregivers, .account, .about])
         XCTAssertEqual(Set(SettingsPart.allCases.flatMap(\.blocks)), Set(SettingsPart.listBlocks))
     }
+
+    /// LUL-59: keeps `IPadUITests`'s portrait split-Settings threshold locked to production's `LayoutMode.secondPaneMinContent` / `SettingsPart.usesSplit`.
+    func testUITestSplitThresholdMatchesProduction() {
+        let threshold = SettingsSplitUITestThreshold.minContentWidth
+        XCTAssertEqual(threshold, LayoutMode.secondPaneMinContent)
+        XCTAssertTrue(SettingsPart.usesSplit(.rail, contentWidth: threshold))
+        XCTAssertFalse(SettingsPart.usesSplit(.rail, contentWidth: threshold - 0.1))
+    }
 }
