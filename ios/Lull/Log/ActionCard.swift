@@ -53,6 +53,8 @@ struct ActionCard<Content: View>: View {
     var back: (() -> Void)? = nil
     /// An SF Symbol in a round tile before the title (an info card); nil for none.
     var icon: String? = nil
+    /// A round × at the top right that closes the card (LUL-186: the Woke up card); nil for none (drag it down, as the other cards).
+    var onClose: (() -> Void)? = nil
     let onAction: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -95,8 +97,19 @@ struct ActionCard<Content: View>: View {
                     Text(title).font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader).accessibilityIdentifier(titleID)
+                    if let onClose {
+                        Spacer(minLength: 8)
+                        Button(action: onClose) {
+                            Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                                .frame(width: 44, height: 44).glassButton(.plain, in: Circle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Close").accessibilityIdentifier("card.close")
+                    }
                 }
-                if let hint { Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.sheetDim).fixedSize(horizontal: false, vertical: true) }
+                if let hint {
+                    Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.sheetDim).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("card.hint")
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - headerHeight) >= 1 { headerHeight = $0 } }
             if scrolls {

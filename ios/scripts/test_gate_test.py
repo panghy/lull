@@ -998,6 +998,8 @@ class MethodSkipTests(unittest.TestCase):
         "Lul179SettingsAboutUITests/testAboutSectionAccessibleInIPadLandscapeSplit",
         "Lul185TimelineTapUITests/testPadComingUpRowsOpenPopoversAnchoredToRow",
         "Lul185TimelineTapUITests/testVisualShots",
+        "Lul186WakeTapUITests/testIPadTheWokeUpRowInTheRightColumnOpensAFormSheetAndSaveAndUndoWork",
+        "Lul186WakeTapUITests/testVisualShots",
         "Lul78EndCardUITests/testPhoneShots",
         "Lul81BottleFollowUpUITests/testPhoneShots",
         "MarginAuditUITests/testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin",
@@ -1114,9 +1116,27 @@ class MethodSkipTests(unittest.TestCase):
         self.assertNotIn("IPadUITests/testScreenshotsOfTheRingPopovers", pad_with_shots)
         self.assertIn("DuoLayoutUITests/testShots", pad_with_shots)
 
+    def test_lul186_wake_tap_tests_run_where_they_belong_and_its_shots_only_on_opt_in(self):
+        """LUL-186: the iPhone tests run on the phone, the iPad test in the pad suite, the Duo test in the duo row; the visual strip
+        is pre-skipped unless LULL_LUL186_SHOTS is set."""
+        phone = set(test_gate.phone_skip_methods(IOS / "LullUITests", env={}))
+        pad = set(test_gate.pad_skip_methods(IOS / "LullUITests", pad_entries=pad_tests(), env={}))
+        duo = set(test_gate.duo_skip_methods(IOS / "LullUITests", env={}))
+        for tid in ("Lul186WakeTapUITests/testIPhoneByDayTheWokeUpRowMovesTheWakeUpAndUndoPutsItBack",
+                    "Lul186WakeTapUITests/testIPhoneAtNightAPlanOnlyWakeUpIsAPlainRowAndALoggedOneOpensTheCard"):
+            self.assertNotIn(tid, phone)
+        pad_test = "Lul186WakeTapUITests/testIPadTheWokeUpRowInTheRightColumnOpensAFormSheetAndSaveAndUndoWork"
+        self.assertIn(pad_test, pad_tests())
+        self.assertNotIn(pad_test, pad)
+        self.assertNotIn("VerticalBarUITests/testTheWokeUpRowOpensTheWokeUpCardAndSaveMovesTheWakeUp", duo)
+        self.assertIn("Lul186WakeTapUITests/testVisualShots", phone)
+        opted_in = set(test_gate.phone_skip_methods(IOS / "LullUITests", env={"TEST_RUNNER_LULL_LUL186_SHOTS": "1"}))
+        self.assertNotIn("Lul186WakeTapUITests/testVisualShots", opted_in)
+        self.assertIn("Lul185TimelineTapUITests/testVisualShots", opted_in, "only its own strip")
+
     def test_cli_phone_and_pad_skip_methods(self):
         env = {k: v for k, v in os.environ.items()
-               if not any(tag in k for tag in ("LULL_SHOT", "LULL_PERF", "LULL_LA_SHOTS", "LULL_APPSTORE"))}
+               if not any(tag in k for tag in ("LULL_SHOT", "LULL_PERF", "LULL_LA_SHOTS", "LULL_APPSTORE", "LULL_LUL186_SHOTS"))}
         out_phone = subprocess.run(
             [sys.executable, str(HERE / "test_gate.py"), "phone-skip-methods", str(IOS / "LullUITests")],
             capture_output=True, text=True, env=env,

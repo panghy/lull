@@ -1831,6 +1831,12 @@ final class AppStore {
     func markStaleForTesting() { setStale(true) }
     func setDecisionForTesting(_ d: DecisionDTO?) { decision = d }
     func setPlanForTesting(_ p: PlanDTO) { plan = p; basePlan = p }
+    /// LUL-186: the Woke up card moves the plan's day start on the phone at once (and its Undo puts it back); the next plan from the
+    /// server replaces it. Nothing without a plan.
+    func setPlanDayStart(_ d: Date?) {
+        guard plan != nil, plan?.dayStart != d else { return }
+        plan?.dayStart = d
+    }
 
     /// Logs the decision event and, for the actions that are also state changes, the sleep or feed (the notification buttons).
     /// `context` (decision id, sleep id, category) is copied into the decision event's payload.

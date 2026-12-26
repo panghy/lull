@@ -77,12 +77,21 @@ struct SavedLine: Equatable {
     var eventIDs: [String]
     var at: Date
     /// A line that only says what happened (no Undo).
-    var canUndo: Bool { !eventIDs.isEmpty || reopen != nil || revert != nil }
+    var canUndo: Bool { !eventIDs.isEmpty || reopen != nil || revert != nil || !reverts.isEmpty || planDayStart != nil }
     /// Undo puts this feed back to running (a feed that was stopped) instead of deleting `eventIDs`, with its pause as it was.
     var reopen: ReopenFeed? = nil
     /// Undo puts this event back as it was (LUL-81: a bottle follow-up answer).
     var revert: EventDTO? = nil
+    /// LUL-186: Undo puts these events back as they were, in this order (the Woke up card's sleep ends, then its `day_start`).
+    var reverts: [EventDTO] = []
+    /// LUL-186: Undo puts the plan's day start back to this (`value` nil: it had none).
+    var planDayStart: PlanDayStart? = nil
+    /// How long the line and its Undo stay; nil: `AppStore.savedLineSeconds` (8 s).
+    var seconds: TimeInterval? = nil
 }
+
+/// The plan's day start before the Woke up card moved it (LUL-186).
+struct PlanDayStart: Equatable { var value: Date? }
 
 struct ReopenFeed: Equatable {
     var eventID: String
@@ -398,6 +407,42 @@ extension AppStore {
         return e
     }
 
+    /// LUL-186: the Woke up card's Undo lasts 10 s.
+    static let wakeUpSavedSeconds: TimeInterval = 10
+
+    /// LUL-186, the Woke up card's Save: moves the wake-up to `t`. Refused (false, nothing changes) outside `WakeUpLimits` or into another
+    /// sleep, or when an event behind it is gone. Cases a and b: each backing sleep's end first, then the `day_start` (each edit's PATCH
+    /// re-plans on the server). Case c (by day, nothing logged): ends a sleep still open since before `t` as Up for the day does, and
+    /// logs one `day_start`. The plan's day start moves on the phone at once, so the ring, the Woke up row, Awake since and the next-nap
+    /// window move before the new plan comes. "Wake-up saved" with a 10 s Undo. No rating prompt: this is not a new Up for the day.
+    @discardableResult
+    func adjustWakeUp(_ target: WakeUpTarget, to t: Date) -> Bool {
+        let limits = WakeUpLimits.make(target, events: events, plan: plan, now: now, calendar: calendar)
+        guard limits.refusal(t, target: target, events: events, calendar: calendar) == nil else { return false }
+        let sleeps = target.sleepIDs.compactMap { event(id: $0) }.filter { !$0.deleted && $0.type == EventKind.sleep }
+        let up = target.dayStartID.flatMap { event(id: $0) }.flatMap { !$0.deleted && $0.type == EventKind.dayStart ? $0 : nil }
+        guard sleeps.count == target.sleepIDs.count, (target.dayStartID == nil) == (up == nil) else { return false }
+        // before any write: ending an open sleep shifts the phone's plan
+        let before = plan.map { PlanDayStart(value: $0.dayStart) }
+        var reverts: [EventDTO] = []
+        var logged: [String] = []
+        if target.isPlanOnly {
+            if let open = home.openSleep, open.start < t {
+                reverts.append(open)
+                endOpen(open, at: max(t, open.start.addingTimeInterval(60)))
+            }
+            logged.append(log(EventKind.dayStart, start: t, end: t, payload: [:]).id)
+        } else {
+            for s in sleeps { reverts.append(s); var e = s; e.end = t; update(e) }
+            if let d = up { reverts.append(d); var e = d; e.start = t; e.end = t; update(e) }
+        }
+        setPlanDayStart(t)
+        lastSaved = SavedLine(text: WakeUpText.saved, eventIDs: logged, at: now, reverts: reverts, planDayStart: before,
+                              seconds: Self.wakeUpSavedSeconds)
+        sleepStateChanged()
+        return true
+    }
+
     /// When the last sleep ended: he cannot fall asleep before that.
     var lastWake: Date? {
         events.filter { $0.type == EventKind.sleep && !$0.deleted }.compactMap(\.end).filter { $0 <= now }.max()
@@ -430,7 +475,7 @@ extension AppStore {
 
     static let savedLineSeconds: TimeInterval = 8
     func visibleSaved(now: Date) -> SavedLine? {
-        guard let s = lastSaved, now.timeIntervalSince(s.at) < Self.savedLineSeconds else { return nil }
+        guard let s = lastSaved, now.timeIntervalSince(s.at) < (s.seconds ?? Self.savedLineSeconds) else { return nil }
         return s
     }
     func undoLastSaved() {
@@ -451,6 +496,10 @@ extension AppStore {
             clearBottleAnswer(eventID: r.id)
             update(r)
         }
+        for r in s.reverts where event(id: r.id) != nil { update(r) }
         for id in s.eventIDs { delete(id: id) }
+        // LUL-186: the plan's day start as it was, on the phone at once
+        if let p = s.planDayStart { setPlanDayStart(p.value) }
+        if !s.reverts.isEmpty || s.planDayStart != nil { sleepStateChanged() }
     }
 }

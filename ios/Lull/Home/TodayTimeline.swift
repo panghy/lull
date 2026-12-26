@@ -14,8 +14,17 @@ enum TodayTimeline {
         enum Kind: Equatable { case wake, feed, diaper, sleep, decision, planned, predicted, now }
         /// The icon: a ring glyph (a feed or a diaper), or a symbol for the rest.
         enum Symbol: Equatable { case glyph(DayRingModel.Entry.Kind), sleep, bedtime, decision, wake }
-        /// What a Coming up row opens when tapped (LUL-185): the same ring card as tapping the ring.
-        enum TapTarget: Equatable { case planned(rowID: String), predicted(id: String) }
+        /// What a Coming up row opens when tapped (LUL-185): the same ring card as tapping the ring. LUL-186: the Woke up row opens the
+        /// Woke up card, with the events behind the wake-up (none: only the plan's day start, by day).
+        enum TapTarget: Equatable {
+            case planned(rowID: String), predicted(id: String)
+            case wakeUp(dayStartID: String?, sleepIDs: [String], at: Date)
+            /// The Woke up card's target, for `.wakeUp`.
+            var wakeUp: WakeUpTarget? {
+                if case .wakeUp(let d, let s, let at) = self { return WakeUpTarget(dayStartID: d, sleepIDs: s, at: at) }
+                return nil
+            }
+        }
         var id: String
         var kind: Kind
         var time: Date
@@ -147,7 +156,8 @@ enum TodayTimeline {
         // MARK: Earlier
         /// What happened from `start` until (not including) `end`, newest first, with its summary. `nightOnly`: every sleep in it is
         /// the night's. `wake`: the wake-up row to add, when it is inside the window.
-        func earlier(from start: Date, until end: Date, nightOnly: Bool, wake: Date?) -> (entries: [Entry], summary: String?) {
+        /// `planOnlyWake`: a wake-up that only the plan's day start knows still opens the card (by day; never at night, LUL-186).
+        func earlier(from start: Date, until end: Date, nightOnly: Bool, wake: Date?, planOnlyWake: Bool = true) -> (entries: [Entry], summary: String?) {
             var past: [Entry] = []
             let window = events.filter { !$0.deleted && $0.start >= start && $0.start < end && $0.start <= now && !DecisionText.hidesInTimeline($0) }
             for e in window {
@@ -186,7 +196,9 @@ enum TodayTimeline {
                 }
             }
             if let wake, wake >= start, wake < end, wake <= now {
-                past.append(Entry(id: "wake", kind: .wake, time: wake, title: "Woke up", detail: clock(wake), symbol: .wake, isFuture: false))
+                let target = wakeUpTarget(at: wake, events: events, planOnlyTappable: planOnlyWake)
+                past.append(Entry(id: "wake", kind: .wake, time: wake, title: "Woke up", detail: clock(wake), symbol: .wake, isFuture: false,
+                                  tapTarget: target, accessibilityHint: target == nil ? nil : wakeUpHint))
             }
             past.sort { a, b in
                 let ta = a.sortTime ?? a.time, tb = b.sortTime ?? b.time
@@ -211,7 +223,8 @@ enum TodayTimeline {
             let tonight = earlier(from: g.start, until: .distantFuture, nightOnly: true, wake: nil)
             if !tonight.entries.isEmpty { out.append(Section(id: .earlier, title: "Earlier tonight", summary: tonight.summary, entries: tonight.entries)) }
             let dayStart = nightsDay(nightStart: g.start, plan: plan, calendar: calendar)
-            let day = earlier(from: dayStart, until: g.start, nightOnly: false, wake: wakeUp(from: dayStart, until: g.start))
+            // a back-dated day_start at night could get in the way of closing the night: only logged events open the card here
+            let day = earlier(from: dayStart, until: g.start, nightOnly: false, wake: wakeUp(from: dayStart, until: g.start), planOnlyWake: false)
             if !day.entries.isEmpty {
                 let title = calendar.isDate(now, inSameDayAs: dayStart) ? "Earlier today" : "Yesterday"
                 out.append(Section(id: .day, title: title, summary: day.summary, entries: day.entries))
@@ -241,6 +254,24 @@ enum TodayTimeline {
         let note = EventText.note(e).map { "note: \($0)" }
         let parts = [by, note].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// LUL-186: VoiceOver's hint on a Woke up row that opens the Woke up card.
+    static let wakeUpHint = "Opens the wake-up time to change it"
+
+    /// LUL-186: what is behind the Woke up row at `w` (within 60 s, as `nowEntry` matches; deleted events are left out): (a) a live
+    /// `day_start`, the latest when there are several, with any ended sleep ending then (the Up for the day pair); (b) only ended
+    /// sleeps ending then; (c) nothing logged, only the plan's day start: tappable only when `planOnlyTappable` (by day). Nil: a plain row.
+    static func wakeUpTarget(at w: Date, events: [EventDTO], planOnlyTappable: Bool) -> Entry.TapTarget? {
+        let live = events.filter { !$0.deleted }
+        let near: (Date) -> Bool = { abs($0.timeIntervalSince(w)) <= 60 }
+        let dayStart = live.filter { $0.type == EventKind.dayStart && near($0.start) }.max { ($0.start, $0.id) < ($1.start, $1.id) }
+        let sleeps = live.compactMap { e -> (end: Date, id: String)? in
+            guard e.type == EventKind.sleep, let end = e.end, near(end) else { return nil }
+            return (end, e.id)
+        }.sorted { ($0.end, $0.id) < ($1.end, $1.id) }.map(\.id)
+        if dayStart == nil && sleeps.isEmpty && !planOnlyTappable { return nil }
+        return .wakeUp(dayStartID: dayStart?.id, sleepIDs: sleeps, at: w)
     }
 
     /// LUL-185: a planned sleep row is tappable only when `PlannedSleepCard(row:calendar:)` succeeds.
