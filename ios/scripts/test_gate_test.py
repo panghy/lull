@@ -957,6 +957,8 @@ class MethodSkipTests(unittest.TestCase):
         "Lul170WideAX5ScrollUITests/testWideLandscapeAX5ScrollsStatusAndReachesLastTimelineRow",
         "Lul170WideAX5ScrollUITests/testWideLandscapeDefaultScrollsToLastTimelineRowWithPinnedStatus",
         "Lul179SettingsAboutUITests/testAboutSectionAccessibleInIPadLandscapeSplit",
+        "Lul185TimelineTapUITests/testPadComingUpRowsOpenPopoversAnchoredToRow",
+        "Lul185TimelineTapUITests/testVisualShots",
         "Lul78EndCardUITests/testPhoneShots",
         "Lul81BottleFollowUpUITests/testPhoneShots",
         "MarginAuditUITests/testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin",
