@@ -174,29 +174,52 @@ final class DuoLayoutUITests: XCTestCase {
     }
 
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
-    /// LUL-182 A4: computes bounds directly from a single `try app.snapshot()` tree walk (filtering to non-empty frames vertically
-    /// inside `window` and excluding rail/shortcut chrome) — zero `element(for:)` XPC round-trip loop. Falls back to
-    /// `contentBoundsElementByElement` only if `app.snapshot()` fails or yields no finite bounds.
-    @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat, window: CGRect) -> (left: CGFloat, right: CGFloat) {
-        guard let root = try? app.snapshot() else { return contentBoundsElementByElement(app, railRight: railRight) }
-        let types = Set(contentTypes)
-        var left = CGFloat.infinity, right = -CGFloat.infinity
-        func walk(_ node: XCUIElementSnapshot, isRoot: Bool) {
-            if !isRoot, types.contains(node.elementType) {
-                let f = node.frame
-                let id = node.identifier
-                let isRail = id.hasPrefix("tab.") || id == "logButton" || id.hasPrefix("shortcut.") || f.maxX <= railRight + 1
-                let verticallyVisible = f.maxY > window.minY && f.minY < window.maxY
-                if !f.isEmpty && !isRail && verticallyVisible {
-                    left = min(left, f.minX)
-                    right = max(right, f.maxX)
-                }
+    /// One snapshot (LUL-62 P5 / LUL-182 A4): `isHittable` is asked only of the elements that could be the leftmost or the rightmost,
+    /// in that order, using a resilient live-element resolver so SwiftUI List/Form/ScrollView index shifts do not trigger the
+    /// element-by-element fallback while hidden/occluded elements from inactive tabs are still excluded by real `isHittable`.
+    private func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.maxX - b.maxX) <= 1
+            && abs(a.minY - b.minY) <= 1 && abs(a.maxY - b.maxY) <= 1
+    }
+
+    @MainActor private func resolveLiveElement(_ app: XCUIApplication, for c: ScannedElement) -> XCUIElement? {
+        if let e = app.element(for: c) { return e }
+        if !c.identifier.isEmpty {
+            for e in app.descendants(matching: c.type).matching(identifier: c.identifier).allElementsBoundByIndex {
+                guard e.exists else { continue }
+                let f = e.frame
+                if e.identifier == c.identifier && framesMatch(f, c.frame) { return e }
             }
-            for child in node.children { walk(child, isRoot: false) }
         }
-        walk(root, isRoot: true)
-        guard left.isFinite, right.isFinite else { return contentBoundsElementByElement(app, railRight: railRight) }
-        return (left, right)
+        if !c.label.isEmpty {
+            for e in app.descendants(matching: c.type).matching(NSPredicate(format: "label == %@", c.label)).allElementsBoundByIndex {
+                guard e.exists else { continue }
+                let f = e.frame
+                if e.identifier == c.identifier && framesMatch(f, c.frame) { return e }
+            }
+        }
+        return nil
+    }
+
+    @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat, window: CGRect) -> (left: CGFloat, right: CGFloat) {
+        guard let scanned = app.scan(contentTypes) else { return contentBoundsElementByElement(app, railRight: railRight) }
+        let candidates = scanned.filter {
+            !$0.frame.isEmpty
+                && !($0.identifier.hasPrefix("tab.") || $0.identifier == "logButton" || $0.frame.maxX <= railRight + 1)
+                && !($0.frame.maxY <= window.minY || $0.frame.minY >= window.maxY || $0.frame.minX >= window.maxX)
+        }
+        /// The first hittable one in that order; `stale` if an element cannot be resolved live (the screen changed since the scan).
+        func first(_ sorted: [ScannedElement]) -> (frame: CGRect?, stale: Bool) {
+            for c in sorted {
+                guard let e = resolveLiveElement(app, for: c) else { return (nil, true) }
+                if e.isHittable { return (e.frame, false) }
+            }
+            return (nil, false)
+        }
+        let l = first(candidates.sorted { $0.frame.minX < $1.frame.minX })
+        let r = first(candidates.sorted { $0.frame.maxX > $1.frame.maxX })
+        if l.stale || r.stale { return contentBoundsElementByElement(app, railRight: railRight) }
+        return (l.frame?.minX ?? .infinity, r.frame?.maxX ?? -.infinity)
     }
     let contentTypes: [XCUIElement.ElementType] = [.staticText, .textField, .button, .switch, .image]
 
