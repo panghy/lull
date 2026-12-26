@@ -175,7 +175,7 @@ final class VerticalBarUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.5)   // allow iOS to run the background snapshot resize cycle
             app.activate()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "\(reason): Lull foregrounded")
-            Thread.sleep(forTimeInterval: 0.5)   // let resume settle
+            el("pageDots").waitForSettledFrame(interval: 0.1, timeout: 2)   // let resume settle without a blind sleep
         }
 
         let scroll = el("homeScroll"), ring = el("dayRing"), dots = el("pageDots")

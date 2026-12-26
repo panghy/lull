@@ -9,7 +9,7 @@ final class SettingsUITests: LullUITestCase {
         let field = settingsRow(app, "yourName")
         // the family's name for this phone (the mock's "Clement"), replaced
         let deadline = Date().addingTimeInterval(5)
-        while (field.value as? String) != "Clement" && Date() < deadline { usleep(200_000) }
+        while (field.value as? String) != "Clement" && Date() < deadline { usleep(50_000) }
         XCTAssertEqual(field.value as? String, "Clement", "the name the family knows")
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()   // the cursor at the end
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "Alex\n")
@@ -96,13 +96,18 @@ final class SettingsUITests: LullUITestCase {
         let heads = ["babies", "modelKey", "notifications", "account"]
         var seen = Set<String>()
         for _ in 0..<14 {
-            for h in heads where app.descendants(matching: .any)["settingsSection.\(h)"].exists { seen.insert(h) }
-            if app.staticTexts["How hard it thinks"].exists { seen.insert("reasoningLabel") }
+            for h in heads where !seen.contains(h) && app.descendants(matching: .any)["settingsSection.\(h)"].exists { seen.insert(h) }
+            if !seen.contains("reasoningLabel") && app.staticTexts["How hard it thinks"].exists { seen.insert("reasoningLabel") }
+            if seen.count == heads.count + 1 { break }
             app.swipeUp()
         }
         for h in heads + ["reasoningLabel"] { XCTAssertTrue(seen.contains(h), "\(h) was in the list") }
-        for _ in 0..<12 { app.swipeUp() }
         let note = app.staticTexts["accountFootnote"]
+        let barTop = app.buttons["tab.settings"].frame.minY
+        for _ in 0..<12 {
+            if note.exists && !note.frame.isEmpty && note.frame.maxY <= barTop { break }
+            app.swipeUp()
+        }
         XCTAssertTrue(note.exists, "the warning is under Delete account")
         XCTAssertLessThanOrEqual(note.frame.maxY, app.buttons["tab.settings"].frame.minY, "the warning clears the bar too")
         XCTAssertGreaterThan(note.frame.minY, app.buttons["deleteAccount"].frame.maxY - 1, "and sits under the button")
@@ -144,7 +149,7 @@ final class SettingsUITests: LullUITestCase {
         app.buttons["staleTryAgain"].tap()
         let line = app.descendants(matching: .any)["staleLine"].firstMatch
         let deadline = Date().addingTimeInterval(15)
-        while line.exists && Date() < deadline { usleep(300_000) }
+        while line.exists && Date() < deadline { usleep(50_000) }
         XCTAssertFalse(line.exists, "a new plan: the line goes")
         XCTAssertFalse(app.staticTexts["replanNote"].exists)
     }
@@ -157,7 +162,7 @@ final class SettingsUITests: LullUITestCase {
         scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         let line = app.descendants(matching: .any)["staleLine"].firstMatch
         let deadline = Date().addingTimeInterval(15)
-        while line.exists && Date() < deadline { usleep(300_000) }
+        while line.exists && Date() < deadline { usleep(50_000) }
         XCTAssertFalse(line.exists, "the pull re-planned: the line goes")
     }
 }

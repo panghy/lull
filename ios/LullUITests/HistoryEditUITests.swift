@@ -34,7 +34,9 @@ final class HistoryEditUITests: LullUITestCase {
         // a past breast feed on the left, from the Log sheet
         tap(app, "logButton"); tap(app, "tile.feed")
         app.buttons["Breast"].firstMatch.tap(); tap(app, "feed.past")
-        for _ in 0..<4 { tap(app, "pastStart.minus5") }
+        let pastMinus = app.buttons["pastStart.minus5"].firstMatch
+        XCTAssertTrue(pastMinus.waitForExistence(timeout: 8))
+        for _ in 0..<4 { pastMinus.tap() }
         tap(app, "pastSave")
         let breast = app.buttons.matching(identifier: "logRow.feed_breast").firstMatch
         XCTAssertTrue(breast.waitForExistence(timeout: 5))
@@ -48,7 +50,9 @@ final class HistoryEditUITests: LullUITestCase {
         XCTAssertFalse(app.buttons["minutes.right.minus"].exists, "no stepper on a side without minutes")
         tap(app, "minutes.right.add")
         XCTAssertEqual(app.staticTexts["minutes.right.value"].label, "20 min")
-        for _ in 0..<14 { tap(app, "minutes.right.minus") }
+        let rightMinus = app.buttons["minutes.right.minus"].firstMatch
+        XCTAssertTrue(rightMinus.waitForExistence(timeout: 8))
+        for _ in 0..<14 { rightMinus.tap() }
         tap(app, "minutes.left.add")
         XCTAssertEqual(app.staticTexts["minutes.left.value"].label, "14 min", "the 14 minutes the right side leaves")
         XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Fed 20 min"), app.staticTexts["feedSummary"].label)
@@ -176,7 +180,9 @@ final class HistoryEditUITests: LullUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["dayTitle"].label, "Tuesday 8 December")
         row.tap()
-        for _ in 0..<12 { tap(app, "start.minus5") } // an hour back
+        let startMinus = app.buttons["start.minus5"].firstMatch
+        XCTAssertTrue(startMinus.waitForExistence(timeout: 8))
+        for _ in 0..<12 { startMinus.tap() } // an hour back
         tap(app, "saveEvent")
         // it is now on Monday, 11:30 PM, with the night sleep that began that evening
         XCTAssertTrue(app.buttons["logRow.diaper"].waitForNonExistence(timeout: 2), "no longer today")

@@ -11,10 +11,10 @@
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
 #   --include-device-tier       also run the device tier (gate/device-tier.tsv, below), which is left out by default
 #   --tier change|full          opt-in tiers (LUL-84); without --tier the gate runs as above. change needs --primary-os.
-#                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas only (the
-#                                         iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
-#                                 full:   everything on --primary-os first, the iPad suite started first (the slowest after the
-#                                         iPhone's), then on each other --os version the unit suite and the smoke set
+#                                 change: one iOS version (--primary-os): unit, watch and the UI classes of --areas (or --changed)
+#                                         only (the iPad suite runs those areas' PAD_TESTS entries, and not at all if they have none)
+#                                 full:   everything on --primary-os first, the iPhone suite started first (the critical path),
+#                                         then on each other --os version the unit suite and the smoke set
 #                                         (gate/smoke.tsv: the guards of the bugs one iOS version had, and a check per screen,
 #                                         and what covers Home, logging, chat, the Watch and the Live Activity); the watch suite
 #                                         runs once, with the first of those other versions, where the load is low (with
@@ -22,8 +22,12 @@
 #                                         --primary-os 27.3 and --os "27.3 26.5", the smoke pass on 26.5; an explicit
 #                                         --primary-os or --os overrides them (review if the users' iOS mix moves to 26)
 #   --areas "AREA ..."          with --tier change: the areas to test (gate/areas.tsv maps each to its UI classes)
-#   --primary-os V              with --tier: the iOS version that runs everything (one of --os). --tier full: 27.3 by default;
-#                               --tier change: no default
+#   --changed REF               with --tier change: derive areas from git diff REF...HEAD (+ uncommitted files) via gate/path-areas.tsv;
+#                               defaults --primary-os to 27.3 if omitted; automatically falls back to --tier full on any unmapped/shared
+#                               ios/ path (LUL-182 A4)
+#   --changed-files PATH        with --tier change: read changed repo-relative paths from PATH (deterministic testing for --changed)
+#   --primary-os V              with --tier: the iOS version that runs everything (one of --os). --tier full and --changed: 27.3 by default;
+#                               --tier change --areas: no default
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
 #   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
@@ -72,6 +76,8 @@ ONLY=""
 INCLUDE_DEVICE_TIER=0
 TIER=""
 AREAS=""
+CHANGED_REF=""
+CHANGED_FILES=""
 PRIMARY_OS=""
 REPEAT=1
 SKIP_BUILD=0
@@ -89,6 +95,8 @@ while [ $# -gt 0 ]; do
     --include-device-tier) INCLUDE_DEVICE_TIER=1; shift ;;
     --tier) TIER="$2"; shift 2 ;;
     --areas) AREAS="$2"; shift 2 ;;
+    --changed) CHANGED_REF="$2"; shift 2 ;;
+    --changed-files) CHANGED_FILES="$2"; shift 2 ;;
     --primary-os) PRIMARY_OS="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
@@ -106,11 +114,62 @@ DEVICE_TIER_FILE="$(dirname "$GATE_PY")/gate/device-tier.tsv"
 # read (and checked) before any work: a row it cannot read stops the gate, it never leaves a test in or out by accident
 DEVICE_TIER="$(python3 "$GATE_PY" device-tier "$DEVICE_TIER_FILE")" || exit 2
 PHONE_SKIP_CLASSES="$(python3 "$GATE_PY" phone-skip-classes)" || exit 2
-# the tiers (LUL-84): checked before any work; a bad combination is refused, never read as the default gate
+PAD_TESTS="IPadUITests DuoLayoutUITests Lul157PadChatKeyboardHideUITests Lul170WideAX5ScrollUITests
+  LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
+  LogPanelUITests/testOnTheIPadAPopoverFromThePlus
+  StatsUITests/testOnTheIPadStatsIsARailItem
+  UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
+  UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
+  HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
+  LogTileContrastUITests ChatComposerUITests
+  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear
+  Lul179SettingsAboutUITests"
+PHONE_SKIP_METHODS="$(python3 "$GATE_PY" phone-skip-methods "$IOS_DIR/LullUITests")" || exit 2
+# shellcheck disable=SC2086 # PAD_TESTS is whitespace-delimited entries
+PAD_SKIP_METHODS="$(python3 "$GATE_PY" pad-skip-methods "$IOS_DIR/LullUITests" $PAD_TESTS)" || exit 2
+# the tiers (LUL-84 / LUL-182 A4): checked before any work; a bad combination is refused, never read as the default gate
 AREAS_FILE="$(dirname "$GATE_PY")/gate/areas.tsv"
 SMOKE_FILE="$(dirname "$GATE_PY")/gate/smoke.tsv"
+PATH_AREAS_FILE="$(dirname "$GATE_PY")/gate/path-areas.tsv"
 refuse() { echo "$1" >&2; exit 2; }
 case "$TIER" in ''|change|full) ;; *) refuse "--tier must be change or full: \"$TIER\"" ;; esac
+if [ -n "$CHANGED_REF" ] && [ -n "$CHANGED_FILES" ]; then
+  refuse "--changed and --changed-files do not go together"
+fi
+if [ -n "$CHANGED_REF" ] || [ -n "$CHANGED_FILES" ]; then
+  [ "$TIER" = change ] || refuse "--changed goes with --tier change"
+  [ -z "$AREAS" ] || refuse "--changed and --areas do not go together"
+  [ -z "$ONLY" ] || refuse "--tier and --only do not go together: --only picks the tests itself"
+  REPO_ROOT="$(cd "$IOS_DIR/.." && pwd)"
+  if [ -n "$CHANGED_FILES" ]; then
+    CHANGED_OUT="$(python3 "$GATE_PY" changed-areas "$PATH_AREAS_FILE" "$AREAS_FILE" "$IOS_DIR/LullUITests" --files-from "$CHANGED_FILES")" || exit 2
+  else
+    CHANGED_OUT="$(python3 "$GATE_PY" changed-areas "$PATH_AREAS_FILE" "$AREAS_FILE" "$IOS_DIR/LullUITests" --git-ref "$CHANGED_REF" "$REPO_ROOT")" || exit 2
+  fi
+  CHANGED_MODE=""
+  CHANGED_UNMAPPED=()
+  while IFS=$'\t' read -r k v; do
+    case "$k" in
+      MODE) CHANGED_MODE="$v" ;;
+      AREAS) AREAS="$v" ;;
+      UNMAPPED) CHANGED_UNMAPPED+=("$v") ;;
+    esac
+  done <<< "$CHANGED_OUT"
+  case "$CHANGED_MODE" in
+    none)
+      echo "tier change (--changed): no iOS files changed; skipping iOS test gate"
+      echo "RESULT: PASS"
+      exit 0 ;;
+    areas)
+      [ -n "$PRIMARY_OS" ] || PRIMARY_OS="$FULL_PRIMARY_OS_DEFAULT"
+      echo "tier change (--changed): resolved areas [$AREAS] on iOS $PRIMARY_OS" ;;
+    full)
+      echo "tier change (--changed): falling back to --tier full (unmapped/shared iOS files: ${CHANGED_UNMAPPED[*]})"
+      TIER="full" ;;
+    *)
+      refuse "--changed: unexpected resolver output" ;;
+  esac
+fi
 AREA_CLASSES="" SMOKE_PHONE="" SMOKE_PAD=""
 if [ "$TIER" = full ]; then
   # the smoke pass's unit rows (the Watch bridge, the Live Activity's content) are covered by the unit suite: it must run
@@ -145,11 +204,11 @@ if [ "$TIER" = full ]; then
 fi
 python3 "$GATE_PY" number "$SWAP_LIMIT_GB" || { echo "--swap-limit-gb must be a number (GB, decimals allowed): $SWAP_LIMIT_GB" >&2; exit 2; }
 python3 "$GATE_PY" number "$MIN_FREE_PCT" || { echo "--min-free-pct must be a number: $MIN_FREE_PCT" >&2; exit 2; }
-# the settle cap (s), settle poll (s), and the stagger between suite starts (s, LUL-80 / LUL-84 Z1+Z4): checked before any work
-# (an empty value is the default); a typo is never read as no wait or as the default
-SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-90}"
+# the settle cap (s), settle poll (s), and the stagger between suite starts (s, LUL-80 / LUL-84 Z1+Z4 / LUL-182 A4): checked before
+# any work (an empty value is the default); a typo is never read as no wait or as the default
+SETTLE_MAX="${LULL_GATE_SETTLE_MAX:-30}"
 case "$SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SETTLE_MAX must be a positive whole number of seconds: \"$SETTLE_MAX\"" >&2; exit 2 ;; esac
-SMOKE_SETTLE_MAX="${LULL_GATE_SMOKE_SETTLE_MAX:-${LULL_GATE_SETTLE_MAX:-45}}"
+SMOKE_SETTLE_MAX="${LULL_GATE_SMOKE_SETTLE_MAX:-${LULL_GATE_SETTLE_MAX:-15}}"
 case "$SMOKE_SETTLE_MAX" in ''|*[!0-9]*|0*) echo "LULL_GATE_SMOKE_SETTLE_MAX must be a positive whole number of seconds: \"$SMOKE_SETTLE_MAX\"" >&2; exit 2 ;; esac
 SETTLE_STEP="${LULL_GATE_SETTLE_POLL:-${LULL_GATE_SETTLE_STEP:-3}}"
 python3 "$GATE_PY" number "$SETTLE_STEP" && case "$SETTLE_STEP" in *[1-9]*) true ;; *) false ;; esac \
@@ -176,16 +235,6 @@ mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 DD="$OUT_DIR/dd"
 has_suite_pre() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
-PAD_TESTS="IPadUITests DuoLayoutUITests Lul157PadChatKeyboardHideUITests Lul170WideAX5ScrollUITests
-  LogGlassUITests/testOnTheIPadTheFeedSheetIsA560By720FormSheet
-  LogPanelUITests/testOnTheIPadAPopoverFromThePlus
-  StatsUITests/testOnTheIPadStatsIsARailItem
-  UndoCapsuleUITests/testInIPadLandscapeItIsCentredOverTheRingColumn
-  UndoCapsuleUITests/testOnTheIPadItIsCentredOverTheRingColumn
-  HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
-  LogTileContrastUITests ChatComposerUITests
-  LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear
-  Lul179SettingsAboutUITests"
 # Stamps, so that --resume keeps only results of this code, this build and these options (LUL-62 review):
 #   CODE_ID  the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume), plus a hash of
 #            uncommitted changes there and of untracked files' contents. OUT_DIR/head; OUT_DIR/sha records the commit for the report.
@@ -202,7 +251,7 @@ ios_dirty() {
   } 2>/dev/null || true
 }
 CODE_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
-OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] swap-limit=[$SWAP_LIMIT_GB] min-free=[$MIN_FREE_PCT] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" | shasum | cut -c1-12)"
+OPTS_ID="os=[$OSES] suites=[$SUITES] only=[$ONLY] tier=[$TIER] areas=[$AREAS] primary=[$PRIMARY_OS] watch-with=[$WATCH_WITH] swap-limit=[$SWAP_LIMIT_GB] min-free=[$MIN_FREE_PCT] repeat=$REPEAT device-tier=$INCLUDE_DEVICE_TIER ipad-list:$(printf "%s" "$PAD_TESTS" | shasum | cut -c1-12) skip-methods:$(printf "%s\n--\n%s" "$PHONE_SKIP_METHODS" "$PAD_SKIP_METHODS" | shasum | cut -c1-12) gate:$(cat "$0" "$GATE_PY" "$DEVICE_TIER_FILE" "$AREAS_FILE" "$SMOKE_FILE" "$PATH_AREAS_FILE" | shasum | cut -c1-12)"
 BUILD_WANT="$CODE_ID built:"
 for b in ios watch; do
   case "$b" in ios) { has_suite_pre phone || has_suite_pre pad || has_suite_pre unit; } && BUILD_WANT="$BUILD_WANT $b" ;;
@@ -312,25 +361,39 @@ if [ "$INCLUDE_DEVICE_TIER" = 0 ] && { has_suite phone || has_suite pad; }; then
 fi
 is_smoke_pass() { [ "$TIER" = full ] && [ "$1" != "$PRIMARY_OS" ]; }
 in_area() { local c; for c in $AREA_CLASSES; do [ "$c" = "$1" ] && return 0; done; return 1; }
-filters_for() { # suite os -> FILTERS (and PHONE_SKIPS for full-suite phone): empty FILTERS means nothing to run on this version
+filters_for() { # suite os -> FILTERS (and PHONE_SKIPS / PAD_SKIPS for unconditional pre-skips): empty FILTERS means nothing to run
   local suite="$1" os="$2" t
   FILTERS=()
   PHONE_SKIPS=()
+  PAD_SKIPS=()
   if is_smoke_pass "$os"; then
     if [ "$suite" = phone ]; then for t in $SMOKE_PHONE; do FILTERS+=("-only-testing:LullUITests/$t"); done
     else for t in $SMOKE_PAD; do FILTERS+=("-only-testing:LullUITests/$t"); done; fi
   elif [ -n "$ONLY" ]; then
     for t in $ONLY; do FILTERS+=("-only-testing:LullUITests/$t"); done
   elif [ "$TIER" = change ]; then
-    if [ "$suite" = phone ]; then for t in $AREA_CLASSES; do FILTERS+=("-only-testing:LullUITests/$t"); done
-    else for t in $PAD_TESTS; do in_area "${t%%/*}" && FILTERS+=("-only-testing:LullUITests/$t"); done; fi
+    if [ "$suite" = phone ]; then
+      for t in $AREA_CLASSES; do FILTERS+=("-only-testing:LullUITests/$t"); done
+      if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
+        for t in $PHONE_SKIP_METHODS; do in_area "${t%%/*}" && PHONE_SKIPS+=("-skip-testing:LullUITests/$t"); done
+      fi
+    else
+      for t in $PAD_TESTS; do in_area "${t%%/*}" && FILTERS+=("-only-testing:LullUITests/$t"); done
+      if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
+        for t in $PAD_SKIP_METHODS; do in_area "${t%%/*}" && PAD_SKIPS+=("-skip-testing:LullUITests/$t"); done
+      fi
+    fi
   elif [ "$suite" = phone ]; then
     FILTERS+=("-only-testing:LullUITests")
     if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
       for t in $PHONE_SKIP_CLASSES; do PHONE_SKIPS+=("-skip-testing:LullUITests/$t"); done
+      for t in $PHONE_SKIP_METHODS; do PHONE_SKIPS+=("-skip-testing:LullUITests/$t"); done
     fi
   else
     for t in $PAD_TESTS; do FILTERS+=("-only-testing:LullUITests/$t"); done
+    if [ "$INCLUDE_DEVICE_TIER" = 0 ]; then
+      for t in $PAD_SKIP_METHODS; do PAD_SKIPS+=("-skip-testing:LullUITests/$t"); done
+    fi
   fi
   return 0   # the last in_area may be false: under set -e that must not end the job that asked
 }
@@ -412,7 +475,7 @@ run_job() { # suite os udid rundir
            [ "$PHONE_WORKERS" -gt 1 ] && args+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PHONE_WORKERS")
            [ "$PHONE_WORKERS" -le 1 ] && args+=(-parallel-testing-enabled NO) ;;
     pad)   filters_for pad "$os"
-           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
+           args=(-xctestrun "$IOS_XCTESTRUN" "${FILTERS[@]}" ${PAD_SKIPS[@]+"${PAD_SKIPS[@]}"} ${DEVICE_SKIPS[@]+"${DEVICE_SKIPS[@]}"})
            [ "$PAD_WORKERS" -gt 1 ] && args+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PAD_WORKERS")
            [ "$PAD_WORKERS" -le 1 ] && args+=(-parallel-testing-enabled NO) ;;
     unit)  args=(-xctestrun "$IOS_XCTESTRUN" -only-testing:LullTests -parallel-testing-enabled NO) ;;
@@ -488,7 +551,7 @@ stop_jobs() { # the memory guard fired: TERM this version's test jobs (only ours
 
 # After the boots, the fresh simulators' first-boot work drives the load far past the cores (LUL-62 full10: 1-min load ~650 on 20
 # cores for 8-10 min from each version's start), and a UI test launched into it can wait ~100 s for the app to idle and time out.
-# So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (90 s primary, 45 s smoke,
+# So the tests wait until the 1-min load is under 2x the cores, for at most LULL_GATE_SETTLE_MAX s (30 s primary, 15 s smoke,
 # polled every LULL_GATE_SETTLE_POLL s = 3 s). An unreadable load does not hold the run. Prints the wait and the last load; the
 # test-phase wall time leaves the wait out. It also stops waiting once the memory guard has fired (RD/memory-guard), so that a
 # stop is never held up by a wait. settle [CAP]: CAP s instead of SETTLE_MAX.
@@ -541,8 +604,8 @@ stagger() {
 jobs_running() { local p; for p in "${JOB_PIDS[@]:-}"; do [ -n "$p" ] && our_child "$p" && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 
 # The iOS versions run one after the other (this Mac cannot hold two versions' simulators at once); within one version the suites
-# run side by side, started one after the other (stagger): the iPhone first, except on --tier full's primary, where the iPad starts
-# first (after the iPhone it is the longest suite there, and the one the load slows most). The watch suite rides with WATCH_WITH.
+# run side by side, started one after the other (stagger): the iPhone always starts first (critical path, ahead of iPad).
+# The watch suite rides with WATCH_WITH.
 overall=0
 RAN_ANY=0
 for k in $(seq 1 "$REPEAT"); do
@@ -553,7 +616,7 @@ for k in $(seq 1 "$REPEAT"); do
     [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && [ "$(cat "$RD/head" 2>/dev/null)" = "$RUN_STAMP" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
     kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    order="phone pad unit"; [ "$TIER" = full ] && [ "$os" = "$PRIMARY_OS" ] && order="pad phone unit"
+    order="phone pad unit"
     for suite in $order; do suite_runs "$suite" "$os" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
     if suite_runs watch "$os"; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"

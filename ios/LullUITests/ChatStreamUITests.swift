@@ -33,13 +33,13 @@ final class ChatStreamUITests: XCTestCase {
         // the text appears and grows
         let deadline = Date().addingTimeInterval(20)
         var first: String?
-        while first == nil && Date() < deadline { first = streamedText(app); usleep(80_000) }
+        while first == nil && Date() < deadline { first = streamedText(app); usleep(50_000) }
         let a = try? XCTUnwrap(first, "words arrive")
         XCTAssertFalse((a ?? "").isEmpty)
         XCTAssertFalse(el(app, "chatReplyWaiting").exists, "the dots are gone once there are words")
         var grown = false
         let d2 = Date().addingTimeInterval(20)
-        while !grown && Date() < d2 { if let t = streamedText(app), t.count > (a ?? "").count { grown = true }; usleep(80_000) }
+        while !grown && Date() < d2 { if let t = streamedText(app), t.count > (a ?? "").count { grown = true }; usleep(50_000) }
         XCTAssertTrue(grown, "the text grows")
         // the final message replaces the streamed bubble
         XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40), "the final reply")
@@ -83,12 +83,12 @@ final class ChatStreamUITests: XCTestCase {
     /// The bottom of `e` shows within a moment (at the accessibility sizes on the SE the thread can draw nothing for a frame or two).
     @MainActor func bottomShowsSoon(_ app: XCUIApplication, _ e: XCUIElement, timeout: TimeInterval = 2) -> Bool {
         let end = Date().addingTimeInterval(timeout)
-        repeat { if bottomShows(app, e) { return true }; usleep(200_000) } while Date() < end
+        repeat { if bottomShows(app, e) { return true }; usleep(50_000) } while Date() < end
         return false
     }
     @MainActor func waitForText(_ app: XCUIApplication, containing s: String, timeout: TimeInterval = 30) -> Bool {
         let end = Date().addingTimeInterval(timeout)
-        while Date() < end { if (streamedText(app) ?? "").contains(s) { return true }; usleep(150_000) }
+        while Date() < end { if (streamedText(app) ?? "").contains(s) { return true }; usleep(50_000) }
         return false
     }
 
@@ -119,7 +119,7 @@ final class ChatStreamUITests: XCTestCase {
         XCTAssertTrue(newest.waitForExistence(timeout: 10), "the newest of 300")
         // on it: hittable, as ChatUITests checks the opening (a frame check against the scroll view misread a full thread on the iPad)
         let end = Date().addingTimeInterval(5)
-        while !(newest.exists && newest.isHittable) && Date() < end { usleep(200_000) }
+        while !(newest.exists && newest.isHittable) && Date() < end { usleep(50_000) }
         XCTAssertTrue(newest.isHittable, "the page opens on it")
         XCTAssertLessThan(Date().timeIntervalSince(opened), 25, "and promptly")
         let sent = Date()
