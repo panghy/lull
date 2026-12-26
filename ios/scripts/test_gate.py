@@ -12,6 +12,7 @@
     test_gate.py phone-skip-classes                                   iPad-only and opt-in shot-only classes skipped on phone (LUL-84 Z4)
     test_gate.py phone-skip-methods SRC_DIR                           unconditional shot/perf/iPad-only methods skipped on phone (LUL-182 A4)
     test_gate.py pad-skip-methods SRC_DIR [PAD_ENTRY ...]             unconditional shot/perf/phone-only methods skipped on pad (LUL-182 A4)
+    test_gate.py duo-skip-methods SRC_DIR                             unconditional shot/perf/iPad-only methods skipped on folded Duo (LUL-184)
     test_gate.py changed-areas PATH_AREAS AREAS UI_DIR (--git-ref REF ROOT | --files-from FILE)  fail-safe --changed area resolver (LUL-182 A4)
 
 The summary reads RUN_DIR/expected ("suite os" per job, written before the jobs start), each job's <suite>-<os>.time
@@ -845,6 +846,27 @@ def pad_skip_methods(src_dir, pad_entries=None, env=None):
     return out
 
 
+DUO_CLASSES = ("VerticalBarUITests",)
+
+
+def duo_skip_methods(src_dir, env=None, classes_filter=DUO_CLASSES):
+    """Deterministic, source-verified list of `Class/testMethod` that ALWAYS unconditionally skip on folded iPhone Duo in default gate runs."""
+    env = os.environ if env is None else env
+    allowed = set(classes_filter)
+    classes = _scan_ui_classes(src_dir)
+    out = []
+    for cls in sorted(classes):
+        if cls not in allowed:
+            continue
+        methods, env_props = classes[cls]
+        guards = _class_method_guards(methods, env_props)
+        for m in sorted(guards):
+            idioms, envs = guards[m]
+            if "pad_only" in idioms or any(not _env_var_is_set(v, env) for v in envs):
+                out.append(f"{cls}/{m}")
+    return out
+
+
 # --- A4 fail-safe --changed <git-ref> per-change tier (LUL-182) ---------------------------------------------------------------
 def read_path_areas(text, known_areas=None):
     """gate/path-areas.tsv: "path_or_prefix<TAB>area,area" per line, # comments. Returns [(pattern, [areas])].
@@ -1040,6 +1062,10 @@ def main(argv):
     elif cmd == "pad-skip-methods":    # pad-skip-methods SRC_DIR [PAD_ENTRY ...]: one Class/testMethod per line (LUL-182 A4)
         entries = argv[3:] if len(argv) > 3 else None
         methods = pad_skip_methods(argv[2], pad_entries=entries)
+        if methods:
+            print("\n".join(methods))
+    elif cmd == "duo-skip-methods":    # duo-skip-methods SRC_DIR: one Class/testMethod per line (LUL-184)
+        methods = duo_skip_methods(argv[2])
         if methods:
             print("\n".join(methods))
     elif cmd == "changed-areas":       # changed-areas PATH_AREAS AREAS UI_DIR (--git-ref REF ROOT | --files-from FILE)
