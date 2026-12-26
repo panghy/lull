@@ -178,6 +178,34 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("drops multi-line HTML comments closed with --!> without swallowing following text", () => {
+    const blocks = parseMarkdown(
+      [
+        "Before.",
+        "",
+        "<!--",
+        "hidden bang note",
+        "--!>",
+        "",
+        "After.",
+      ].join("\n"),
+    );
+
+    expect(blocks).toEqual([
+      { type: "paragraph", children: [{ type: "text", text: "Before." }] },
+      { type: "paragraph", children: [{ type: "text", text: "After." }] },
+    ]);
+  });
+
+  it("strips inline --!> comments and nested inline HTML tags while keeping ordinary < signs", () => {
+    const blocks = parseMarkdown(
+      "Hi <scr<script>ipt>there<!-- c --!> and <<script>script>ok at < 12 months",
+    );
+    expect(blocks).toEqual([
+      { type: "paragraph", children: [{ type: "text", text: "Hi there and ok at < 12 months" }] },
+    ]);
+  });
+
   it("keeps the text of headings it does not style (h1, h4)", () => {
     expect(parseMarkdown("# Top\n\n#### Deep")).toEqual([
       { type: "paragraph", children: [{ type: "text", text: "Top" }] },
