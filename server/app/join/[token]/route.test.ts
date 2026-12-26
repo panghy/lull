@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GET } from "./route";
 
 const APP_STORE_URL = "https://apps.apple.com/app/id6844405353";
+const ESCAPED_APP_STORE_URL = APP_STORE_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SAMPLE_TOKEN = "lull_inv_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
 
 const call = (pathSuffix: string) => GET(new Request(`https://lull.family/join/${pathSuffix}`));
@@ -21,7 +22,9 @@ describe("GET /join/[token]", () => {
     expect(html).not.toContain("app-argument");
     expect(html).toContain(`href="${APP_STORE_URL}"`);
     expect(html).toMatch(
-      new RegExp(`<a[^>]*href="${APP_STORE_URL}"[^>]*rel="noopener noreferrer"|<a[^>]*rel="noopener noreferrer"[^>]*href="${APP_STORE_URL}"`),
+      new RegExp(
+        `<a[^>]*href="${ESCAPED_APP_STORE_URL}"[^>]*rel="noopener noreferrer"|<a[^>]*rel="noopener noreferrer"[^>]*href="${ESCAPED_APP_STORE_URL}"`,
+      ),
     );
   });
 
