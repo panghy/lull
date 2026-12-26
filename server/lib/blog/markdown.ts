@@ -67,11 +67,60 @@ export function isExternalHref(href: string): boolean {
   return host !== "lull.family" && host !== "www.lull.family";
 }
 
-const INLINE_HTML = /<!--[\s\S]*?-->|<\/?[A-Za-z][^>]*>/g;
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function stripInlineHtml(source: string): string {
+  let current = source;
+  for (;;) {
+    let out = "";
+    let i = 0;
+    let changed = false;
+
+    while (i < current.length) {
+      if (current[i] === "<") {
+        if (current.startsWith("<!--", i)) {
+          const stdEnd = current.indexOf("-->", i + 4);
+          const bangEnd = current.indexOf("--!>", i + 4);
+          if (stdEnd !== -1 || bangEnd !== -1) {
+            if (bangEnd !== -1 && (stdEnd === -1 || bangEnd < stdEnd)) {
+              i = bangEnd + 4;
+            } else {
+              i = stdEnd + 3;
+            }
+            changed = true;
+            continue;
+          }
+        }
+
+        let tagStart = i + 1;
+        if (current[tagStart] === "/") tagStart += 1;
+        if (tagStart < current.length && isAsciiLetter(current.charCodeAt(tagStart))) {
+          let j = tagStart + 1;
+          while (j < current.length && current[j] !== ">" && current[j] !== "<") {
+            j += 1;
+          }
+          if (j < current.length && current[j] === ">") {
+            i = j + 1;
+            changed = true;
+            continue;
+          }
+        }
+      }
+
+      out += current[i];
+      i += 1;
+    }
+
+    if (!changed) return out;
+    current = out;
+  }
+}
 
 export function parseInline(source: string): Inline[] {
   // Inline HTML tags are removed; their inner text stays as plain text.
-  const text = source.replace(INLINE_HTML, "");
+  const text = stripInlineHtml(source);
   const out: Inline[] = [];
   let buffer = "";
   const flush = () => {
@@ -162,7 +211,7 @@ const RAW_TEXT_TAGS = /^\s*<(script|style|pre|textarea|iframe|noscript|template|
 function skipHtmlBlock(lines: string[], start: number): number {
   const first = lines[start] ?? "";
   let closer: RegExp | null = null;
-  if (/^\s*<!--/.test(first)) closer = /-->/;
+  if (/^\s*<!--/.test(first)) closer = /--!?>/;
   else {
     const tag = RAW_TEXT_TAGS.exec(first)?.[1];
     if (tag) closer = new RegExp(`</${tag}\\s*>`, "i");

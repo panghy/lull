@@ -20,9 +20,12 @@ describe("GET /join/[token]", () => {
     expect(html).toContain('<meta name="apple-itunes-app" content="app-id=6844405353">');
     expect(html).not.toContain("app-argument");
     expect(html).toContain(`href="${APP_STORE_URL}"`);
-    expect(html).toMatch(
-      new RegExp(`<a[^>]*href="${APP_STORE_URL}"[^>]*rel="noopener noreferrer"|<a[^>]*rel="noopener noreferrer"[^>]*href="${APP_STORE_URL}"`),
-    );
+    const anchors = html.match(/<a\b[^>]*>/g) ?? [];
+    expect(
+      anchors.some(
+        (tag) => tag.includes(`href="${APP_STORE_URL}"`) && tag.includes('rel="noopener noreferrer"'),
+      ),
+    ).toBe(true);
   });
 
   it.each([

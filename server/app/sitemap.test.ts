@@ -24,7 +24,7 @@ describe("sitemap.xml metadata route", () => {
     expect(new Set(urls).size).toBe(urls.length);
 
     for (const url of urls) {
-      expect(url.startsWith("https://lull.family")).toBe(true);
+      expect(new URL(url).origin).toBe("https://lull.family");
       expect(url).not.toContain("/api");
       expect(url).not.toContain("/join");
       expect(url).not.toContain("/openrouter");

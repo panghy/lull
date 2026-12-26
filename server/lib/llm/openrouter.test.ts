@@ -1204,6 +1204,62 @@ describe("the OpenRouter client", () => {
       expect(formatFailureDetail(htmlErr)).toContain("http 502:");
       expect(formatFailureDetail(htmlErr)).toContain("502 Bad Gateway");
     });
+
+    it("strips <script> blocks with whitespace before > from HTML error pages", async () => {
+      const scriptSpaceClient = client(
+        () =>
+          new Response(
+            "<html><body><script>bad</script ><p>502 Bad Gateway</p></body></html>",
+            { status: 502, headers: { "content-type": "text/html" } },
+          ),
+      );
+      const scriptSpaceErr = await failure(
+        scriptSpaceClient.openrouter.chat(KEY, { model: "a/b", messages: [] }),
+      );
+      expect(formatFailureDetail(scriptSpaceErr)).toBe("http 502: 502 Bad Gateway");
+    });
+
+    it("strips <style> blocks with whitespace before > from HTML error pages", async () => {
+      const styleSpaceClient = client(
+        () =>
+          new Response(
+            "<html><head><style>bad</style ></head><body>503 Service Unavailable</body></html>",
+            { status: 503, headers: { "content-type": "text/html" } },
+          ),
+      );
+      const styleSpaceErr = await failure(
+        styleSpaceClient.openrouter.chat(KEY, { model: "a/b", messages: [] }),
+      );
+      expect(formatFailureDetail(styleSpaceErr)).toBe("http 503: 503 Service Unavailable");
+    });
+
+    it("strips nested <script> tags cleanly from HTML error pages", async () => {
+      const nestedScriptClient = client(
+        () =>
+          new Response(
+            "<html><body><scr<script></script>ipt>bad</script><scr<script>ipt>502 Bad Gateway</body></html>",
+            { status: 502, headers: { "content-type": "text/html" } },
+          ),
+      );
+      const nestedScriptErr = await failure(
+        nestedScriptClient.openrouter.chat(KEY, { model: "a/b", messages: [] }),
+      );
+      expect(formatFailureDetail(nestedScriptErr)).toBe("http 502: 502 Bad Gateway");
+    });
+
+    it("keeps ASCII-only index alignment when Unicode characters like İ precede <script> blocks", async () => {
+      const unicodeClient = client(
+        () =>
+          new Response(
+            "<html><body>\u0130stanbul <SCRIPT>bad</SCRIPT >502 Bad Gateway</body></html>",
+            { status: 502, headers: { "content-type": "text/html" } },
+          ),
+      );
+      const unicodeErr = await failure(
+        unicodeClient.openrouter.chat(KEY, { model: "a/b", messages: [] }),
+      );
+      expect(formatFailureDetail(unicodeErr)).toBe("http 502: \u0130stanbul 502 Bad Gateway");
+    });
   });
 
   describe("formatFailureDetail", () => {

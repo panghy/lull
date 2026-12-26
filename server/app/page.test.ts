@@ -324,17 +324,43 @@ describe("lull.family homepage crawlability & JSON-LD (LUL-158)", () => {
   });
 });
 
+const HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&#x27;": "'",
+  "&apos;": "'",
+  "&quot;": '"',
+  "&lt;": "<",
+  "&gt;": ">",
+};
+
 function decodeEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, "&")
-    .replace(/&#x27;|&apos;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+  return text.replace(/&(amp|#x27|apos|quot|lt|gt);/g, (entity) => HTML_ENTITIES[entity] ?? entity);
+}
+
+function stripHtmlTags(html: string, replacement = " "): string {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    if (html[i] === "<") {
+      const close = html.indexOf(">", i + 1);
+      if (close === -1) {
+        out += html.slice(i);
+        break;
+      }
+      if (close > i + 1) {
+        out += replacement;
+        i = close + 1;
+        continue;
+      }
+    }
+    out += html[i];
+    i += 1;
+  }
+  return out;
 }
 
 function stripTags(html: string): string {
-  return decodeEntities(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+  return decodeEntities(stripHtmlTags(html, " ").replace(/\s+/g, " ").trim());
 }
 
 describe("lull.family Apple Watch homepage updates (LUL-161)", () => {

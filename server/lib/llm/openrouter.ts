@@ -539,6 +539,125 @@ function extractRawErrorText(raw: string): string {
   return trimmed;
 }
 
+function isHtmlTagNameBoundary(ch: string | undefined): boolean {
+  return (
+    ch === ">" ||
+    ch === "/" ||
+    ch === " " ||
+    ch === "\t" ||
+    ch === "\n" ||
+    ch === "\r" ||
+    ch === "\f"
+  );
+}
+
+function matchRawTextTagBlock(
+  raw: string,
+  lower: string,
+  start: number,
+  tag: "style" | "script",
+): number {
+  const openPrefix = `<${tag}`;
+  if (!lower.startsWith(openPrefix, start)) return -1;
+  const afterName = start + openPrefix.length;
+  if (!isHtmlTagNameBoundary(lower[afterName])) return -1;
+
+  const openEnd = raw.indexOf(">", afterName);
+  if (openEnd === -1) return -1;
+
+  const closePrefix = `</${tag}`;
+  let searchFrom = openEnd + 1;
+  while (searchFrom < lower.length) {
+    const closeStart = lower.indexOf(closePrefix, searchFrom);
+    if (closeStart === -1) return -1;
+    const afterCloseName = closeStart + closePrefix.length;
+    if (isHtmlTagNameBoundary(lower[afterCloseName])) {
+      const closeEnd = raw.indexOf(">", afterCloseName);
+      return closeEnd === -1 ? -1 : closeEnd + 1;
+    }
+    searchFrom = afterCloseName;
+  }
+  return -1;
+}
+
+function toAsciiLowerCase(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    out += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : input[i];
+  }
+  return out;
+}
+
+function stripRawTextTagBlocksOnce(input: string): string {
+  const lower = toAsciiLowerCase(input);
+  let out = "";
+  let i = 0;
+  let changed = false;
+
+  while (i < input.length) {
+    if (input[i] === "<") {
+      const styleEnd = matchRawTextTagBlock(input, lower, i, "style");
+      const blockEnd =
+        styleEnd !== -1 ? styleEnd : matchRawTextTagBlock(input, lower, i, "script");
+      if (blockEnd !== -1) {
+        const lastLt = out.lastIndexOf("<");
+        const lastGt = out.lastIndexOf(">");
+        out += lastLt > lastGt ? "" : " ";
+        i = blockEnd;
+        changed = true;
+        continue;
+      }
+    }
+    out += input[i];
+    i += 1;
+  }
+  return changed ? out : input;
+}
+
+function stripInnermostTagsOnce(input: string): string {
+  let out = "";
+  let i = 0;
+  let changed = false;
+
+  while (i < input.length) {
+    if (input[i] === "<") {
+      let j = i + 1;
+      while (j < input.length && input[j] !== ">" && input[j] !== "<") {
+        j += 1;
+      }
+      if (j > i + 1 && j < input.length && input[j] === ">") {
+        const lastLt = out.lastIndexOf("<");
+        const lastGt = out.lastIndexOf(">");
+        out += lastLt > lastGt ? "" : " ";
+        i = j + 1;
+        changed = true;
+        continue;
+      }
+    }
+    out += input[i];
+    i += 1;
+  }
+  return changed ? out : input;
+}
+
+function stripHtmlErrorText(raw: string): string {
+  let current = raw;
+  for (;;) {
+    const afterBlocks = stripRawTextTagBlocksOnce(current);
+    if (afterBlocks !== current) {
+      current = afterBlocks;
+      continue;
+    }
+    const afterTags = stripInnermostTagsOnce(current);
+    if (afterTags !== current) {
+      current = afterTags;
+      continue;
+    }
+    return current.replace(/\s+/g, " ").trim();
+  }
+}
+
 function extractErrorDetail(
   failure: unknown,
   fallback?: { recordMessage?: unknown; rawText?: string; statusText?: string },
@@ -568,12 +687,7 @@ function extractErrorDetail(
   const topMsg = textOrNull(fallback?.recordMessage)?.trim();
   if (topMsg) return topMsg;
   if (fallback?.rawText) {
-    const stripped = fallback.rawText
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const stripped = stripHtmlErrorText(fallback.rawText);
     if (stripped) return stripped;
   }
   const statusText = fallback?.statusText?.trim();

@@ -427,16 +427,41 @@ describe("public lull.family pages & repo hygiene", () => {
       "delete-account",
     ]);
 
+    const htmlEntities: Record<string, string> = {
+      "&amp;": "&",
+      "&#x27;": "'",
+      "&apos;": "'",
+      "&quot;": '"',
+      "&lt;": "<",
+      "&gt;": ">",
+    };
     const decodeEntities = (value: string) =>
-      value
-        .replace(/&amp;/g, "&")
-        .replace(/&#x27;|&apos;/g, "'")
-        .replace(/&quot;/g, '"')
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">");
+      value.replace(/&(amp|#x27|apos|quot|lt|gt);/g, (entity) => htmlEntities[entity] ?? entity);
+
+    const stripHtmlTags = (input: string, replacement: string): string => {
+      let out = "";
+      let i = 0;
+      while (i < input.length) {
+        if (input[i] === "<") {
+          const close = input.indexOf(">", i + 1);
+          if (close === -1) {
+            out += input.slice(i);
+            break;
+          }
+          if (close > i + 1) {
+            out += replacement;
+            i = close + 1;
+            continue;
+          }
+        }
+        out += input[i];
+        i += 1;
+      }
+      return out;
+    };
 
     const h2Texts = Array.from(mainHtml.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g), (m) =>
-      decodeEntities((m[1] ?? "").replace(/<[^>]+>/g, "").trim()),
+      decodeEntities(stripHtmlTags(m[1] ?? "", "").trim()),
     );
     expect(h2Texts).toEqual([
       "Apple Watch app & complications",
@@ -450,7 +475,7 @@ describe("public lull.family pages & repo hygiene", () => {
       "Medical questions",
     ]);
 
-    const mainText = decodeEntities(mainHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+    const mainText = decodeEntities(stripHtmlTags(mainHtml, " ").replace(/\s+/g, " ").trim());
 
     // Header & footer intact.
     expect(html).toContain('href="mailto:hello@lull.family"');
