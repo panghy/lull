@@ -1246,6 +1246,20 @@ describe("the OpenRouter client", () => {
       );
       expect(formatFailureDetail(nestedScriptErr)).toBe("http 502: 502 Bad Gateway");
     });
+
+    it("keeps ASCII-only index alignment when Unicode characters like İ precede <script> blocks", async () => {
+      const unicodeClient = client(
+        () =>
+          new Response(
+            "<html><body>\u0130stanbul <SCRIPT>bad</SCRIPT >502 Bad Gateway</body></html>",
+            { status: 502, headers: { "content-type": "text/html" } },
+          ),
+      );
+      const unicodeErr = await failure(
+        unicodeClient.openrouter.chat(KEY, { model: "a/b", messages: [] }),
+      );
+      expect(formatFailureDetail(unicodeErr)).toBe("http 502: \u0130stanbul 502 Bad Gateway");
+    });
   });
 
   describe("formatFailureDetail", () => {

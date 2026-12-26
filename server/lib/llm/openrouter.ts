@@ -580,8 +580,17 @@ function matchRawTextTagBlock(
   return -1;
 }
 
+function toAsciiLowerCase(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    out += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : input[i];
+  }
+  return out;
+}
+
 function stripRawTextTagBlocksOnce(input: string): string {
-  const lower = input.toLowerCase();
+  const lower = toAsciiLowerCase(input);
   let out = "";
   let i = 0;
   let changed = false;
