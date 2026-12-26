@@ -129,7 +129,8 @@ PAD_TESTS="IPadUITests DuoLayoutUITests Lul157PadChatKeyboardHideUITests Lul170W
   HomeRetapUITests/testTappingHomeAgainBesideTheRailScrollsToTheRing
   LogTileContrastUITests ChatComposerUITests
   LargeTextAuditUITests/testInLandscapeRingCardsLeaveTheCountdownClear
-  Lul179SettingsAboutUITests"
+  Lul179SettingsAboutUITests
+  Lul185TimelineTapUITests/testPadComingUpRowsOpenPopoversAnchoredToRow"
 PHONE_SKIP_METHODS="$(python3 "$GATE_PY" phone-skip-methods "$IOS_DIR/LullUITests")" || exit 2
 # shellcheck disable=SC2086 # PAD_TESTS is whitespace-delimited entries
 PAD_SKIP_METHODS="$(python3 "$GATE_PY" pad-skip-methods "$IOS_DIR/LullUITests" $PAD_TESTS)" || exit 2

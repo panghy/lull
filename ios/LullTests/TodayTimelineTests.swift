@@ -431,7 +431,9 @@ extension TodayTimelineTests {
         XCTAssertEqual(awake.id, "now"); XCTAssertEqual(awake.kind, .now)
         XCTAssertEqual(awake.title, "Awake now"); XCTAssertEqual(awake.detail, "since 12:38 PM"); XCTAssertEqual(awake.trailing, "42m")
         XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
-        XCTAssertTrue(awake.eventIDs.isEmpty, "not tappable"); XCTAssertFalse(awake.isFuture); XCTAssertNil(awake.role)
+        XCTAssertEqual(awake.eventIDs, ["s1"], "LUL-185: tapping Awake now opens the last sleep")
+        XCTAssertEqual(awake.accessibilityHint, "Opens the last sleep to edit")
+        XCTAssertFalse(awake.isFuture); XCTAssertNil(awake.role)
         if day.count >= 2 {
             XCTAssertEqual(day[1].entries.map(\.title), ["Next nap", "Bedtime"], "Coming up holds only upcoming items")
         }
@@ -564,13 +566,21 @@ extension TodayTimelineTests {
         XCTAssertEqual(awake.detail, "since 12:38 PM")
         XCTAssertNil(awake.footnote)
         XCTAssertNil(awake.spokenFootnote)
-        XCTAssertTrue(awake.eventIDs.isEmpty, "Awake now stays non-tappable")
+        XCTAssertEqual(awake.eventIDs, ["s1"], "LUL-185: Awake now opens the last sleep without carrying open-sleep metadata")
+        XCTAssertEqual(awake.accessibilityHint, "Opens the last sleep to edit")
         XCTAssertEqual(awake.spoken, "Awake now, since 12:38 PM, 42 minutes")
         XCTAssertEqual(s[1].entries.map(\.title), ["Next nap", "Bedtime"])
 
         let finished = try XCTUnwrap(s.first { $0.id == .earlier }?.entries.first { $0.id == "sleep-s1" })
         XCTAssertEqual(finished.detail, "11:04 AM – 12:38 PM · crib")
         XCTAssertEqual(finished.footnote, "Sam · “Good nap”")
+
+        // When awake since only comes from plan.dayStart (nothing logged), Awake now stays non-tappable.
+        let planOnly = TodayTimeline.sections(events: [], plan: plan(), now: t(9, 0), calendar: cal, baby: baby, account: account, nowRow: true)
+        let planOnlyAwake = try XCTUnwrap(planOnly.first { $0.id == .now }?.entries.first)
+        XCTAssertTrue(planOnlyAwake.eventIDs.isEmpty, "Awake now stays non-tappable without a logged sleep or wake-up")
+        XCTAssertFalse(planOnlyAwake.isTappable)
+        XCTAssertNil(planOnlyAwake.accessibilityHint)
     }
 
     func testNowRowFalseKeepsOpenSleepInEarlier() throws {
