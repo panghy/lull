@@ -38,10 +38,15 @@ struct HomeView: View {
     @State private var nightCard: NightCardItem?
     enum NightCardItem: String, Identifiable { case backAsleep, upForTheDay; var id: String { rawValue } }
     struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
-    /// A sheet opened from the ring: an entry's editor, the list behind a "…" marker, or a sleep's card.
+    /// Where an iPad/Duo ring card popover is anchored: the ring itself or a tapped Coming up timeline row (LUL-185).
+    enum RingPopoverSource: Equatable { case ring, timeline }
+    /// A sheet opened from the ring (or a Coming up timeline row): an entry's editor, the list behind a "…" marker, or a sleep/feed card.
     @State private var ringSheet: RingSheet?
+    @State private var ringPopoverSource: RingPopoverSource = .ring
     /// Where the popover's arrow points (the tapped target, in the ring box's coordinates).
     @State private var ringAnchor: CGRect = .zero
+    /// Where a timeline-row popover's arrow points (in HomeView's coordinates, relative to `pageFrame.origin`).
+    @State private var timelineAnchor: CGRect = .zero
     /// The page's safe area and the ring's box, in the window: where a ring popup has room (RingPopover.placement).
     @State private var pageFrame: CGRect = .zero
     @State private var ringBoxFrame: CGRect = .zero
@@ -203,8 +208,20 @@ struct HomeView: View {
             }
         }
         // the card: the system's own sheet with the card's content and detents, on the iPhone and, where a popover does not fit, on the iPad
-        .sheet(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? nil : $0 } }, set: { ringSheet = $0 }),
+        .sheet(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? nil : $0 } },
+                             set: { if $0 == nil { if ringSheet.map({ !asPopover($0) }) == true { ringSheet = nil } } else { ringSheet = $0 } }),
                onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
+        // LUL-185: Coming up ring cards opened from the Today timeline anchor their iPad/Duo popover directly to the tapped row
+        .popover(item: Binding(get: { ringPopoverSource == .timeline ? ringSheet.flatMap { asPopover($0) ? $0 : nil } : nil },
+                               set: { if $0 == nil { if ringPopoverSource == .timeline { ringSheet = nil } } else { ringSheet = $0 } }),
+                 attachmentAnchor: .rect(.rect(timelineAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
+            ringSheetContent(s, inPopover: true)
+                .frame(width: Self.popoverWidth(s, textSize: dynamicTypeSize))
+                .frame(minHeight: Self.popoverMinHeight(s, textSize: dynamicTypeSize))
+                .presentationCompactAdaptation(.sheet)
+                .presentationBackground(PadPopover.background)
+                .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
+        }
         .sheet(item: $timelineSheet) { s in
             if case .entries(let ids) = s {
                 // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
@@ -279,8 +296,23 @@ struct HomeView: View {
         }
     }
 
-    /// A tap on a timeline entry: its editor (or the decision) or the feeds' list, in a form sheet.
-    private func openTimeline(_ e: TodayTimeline.Entry) {
+    /// A tap on a timeline entry: Coming up rows open their ring card (popover on iPad/Duo, bottom sheet on iPhone);
+    /// logged rows and the Now row open their editor (or the decision / feeds list) in a form sheet (LUL-185).
+    private func openTimeline(_ e: TodayTimeline.Entry, anchor rowFrame: CGRect = .zero) {
+        if let target = e.tapTarget {
+            switch target {
+            case .planned(let rowID):
+                if let row = store.plan?.rows.first(where: { $0.id == rowID }),
+                   let c = PlannedSleepCard(row: row, calendar: store.calendar) {
+                    presentRing(.planned(c), fromTimelineRow: rowFrame)
+                }
+            case .predicted(let id):
+                if let p = store.feedPredictions.first(where: { $0.id == id }) {
+                    presentRing(.predicted(p), fromTimelineRow: rowFrame)
+                }
+            }
+            return
+        }
         guard let first = e.eventIDs.first, let ev = store.events.first(where: { $0.id == first }) else { return }
         if e.kind == .feed && e.eventIDs.count > 1 { timelineSheet = .entries(e.eventIDs) }
         else if ev.type == EventKind.decision { timelineSheet = .decision(ev) }
@@ -291,8 +323,15 @@ struct HomeView: View {
 
     /// Opens a ring popup: where it goes is worked out now, from its ideal size and the room around the tapped target, and kept with it
     /// (not in a view update, and measured afresh each time, so new content or a new text size is accounted for).
-    private func presentRing(_ s: RingSheet) {
-        ringPlacement = placement(s)
+    private func presentRing(_ s: RingSheet, fromTimelineRow rowFrame: CGRect? = nil) {
+        if let rowFrame {
+            ringPopoverSource = .timeline
+            ringPlacement = placement(s, fromTimelineRow: rowFrame)
+            timelineAnchor = rowFrame.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
+        } else {
+            ringPopoverSource = .ring
+            ringPlacement = placement(s)
+        }
         ringSheet = s
     }
     /// A group with a stir he can still settle from offers Back asleep.
@@ -311,6 +350,13 @@ struct HomeView: View {
         let anchor = ringAnchor.offsetBy(dx: ringBoxFrame.minX, dy: ringBoxFrame.minY)
         // clear of the ring's centre (the countdown) where there is room beside the target (the wide landscape layout)
         return RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame, avoid: RingPopover.centre(ofRing: ringBoxFrame))
+    }
+
+    /// Placement for a Coming up timeline row popover on iPad/Duo (no ring-centre avoidance); falls back to sheet (`nil`) when it does not fit.
+    private func placement(_ s: RingSheet, fromTimelineRow rowFrame: CGRect) -> RingPopover.Placement? {
+        guard RingPopover.usesPopover(mode) else { return .below }
+        guard !rowFrame.isEmpty, !pageFrame.isEmpty else { return nil }
+        return RingPopover.placement(ideal: idealPopupSize(s), anchor: rowFrame, container: pageFrame, avoid: nil)
     }
 
     /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700 (600 × 900 from the
@@ -403,11 +449,16 @@ struct HomeView: View {
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
                 .position(metrics.layout.centerBlockPosition)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
-            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
+            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) {
+                ringAnchor = RingPopover.anchor(center: $0.center)
+                ringPopoverSource = .ring
+                openRing($0.action)
+            }
         }
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }
-        .popover(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? $0 : nil } }, set: { ringSheet = $0 }),
+        .popover(item: Binding(get: { ringPopoverSource == .ring ? ringSheet.flatMap { asPopover($0) ? $0 : nil } : nil },
+                               set: { if $0 == nil { if ringPopoverSource == .ring { ringSheet = nil } } else { ringSheet = $0 } }),
                  attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
             Group {
                 // the one popover on the iPhone too: a group's entries
@@ -1450,7 +1501,7 @@ struct HomeFeedPage: View {
     }
 
     @Bindable var store: AppStore
-    var open: (TodayTimeline.Entry) -> Void = { _ in }
+    var open: (TodayTimeline.Entry, CGRect) -> Void = { _, _ in }
 
     var body: some View {
         ScrollView {

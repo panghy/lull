@@ -14,6 +14,8 @@ enum TodayTimeline {
         enum Kind: Equatable { case wake, feed, diaper, sleep, decision, planned, predicted, now }
         /// The icon: a ring glyph (a feed or a diaper), or a symbol for the rest.
         enum Symbol: Equatable { case glyph(DayRingModel.Entry.Kind), sleep, bedtime, decision, wake }
+        /// What a Coming up row opens when tapped (LUL-185): the same ring card as tapping the ring.
+        enum TapTarget: Equatable { case planned(rowID: String), predicted(id: String) }
         var id: String
         var kind: Kind
         var time: Date
@@ -29,6 +31,12 @@ enum TodayTimeline {
         var isFuture: Bool
         /// The logged events behind the entry (to open them).
         var eventIDs: [String] = []
+        /// The Coming up ring-card target behind the entry (LUL-185).
+        var tapTarget: TapTarget? = nil
+        /// VoiceOver hint when the row opens an editor or ring card (LUL-185).
+        var accessibilityHint: String? = nil
+        /// Whether tapping the row opens an editor or ring card.
+        var isTappable: Bool { !eventIDs.isEmpty || tapTarget != nil }
         /// What VoiceOver reads, when it is not the title and the detail ("Bottle, around 2:40 PM, about 120 ml").
         var spoken: String? = nil
         /// Where it sits in "Earlier": an ended sleep where it ended (the 7:10 to 11:40 PM night above a 10:30 PM feed), the rest at
@@ -67,21 +75,25 @@ enum TodayTimeline {
         let over = OverdueSleep.find(home: h, plan: plan, now: now)
         if let o = over {
             let detail = o.detail(calendar: calendar)
+            let tap = plannedTapTarget(for: o.row, calendar: calendar)
             up.append(Entry(id: "plan-\(o.row.id)", kind: .planned, time: now, title: o.label, detail: detail,
-                            symbol: o.isBedtime ? .bedtime : .sleep, isFuture: true, spoken: "\(o.label), \(detail)",
+                            symbol: o.isBedtime ? .bedtime : .sleep, isFuture: true,
+                            tapTarget: tap.target, accessibilityHint: tap.hint,
+                            spoken: "\(o.label), \(detail)",
                             role: o.isBedtime ? .bedtime : .nap))
         }
         for row in (plan?.rows ?? []) where row.isSleep && row.likely > now && row.id != over?.row.id {
             let at = row.gradient?.idealDown ?? row.likely
+            let tap = plannedTapTarget(for: row, calendar: calendar)
             if row.kind == PlanKind.nap {
                 // when and how long, the length the ring draws for it (with or without the plan's gradient)
                 let minutes = DayRingGeometry.plannedNapMinutes(row)
                 let detail = "~\(clock(at)) for ~\(HomeModel.durationText(TimeInterval(minutes * 60)))"
                 up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Next nap", detail: detail, symbol: .sleep, isFuture: true,
-                                role: .nap))
+                                tapTarget: tap.target, accessibilityHint: tap.hint, role: .nap))
             } else {
                 up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Bedtime", detail: "~\(clock(at))", symbol: .bedtime, isFuture: true,
-                                role: .bedtime))
+                                tapTarget: tap.target, accessibilityHint: tap.hint, role: .bedtime))
             }
         }
         // predicted feeds and the dream feed (LUL-136 / LUL-137):
@@ -119,15 +131,18 @@ enum TodayTimeline {
             up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: title,
                             detail: detail,
                             symbol: .glyph(isBottle ? .bottle(ml: nil, milk: nil) : .breast(sides: [], minutes: nil)), isFuture: true,
+                            tapTarget: .predicted(id: f.id),
+                            accessibilityHint: "Shows this feed. You can log it from there.",
                             spoken: spoken, role: f.isDreamFeed ? .dreamFeed : .feed,
                             skipDreamFeedRowID: f.isDreamFeed && now > f.latest ? f.id : nil))
         }
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
         up.sort { $0.time < $1.time }
-        // LUL-70, LUL-133, LUL-159: how long awake or asleep, in its own "Now" section above Coming up
-        let pinnedNow = nowRow ? nowEntry(home: h, now: now, calendar: calendar, account: account, showDuration: showNowDuration) : nil
-        let pinnedOpenSleepID = pinnedNow?.eventIDs.first
+        // LUL-70, LUL-133, LUL-159, LUL-185: how long awake or asleep, in its own "Now" section above Coming up
+        let pinnedNow = nowRow ? nowEntry(home: h, events: events, now: now, calendar: calendar, account: account, showDuration: showNowDuration) : nil
+        // Only deduplicate an in-progress open sleep from Earlier; an ended sleep linked to Awake now stays in Earlier today.
+        let pinnedOpenSleepID = h.phase == .asleep ? pinnedNow?.eventIDs.first : nil
 
         // MARK: Earlier
         /// What happened from `start` until (not including) `end`, newest first, with its summary. `nightOnly`: every sleep in it is
@@ -228,16 +243,55 @@ enum TodayTimeline {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    /// The pinned Now row (LUL-70, LUL-133, LUL-159): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM" (with location
-    /// when asleep), and on compact width (`showDuration == true`) "2h 05m"; regular width drops the live duration so one live timer shows
-    /// per screen (the ring pill). When asleep, carries the open sleep's event ID, location, and footnote so tapping it opens the sleep
-    /// editor; when awake, not tappable. Not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing says how long
-    /// (`HomeModel.elapsed`).
-    static func nowEntry(home h: HomeModel, now: Date, calendar: Calendar, account: AccountDTO? = nil, showDuration: Bool = true) -> Entry? {
+    /// LUL-185: a planned sleep row is tappable only when `PlannedSleepCard(row:calendar:)` succeeds.
+    static func plannedTapTarget(for row: PlanRow, calendar: Calendar) -> (target: Entry.TapTarget?, hint: String?) {
+        guard PlannedSleepCard(row: row, calendar: calendar) != nil else { return (nil, nil) }
+        return (.planned(rowID: row.id), "Shows the plan for this sleep")
+    }
+
+    /// The pinned Now row (LUL-70, LUL-133, LUL-159, LUL-185): "Awake now" (or "Napping now", "Asleep now" by night), "since 1:25 PM"
+    /// (with location when asleep), and on compact width (`showDuration == true`) "2h 05m"; regular width drops the live duration so one
+    /// live timer shows per screen (the ring pill). When asleep, carries the open sleep's event ID, location, and footnote; when awake,
+    /// links to the ended sleep (or logged wake-up) within 60 s of `elapsed.since` so tapping opens its editor, and stays non-tappable
+    /// when `since` came only from `plan.dayStart`. Not a planned event (`ComingUp` neither collapses nor counts it). Nil when nothing
+    /// says how long (`HomeModel.elapsed`).
+    static func nowEntry(home h: HomeModel, events: [EventDTO] = [], now: Date, calendar: Calendar, account: AccountDTO? = nil, showDuration: Bool = true) -> Entry? {
         guard let e = h.elapsed(now: now) else { return nil }
         let title = h.phase == .awake ? "Awake now" : (h.isNight ? "Asleep now" : "Napping now")
         let since = Fmt.clockAmPm(e.since, calendar: calendar), length = now.timeIntervalSince(e.since)
         let open = h.phase == .asleep ? h.openSleep : nil
+        let eventIDs: [String]
+        let hint: String?
+        if h.phase == .asleep {
+            eventIDs = open.map { [$0.id] } ?? []
+            hint = open != nil ? "Opens this sleep to edit" : nil
+        } else {
+            let live = events.filter { !$0.deleted }
+            if let lastSleep = live
+                .compactMap({ ev -> (event: EventDTO, end: Date)? in
+                    guard ev.type == EventKind.sleep, let end = ev.end, abs(end.timeIntervalSince(e.since)) <= 60 else { return nil }
+                    return (ev, end)
+                })
+                .max(by: { a, b in
+                    if a.end != b.end { return a.end < b.end }
+                    if a.event.start != b.event.start { return a.event.start < b.event.start }
+                    return a.event.id < b.event.id
+                }) {
+                eventIDs = [lastSleep.event.id]
+                hint = "Opens the last sleep to edit"
+            } else if let wake = live
+                .filter({ $0.type == EventKind.dayStart && abs($0.start.timeIntervalSince(e.since)) <= 60 })
+                .max(by: { a, b in
+                    if a.start != b.start { return a.start < b.start }
+                    return a.id < b.id
+                }) {
+                eventIDs = [wake.id]
+                hint = "Opens the wake-up to edit"
+            } else {
+                eventIDs = []
+                hint = nil
+            }
+        }
         let location = open.flatMap(sleepLocation)
         let detail = location.map { "since \(since) · \($0)" } ?? "since \(since)"
         let note = open.flatMap { footnote($0, account: account) }
@@ -247,7 +301,7 @@ enum TodayTimeline {
             .compactMap { $0 }
         return Entry(id: "now", kind: .now, time: now, title: title, detail: detail, footnote: note, spokenFootnote: spokenNote,
                      trailing: showDuration ? Fmt.elapsedHM(length) : nil, symbol: h.phase == .awake ? .wake : .sleep, isFuture: false,
-                     eventIDs: open.map { [$0.id] } ?? [],
+                     eventIDs: eventIDs, accessibilityHint: hint,
                      spoken: spokenParts.joined(separator: ", "))
     }
 
@@ -400,7 +454,7 @@ struct TimelineSectionHeader<Trailing: View>: View {
 
 struct TodayTimelineView: View {
     @Bindable var store: AppStore
-    var open: (TodayTimeline.Entry) -> Void = { _ in }
+    var open: (TodayTimeline.Entry, CGRect) -> Void = { _, _ in }
     @AppStorage(ComingUp.storageKey) private var expandedDay = ""
     @Environment(\.layoutMode) private var mode
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -468,32 +522,36 @@ struct TodayTimelineView: View {
         .accessibilityLabel(spoken).accessibilityIdentifier("comingUp.toggle")
     }
 
-    /// A logged row opens its editor; one coming up is plain (not a dimmed, disabled button).
+    /// A tappable row opens its editor or ring card; a non-tappable row is plain (not a dimmed, disabled button).
     @ViewBuilder private func row(_ r: TodayTimeline.Entry, palette: RingPalette) -> some View {
         if let rowID = r.skipDreamFeedRowID {
-            // a dream feed past its window: Skip beside it, as its push offers (its own button for VoiceOver)
+            // a dream feed past its window: tapping the row opens its card while Skip stays a separate button beside it
             HStack(spacing: 0) {
-                rowContent(r, palette: palette)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(label(r))
-                    .accessibilityIdentifier("timeline.\(r.id)")
+                if r.isTappable {
+                    TimelineRowButton(label: label(r), hint: r.accessibilityHint, identifier: "timeline.\(r.id)", action: { open(r, $0) }) {
+                        rowContent(r, palette: palette)
+                    }
+                } else {
+                    rowContent(r, palette: palette)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(label(r))
+                        .accessibilityIdentifier("timeline.\(r.id)")
+                }
                 Button("Skip") { store.skipDreamFeed(rowID: rowID) }
                     .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
                     .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
                     .buttonStyle(.plain)
                     .accessibilityLabel("Skip the dream feed").accessibilityIdentifier("timeline.skipDreamFeed")
             }
-        } else if r.eventIDs.isEmpty {
+        } else if !r.isTappable {
             rowContent(r, palette: palette)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(label(r))
                 .accessibilityIdentifier("timeline.\(r.id)")
         } else {
-            Button { open(r) } label: { rowContent(r, palette: palette) }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(label(r))
-                .accessibilityIdentifier("timeline.\(r.id)")
+            TimelineRowButton(label: label(r), hint: r.accessibilityHint, identifier: "timeline.\(r.id)", action: { open(r, $0) }) {
+                rowContent(r, palette: palette)
+            }
         }
     }
 
@@ -556,6 +614,26 @@ struct TodayTimelineView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
         }
+    }
+}
+
+/// Captures a timeline row's global frame so iPad/Duo popovers anchor directly to the tapped row (LUL-185).
+private struct TimelineRowButton<Content: View>: View {
+    let label: Text
+    let hint: String?
+    let identifier: String
+    let action: (CGRect) -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        Button { action(frame) } label: { content() }
+            .buttonStyle(.plain)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(label)
+            .accessibilityHint(hint ?? "")
+            .accessibilityIdentifier(identifier)
     }
 }
 
