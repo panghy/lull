@@ -730,10 +730,49 @@ class GateSpeedupTests(unittest.TestCase):
         self.assertIn('UNIT_STAGGER="${LULL_GATE_UNIT_STAGGER:-${LULL_GATE_STAGGER:-0}}"', script)
         # LUL-182 A4: phone (critical path) always starts first, including on --tier full primary
         self.assertNotIn('order="pad phone unit"', script)
-        # NIT-1: OPTS_ID hashes PHONE_SKIP_METHODS and PAD_SKIP_METHODS so toggling shot/perf env vars invalidates --resume
+        # NIT-1: OPTS_ID hashes PHONE_SKIP_METHODS, PAD_SKIP_METHODS, and DUO_SKIP_METHODS so toggling shot/perf env vars invalidates --resume
         opts_line = next((l for l in script.splitlines() if l.startswith("OPTS_ID=")), "")
         self.assertIn("PHONE_SKIP_METHODS", opts_line)
         self.assertIn("PAD_SKIP_METHODS", opts_line)
+        self.assertIn("DUO_SKIP_METHODS", opts_line)
+
+    def test_lul184_duo_suite_invariants_in_shell_script(self):
+        """LUL-184: default SUITES includes duo on iPhone-Duo, OPTS_ID hashes DUO_SKIP_METHODS, and comments
+        document VerticalBarTabsTests as the 24f7b57a guard while duo-27.3 provides live folded-Duo strip coverage."""
+        script = (HERE / "test-gate.sh").read_text()
+        suites_line = next((l for l in script.splitlines() if l.startswith("SUITES=")), "")
+        self.assertIn("duo", suites_line, "default SUITES must include duo")
+        self.assertIn("com.apple.CoreSimulator.SimDeviceType.iPhone-Duo", script)
+        opts_line = next((l for l in script.splitlines() if l.startswith("OPTS_ID=")), "")
+        self.assertIn("DUO_SKIP_METHODS", opts_line)
+        self.assertIn("VerticalBarTabsTests", script)
+        self.assertIn("24f7b57a", script)
+        self.assertIn("duo-27.3", script)
+
+    def test_lul184_duo_os_supported_rejects_malformed_and_pre_27_1_versions(self):
+        """SHOULD-1: duo_os_supported() requires a dotted major.minor >= 27.1 and rejects '27', '27.', '.3', '', '26.5', '27.0'."""
+        script = (HERE / "test-gate.sh").read_text()
+        m = re.search(r"^duo_os_supported\(\)\s*\{.*?^\}", script, re.M | re.S)
+        self.assertIsNotNone(m, "duo_os_supported() helper must be defined in test-gate.sh")
+        fn_src = m.group(0)
+        for ver, want in (
+            ("27.1", True),
+            ("27.3", True),
+            ("27.1.2", True),
+            ("28.0", True),
+            ("27", False),
+            ("27.", False),
+            (".3", False),
+            ("", False),
+            ("26.5", False),
+            ("27.0", False),
+            ("27.a", False),
+        ):
+            proc = subprocess.run(
+                ["bash", "-c", f'{fn_src}\nduo_os_supported "$1"', "_", ver],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode == 0, want, f"duo_os_supported({ver!r}) -> rc={proc.returncode}")
 
     _PAD_GATE_RE = re.compile(
         r"(?:XCTSkipUnless\s*\(\s*UIDevice\.current\.userInterfaceIdiom\s*==\s*\.pad"
@@ -1090,6 +1129,49 @@ class MethodSkipTests(unittest.TestCase):
         self.assertEqual(out_pad.returncode, 0, out_pad.stderr)
         self.assertEqual(out_pad.stdout.splitlines(), self.EXPECTED_PAD_SKIP_METHODS)
 
+    def test_duo_skip_methods_returns_only_test_shots_and_respects_env_and_source(self):
+        """LUL-184: duo-skip-methods returns ONLY VerticalBarUITests/testShots when LULL_SHOT_DIR /
+        TEST_RUNNER_LULL_SHOT_DIR are unset, returns empty when either is set, and stops pre-skipping
+        if the source XCTSkip guard is removed."""
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k not in ("LULL_SHOT_DIR", "TEST_RUNNER_LULL_SHOT_DIR")}
+        out_default = subprocess.run(
+            [sys.executable, str(HERE / "test_gate.py"), "duo-skip-methods", str(IOS / "LullUITests")],
+            capture_output=True, text=True, env=clean_env,
+        )
+        self.assertEqual(out_default.returncode, 0, out_default.stderr)
+        self.assertEqual(out_default.stdout.splitlines(), ["VerticalBarUITests/testShots"])
+
+        for var in ("LULL_SHOT_DIR", "TEST_RUNNER_LULL_SHOT_DIR"):
+            env_set = dict(clean_env)
+            env_set[var] = "/tmp/shots"
+            out_set = subprocess.run(
+                [sys.executable, str(HERE / "test_gate.py"), "duo-skip-methods", str(IOS / "LullUITests")],
+                capture_output=True, text=True, env=env_set,
+            )
+            self.assertEqual(out_set.returncode, 0, out_set.stderr)
+            self.assertEqual(out_set.stdout.splitlines(), [], f"{var} must unskip VerticalBarUITests/testShots")
+
+        # Fail-safe source check: removing the unconditional LULL_SHOT_DIR XCTSkip stops pre-skipping testShots
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "VerticalBarUITests.swift").write_text(
+                "final class VerticalBarUITests: XCTestCase {\n"
+                "    func testTheVerticalBarKeepsExactlyOnePlus() throws {\n"
+                "        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, \"phones only\")\n"
+                "    }\n"
+                "    func testShots() throws {\n"
+                "        let app = XCUIApplication(); app.launch()\n"
+                "    }\n"
+                "}\n"
+            )
+            out_unguarded = subprocess.run(
+                [sys.executable, str(HERE / "test_gate.py"), "duo-skip-methods", d],
+                capture_output=True, text=True, env=clean_env,
+            )
+            self.assertEqual(out_unguarded.returncode, 0, out_unguarded.stderr)
+            self.assertEqual(out_unguarded.stdout.splitlines(), [],
+                             "removing the XCTSkip guard in source must stop pre-skipping testShots")
+
 
 PATH_AREAS = HERE / "gate/path-areas.tsv"
 
@@ -1240,6 +1322,34 @@ class ChangedTierTests(unittest.TestCase):
             # Invalid git ref is refused with exit 2
             bad_ref = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--git-ref", "no-such-ref-xyz", repo)
             self.assertEqual(bad_ref.returncode, 2)
+
+    def test_vertical_bar_swift_stays_unmapped_and_ui_tests_map_to_layout(self):
+        """LUL-184: ios/Lull/App/VerticalBar.swift stays unmapped in path-areas.tsv (so edits fall back to --tier full),
+        while ios/LullUITests/VerticalBarUITests.swift maps cleanly via changed-areas to layout (which includes VerticalBarUITests)."""
+        mode, areas, unmapped = test_gate.resolve_changed_paths(
+            ["ios/Lull/App/VerticalBar.swift"], self.rules, self.areas, IOS / "LullUITests"
+        )
+        self.assertEqual((mode, areas, unmapped), ("full", [], ["ios/Lull/App/VerticalBar.swift"]))
+
+        mode_ui, areas_ui, unmapped_ui = test_gate.resolve_changed_paths(
+            ["ios/LullUITests/VerticalBarUITests.swift"], self.rules, self.areas, IOS / "LullUITests"
+        )
+        self.assertEqual((mode_ui, areas_ui, unmapped_ui), ("areas", ["layout"], []))
+        self.assertIn("VerticalBarUITests", test_gate.area_classes(self.areas, "layout"))
+
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            vb_f = p / "vb.txt"
+            vb_f.write_text("ios/Lull/App/VerticalBar.swift\n")
+            out_vb = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--files-from", vb_f)
+            self.assertEqual(out_vb.returncode, 0, out_vb.stderr)
+            self.assertEqual(out_vb.stdout.splitlines(), ["MODE\tfull", "UNMAPPED\tios/Lull/App/VerticalBar.swift"])
+
+            ui_f = p / "vb_ui.txt"
+            ui_f.write_text("ios/LullUITests/VerticalBarUITests.swift\n")
+            out_ui = gate_cli("changed-areas", PATH_AREAS, AREAS, IOS / "LullUITests", "--files-from", ui_f)
+            self.assertEqual(out_ui.returncode, 0, out_ui.stderr)
+            self.assertEqual(out_ui.stdout.splitlines(), ["MODE\tareas", "AREAS\tlayout"])
 
 
 if __name__ == "__main__":
