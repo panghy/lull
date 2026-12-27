@@ -69,6 +69,8 @@ struct HomeView: View {
         /// A stir's card (a popover at its badge, on the iPhone too).
         case stir(StirCard)
         case decision(EventDTO)
+        /// LUL-186: the Woke up card, from the timeline's Woke up row (a form sheet everywhere, never a popover).
+        case wakeUp(WakeUpTarget)
         var id: String {
             switch self {
             case .edit(let e): "edit-\(e.id)"
@@ -79,6 +81,7 @@ struct HomeView: View {
             case .predicted(let p): "predicted-\(p.id)"
             case .stir(let c): "stir-\(c.stirID)"
             case .decision(let e): "decision-\(e.id)"
+            case .wakeUp(let t): t.id
             }
         }
     }
@@ -283,6 +286,7 @@ struct HomeView: View {
                           onAsk: { text in closeRingSheet { openChat(text) } },
                           onClose: { ringSheet = nil })
         case .decision(let e): DecisionDetailView(store: store, event: e)
+        case .wakeUp(let t): WakeUpSheet(store: store, target: t)
         case .stir(let c):
             RingCardView(content: .stir(c, onEdit: { if let e = store.events.first(where: { $0.id == c.stirID }) { closeRingSheet { presentRing(.edit(e)) } } },
                                         onBackAsleep: { closeRingSheet { nightCard = .backAsleep } }), inPopover: inPopover)
@@ -310,6 +314,9 @@ struct HomeView: View {
                 if let p = store.feedPredictions.first(where: { $0.id == id }) {
                     presentRing(.predicted(p), fromTimelineRow: rowFrame)
                 }
+            case .wakeUp(let dayStartID, let sleepIDs, let at):
+                // LUL-186: the same form sheet as the other logged rows, on the iPhone, the iPad and the unfolded Duo
+                timelineSheet = .wakeUp(WakeUpTarget(dayStartID: dayStartID, sleepIDs: sleepIDs, at: at))
             }
             return
         }
@@ -363,7 +370,7 @@ struct HomeView: View {
     /// accessibility sizes up: RingPopover.editorIdealSize); the rest measured.
     private func idealPopupSize(_ s: RingSheet) -> CGSize {
         switch s {
-        case .edit, .decision: return RingPopover.editorIdealSize(dynamicTypeSize)
+        case .edit, .decision, .wakeUp: return RingPopover.editorIdealSize(dynamicTypeSize)
         case .pastNap, .entries, .predicted, .stir, .current, .planned:
             let host = UIHostingController(rootView: ringSheetContent(s, inPopover: true).environment(\.layoutMode, mode)
                 .environment(\.dynamicTypeSize, dynamicTypeSize))
@@ -373,7 +380,7 @@ struct HomeView: View {
 
     static func popoverWidth(_ s: RingSheet, textSize: DynamicTypeSize) -> CGFloat? {
         switch s {
-        case .edit, .decision: RingPopover.editorIdealSize(textSize).width
+        case .edit, .decision, .wakeUp: RingPopover.editorIdealSize(textSize).width
         case .pastNap, .entries, .predicted, .stir, .current, .planned: nil   // they size themselves
         }
     }
@@ -892,7 +899,7 @@ struct HomeView: View {
     }
     /// When the saved line and the baby toast have both run out (nil: neither has been shown).
     private var capsuleDeadline: Date? {
-        UndoCapsuleFit.deadline(savedAt: store.lastSaved?.at, savedSeconds: AppStore.savedLineSeconds,
+        UndoCapsuleFit.deadline(savedAt: store.lastSaved?.at, savedSeconds: store.lastSaved?.seconds ?? AppStore.savedLineSeconds,
                                 toastAt: babyToast?.at, toastSeconds: BabySwitcher.Toast.seconds)
     }
     @State private var capsuleRetired = false

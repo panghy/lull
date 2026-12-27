@@ -386,3 +386,23 @@ describe("LUL-124: sleep within 30 min of pre-5:00 night waking (shared parity f
     expect(describeEvent(post35, TZ, "ml", [waking, post35])).toBe("nap 05:25–06:45");
   });
 });
+
+describe("LUL-186: moving the wake-up from the Home timeline's Woke up card", () => {
+  // "Up for the day" from asleep writes the night sleep's end and a day_start at the same minute.
+  const pair = (wake: string, dayStartAt: string = wake) => [
+    ev("sleep", ny("2026-12-07", "19:30"), ny("2026-12-08", wake)),
+    ev("day_start" as EventRow["type"], ny("2026-12-08", dayStartAt), ny("2026-12-08", dayStartAt)),
+  ];
+  const now = ny("2026-12-08", "10:00");
+
+  it("moves dayState().dayStart earlier when both the day_start and the night sleep's end move earlier", () => {
+    expect(dayState(pair("06:50"), now, TZ).dayStart).toEqual(ny("2026-12-08", "06:50"));
+    expect(dayState(pair("06:40"), now, TZ).dayStart).toEqual(ny("2026-12-08", "06:40"));
+  });
+
+  it("keeps dayState().dayStart when only the day_start moves earlier and the night sleep still ends later (why the card moves both)", () => {
+    // the day start is the latest of the day_start and the night sleep's end, so the later 06:50 end still wins
+    const onlyDayStart = pair("06:50", "06:40");
+    expect(dayState(onlyDayStart, now, TZ).dayStart).toEqual(ny("2026-12-08", "06:50"));
+  });
+});

@@ -424,6 +424,7 @@ OPT_IN_SKIP_ENV_VARS = (
     "LULL_SHOT_MARKERS",
     "LULL_LA_SHOTS",
     "LULL_APPSTORE_SHOTS_DIR",
+    "LULL_LUL186_SHOTS",
 )
 
 # iPad-only and opt-in shot-only LullUITests classes skipped by default on the full-suite phone filter (when --only is NOT

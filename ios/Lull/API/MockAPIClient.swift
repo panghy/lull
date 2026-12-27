@@ -376,7 +376,11 @@ final class MockAPIClient: APIClient {
             // a bottle was last written when it was logged (its end, else start), not now: BottleFollowUp reads a recent write as a late log
             self.put(EventDTO(id: id, type: type, start: start, end: end, payload: p, updatedAt: type == EventKind.bottle ? min(now, end ?? start) : now))
         }
-        put("seed-last-night", EventKind.sleep, at(19, 30, dayOffset: d - 1), t(6, 50), ["location": "crib"])
+        // LUL-186: LULL_NO_LAST_NIGHT=1: last night was not logged (the day's wake-up is only the plan's day start); LULL_DAY_START=1:
+        // the morning's Up for the day pair (the night's end and a day_start at 6:50)
+        let env = ProcessInfo.processInfo.environment
+        if env["LULL_NO_LAST_NIGHT"] != "1" { put("seed-last-night", EventKind.sleep, at(19, 30, dayOffset: d - 1), t(6, 50), ["location": "crib"]) }
+        if env["LULL_DAY_START"] == "1" { put("seed-day-start", EventKind.dayStart, t(6, 50), t(6, 50), [:]) }
         put("seed-nap0", EventKind.sleep, t(9, 10), t(10, 20), ["location": "crib"])
         put("seed-nap1", EventKind.sleep, t(12, 5), t(13, 25), ["location": "crib"])
         put("seed-breast", EventKind.breast, t(10, 45), t(11, 3), ["sides": ["left", "right"], "sideSeconds": ["left": 600, "right": 300]])
@@ -551,6 +555,7 @@ final class MockAPIClient: APIClient {
         if let err = putStoredThenFail { putStoredThenFail = nil; throw err }
         if undecodablePut { throw APIError.undecodable }
         plan.status = "fresh"
+        followDayStart(events)
         if touchedDecision { hasDecision = false }
         for e in events { replanAfterBottleFollowUp(e) }
         var line: String?
@@ -582,8 +587,25 @@ final class MockAPIClient: APIClient {
         n.endedBy = e.end == old.end ? old.endedBy : nil   // the server owns the mark: a new end removes it
         put(n)
         plan.status = "fresh"
+        followDayStart([n])
         replanAfterBottleFollowUp(n)
         return EventResponse(event: n, update: servesPlan ? update() : nil)
+    }
+
+    /// The plan's own day start, before any `day_start` was written here (LUL-186).
+    private var planOwnDayStart: Date??
+
+    /// LUL-186, the server's day start (`dayState`) simplified: after a `day_start` is written, edited or deleted, the plan's day start is
+    /// the latest live one of the last 18 hours, else the plan's own. So moving the wake-up from the Woke up card (or its Undo) re-plans
+    /// the day from the new time, as on the server, instead of the next answer putting the seeded time back.
+    private func followDayStart(_ written: [EventDTO]) {
+        guard written.contains(where: { $0.type == EventKind.dayStart }) else { return }
+        if planOwnDayStart == nil { planOwnDayStart = .some(plan.dayStart) }
+        let t = clock()
+        let latest = stored.values.map(\.event)
+            .filter { $0.type == EventKind.dayStart && !$0.deleted && $0.start <= t && t.timeIntervalSince($0.start) <= 18 * 3600 }
+            .map(\.start).max()
+        plan.dayStart = latest ?? planOwnDayStart.flatMap { $0 }
     }
 
     /// LUL-81, the planner simplified: a bottle answered as under half taken (or not taken) brings the next feed forward, to an hour after
@@ -611,6 +633,7 @@ final class MockAPIClient: APIClient {
         if updatedAt <= e.updatedAt { throw APIError.stale(e) }
         e.updatedAt = updatedAt; e.deletedAt = updatedAt
         put(e)
+        followDayStart([e])
         return DeleteResponse(event: e, update: servesPlan ? update() : nil)
     }
 

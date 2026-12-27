@@ -281,6 +281,29 @@ final class VerticalBarUITests: XCTestCase {
         }
     }
 
+    /// LUL-186 (the duo-27.3 row): on the folded Duo's feed page (and on an ordinary iPhone) the Woke up row opens the Woke up card;
+    /// Save moves the wake-up 10 minutes earlier at once, with Undo.
+    @MainActor func testTheWokeUpRowOpensTheWokeUpCardAndSaveMovesTheWakeUp() throws {
+        let app = try launch()
+        app.swipeLeft()
+        let wake = app.buttons["timeline.wake"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 8), "the Woke up row is a button")
+        let feed = app.descendants(matching: .any)["feedScroll"].firstMatch
+        for _ in 0..<6 where !wake.isHittable { feed.swipeUp() }
+        XCTAssertTrue(wake.isHittable, "the Woke up row is on screen")
+        XCTAssertEqual(wake.label, "Woke up, 6:50 AM")
+        wake.tap()
+        let card = app.descendants(matching: .any)["card.wakeUp"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "the Woke up card opens")
+        if hasStrip(app) { XCTAssertLessThan(card.frame.minX, app.frame.width * 0.8, "the card is beside the strip, not under it") }
+        app.buttons["wakeUp.minus5"].tap(); app.buttons["wakeUp.minus5"].tap()
+        XCTAssertEqual(app.buttons["wakeUp.save"].label, "Save · 6:40 AM")
+        app.buttons["wakeUp.save"].tap()
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "Save closes the card")
+        XCTAssertTrue(app.waitUntil(timeout: 5) { wake.exists && wake.label == "Woke up, 6:40 AM" }, wake.label)
+        XCTAssertTrue(app.buttons["undo"].waitForExistence(timeout: 3), "Undo")
+    }
+
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
     @MainActor func testShots() throws {
         let env = ProcessInfo.processInfo.environment
