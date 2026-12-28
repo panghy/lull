@@ -3,31 +3,41 @@
  * its words. The words are the ones the app uses for its local backup notifications, apart
  * from AM/PM on a 12-hour phone, until the app matches (LUL-100).
  */
-import type { NudgeKind } from "../db/schema";
+import type { NudgeKind, VolumeUnit } from "../db/schema";
 import type { HourCycle } from "../hour-cycle";
+import { feedAmountMlOf } from "../live-activities/project";
 import type { GradientPoint } from "../planner";
+import { formatVolume } from "../planner/volume";
 import { babyWords, capitalize, type BabyNaming } from "../pronoun";
 import { localParts } from "../time";
+
+export { isFeedPrepDecisionPayload } from "./feed-prep-decision";
+
+/** Capability token advertised in `device.toolManifest` by v1.1.4+ builds supporting server feed prep pushes. */
+export const FEED_PREP_PUSH_CAPABILITY = "feed_prep_push@1";
+
+export type NudgePoint = GradientPoint | "feed_prep";
 
 export const NUDGE_KINDS = [
   "must_put_down",
   "should_wake",
   "must_wake",
   "dream_feed",
+  "feed_prep",
 ] as const satisfies readonly NudgeKind[];
 
 /** Spec 8.1: three levels only. */
 export type NudgeLevel = "info" | "attention" | "act";
 /** The categories the app registers. Each has its own buttons (ios/API.md). */
-export type NudgeCategory = "PUT_DOWN" | "WAKE" | "DREAM_FEED";
+export type NudgeCategory = "PUT_DOWN" | "WAKE" | "DREAM_FEED" | "PREPARE_BOTTLE";
 
 interface KindRules {
   /** The planner's name for the point of the plan this kind fires at. */
-  point: GradientPoint;
+  point: NudgePoint;
   level: NudgeLevel;
   category: NudgeCategory;
   /** The first part of the collapse id: nudges that share it replace each other on the phone. */
-  group: "down" | "wake" | "dream";
+  group: "down" | "wake" | "dream" | "feed_prep";
   /**
    * A point of the sleep gradient. Its job re-makes the plan first and then sends (spec 4.0,
    * decision 2), so the alert is right when the app has been closed for hours.
@@ -70,6 +80,14 @@ export const KIND_RULES: Record<NudgeKind, KindRules> = {
     replanFirst: false,
     asleep: undefined,
   },
+  feed_prep: {
+    point: "feed_prep",
+    level: "attention",
+    category: "PREPARE_BOTTLE",
+    group: "feed_prep",
+    replanFirst: false,
+    asleep: undefined,
+  },
 };
 
 export function isNudgeKind(value: unknown): value is NudgeKind {
@@ -105,16 +123,44 @@ export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active" | "time
   act: "time-sensitive",
 };
 
+function zoneClock(
+  at: Date,
+  timeZone: string,
+  hourCycle: HourCycle = "h12",
+): { main: string; suffix?: "AM" | "PM"; text: string } {
+  const { hour, minute } = localParts(at, timeZone);
+  const mm = String(minute).padStart(2, "0");
+  if (hourCycle === "h23") {
+    const main = `${String(hour).padStart(2, "0")}:${mm}`;
+    return { main, text: main };
+  }
+  const main = `${hour % 12 === 0 ? 12 : hour % 12}:${mm}`;
+  const suffix: "AM" | "PM" = hour < 12 ? "AM" : "PM";
+  return { main, suffix, text: `${main} ${suffix}` };
+}
+
 /**
  * The time in an alert, in the family's zone, in the hour cycle of the device it goes to
  * (LUL-93): "4:00 PM", "12:05 AM" (h12, the default: a device that never sent its setting), or
  * "16:00", "07:05" (h23, two digits for the hour, as the app writes it).
  */
 export function clock(at: Date, timeZone: string, hourCycle: HourCycle = "h12"): string {
-  const { hour, minute } = localParts(at, timeZone);
-  const mm = String(minute).padStart(2, "0");
-  if (hourCycle === "h23") return `${String(hour).padStart(2, "0")}:${mm}`;
-  return `${hour % 12 === 0 ? 12 : hour % 12}:${mm} ${hour < 12 ? "AM" : "PM"}`;
+  return zoneClock(at, timeZone, hourCycle).text;
+}
+
+/**
+ * Matches iOS `RingText.spacedRange`: "2:25 – 2:55 PM", "11:00 AM – 12:30 PM", or "14:25 – 14:55"
+ * on a 24-hour device, with an en-dash and shared AM/PM collapsed onto the end.
+ */
+export function spacedRange(
+  a: Date,
+  b: Date,
+  timeZone: string,
+  hourCycle: HourCycle = "h12",
+): string {
+  const za = zoneClock(a, timeZone, hourCycle);
+  const zb = zoneClock(b, timeZone, hourCycle);
+  return `${za.suffix === zb.suffix ? za.main : za.text} – ${zb.text}`;
 }
 
 /** A longer name would push the time out of an alert's title: the pronoun stands in. */
@@ -163,5 +209,51 @@ export function nudgeCopy(
         title: prefix ? `${prefix}: Dream feed` : "Dream feed window",
         body: "Time for the dream feed?",
       };
+    case "feed_prep": {
+      const whose = baby.name ? `${baby.name}'s` : capitalize(baby.possessive);
+      return {
+        title: prefix ? `${prefix}: Prepare a bottle` : "Prepare a bottle",
+        body: `${whose} feed at ${by()}`,
+      };
+    }
   }
+}
+
+/**
+ * Copy for a `feed_prep` push, matching iOS `PrepareReminders.swift` and `RingText.spacedRange`
+ * across family volume unit, per-device hour cycle, multi-baby prefix, and bottle history gate.
+ */
+export function feedPrepCopy(
+  row: {
+    earliest?: Date;
+    likely?: Date;
+    latest?: Date;
+    method?: "bottle" | "breast";
+    volumeMl?: { min: number; max: number };
+  },
+  timeZone: string,
+  volumeUnit: VolumeUnit,
+  who: BabyNaming,
+  options: { alertPrefix?: string; hourCycle?: HourCycle; hasBottleHistory: boolean },
+): { title: string; subtitle: string; body: string } {
+  const baby = babyWords(who, { maxNameLength: MAX_NAME_IN_ALERT });
+  const whose = baby.name ? `${baby.name}'s` : capitalize(baby.possessive);
+  const amountMl =
+    options.hasBottleHistory && row.method !== "breast"
+      ? feedAmountMlOf(row, volumeUnit)
+      : undefined;
+  const what =
+    amountMl !== undefined ? `Prepare about ${formatVolume(amountMl, volumeUnit)}` : "Prepare a bottle";
+  const title = options.alertPrefix ? `${options.alertPrefix}: ${what}` : what;
+  const start = row.earliest ?? row.likely;
+  const end = row.latest ?? row.likely;
+  const subtitle =
+    start && end
+      ? `Lull · window ${spacedRange(start, end, timeZone, options.hourCycle)}`
+      : "Lull";
+  const likely = row.likely ?? row.earliest;
+  const body = likely
+    ? `${whose} feed at ${clock(likely, timeZone, options.hourCycle)}`
+    : `${whose} feed`;
+  return { title, subtitle, body };
 }

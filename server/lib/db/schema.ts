@@ -110,11 +110,19 @@ export const member = pgTable(
      */
     appleRefreshTokenEncrypted: text("apple_refresh_token_encrypted"),
     role: text("role").$type<MemberRole>().notNull().default("owner"),
+    /** Per-caregiver opt-in for server-synced feed prep reminders (null = unset / unmigrated, treated as OFF). */
+    feedPrepEnabled: boolean("feed_prep_enabled"),
+    /** Minutes before a predicted bottle feed to alert this caregiver (5, 10, 15, 20, 30 or 45). */
+    feedPrepLeadMin: integer("feed_prep_lead_min").notNull().default(15),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("member_apple_sub_key").on(t.appleSub),
     index("member_family_idx").on(t.familyId),
+    check(
+      "member_feed_prep_lead_min_check",
+      sql`${t.feedPrepLeadMin} IN (5, 10, 15, 20, 30, 45)`,
+    ),
   ],
 );
 
@@ -370,7 +378,7 @@ export const question = pgTable(
 );
 
 /** What a nudge is about. Each kind has one level and one notification category (lib/nudges/kinds.ts). */
-export type NudgeKind = "must_put_down" | "should_wake" | "must_wake" | "dream_feed";
+export type NudgeKind = "must_put_down" | "should_wake" | "must_wake" | "dream_feed" | "feed_prep";
 /**
  * - `pending`: waiting for its time (a QStash message will call the job).
  * - `firing`: the job has claimed it and is working on it.
@@ -391,6 +399,8 @@ export const nudge = pgTable(
     babyId: uuid("baby_id")
       .notNull()
       .references(() => baby.id, { onDelete: "cascade" }),
+    /** Non-null for per-caregiver `feed_prep` nudges; null for family-wide sleep/dream_feed nudges. */
+    memberId: uuid("member_id").references(() => member.id, { onDelete: "cascade" }),
     /** The plan the nudge was last taken from. Null once that plan row is gone. */
     planId: uuid("plan_id").references(() => plan.id, { onDelete: "set null" }),
     /** The id of the plan row, in the plan of `planId`. */
@@ -422,6 +432,7 @@ export const nudge = pgTable(
   (t) => [
     index("nudge_plan_idx").on(t.planId),
     index("nudge_baby_status_idx").on(t.babyId, t.status),
+    index("nudge_baby_member_status_idx").on(t.babyId, t.memberId, t.status),
     index("nudge_baby_collapse_idx").on(t.babyId, t.collapseId),
   ],
 );

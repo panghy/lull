@@ -33,7 +33,13 @@ describe("POST /api/auth/apple", () => {
         hasOpenRouterKey: false,
         preferByok: false,
       },
-      member: { id: expect.stringMatching(UUID), displayName: null, role: "owner" },
+      member: {
+        id: expect.stringMatching(UUID),
+        displayName: null,
+        role: "owner",
+        feedPrepEnabled: null,
+        feedPrepLeadMin: 15,
+      },
       device: {
         id: expect.stringMatching(UUID),
         platform: "iphone",

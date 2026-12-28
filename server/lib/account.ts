@@ -32,22 +32,40 @@ import { isStorableText, UNSTORABLE_TEXT } from "./text";
 export const MAX_BABIES_PER_FAMILY = 4;
 /** Maximum length of a member's editable display name. */
 export const MAX_DISPLAY_NAME_CHARS = 40;
+/** Allowed lead times (in minutes) before a predicted bottle feed for `feed_prep` reminders. */
+export const FEED_PREP_LEAD_OPTIONS = [5, 10, 15, 20, 30, 45] as const;
+export type FeedPrepLeadMin = (typeof FEED_PREP_LEAD_OPTIONS)[number];
 
 /** Text that goes into a Postgres column. */
 const storable = (schema: z.ZodString) => schema.refine(isStorableText, UNSTORABLE_TEXT);
 
-export const accountPatchSchema = z.strictObject({
-  displayName: z
-    .string()
-    .refine((value) => !/\p{Cc}/u.test(value), "must not contain control characters")
-    .transform((value) => value.trim())
-    .refine((value) => value.length >= 1, "must not be empty")
-    .refine(
-      (value) => value.length <= MAX_DISPLAY_NAME_CHARS,
-      `must be at most ${MAX_DISPLAY_NAME_CHARS} characters`,
-    )
-    .refine(isStorableText, UNSTORABLE_TEXT),
-});
+export const accountPatchSchema = z
+  .strictObject({
+    displayName: z
+      .string()
+      .refine((value) => !/\p{Cc}/u.test(value), "must not contain control characters")
+      .transform((value) => value.trim())
+      .refine((value) => value.length >= 1, "must not be empty")
+      .refine(
+        (value) => value.length <= MAX_DISPLAY_NAME_CHARS,
+        `must be at most ${MAX_DISPLAY_NAME_CHARS} characters`,
+      )
+      .refine(isStorableText, UNSTORABLE_TEXT)
+      .optional(),
+    feedPrepEnabled: z.boolean().optional(),
+    feedPrepLeadMin: z
+      .number()
+      .int()
+      .refine(
+        (value): value is FeedPrepLeadMin =>
+          (FEED_PREP_LEAD_OPTIONS as readonly number[]).includes(value),
+        `must be one of ${FEED_PREP_LEAD_OPTIONS.join(", ")}`,
+      )
+      .optional(),
+  })
+  .refine((fields) => Object.values(fields).some((value) => value !== undefined), {
+    message: "send at least one field",
+  });
 export type AccountPatch = z.output<typeof accountPatchSchema>;
 
 const hexToken = z
@@ -862,20 +880,50 @@ export async function getAccount(
   return { member: self, members };
 }
 
-/** Updates only the signed-in member's own displayName and returns the updated member + family list. */
+/**
+ * Updates only the signed-in member's own profile/notification preferences and returns the
+ * updated member, family member list, and whether any feed prep preference changed.
+ */
 export async function patchAccount(
   db: Db,
   session: Session,
   patch: AccountPatch,
-): Promise<{ member: typeof member.$inferSelect; members: (typeof member.$inferSelect)[] }> {
-  const [updated] = await db
-    .update(member)
-    .set({ displayName: patch.displayName })
-    .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
-    .returning();
-  if (!updated) throw unauthorized();
+): Promise<{
+  member: typeof member.$inferSelect;
+  members: (typeof member.$inferSelect)[];
+  feedPrepChanged: boolean;
+}> {
+  const { updated, feedPrepChanged } = await db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({
+        feedPrepEnabled: member.feedPrepEnabled,
+        feedPrepLeadMin: member.feedPrepLeadMin,
+      })
+      .from(member)
+      .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
+      .for("update");
+    if (!before) throw unauthorized();
+
+    const [row] = await tx
+      .update(member)
+      .set({
+        ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
+        ...(patch.feedPrepEnabled !== undefined ? { feedPrepEnabled: patch.feedPrepEnabled } : {}),
+        ...(patch.feedPrepLeadMin !== undefined ? { feedPrepLeadMin: patch.feedPrepLeadMin } : {}),
+      })
+      .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
+      .returning();
+    if (!row) throw unauthorized();
+
+    return {
+      updated: row,
+      feedPrepChanged:
+        before.feedPrepEnabled !== row.feedPrepEnabled ||
+        before.feedPrepLeadMin !== row.feedPrepLeadMin,
+    };
+  });
   const members = await listMembers(db, session.familyId);
-  return { member: updated, members };
+  return { member: updated, members, feedPrepChanged };
 }
 
 /** Signs one device out. */

@@ -42,6 +42,7 @@ import {
   endDeletedBabyLiveActivities,
   type DeletedBabyTokenSnapshot,
 } from "./live-activities/sync";
+import { syncNudges } from "./nudges/sync";
 import { scheduleSyncPush } from "./push/sync";
 import type { QStashClient } from "./qstash";
 
@@ -120,6 +121,20 @@ async function cancelPendingNudges(
       }),
     ),
   );
+}
+
+async function collectPendingMemberNudges(tx: Tx, memberId: string): Promise<string[]> {
+  const pending = await tx
+    .select({ qstashId: nudge.qstashId })
+    .from(nudge)
+    .where(
+      and(
+        eq(nudge.memberId, memberId),
+        eq(nudge.status, "pending"),
+        isNotNull(nudge.qstashId),
+      ),
+    );
+  return pending.flatMap((row) => (row.qstashId ? [row.qstashId] : []));
 }
 
 async function collectPendingFamilyNudges(tx: Tx, familyId: string): Promise<string[]> {
@@ -667,8 +682,11 @@ export async function acceptInvite(
       isLastMemberOfOldFamily ? undefined : session.memberId,
     );
 
+    let cancelledNudgeIds: string[] = [];
     if (!isLastMemberOfOldFamily) {
       await detachMemberFromFamily(tx, oldFamilyId, session.memberId);
+      cancelledNudgeIds = await collectPendingMemberNudges(tx, session.memberId);
+      await tx.delete(nudge).where(eq(nudge.memberId, session.memberId));
       const memberDevices = await tx
         .select({ id: device.id })
         .from(device)
@@ -687,7 +705,6 @@ export async function acceptInvite(
       .returning();
     if (!moved) throw unauthorized();
 
-    let cancelledNudgeIds: string[] = [];
     if (isLastMemberOfOldFamily) {
       cancelledNudgeIds = await collectPendingFamilyNudges(tx, oldFamilyId);
       await tx.delete(family).where(eq(family.id, oldFamilyId));
@@ -722,6 +739,11 @@ export async function acceptInvite(
   await cancelPendingNudges(qstash, outcome.cancelledNudgeIds, {
     oldFamilyId: outcome.oldFamilyId,
   });
+  if (outcome.result.member.feedPrepEnabled === true) {
+    for (const b of outcome.result.babies) {
+      await syncNudges(b.id);
+    }
+  }
   if (outcome.tokenSnapshots.length > 0) {
     await endDeletedBabyLiveActivities(outcome.tokenSnapshots).catch((error) => {
       console.error(
@@ -757,7 +779,7 @@ export async function removeMember(
   const id = parseEventId(targetMemberId);
   if (!id) throw badRequest("The member id must be a UUID.");
 
-  const tokenSnapshots = await db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     const [fam] = await tx
       .select({ id: family.id })
       .from(family)
@@ -799,6 +821,7 @@ export async function removeMember(
       members.length > 1,
     );
     await detachMemberFromFamily(tx, session.familyId, id);
+    const cancelledNudgeIds = await collectPendingMemberNudges(tx, id);
     const snapshots = await collectLiveActivityTokenSnapshots(tx, session.familyId, id);
     // Revoke all sessions and clear push tokens before deleting the member row.
     await tx
@@ -807,11 +830,15 @@ export async function removeMember(
       .where(eq(device.memberId, id));
     await tx.delete(device).where(eq(device.memberId, id));
     await tx.delete(member).where(and(eq(member.id, id), eq(member.familyId, session.familyId)));
-    return snapshots;
+    return { tokenSnapshots: snapshots, cancelledNudgeIds };
   });
 
-  if (tokenSnapshots.length > 0) {
-    await endDeletedBabyLiveActivities(tokenSnapshots).catch((error) => {
+  await cancelPendingNudges(getDeps().qstash, outcome.cancelledNudgeIds, {
+    familyId: session.familyId,
+    memberId: id,
+  });
+  if (outcome.tokenSnapshots.length > 0) {
+    await endDeletedBabyLiveActivities(outcome.tokenSnapshots).catch((error) => {
       console.error("could not end Live Activities for removed member", { memberId: id }, error);
     });
   }
@@ -996,6 +1023,7 @@ export async function leaveFamily(
         true,
       );
       await detachMemberFromFamily(tx, session.familyId, session.memberId);
+      const cancelledNudgeIds = await collectPendingMemberNudges(tx, session.memberId);
       const tokenSnapshots = await collectLiveActivityTokenSnapshots(
         tx,
         session.familyId,
@@ -1011,7 +1039,7 @@ export async function leaveFamily(
         .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)));
       return {
         deletedFamily: false as const,
-        cancelledNudgeIds: [] as string[],
+        cancelledNudgeIds,
         tokenSnapshots,
       };
     }
@@ -1044,6 +1072,10 @@ export async function leaveFamily(
       familyId: session.familyId,
     });
   } else {
+    await cancelPendingNudges(deps.qstash, outcome.cancelledNudgeIds, {
+      familyId: session.familyId,
+      memberId: session.memberId,
+    });
     scheduleSyncPush(session.familyId, { membersChanged: true });
   }
 }

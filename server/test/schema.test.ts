@@ -340,4 +340,131 @@ describe("database schema", () => {
       await client.close();
     }
   });
+
+  it("feed prep migration defaults member columns, enforces lead_min CHECK, cascades nudge.member_id, and guards lull_ro grants", async () => {
+    const famId = "00000000-0000-4000-8000-000000000040";
+    const babyId = "00000000-0000-4000-8000-000000000041";
+    const memberA = "00000000-0000-4000-8000-000000000042";
+    const memberB = "00000000-0000-4000-8000-000000000043";
+    const memberBad = "00000000-0000-4000-8000-000000000044";
+
+    await testDb.db.execute(sql`INSERT INTO family (id) VALUES (${famId})`);
+    await testDb.db.execute(sql`INSERT INTO baby (id, family_id) VALUES (${babyId}, ${famId})`);
+    await testDb.db.execute(sql`
+      INSERT INTO member (id, family_id, apple_sub) VALUES (${memberA}, ${famId}, 'prep-sub-a')
+    `);
+    await testDb.db.execute(sql`
+      INSERT INTO member (id, family_id, apple_sub, feed_prep_enabled, feed_prep_lead_min)
+      VALUES (${memberB}, ${famId}, 'prep-sub-b', true, 30)
+    `);
+
+    const memberRows = rowsOf<{
+      id: string;
+      feed_prep_enabled: boolean | null;
+      feed_prep_lead_min: number;
+    }>(
+      await testDb.db.execute(sql`
+        SELECT id, feed_prep_enabled, feed_prep_lead_min
+        FROM member
+        WHERE id IN (${memberA}, ${memberB})
+        ORDER BY id
+      `),
+    );
+    expect(memberRows).toEqual([
+      { id: memberA, feed_prep_enabled: null, feed_prep_lead_min: 15 },
+      { id: memberB, feed_prep_enabled: true, feed_prep_lead_min: 30 },
+    ]);
+
+    // Allowed lead times succeed; disallowed values fail CHECK on INSERT and UPDATE.
+    for (const valid of [5, 10, 15, 20, 30, 45]) {
+      await testDb.db.execute(sql`
+        UPDATE member SET feed_prep_lead_min = ${valid} WHERE id = ${memberA}
+      `);
+    }
+    for (const invalid of [-5, 0, 12, 60]) {
+      await expect(
+        testDb.db.execute(sql`
+          INSERT INTO member (id, family_id, feed_prep_lead_min)
+          VALUES (${memberBad}, ${famId}, ${invalid})
+        `),
+      ).rejects.toThrow();
+      await expect(
+        testDb.db.execute(sql`
+          UPDATE member SET feed_prep_lead_min = ${invalid} WHERE id = ${memberA}
+        `),
+      ).rejects.toThrow();
+    }
+
+    // ON DELETE CASCADE on nudge.member_id deletes only memberA's nudges, preserving
+    // family-wide (member_id IS NULL) and memberB's nudges.
+    const fireAt = new Date("2026-12-08T15:00:00.000Z");
+    await testDb.db.execute(sql`
+      INSERT INTO nudge (baby_id, member_id, fire_at, kind, text, status)
+      VALUES
+        (${babyId}, NULL, ${fireAt}, 'must_put_down', 'family-wide', 'pending'),
+        (${babyId}, ${memberA}, ${fireAt}, 'feed_prep', 'member-a', 'pending'),
+        (${babyId}, ${memberB}, ${fireAt}, 'feed_prep', 'member-b', 'pending')
+    `);
+
+    await testDb.db.execute(sql`DELETE FROM member WHERE id = ${memberA}`);
+
+    const remainingNudges = rowsOf<{ member_id: string | null; text: string }>(
+      await testDb.db.execute(sql`
+        SELECT member_id, text FROM nudge WHERE baby_id = ${babyId} ORDER BY text
+      `),
+    );
+    expect(remainingNudges).toEqual([
+      { member_id: null, text: "family-wide" },
+      { member_id: memberB, text: "member-b" },
+    ]);
+
+    // Guarded lull_ro column-level SELECT grants when lull_ro exists (never secrets, never writes).
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+    const roClient = new PGlite();
+    try {
+      const roDb = drizzle(roClient, { schema });
+      await roDb.execute(sql`CREATE ROLE lull_ro`);
+      await migrate(roDb, { migrationsFolder: MIGRATIONS_FOLDER });
+
+      const privs = rowsOf<Record<string, boolean>>(
+        await roDb.execute(sql`
+          SELECT
+            has_column_privilege('lull_ro', 'public.member', 'feed_prep_enabled', 'SELECT') AS member_enabled,
+            has_column_privilege('lull_ro', 'public.member', 'feed_prep_lead_min', 'SELECT') AS member_lead,
+            has_column_privilege('lull_ro', 'public.member', 'apple_refresh_token_encrypted', 'SELECT') AS member_secret,
+            has_table_privilege('lull_ro', 'public.member', 'SELECT') AS member_whole_table,
+            has_table_privilege('lull_ro', 'public.member', 'INSERT, UPDATE, DELETE') AS member_writes,
+            has_column_privilege('lull_ro', 'public.nudge', 'member_id', 'SELECT') AS nudge_member_id,
+            has_table_privilege('lull_ro', 'public.nudge', 'SELECT') AS nudge_whole_table,
+            has_table_privilege('lull_ro', 'public.nudge', 'INSERT, UPDATE, DELETE') AS nudge_writes
+        `),
+      );
+      expect(privs).toEqual([
+        {
+          member_enabled: true,
+          member_lead: true,
+          member_secret: false,
+          member_whole_table: false,
+          member_writes: false,
+          nudge_member_id: true,
+          nudge_whole_table: false,
+          nudge_writes: false,
+        },
+      ]);
+    } finally {
+      await roClient.close();
+    }
+
+    // Also verifies migration applies cleanly when lull_ro does NOT exist.
+    const noRoClient = new PGlite();
+    try {
+      const noRoDb = drizzle(noRoClient, { schema });
+      await expect(migrate(noRoDb, { migrationsFolder: MIGRATIONS_FOLDER })).resolves.toBeUndefined();
+    } finally {
+      await noRoClient.close();
+    }
+  });
 });

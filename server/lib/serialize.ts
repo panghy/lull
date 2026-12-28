@@ -23,6 +23,17 @@ export function memberJson(row: typeof member.$inferSelect) {
   return { id: row.id, displayName: row.displayName, role: row.role };
 }
 
+/** Caller's own member representation: adds private per-caregiver feed prep preferences. */
+export function selfMemberJson(row: typeof member.$inferSelect) {
+  return {
+    id: row.id,
+    displayName: row.displayName,
+    role: row.role,
+    feedPrepEnabled: row.feedPrepEnabled,
+    feedPrepLeadMin: row.feedPrepLeadMin,
+  };
+}
+
 export function deviceJson(row: typeof device.$inferSelect) {
   return {
     id: row.id,

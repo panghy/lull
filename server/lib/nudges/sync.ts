@@ -9,18 +9,32 @@
  * QStash is not the source of truth. The `nudge` row is: a message that arrives for a row
  * that is no longer `pending` does nothing, so a cancel that fails is harmless.
  */
-import { and, asc, desc, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import { resolveEntitlement } from "../billing/entitlement";
 import type { ApnsClient } from "../push/apns";
 import type { Db, Tx } from "../db/client";
-import { baby, family, nudge, plan, type DreamFeedPreference } from "../db/schema";
+import {
+  baby,
+  family,
+  member,
+  nudge,
+  plan,
+  type DreamFeedPreference,
+  type VolumeUnit,
+} from "../db/schema";
 import { getDeps, type Deps } from "../deps";
 import { visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import { failureCallbackUrl, type QStashClient } from "../qstash";
 
-import { KIND_RULES, MAX_NAME_IN_ALERT, nudgeCopy } from "./kinds";
+import { feedPrepCopy, KIND_RULES, MAX_NAME_IN_ALERT, nudgeCopy } from "./kinds";
 import {
+  coveredFeedRowIds,
+  feedPrepPoints,
+  findFeedPrepRowForNudge,
+  isBottlePrepRow,
+  isFeedPrepSkipped,
+  isSameFeedPrepSlot,
   matchingPoint,
   planPoints,
   planRows,
@@ -31,7 +45,9 @@ import {
 } from "./points";
 import { mayFire } from "./policy";
 import {
+  readHasBottleVolumeHistory,
   readHistory,
+  readRecentFeedPrepSkips,
   readRecentFeeds,
   readSleepState,
   subjectOf,
@@ -79,6 +95,18 @@ export function nudgeServices(deps: Deps): NudgeServices | undefined {
   return { qstash, apns, jobUrl: publicBaseUrl + NUDGE_JOB_PATH };
 }
 
+/**
+ * Server kill switch for `feed_prep` pushes. When true, the server skips scheduling/firing
+ * `feed_prep` nudges and cancels pending ones; v1.1.4+ clients fall back to local reminders.
+ */
+export function isFeedPrepPushesDisabled(
+  deps: Pick<Deps, "feedPrepPushesDisabled"> = getDeps(),
+): boolean {
+  if (deps.feedPrepPushesDisabled !== undefined) return deps.feedPrepPushesDisabled;
+  const raw = process.env.LULL_FEED_PREP_PUSHES_DISABLED;
+  return raw === "1" || raw === "true";
+}
+
 /** One sync at a time per baby. Held to the end of the transaction. */
 export async function lockNudges(tx: Tx, babyId: string): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`nudges:${babyId}`}, 0))`);
@@ -106,6 +134,7 @@ export async function familyOfBaby(
   | ({
       familyId: string;
       timeZone: string;
+      volumeUnit: VolumeUnit;
       dreamFeed: DreamFeedPreference | null;
       alertPrefix?: string;
     } & BabyNaming)
@@ -115,6 +144,7 @@ export async function familyOfBaby(
     .select({
       familyId: family.id,
       timeZone: family.timeZone,
+      volumeUnit: family.volumeUnit,
       name: baby.name,
       pronoun: baby.pronoun,
       dreamFeed: baby.dreamFeed,
@@ -214,10 +244,41 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
 
     const rows = planRows(current.rows);
     const dreamFeedOpen = home.dreamFeed === "open";
-    const feeds = dreamFeedOpen ? await readRecentFeeds(tx, babyId, now, current.logRev) : [];
+    const feedPrepDisabled = isFeedPrepPushesDisabled(deps);
+    const optedInMembers = feedPrepDisabled
+      ? []
+      : await tx
+          .select({ id: member.id, feedPrepLeadMin: member.feedPrepLeadMin })
+          .from(member)
+          .where(and(eq(member.familyId, home.familyId), eq(member.feedPrepEnabled, true)));
+    const optedInMemberIds = new Set(optedInMembers.map((m) => m.id));
+    const feeds =
+      dreamFeedOpen || optedInMembers.length > 0
+        ? await readRecentFeeds(tx, babyId, now, current.logRev)
+        : [];
+    const hasBottleHistory =
+      optedInMembers.length > 0 ? await readHasBottleVolumeHistory(tx, babyId, now) : false;
+    const feedPrepSkips =
+      optedInMembers.length > 0 ? await readRecentFeedPrepSkips(tx, babyId, now) : [];
+    const coveredFeeds = coveredFeedRowIds(rows, feeds, dreamFeedOpen);
+
     let points = planPoints(rows, { dreamFeedOpen, feeds }).filter(
       (point) => point.at.getTime() > now.getTime() - GRACE_MS,
     );
+    const prepPoints =
+      optedInMembers.length > 0
+        ? feedPrepPoints(rows, {
+            babyId,
+            now,
+            graceMs: GRACE_MS,
+            members: optedInMembers,
+            hasBottleHistory,
+            volumeUnit: home.volumeUnit,
+            dreamFeedOpen,
+            feeds,
+            skippedDecisions: feedPrepSkips,
+          })
+        : [];
 
     // For the sleep in progress more is known now: he needs no "put him down" for it, and a
     // wake prompt the no-nag rules already forbid is not scheduled. Also skip `must_put_down`
@@ -299,7 +360,9 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
     const continued = new Set<PlanPoint>();
     const sentByJob = new Set<PlanPoint>();
     for (const firing of live) {
-      if (firing.status !== "firing" || firing.origin !== "plan") continue;
+      if (firing.status !== "firing" || firing.origin !== "plan" || firing.kind === "feed_prep") {
+        continue;
+      }
       const match = matchingPoint(points, firing);
       if (!match) continue;
       const moved = match.at.getTime() - now.getTime() > MOVED_AFTER_MS;
@@ -314,6 +377,7 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
         (row) =>
           row.origin === "plan" &&
           row.kind === point.kind &&
+          row.memberId === null &&
           row.fireAt.getTime() === point.at.getTime(),
       );
       if (same) {
@@ -352,15 +416,124 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
       created.push(row!);
     }
 
+    // Per-caregiver `feed_prep` nudges: diff by `(memberId, kind, origin, fireAt, slot)` so
+    // changing Member A's prefs never cancels Member B's nudges, and never re-schedule a slot
+    // that was already sent for this member (even after a ±30 min re-plan shift).
+    const priorSentPrep =
+      prepPoints.length > 0
+        ? await tx
+            .select({
+              memberId: nudge.memberId,
+              rowId: nudge.rowId,
+              collapseId: nudge.collapseId,
+            })
+            .from(nudge)
+            .where(
+              and(
+                eq(nudge.babyId, babyId),
+                eq(nudge.kind, "feed_prep"),
+                eq(nudge.origin, "plan"),
+                eq(nudge.status, "sent"),
+                inArray(nudge.memberId, [...optedInMemberIds]),
+                gte(nudge.sentAt, new Date(now.getTime() - 24 * 3_600_000)),
+              ),
+            )
+        : [];
+    for (const point of prepPoints) {
+      const same = live.find(
+        (row) =>
+          row.origin === "plan" &&
+          row.kind === "feed_prep" &&
+          row.memberId === point.memberId &&
+          isSameFeedPrepSlot(row, point) &&
+          row.fireAt.getTime() === point.at.getTime(),
+      );
+      if (same) {
+        kept.add(same.id);
+        if (
+          same.status === "pending" &&
+          (same.planId !== current.id ||
+            same.rowId !== point.rowId ||
+            same.collapseId !== point.collapseId)
+        ) {
+          await tx
+            .update(nudge)
+            .set({ planId: current.id, rowId: point.rowId, collapseId: point.collapseId })
+            .where(eq(nudge.id, same.id));
+        }
+        continue;
+      }
+      if (
+        priorSentPrep.some(
+          (sent) => sent.memberId === point.memberId && isSameFeedPrepSlot(sent, point),
+        )
+      ) {
+        continue;
+      }
+      const copy = feedPrepCopy(point.row, home.timeZone, home.volumeUnit, home, {
+        alertPrefix: home.alertPrefix,
+        hasBottleHistory,
+      });
+      const [row] = await tx
+        .insert(nudge)
+        .values({
+          babyId,
+          memberId: point.memberId,
+          planId: current.id,
+          rowId: point.rowId,
+          fireAt: point.at,
+          kind: "feed_prep",
+          origin: "plan",
+          title: copy.title,
+          text: copy.body,
+          collapseId: point.collapseId,
+          status: "pending",
+          replanned: true,
+          createdAt: now,
+        })
+        .returning();
+      created.push(row!);
+    }
+
     // Pending nudges the new plan no longer has. One whose time has come is left to its job.
-    const dropped = live.filter(
+    const droppedPlan = live.filter(
       (row) =>
         row.status === "pending" &&
         row.origin === "plan" &&
+        row.kind !== "feed_prep" &&
         !kept.has(row.id) &&
         row.fireAt.getTime() > now.getTime(),
     );
-    if (dropped.length > 0) {
+    const cancelledPrepDisabled = feedPrepDisabled
+      ? live.filter((row) => row.status === "pending" && row.kind === "feed_prep")
+      : [];
+    const droppedPrepPlan = feedPrepDisabled
+      ? []
+      : live.filter(
+          (row) =>
+            row.status === "pending" &&
+            row.origin === "plan" &&
+            row.kind === "feed_prep" &&
+            !kept.has(row.id),
+        );
+    const droppedPrepSnoozes = feedPrepDisabled
+      ? []
+      : live.filter((row) => {
+          if (row.status !== "pending" || row.origin !== "snooze" || row.kind !== "feed_prep") {
+            return false;
+          }
+          if (!row.memberId || !optedInMemberIds.has(row.memberId)) return true;
+          const matchedRow = findFeedPrepRowForNudge(rows, babyId, row);
+          if (!matchedRow) return true;
+          if (!isBottlePrepRow(matchedRow, hasBottleHistory, home.volumeUnit)) return true;
+          if (!matchedRow.likely || matchedRow.likely.getTime() <= now.getTime()) return true;
+          if (coveredFeeds.has(matchedRow.id)) return true;
+          if (isFeedPrepSkipped(matchedRow, feedPrepSkips)) return true;
+          return false;
+        });
+
+    const replaced = [...droppedPlan, ...droppedPrepPlan];
+    if (replaced.length > 0) {
       await tx
         .update(nudge)
         .set({ status: "cancelled", detail: "replaced by a newer plan" })
@@ -368,14 +541,43 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
           and(
             inArray(
               nudge.id,
-              dropped.map((row) => row.id),
+              replaced.map((row) => row.id),
             ),
             eq(nudge.status, "pending"),
           ),
         );
     }
+    if (cancelledPrepDisabled.length > 0) {
+      await tx
+        .update(nudge)
+        .set({ status: "cancelled", detail: "feed prep pushes disabled" })
+        .where(
+          and(
+            inArray(
+              nudge.id,
+              cancelledPrepDisabled.map((row) => row.id),
+            ),
+            eq(nudge.status, "pending"),
+          ),
+        );
+    }
+    if (droppedPrepSnoozes.length > 0) {
+      await tx
+        .update(nudge)
+        .set({ status: "cancelled", detail: "feed prep no longer applies" })
+        .where(
+          and(
+            inArray(
+              nudge.id,
+              droppedPrepSnoozes.map((row) => row.id),
+            ),
+            eq(nudge.status, "pending"),
+          ),
+        );
+    }
+    const dropped = [...replaced, ...cancelledPrepDisabled, ...droppedPrepSnoozes];
 
-    // A snooze is the parent's own request: it stays, and follows the newest plan.
+    // A snooze is the parent's own request: it stays (unless cancelled above), and follows the newest plan.
     await tx
       .update(nudge)
       .set({ planId: current.id })
