@@ -949,7 +949,8 @@ import SwiftData
     func testToolManifestIsTheAgreedList() {
         XCTAssertEqual(DeviceInfo.supportedTools, [
             "update_plan@1", "set_sleep_gradient@1", "show_decision@1", "ask_question@1", "set_profile_fact@1", "reply@1",
-            "log_event@1", "edit_event@1", "delete_event@1", "get_events@1", "get_daily_summaries@1", "get_profile@1", "get_age_reference@1"])
+            "log_event@1", "edit_event@1", "delete_event@1", "get_events@1", "get_daily_summaries@1", "get_profile@1", "get_age_reference@1",
+            "feed_prep_push@1"])
     }
 
     func testManifestGoesWithoutAPushToken() async throws {
