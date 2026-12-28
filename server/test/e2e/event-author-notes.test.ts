@@ -50,11 +50,18 @@ describe("event author (memberId), family members, display name, and event notes
     const acc1 = await request("GET", "/api/account", { token: first.token });
     expect(acc1.status).toBe(200);
     expect(acc1.body).toEqual({
-      member: { id: first.member.id, displayName: "Alex", role: "owner" },
+      member: {
+        id: first.member.id,
+        displayName: "Alex",
+        role: "owner",
+        feedPrepEnabled: null,
+        feedPrepLeadMin: 15,
+      },
       members: [
         { id: first.member.id, displayName: "Alex", role: "owner" },
         { id: secondMember!.id, displayName: null, role: "caregiver" },
       ],
+      feedPrepServerEnabled: true,
     });
     expect(acc1.body.members.some((m: { id: string }) => m.id === otherFamily.member.id)).toBe(
       false,
@@ -82,11 +89,18 @@ describe("event author (memberId), family members, display name, and event notes
     });
     expect(patched.status).toBe(200);
     expect(patched.body).toEqual({
-      member: { id: secondMember!.id, displayName: "Sam", role: "caregiver" },
+      member: {
+        id: secondMember!.id,
+        displayName: "Sam",
+        role: "caregiver",
+        feedPrepEnabled: null,
+        feedPrepLeadMin: 15,
+      },
       members: [
         { id: first.member.id, displayName: "Alex", role: "owner" },
         { id: secondMember!.id, displayName: "Sam", role: "caregiver" },
       ],
+      feedPrepServerEnabled: true,
     });
 
     // Exact 40-char name succeeds and first member's name is untouched.

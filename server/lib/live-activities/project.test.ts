@@ -686,6 +686,39 @@ describe("projectLiveActivityState", () => {
     ]);
   });
 
+  it("ignores feed_prep ten_more snoozes so they never hide Live Activity feeds or schedule snooze_resume jobs (MUST-2)", () => {
+    const feed = feedRow("feed-1", "feed", "14:40", {
+      earliestHHMM: "14:25",
+      latestHHMM: "14:55",
+      method: "bottle",
+      volumeMl: { min: 110, max: 130 },
+    });
+    const prepSnooze = ev("decision", dt("14:26"), {
+      payload: {
+        choice: "ten_more",
+        promptId: "feed-1:feed_prep",
+        category: "PREPARE_BOTTLE",
+        prediction: `feed-1@${unixSec(dt("14:25"))}`,
+      },
+    });
+    const state = project({
+      now: dt("14:28"),
+      plan: { rows: [feed], logRev: 1 },
+      events: [prepSnooze],
+    });
+    expect(state?.phase).toBe("feed_upcoming");
+
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: { rows: [feed], logRev: 1 },
+      events: [prepSnooze],
+      now: dt("14:28"),
+    });
+    expect(jobs.filter((j) => j.kind === "snooze_resume")).toEqual([]);
+  });
+
   it("keeps serialized APNs push-to-start payload well under 1.2 KB across all 14 phases", () => {
     const seen = new Set<LiveActivityPhase>();
     const samples: (ReturnType<typeof project>)[] = [];
