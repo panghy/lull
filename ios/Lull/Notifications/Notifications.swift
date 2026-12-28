@@ -38,6 +38,18 @@ protocol NudgeCenter: AnyObject {
     func pendingIDs(_ completion: @escaping @MainActor ([String]) -> Void)
     func remove(_ ids: [String])
     func add(_ r: UNNotificationRequest)
+    /// Awaits commit to Notification Center so background notification action handlers never race suspension.
+    func addAsync(_ r: UNNotificationRequest) async
+    /// Delivered `PREPARE_BOTTLE` banners currently showing in Notification Center.
+    func deliveredPrepareIDs() async -> [(id: String, babyId: String?, prediction: String?)]
+    /// Removes delivered notifications by identifier.
+    func removeDelivered(_ ids: [String])
+}
+
+extension NudgeCenter {
+    func addAsync(_ r: UNNotificationRequest) async { add(r) }
+    func deliveredPrepareIDs() async -> [(id: String, babyId: String?, prediction: String?)] { [] }
+    func removeDelivered(_ ids: [String]) {}
 }
 
 final class SystemNudgeCenter: NudgeCenter {
@@ -50,6 +62,20 @@ final class SystemNudgeCenter: NudgeCenter {
     }
     func remove(_ ids: [String]) { center.removePendingNotificationRequests(withIdentifiers: ids) }
     func add(_ r: UNNotificationRequest) { center.add(r) }
+    func addAsync(_ r: UNNotificationRequest) async { try? await center.add(r) }
+    func deliveredPrepareIDs() async -> [(id: String, babyId: String?, prediction: String?)] {
+        let delivered = await center.deliveredNotifications()
+        return delivered.compactMap { n in
+            let req = n.request
+            guard req.content.categoryIdentifier == PrepareCategory.id else { return nil }
+            let info = req.content.userInfo
+            return (id: req.identifier, babyId: info["babyId"] as? String, prediction: info["prediction"] as? String)
+        }
+    }
+    func removeDelivered(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
 }
 
 /// Offline backup. The server's push is the main path; these exist for when the last sync failed.
@@ -171,9 +197,15 @@ final class LocalNudges {
 /// Sends the APNs token to the server, and again after a failure until it succeeds.
 final class DeviceRegistrar {
     let api: APIClient
+    private let defaults: UserDefaults?
+    private static let registeredKey = "device.apnsRegistered"
     private(set) var token: String?
     private var build = "0"
     private(set) var registered = false
+    /// Persisted across cold launches so background wakes know APNs is already registered (cleared on `reset()`).
+    private(set) var persistedRegistered = false
+    /// True once APNs registration succeeded in this session or a previous launch of this signed-in session.
+    var isAPNsRegistered: Bool { registered || persistedRegistered }
     /// The tool manifest reached the server (with a push token or alone).
     private(set) var manifestSent = false
     private let bundleBuild: String
@@ -182,11 +214,15 @@ final class DeviceRegistrar {
     private var generation = 0
     /// Called when the server answers 401 to a registration of the current session.
     var onUnauthorized: (() -> Void)?
+    /// Called when `registered` transitions from `false` to `true` (APNs token reached the server).
+    var onRegistered: (() -> Void)?
 
-    init(api: APIClient, build: String? = nil) {
+    init(api: APIClient, build: String? = nil, defaults: UserDefaults? = nil) {
         self.api = api
+        self.defaults = defaults
         bundleBuild = build ?? Self.bundleBuild()
         self.build = bundleBuild
+        persistedRegistered = defaults?.bool(forKey: Self.registeredKey) ?? false
     }
 
     /// "1.0 (42)": the version and the build number, as the server stores `appBuild`.
@@ -229,14 +265,27 @@ final class DeviceRegistrar {
     }
 
     /// After sign-out: the next account must register again.
-    func reset() { registered = false; manifestSent = false; token = nil; generation += 1 }
+    func reset() {
+        registered = false; persistedRegistered = false; manifestSent = false; token = nil; generation += 1
+        defaults?.removeObject(forKey: Self.registeredKey)
+    }
 
     private func attempt() async {
         guard let token, !inFlight else { return }
         inFlight = true
         defer { inFlight = false }
         let gen = generation
-        do { try await api.registerDevice(DeviceInfo(apnsToken: token, appBuild: build)); if gen == generation { registered = true; manifestSent = true } }
+        do {
+            try await api.registerDevice(DeviceInfo(apnsToken: token, appBuild: build))
+            if gen == generation {
+                let wasRegistered = registered
+                registered = true
+                persistedRegistered = true
+                defaults?.set(true, forKey: Self.registeredKey)
+                manifestSent = true
+                if !wasRegistered { onRegistered?() }
+            }
+        }
         catch let e as APIError where e == .unauthorized { if gen == generation { onUnauthorized?() } }
         catch {}
     }
@@ -263,6 +312,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         guard env.session.token != nil else { return .noData }
         // a silent sync push names the babies that changed (and whether the list did); any other push pulls the baby on screen
         let ok = await env.store.handleSyncPush(userInfo)
+        // LUL-187: best-effort removal of delivered bottle-prep banners once another caregiver logged or skipped the feed.
+        if ok { await env.reconcileDeliveredPrepareReminders(userInfo: userInfo) }
         // after a push-to-start (`liveActivityReconcile`), or any pull: the cards, and their new tokens to the server. A failed pull
         // only sends the tokens: a stale cache must not end a card.
         if ok { await env.liveActivities.reconcile() } else { await env.liveActivities.uploadPending() }

@@ -469,7 +469,7 @@ enum LiveActivityProjection {
     /// The end of a `ten_more` for row `rowId` still running.
     static func rowSnoozeUntil(_ rowId: String, live: [EventDTO], now: Date) -> Date? {
         live.filter { e in
-            guard e.type == EventKind.decision, e.text("choice") == "ten_more" else { return false }
+            guard e.type == EventKind.decision, e.text("choice") == "ten_more", !PrepareReminders.isFeedPrepDecision(e) else { return false }
             let prompt = e.text("promptId") ?? ""
             return prompt.hasPrefix("\(rowId):") || prompt == rowId || e.text("rowId") == rowId
         }
@@ -479,7 +479,7 @@ enum LiveActivityProjection {
     /// The end of a `ten_more` for this sleep (or its row, since it began) still running.
     static func wakeSnoozeUntil(_ sleep: EventDTO, rowId: String?, live: [EventDTO], now: Date) -> Date? {
         live.filter { e in
-            guard e.type == EventKind.decision, e.text("choice") == "ten_more" else { return false }
+            guard e.type == EventKind.decision, e.text("choice") == "ten_more", !PrepareReminders.isFeedPrepDecision(e) else { return false }
             if e.text("sleepId")?.lowercased() == sleep.id { return true }
             guard let rowId, e.start >= sleep.start else { return false }
             let prompt = e.text("promptId") ?? ""

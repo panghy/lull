@@ -26,11 +26,17 @@ final class FamilyModel {
     var hasPending: Bool { pendingExpiry != nil }
     var pendingExpiry: Date? { pendingInvite?.expiresAt ?? stub?.expiresAt }
     var errorMessage: String?
+    /// Inline error for Settings → Notifications feed prep preference saves (never written into `errorMessage` for Caregivers).
+    private(set) var feedPrepError: String?
+    /// Last-confirmed server kill-switch state, persisted across cold launches so background wakes never double-schedule.
+    private var cachedFeedPrepServerEnabled: Bool?
     private(set) var joinNotice: Notice?
     /// The names of the babies, for "Can see and log for …" (set by the app).
     @ObservationIgnored var babyNames: () -> [String] = { [] }
     /// Called after the members changed (a joined caregiver has the family's babies to load).
     @ObservationIgnored var onChanged: () -> Void = {}
+    /// Called whenever an `AccountDTO` is applied (initial load, preference save, name change, role change).
+    @ObservationIgnored var onAccountLoaded: ((AccountDTO) -> Void)?
     /// Set by the app: whether the signed-in member is paying for this family's Apple subscription, and the payer's identity.
     @ObservationIgnored var isPayer: () -> Bool = { false }
     @ObservationIgnored var payerName: () -> String? = { nil }
@@ -45,6 +51,9 @@ final class FamilyModel {
     init(api: APIClient, defaults: UserDefaults = .standard, clock: @escaping () -> Date = { Date() }, calendar: Calendar = .current) {
         self.api = api; self.defaults = defaults; self.clock = clock; self.calendar = calendar
         stub = Self.loadPending(defaults, now: clock())
+        if defaults.object(forKey: Self.feedPrepServerKey) != nil {
+            cachedFeedPrepServerEnabled = defaults.bool(forKey: Self.feedPrepServerKey)
+        }
     }
 
     // MARK: Roles
@@ -53,6 +62,10 @@ final class FamilyModel {
     var canAddCaregiver: Bool { isOwner }
     var members: [MemberDTO] { account?.members ?? [] }
     var isShared: Bool { members.count > 1 }
+    /// Server kill switch: live `account` value when loaded, else last-confirmed persisted value (`false` when never known).
+    var feedPrepServerEnabled: Bool { knownFeedPrepServerEnabled == true }
+    /// Explicit kill-switch state: `true` / `false` when known (live or persisted), `nil` when never fetched yet.
+    var knownFeedPrepServerEnabled: Bool? { account?.feedPrepServerEnabled ?? cachedFeedPrepServerEnabled }
 
     var rows: [Row] {
         guard let a = account else { return [] }
@@ -65,7 +78,7 @@ final class FamilyModel {
 
     // MARK: Loading and the joined notice
 
-    private static let knownKey = "family.knownMembers", seenKey = "family.noticeSeen", pendingKey = "family.pendingInvite", accountKey = "family.account"
+    private static let knownKey = "family.knownMembers", seenKey = "family.noticeSeen", pendingKey = "family.pendingInvite", accountKey = "family.account", feedPrepServerKey = "family.feedPrepServerEnabled"
 
     func load() async {
         do {
@@ -76,16 +89,23 @@ final class FamilyModel {
 
     /// Signed out, left the family or deleted the account: nothing of this account stays for the next one on this phone.
     func reset() {
-        for k in [Self.knownKey, Self.seenKey, Self.pendingKey, Self.accountKey] { defaults.removeObject(forKey: k) }
-        account = nil; pendingInvite = nil; stub = nil; joinNotice = nil; noticeIDs = []; errorMessage = nil
+        for k in [Self.knownKey, Self.seenKey, Self.pendingKey, Self.accountKey, Self.feedPrepServerKey] { defaults.removeObject(forKey: k) }
+        account = nil; cachedFeedPrepServerEnabled = nil; pendingInvite = nil; stub = nil; joinNotice = nil; noticeIDs = []; errorMessage = nil; feedPrepError = nil
     }
 
     private func apply(_ a: AccountDTO) {
         // What is kept belongs to one account: another account's invite, members and notices are dropped first.
         if defaults.string(forKey: Self.accountKey) != a.member.id {
-            for k in [Self.knownKey, Self.seenKey, Self.pendingKey] { defaults.removeObject(forKey: k) }
-            pendingInvite = nil; stub = nil
+            for k in [Self.knownKey, Self.seenKey, Self.pendingKey, Self.feedPrepServerKey] { defaults.removeObject(forKey: k) }
+            pendingInvite = nil; stub = nil; cachedFeedPrepServerEnabled = nil
             defaults.set(a.member.id, forKey: Self.accountKey)
+        }
+        if let serverEnabled = a.feedPrepServerEnabled {
+            cachedFeedPrepServerEnabled = serverEnabled
+            defaults.set(serverEnabled, forKey: Self.feedPrepServerKey)
+        } else {
+            cachedFeedPrepServerEnabled = nil
+            defaults.removeObject(forKey: Self.feedPrepServerKey)
         }
         let before = account
         account = a
@@ -102,6 +122,7 @@ final class FamilyModel {
         if before != nil, before?.members != a.members { onChanged() }
         if let e = pendingExpiry, e <= clock() { setPending(nil) }
         if !isOwner, hasPending { setPending(nil) }
+        onAccountLoaded?(a)
     }
 
     private func notice(for fresh: [MemberDTO]) {
@@ -177,6 +198,19 @@ final class FamilyModel {
         errorMessage = nil
         do { apply(try await api.setDisplayName(name)); return true } catch { report(error); return false }
     }
+    @discardableResult
+    func setFeedPrepPrefs(enabled: Bool? = nil, leadMin: Int? = nil) async -> Bool {
+        guard enabled != nil || leadMin != nil else { return true }
+        feedPrepError = nil
+        do { apply(try await api.setFeedPrepPrefs(enabled: enabled, leadMin: leadMin)); return true }
+        catch {
+            let offline = (error as? APIError) == .offline
+            feedPrepError = offline ? "No connection. Try again." : "Could not save that. Try again."
+            return false
+        }
+    }
+
+    func clearFeedPrepError() { feedPrepError = nil }
 
     func leave() async -> LeaveOutcome {
         errorMessage = nil

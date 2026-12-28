@@ -182,6 +182,11 @@ final class MockAPIClient: APIClient {
             self.plan.nightKnown = true
             if planNight == "open" { self.plan.night = NightDTO(sleepEventId: Self.seedNightID, startedAt: at(19, 45, dayOffset: -1)) }
         }
+        // LUL-187: mock server feed prep kill switch and caregiver pre-enabled settings for UI tests.
+        let env = ProcessInfo.processInfo.environment
+        if env["LULL_FEED_PREP_SERVER_ENABLED"] == "0" { feedPrepServerEnabled = false }
+        if let raw = env["LULL_FEED_PREP_ENABLED"] { feedPrepEnabled = (raw == "1" || raw.lowercased() == "true") }
+        if let lead = env["LULL_FEED_PREP_LEAD"].flatMap(Int.init), PrepareReminders.leadOptions.contains(lead) { feedPrepLeadMin = lead }
     }
 
     private func at(_ h: Int, _ m: Int, dayOffset: Int = 0) -> Date {
@@ -1325,12 +1330,28 @@ final class MockAPIClient: APIClient {
 
     private(set) var members: [MemberDTO] = [MemberDTO(id: "m-me", displayName: "Clement", role: .owner)]
     private let myID = "m-me"
+    /// LUL-187: per-caregiver feed prep preferences on the mock server (caller's own `member` row).
+    var feedPrepEnabled: Bool? = nil
+    var feedPrepLeadMin: Int = PrepareReminders.defaultLead
+    /// LUL-187: server kill switch (`LULL_FEED_PREP_SERVER_ENABLED=0` sets false).
+    var feedPrepServerEnabled: Bool = true
+    /// Every `PATCH /api/account` feed prep call, in order, for unit test assertions.
+    private(set) var feedPrepPatches: [(enabled: Bool?, leadMin: Int?)] = []
     private var invites: [String: (invite: InviteDTO, used: Bool)] = [:]
     private var foreignInvites: [String: (inviter: String, babies: [String], expiresAt: Date, used: Bool)] = [:]
     private(set) var leftFamily = false
     /// A family has data when this phone has babies; joining another family then asks first.
     var hasFamilyData = true
     private var me: MemberDTO { members.first { $0.id == myID }! }
+    private var selfMember: MemberDTO {
+        var m = me
+        m.feedPrepEnabled = feedPrepEnabled
+        m.feedPrepLeadMin = feedPrepLeadMin
+        return m
+    }
+    private func accountDTO() -> AccountDTO {
+        AccountDTO(member: selfMember, members: members, feedPrepServerEnabled: feedPrepServerEnabled)
+    }
     private func requireOwner() throws { if me.role != .owner { throw Self.familyError(403, "owner_required") } }
     /// The server refuses a caregiver the key, the model and reasoning, adding and removing a baby (#190).
     private func ownerOnly() throws {
@@ -1359,13 +1380,22 @@ final class MockAPIClient: APIClient {
     }
     func expireForeignInvite(token: String) { foreignInvites[token]?.expiresAt = now.addingTimeInterval(-1) }
 
-    func account() async throws -> AccountDTO { try gate("account"); return AccountDTO(member: me, members: members) }
+    func account() async throws -> AccountDTO { try gate("account"); return accountDTO() }
     func setDisplayName(_ name: String) async throws -> AccountDTO {
         try gate("setDisplayName")
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...40).contains(n.count) else { throw Self.familyError(400, "invalid_name") }
         if let i = members.firstIndex(where: { $0.id == myID }) { members[i].displayName = n }
-        return AccountDTO(member: me, members: members)
+        return accountDTO()
+    }
+    func setFeedPrepPrefs(enabled: Bool?, leadMin: Int?) async throws -> AccountDTO {
+        try gate("setFeedPrepPrefs")
+        guard enabled != nil || leadMin != nil else { throw Self.familyError(400, "invalid_request") }
+        if let leadMin, !PrepareReminders.leadOptions.contains(leadMin) { throw Self.familyError(400, "invalid_request") }
+        feedPrepPatches.append((enabled, leadMin))
+        if let enabled { feedPrepEnabled = enabled }
+        if let leadMin { feedPrepLeadMin = leadMin }
+        return accountDTO()
     }
     func createInvite() async throws -> InviteDTO {
         try gate("createInvite"); try requireOwner()
@@ -1405,14 +1435,14 @@ final class MockAPIClient: APIClient {
         // the family's babies are this account's now
         if let first = babies.first { baby = first; otherBabies = Array(babies.dropFirst()) }
         hasFamilyData = false
-        return AcceptInviteResponse(member: me, members: members, babies: babies,
+        return AcceptInviteResponse(member: selfMember, members: members, babies: babies,
                                     duplicateSubscriptionWarning: duplicateSubscriptionOnAccept ? true : nil)
     }
     func makeOwner(memberID: String) async throws -> AccountDTO {
         try gate("makeOwner"); try requireOwner()
         guard let i = members.firstIndex(where: { $0.id == memberID }) else { throw Self.familyError(404, "not_found") }
         members[i].role = .owner
-        return AccountDTO(member: me, members: members)
+        return accountDTO()
     }
     func removeMember(id: String) async throws {
         try gate("removeMember"); try requireOwner()
@@ -1519,6 +1549,12 @@ final class MockAPIClient: APIClient {
     func serverUpsert(_ e: EventDTO, baby id: String) {
         let back = activeID ?? baby.id
         activate(id); put(e); activate(back)
+    }
+
+    /// Tests: the plan the next pull of baby `id` returns.
+    func usePlan(_ p: PlanDTO, baby id: String) {
+        let back = activeID ?? baby.id
+        activate(id); plan = p; activate(back)
     }
 
     /// The events of baby `id` on the server.

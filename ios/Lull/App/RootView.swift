@@ -316,7 +316,7 @@ struct RootView: View {
             if layoutProbe != nil { return }   // LullTests' layout harness: no launch or resume work (above)
             #endif
             if p == .background { store.pauseRetries() }
-            if p == .active { Task { await AppEnvironment.shared.remindersHint.refresh() }; Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+            if p == .active { Task { await AppEnvironment.shared.remindersHint.refresh() }; Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.family.load(); await AppEnvironment.shared.reconcileDeliveredPrepareReminders(pullOtherBabies: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 

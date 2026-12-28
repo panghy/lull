@@ -148,7 +148,7 @@ struct FeedPrediction: Equatable, Identifiable {
     /// A Skip on this dream feed's nudge (its prompt `<row id>:dream_feed`, or a DREAM_FEED nudge) since an hour before its window.
     static func skipped(_ r: PlanRow, events: [EventDTO]) -> Bool {
         events.contains { e in
-            guard e.type == EventKind.decision, !e.deleted, e.text("choice") == "skip", e.start >= r.earliest.addingTimeInterval(-earlyLead) else { return false }
+            guard e.type == EventKind.decision, !e.deleted, !PrepareReminders.isFeedPrepDecision(e), e.text("choice") == "skip", e.start >= r.earliest.addingTimeInterval(-earlyLead) else { return false }
             return e.text("promptId")?.hasPrefix("\(r.id):") == true || e.text("category") == "DREAM_FEED"
         }
     }

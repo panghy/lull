@@ -511,23 +511,45 @@ struct SettingsView: View {
                 default: EmptyView()
                 }
                 // a reminder before each predicted bottle, with the amount to make
-                Toggle(isOn: Binding(get: { prepareOn }, set: { on in
-                    prepareOn = on; store.prefs.prepareReminders = on
-                    if on, notificationStatus == .notDetermined {
-                        Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: Binding(get: { prepareOn }, set: { on in
+                        prepareOn = on
+                        if on, notificationStatus == .notDetermined {
+                            Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
+                        }
+                        Task {
+                            await AppEnvironment.shared.saveFeedPrepPrefs(enabled: on, leadMin: on ? prepareLead : nil)
+                            syncPrepareStateFromAccount()
+                        }
+                    })) {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "waterbottle.fill", tint: RingPalette.day.mint)
+                            Text("Remind me to prepare bottles").foregroundStyle(Theme.text)
+                        }
                     }
-                    AppEnvironment.shared.reschedulePrepareReminders()
-                })) {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "waterbottle.fill", tint: RingPalette.day.mint)
-                        Text("Remind me to prepare bottles").foregroundStyle(Theme.text)
+                    .tint(Theme.accent).accessibilityIdentifier("prepare.toggle")
+                    if store.babies.count > 1 {
+                        Text("Covers all your babies.")
+                            .font(.footnote).foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
+                            .accessibilityIdentifier("prepare.allBabiesNote")
+                    }
+                    if let err = family.feedPrepError {
+                        Text(err)
+                            .font(Theme.ui(13)).foregroundStyle(Theme.coral)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
+                            .accessibilityIdentifier("prepare.error")
                     }
                 }
-                .tint(Theme.accent).accessibilityIdentifier("prepare.toggle")
                 if prepareOn {
                     Picker("How early", selection: Binding(get: { prepareLead }, set: { v in
-                        prepareLead = v; store.prefs.prepareLead = v
-                        AppEnvironment.shared.reschedulePrepareReminders()
+                        prepareLead = v
+                        Task {
+                            await AppEnvironment.shared.saveFeedPrepPrefs(leadMin: v)
+                            syncPrepareStateFromAccount()
+                        }
                     })) {
                         ForEach(PrepareReminders.leadOptions, id: \.self) { Text("\($0) min").tag($0) }
                     }
@@ -745,11 +767,12 @@ struct SettingsView: View {
             }
         }
         .task {
-            prepareOn = store.prefs.prepareReminders; prepareLead = store.prefs.prepareLead
+            syncPrepareStateFromAccount()
             await billing.refreshStatus()
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
         }
+        .onChange(of: family.account) { _, _ in syncPrepareStateFromAccount() }
         // optional BYOK turned on or off (here or on another phone): Model & key shows or hides
         .onChange(of: billing.status?.preferByok) { _, _ in
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
@@ -766,12 +789,14 @@ struct SettingsView: View {
         }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }
-        .onAppear { aboutSupport.dismissTransientNotices() }
+        .onAppear { aboutSupport.dismissTransientNotices(); family.clearFeedPrepError(); syncPrepareStateFromAccount() }
         // the page stays alive between visits: after a failed load, showing it again tries again
         .onChange(of: tabActive) { _, active in
             if active {
                 aboutSupport.dismissTransientNotices()
-                Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() }
+                family.clearFeedPrepError()
+                syncPrepareStateFromAccount()
+                Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus(); await family.load() }
             }
         }
     }
@@ -797,6 +822,21 @@ struct SettingsView: View {
         part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
         await model.load()
         if billing.status?.isActive == true { await store.refresh(showPlanning: true) }
+    }
+
+    private func syncPrepareStateFromAccount() {
+        guard !AppEnvironment.shared.feedPrepSync.isSaving else { return }
+        if let enabled = family.account?.member.feedPrepEnabled {
+            prepareOn = enabled
+            if let lead = family.account?.member.feedPrepLeadMin, PrepareReminders.leadOptions.contains(lead) {
+                prepareLead = lead
+            } else {
+                prepareLead = store.prefs.prepareLead
+            }
+        } else {
+            prepareOn = store.prefs.prepareReminders
+            prepareLead = store.prefs.prepareLead
+        }
     }
 
     private func loadNotificationStatus() async {

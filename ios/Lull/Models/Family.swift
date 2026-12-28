@@ -9,18 +9,31 @@ enum MemberRole: String, Codable, Equatable {
     }
 }
 
-/// `GET /api/account` members: `{ id, displayName?, role }`.
+/// `GET /api/account` members: `{ id, displayName?, role, feedPrepEnabled?, feedPrepLeadMin? }`.
 struct MemberDTO: Codable, Equatable, Identifiable {
     var id: String
     var displayName: String?
     var role: MemberRole
-    init(id: String, displayName: String?, role: MemberRole) { self.id = id; self.displayName = displayName; self.role = role }
+    /// Only present on the caller's own `member`: `nil` = unset (not migrated yet), `true`/`false` = server setting.
+    var feedPrepEnabled: Bool? = nil
+    /// Only present on the caller's own `member`: lead time in minutes (`PrepareReminders.leadOptions`).
+    var feedPrepLeadMin: Int? = nil
+    init(id: String, displayName: String?, role: MemberRole, feedPrepEnabled: Bool? = nil, feedPrepLeadMin: Int? = nil) {
+        self.id = id; self.displayName = displayName; self.role = role
+        self.feedPrepEnabled = feedPrepEnabled; self.feedPrepLeadMin = feedPrepLeadMin
+    }
 }
 
 /// `GET /api/account`, `PATCH /api/account`, `POST /api/members/:id/owner`: the caller and everyone in the family, oldest first.
 struct AccountDTO: Codable, Equatable {
     var member: MemberDTO
     var members: [MemberDTO]
+    /// Server kill switch: `true` when server-synced feed prep pushes are enabled; `false` or `nil` falls back to local reminders.
+    var feedPrepServerEnabled: Bool? = nil
+
+    init(member: MemberDTO, members: [MemberDTO], feedPrepServerEnabled: Bool? = nil) {
+        self.member = member; self.members = members; self.feedPrepServerEnabled = feedPrepServerEnabled
+    }
 }
 
 /// `POST /api/invites`: single use, 24 hours.
