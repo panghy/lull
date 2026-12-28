@@ -43,6 +43,11 @@ export interface Deps {
    * when `signal` aborts. Absent: a real timer. A test records the wait instead of sleeping.
    */
   retryWait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * Server kill switch for `feed_prep` reminders (override for tests; in production read from
+   * `LULL_FEED_PREP_PUSHES_DISABLED` when omitted).
+   */
+  feedPrepPushesDisabled?: boolean;
   now: () => Date;
 }
 

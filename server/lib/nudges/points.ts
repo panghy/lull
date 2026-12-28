@@ -7,7 +7,10 @@
  * gradient?: { cueFrom, idealDown, mustDownBy, canWakeFrom, shouldWakeBy, mustWakeBy } }`, with
  * times as ISO 8601 text. The snake_case names of spec 5.5 are read too.
  */
-import type { NudgeKind } from "../db/schema";
+import { createHash } from "node:crypto";
+
+import type { NudgeKind, VolumeUnit } from "../db/schema";
+import { feedAmountMlOf } from "../live-activities/project";
 
 export interface PlanRowTimes {
   id: string;
@@ -15,6 +18,9 @@ export interface PlanRowTimes {
   kind: string;
   /** The logged sleep this row is, once it has started. */
   sleepEventId?: string;
+  method?: "bottle" | "breast";
+  volumeMl?: { min: number; max: number };
+  dueNow?: boolean;
   earliest?: Date;
   likely?: Date;
   latest?: Date;
@@ -49,6 +55,22 @@ function time(source: Record<string, unknown> | undefined, ...names: string[]): 
   return undefined;
 }
 
+function volumeRange(
+  source: Record<string, unknown> | undefined,
+): { min: number; max: number } | undefined {
+  const raw = record(source?.volumeMl) ?? record(source?.volume_ml);
+  if (!raw) return undefined;
+  if (
+    typeof raw.min === "number" &&
+    Number.isFinite(raw.min) &&
+    typeof raw.max === "number" &&
+    Number.isFinite(raw.max)
+  ) {
+    return { min: raw.min, max: raw.max };
+  }
+  return undefined;
+}
+
 /** The rows of a stored plan, in plan order. `rows` is the JSON of `plan.rows`. */
 export function planRows(rows: unknown): PlanRowTimes[] {
   if (!Array.isArray(rows)) return [];
@@ -57,10 +79,17 @@ export function planRows(rows: unknown): PlanRowTimes[] {
     const row = record(raw);
     if (!row) return;
     const gradient = record(row.gradient);
+    const method =
+      row.method === "bottle" || row.method === "breast" ? row.method : undefined;
+    const volumeMl = volumeRange(row);
+    const dueNow = row.dueNow === true || row.due_now === true ? true : undefined;
     out.push({
       id: typeof row.id === "string" && row.id !== "" ? row.id : `row-${index}`,
       kind: typeof row.kind === "string" ? row.kind : "",
       sleepEventId: typeof row.sleepEventId === "string" ? row.sleepEventId : undefined,
+      ...(method ? { method } : {}),
+      ...(volumeMl ? { volumeMl } : {}),
+      ...(dueNow ? { dueNow } : {}),
       earliest: time(row, "earliest"),
       likely: time(row, "likely"),
       latest: time(row, "latest"),
@@ -260,4 +289,222 @@ export function matchingPoint(
     }
   }
   return best;
+}
+
+const FEED_PREP_SHIFT_TOLERANCE_MS = 30 * 60_000;
+export const FEED_PREP_SHIFT_TOLERANCE_SEC = 30 * 60;
+
+/** Parses a `<rowId>@<earliestSec>` feed prep prediction key. */
+export function parseFeedPrepKey(
+  prediction: string | undefined,
+): { rowId: string; sec: number } | undefined {
+  if (!prediction) return undefined;
+  const split = prediction.lastIndexOf("@");
+  if (split <= 0) return undefined;
+  const rowId = prediction.slice(0, split);
+  const sec = Number(prediction.slice(split + 1));
+  if (!Number.isInteger(sec) || sec < 0) return undefined;
+  return { rowId, sec };
+}
+
+/**
+ * True when two `feed_prep` slots refer to the same predicted feed: exact `collapseId` match,
+ * or same `rowId` whose encoded `earliestSec` values are within ±30 min (handling slight
+ * re-plan shifts without conflating a later reused row id such as `feed-1`).
+ */
+export function isSameFeedPrepSlot(
+  a: { rowId?: string | null; collapseId?: string | null },
+  b: { rowId?: string | null; collapseId?: string | null },
+): boolean {
+  if (a.collapseId && b.collapseId && a.collapseId === b.collapseId) return true;
+  if (!a.rowId || !b.rowId || a.rowId !== b.rowId) return false;
+  const secA = parseFeedPrepCollapseSec(a.collapseId);
+  const secB = parseFeedPrepCollapseSec(b.collapseId);
+  if (secA === undefined || secB === undefined) return false;
+  return Math.abs(secA - secB) <= FEED_PREP_SHIFT_TOLERANCE_SEC;
+}
+
+/**
+ * True when a plan row qualifies for a `feed_prep` reminder (matches iOS `PrepareReminders.swift`):
+ * a regular `feed` row (never `dream_feed`), not already `dueNow`, with a `likely` time, and
+ * either `method === "bottle"` or `method === undefined` with 7-day bottle volume history and a
+ * positive formatted volume. Never `method === "breast"`.
+ */
+export function isBottlePrepRow(
+  row: PlanRowTimes,
+  hasBottleHistory: boolean,
+  volumeUnit: VolumeUnit = "ml",
+): boolean {
+  if (row.kind !== "feed") return false;
+  if (row.dueNow) return false;
+  if (!row.likely) return false;
+  if (row.method === "breast") return false;
+  if (row.method === "bottle") return true;
+  return hasBottleHistory && feedAmountMlOf(row, volumeUnit) !== undefined;
+}
+
+/** Stable feed slot key matching iOS `FeedPrediction.loggedKey`: `<rowId>@<earliestSec>`. */
+export function feedPrepKey(row: Pick<PlanRowTimes, "id" | "earliest" | "likely">): string {
+  const anchor = row.earliest ?? row.likely;
+  const sec = anchor ? Math.floor(anchor.getTime() / 1000) : 0;
+  return `${row.id}@${sec}`;
+}
+
+/** APNs `apns-collapse-id` for a `feed_prep` nudge, guaranteed `<= 64` UTF-8 bytes. */
+export function feedPrepCollapseId(
+  babyId: string,
+  row: Pick<PlanRowTimes, "id" | "earliest" | "likely">,
+): string {
+  const babyPart = babyId.replaceAll("-", "").slice(0, 8);
+  const sec = Math.floor(((row.earliest ?? row.likely)?.getTime() ?? 0) / 1000);
+  const rawId = row.id;
+  const rowPart =
+    Buffer.byteLength(rawId, "utf8") <= 32
+      ? rawId
+      : `${rawId.slice(0, 20)}_${createHash("sha256").update(rawId).digest("hex").slice(0, 8)}`;
+  const id = `prep.${babyPart}.${rowPart}.${sec}`;
+  if (Buffer.byteLength(id, "utf8") <= 64) return id;
+  const hash = createHash("sha256").update(`${babyId}:${rawId}:${sec}`).digest("hex").slice(0, 16);
+  return `prep.${babyPart}.${hash}.${sec}`;
+}
+
+/** Computes the `feed_prep` collapse id from a `<rowId>@<earliestSec>` prediction key. */
+export function feedPrepCollapseIdFromKey(babyId: string, predictionKey: string): string | undefined {
+  const split = predictionKey.lastIndexOf("@");
+  if (split <= 0) return undefined;
+  const rowId = predictionKey.slice(0, split);
+  const sec = Number(predictionKey.slice(split + 1));
+  if (!Number.isInteger(sec) || sec < 0) return undefined;
+  return feedPrepCollapseId(babyId, { id: rowId, earliest: new Date(sec * 1000) });
+}
+
+/** Extracts the trailing `<earliestSec>` from a `prep.<baby>.<row>.<sec>` collapse id. */
+export function parseFeedPrepCollapseSec(collapseId: string | null | undefined): number | undefined {
+  if (!collapseId || !collapseId.startsWith("prep.")) return undefined;
+  const split = collapseId.lastIndexOf(".");
+  if (split <= 0) return undefined;
+  const sec = Number(collapseId.slice(split + 1));
+  return Number.isInteger(sec) && sec >= 0 ? sec : undefined;
+}
+
+/**
+ * Finds the plan row corresponding to a `feed_prep` nudge: exact `collapseId` match first,
+ * otherwise the same `rowId` whose `earliest ?? likely` stayed within ±30 min of the original
+ * slot (so a slight re-plan shift keeps matching while a later reused `feed-1` does not).
+ */
+export function findFeedPrepRowForNudge(
+  rows: readonly PlanRowTimes[],
+  babyId: string,
+  target: { rowId?: string | null; collapseId?: string | null },
+): PlanRowTimes | undefined {
+  if (target.collapseId) {
+    const exact = rows.find(
+      (row) => row.kind === "feed" && feedPrepCollapseId(babyId, row) === target.collapseId,
+    );
+    if (exact) return exact;
+  }
+  if (!target.rowId) return undefined;
+  const origSec = parseFeedPrepCollapseSec(target.collapseId);
+  return rows.find((row) => {
+    if (row.kind !== "feed" || row.id !== target.rowId) return false;
+    if (origSec === undefined) return true;
+    const anchor = row.earliest ?? row.likely;
+    if (!anchor) return false;
+    return Math.abs(anchor.getTime() - origSec * 1000) <= FEED_PREP_SHIFT_TOLERANCE_MS;
+  });
+}
+
+export interface FeedPrepDecision {
+  choice: string;
+  at: Date;
+  promptId?: string;
+  prediction?: string;
+  category?: string;
+}
+
+/**
+ * True when any family-wide `skip` decision matches this feed slot: when `prediction` parses
+ * to `<rowId>@<sec>`, matches `rowId === row.id && |sec - rowSec| <= 30 min`; falls back to
+ * `promptId === "<rowId>:feed_prep"` since `earliest - 1 h` only when `prediction` is absent.
+ */
+export function isFeedPrepSkipped(
+  row: Pick<PlanRowTimes, "id" | "earliest" | "likely">,
+  decisions: readonly FeedPrepDecision[],
+): boolean {
+  const anchor = row.earliest ?? row.likely;
+  const rowSec = anchor ? Math.floor(anchor.getTime() / 1000) : undefined;
+  const expectedPromptId = `${row.id}:feed_prep`;
+  const cutoffMs = anchor ? anchor.getTime() - HOUR_MS : 0;
+  return decisions.some((decision) => {
+    if (decision.choice !== "skip") return false;
+    const parsed = parseFeedPrepKey(decision.prediction);
+    if (parsed !== undefined) {
+      return (
+        parsed.rowId === row.id &&
+        rowSec !== undefined &&
+        Math.abs(parsed.sec - rowSec) <= FEED_PREP_SHIFT_TOLERANCE_SEC
+      );
+    }
+    return decision.promptId === expectedPromptId && decision.at.getTime() >= cutoffMs;
+  });
+}
+
+export interface FeedPrepPoint {
+  row: PlanRowTimes;
+  rowId: string;
+  memberId: string;
+  at: Date;
+  key: string;
+  collapseId: string;
+}
+
+export interface FeedPrepPointsOptions {
+  babyId: string;
+  now: Date;
+  /** Grace window for points slightly in the past (0 by default for pure checks; GRACE_MS in sync). */
+  graceMs?: number;
+  members: readonly { id: string; feedPrepLeadMin: number }[];
+  hasBottleHistory: boolean;
+  volumeUnit: VolumeUnit;
+  dreamFeedOpen?: boolean;
+  feeds?: { startAt: Date }[];
+  skippedDecisions?: readonly FeedPrepDecision[];
+}
+
+/** Per-caregiver `feed_prep` nudge points for a plan, sorted earliest first. */
+export function feedPrepPoints(
+  rows: PlanRowTimes[],
+  options: FeedPrepPointsOptions,
+): FeedPrepPoint[] {
+  if (options.members.length === 0) return [];
+  const graceMs = options.graceMs ?? 0;
+  const nowMs = options.now.getTime();
+  const covered = coveredFeedRowIds(rows, options.feeds ?? [], options.dreamFeedOpen === true);
+  const skips = options.skippedDecisions ?? [];
+  const points: FeedPrepPoint[] = [];
+
+  for (const row of rows) {
+    if (!isBottlePrepRow(row, options.hasBottleHistory, options.volumeUnit)) continue;
+    if (covered.has(row.id)) continue;
+    if (row.likely!.getTime() <= nowMs) continue;
+    if (isFeedPrepSkipped(row, skips)) continue;
+    const key = feedPrepKey(row);
+    const collapseId = feedPrepCollapseId(options.babyId, row);
+    for (const caregiver of options.members) {
+      const at = new Date(row.likely!.getTime() - caregiver.feedPrepLeadMin * 60_000);
+      if (at.getTime() <= nowMs - graceMs) continue;
+      points.push({
+        row,
+        rowId: row.id,
+        memberId: caregiver.id,
+        at,
+        key,
+        collapseId,
+      });
+    }
+  }
+
+  return points.sort(
+    (a, b) => a.at.getTime() - b.at.getTime() || a.memberId.localeCompare(b.memberId),
+  );
 }

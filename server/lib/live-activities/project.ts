@@ -1,4 +1,5 @@
 import type { DreamFeedPreference, LiveActivityJobKind, VolumeUnit } from "../db/schema";
+import { isFeedPrepDecisionPayload } from "../nudges/feed-prep-decision";
 import {
   coveredFeedRowIds,
   hasFeedFromWindowLead,
@@ -151,7 +152,10 @@ export function hasWakeGradient(gradient: Gradient | undefined): boolean {
   return idealWakeOf(gradient) !== undefined;
 }
 
-export function feedAmountMlOf(row: PlanRow, volumeUnit: VolumeUnit = "ml"): number | undefined {
+export function feedAmountMlOf(
+  row: Pick<PlanRow, "volumeMl">,
+  volumeUnit: VolumeUnit = "ml",
+): number | undefined {
   if (!row.volumeMl) return undefined;
   const mid = (row.volumeMl.min + row.volumeMl.max) / 2;
   if (!Number.isFinite(mid) || mid <= 0) return undefined;
@@ -237,6 +241,7 @@ function activeRowSnoozeUntil(rowId: string, liveEvents: EventRow[], nowMs: numb
   let latestMs: number | undefined;
   for (const ev of liveEvents) {
     if (ev.type !== "decision") continue;
+    if (isFeedPrepDecisionPayload(ev.payload)) continue;
     if (ev.payload?.choice !== "ten_more") continue;
     const untilMs = ev.startAt.getTime() + SNOOZE_MS;
     if (untilMs <= nowMs) continue;
@@ -258,6 +263,7 @@ function activeWakeSnoozeUntil(
   let latestMs: number | undefined;
   for (const ev of liveEvents) {
     if (ev.type !== "decision") continue;
+    if (isFeedPrepDecisionPayload(ev.payload)) continue;
     if (ev.payload?.choice !== "ten_more") continue;
     const untilMs = ev.startAt.getTime() + SNOOZE_MS;
     if (untilMs <= nowMs) continue;
@@ -1076,6 +1082,7 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
   // 4. Active 10-minute snoozes (`ten_more` decisions).
   for (const ev of liveEvents) {
     if (ev.type !== "decision" || ev.payload?.choice !== "ten_more") continue;
+    if (isFeedPrepDecisionPayload(ev.payload)) continue;
     const resumeAt = new Date(ev.startAt.getTime() + SNOOZE_MS);
     if (resumeAt.getTime() <= nowMs) continue;
     const promptId = typeof ev.payload?.promptId === "string" ? ev.payload.promptId : undefined;

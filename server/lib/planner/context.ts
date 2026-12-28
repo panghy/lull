@@ -15,6 +15,7 @@ import {
   type DreamFeedPreference,
   type VolumeUnit,
 } from "../db/schema";
+import { isFeedPrepDecisionPayload } from "../nudges/feed-prep-decision";
 import { openQuestion, questionJson, type QuestionRow } from "../questions";
 import type { EventRow } from "../serialize";
 import { pronounForms } from "../pronoun";
@@ -189,6 +190,11 @@ export function openDecision(context: PlanningContext): DecisionRecord | undefin
     timeZone: context.timeZone,
     rows: context.plan?.rows as PlanRow[] | undefined,
   });
+}
+
+/** Excludes per-caregiver `feed_prep` reminder decisions from model context and `get_events`. */
+export function isPlannerVisibleEvent(row: Pick<EventRow, "type" | "payload">): boolean {
+  return !(row.type === "decision" && isFeedPrepDecisionPayload(row.payload));
 }
 
 function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit = "ml") {
@@ -483,7 +489,9 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
       summarySoFar: context.today,
     },
     yesterday: context.yesterday,
-    eventsLast24h: recent.map((row) => eventForModel(row, timeZone, volumeUnit)),
+    eventsLast24h: recent
+      .filter(isPlannerVisibleEvent)
+      .map((row) => eventForModel(row, timeZone, volumeUnit)),
     currentPlan: context.plan
       ? {
           status: context.plan.status,

@@ -5,7 +5,7 @@ import { isManagedTier } from "@/lib/billing/products";
 import { getDeps } from "@/lib/deps";
 import { json, parse, readJson, route } from "@/lib/http";
 import { clientIp, enforceRateLimit } from "@/lib/rate-limit";
-import { babyJson, deviceJson, familyJson, memberJson } from "@/lib/serialize";
+import { babyJson, deviceJson, familyJson, selfMemberJson } from "@/lib/serialize";
 
 const AUTH_APPLE_LIMIT = 30;
 const AUTH_APPLE_WINDOW_MS = 15 * 60_000;
@@ -39,7 +39,7 @@ export const POST = route(async (request) => {
     family: familyJson(result.family, {
       managed: isManagedTier(entitlement.tier) && !result.family.preferByok,
     }),
-    member: memberJson(result.member),
+    member: selfMemberJson(result.member),
     device: deviceJson(result.device),
     baby: babyJson(result.baby),
   });

@@ -23,7 +23,12 @@ import {
 import { HttpError } from "../http";
 import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
-import { eventForModel, mergeRecentMilkFeeds, type PlanningContext } from "../planner/context";
+import {
+  eventForModel,
+  isPlannerVisibleEvent,
+  mergeRecentMilkFeeds,
+  type PlanningContext,
+} from "../planner/context";
 import {
   decisionActionLabel,
   decisionPhrase,
@@ -1183,7 +1188,7 @@ async function getEvents(draft: TurnDraft, args: ToolArgs<"get_events">): Promis
     );
   }
   const rows = (await loadEvents(draft, from, to)).filter(
-    (row) => !args.types || args.types.includes(row.type),
+    (row) => isPlannerVisibleEvent(row) && (!args.types || args.types.includes(row.type)),
   );
   const volumeUnit = volumeUnitOf(draft.context);
   return done({

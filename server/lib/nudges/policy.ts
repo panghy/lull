@@ -18,6 +18,7 @@
 import type { NudgeKind } from "../db/schema";
 
 import { KIND_RULES } from "./kinds";
+import { FEED_PREP_SHIFT_TOLERANCE_SEC, parseFeedPrepKey } from "./points";
 
 export interface SentNudge {
   kind: NudgeKind;
@@ -33,6 +34,8 @@ export interface AnsweredDecision {
   rowId?: string;
   /** Set when the decision carried a `<rowId>:<point>` prompt id. */
   kind?: NudgeKind;
+  /** Set on `feed_prep` decisions: `<rowId>@<earliestSec>`. */
+  prediction?: string;
 }
 
 export interface SubjectHistory {
@@ -57,7 +60,15 @@ const STOP_CHOICE: Partial<Record<NudgeKind, string>> = {
 };
 
 export function mayFire(
-  nudge: { kind: NudgeKind; origin: "plan" | "snooze"; rowId?: string | null },
+  nudge: {
+    kind: NudgeKind;
+    origin: "plan" | "snooze";
+    rowId?: string | null;
+    /** Feed slot key (`<rowId>@<earliestSec>`) for `feed_prep` nudges. */
+    prediction?: string;
+    /** Earliest - 1 h cutoff for `promptId`-matched skips on `feed_prep` nudges. */
+    windowLeadAt?: Date;
+  },
   history: SubjectHistory,
   now: Date,
 ): Verdict {
@@ -126,6 +137,40 @@ export function mayFire(
     case "dream_feed": {
       if (chose("feeding") || chose("skip")) return no("the parent answered the dream feed");
       return sameKind.length > 0 ? no("already sent for this night") : { send: true };
+    }
+    case "feed_prep": {
+      const targetKey = parseFeedPrepKey(nudge.prediction);
+      const targetRowId = targetKey?.rowId ?? nudge.rowId ?? undefined;
+      const targetSec = targetKey?.sec;
+      const skipped = history.decisions.some((decision) => {
+        if (decision.choice !== "skip") return false;
+        const parsed = parseFeedPrepKey(decision.prediction);
+        if (parsed !== undefined) {
+          if (targetRowId !== undefined && targetSec !== undefined) {
+            return (
+              parsed.rowId === targetRowId &&
+              Math.abs(parsed.sec - targetSec) <= FEED_PREP_SHIFT_TOLERANCE_SEC
+            );
+          }
+          return nudge.prediction !== undefined && decision.prediction === nudge.prediction;
+        }
+        return (
+          Boolean(nudge.rowId) &&
+          decision.kind === "feed_prep" &&
+          decision.rowId === nudge.rowId &&
+          (nudge.windowLeadAt === undefined ||
+            decision.at.getTime() >= nudge.windowLeadAt.getTime())
+        );
+      });
+      if (skipped) return no("the parent skipped this feed");
+      if (nudge.origin === "snooze") {
+        return sameKind.some((sent) => sent.origin === "snooze")
+          ? no("10 more min snoozes once")
+          : { send: true };
+      }
+      return sameKind.some((sent) => sent.origin === "plan")
+        ? no("already sent for this feed")
+        : { send: true };
     }
   }
 }

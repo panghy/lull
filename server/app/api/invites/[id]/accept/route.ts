@@ -5,7 +5,7 @@ import { getDeps } from "@/lib/deps";
 import { badRequest, json, MAX_BODY_BYTES, HttpError, parse } from "@/lib/http";
 import { acceptInvite, acceptInviteBodySchema } from "@/lib/invites";
 import { clientIp, enforceRateLimit } from "@/lib/rate-limit";
-import { babyJson, familyJson, memberJson } from "@/lib/serialize";
+import { babyJson, familyJson, memberJson, selfMemberJson } from "@/lib/serialize";
 
 type Params = { id: string };
 
@@ -36,7 +36,7 @@ export const POST = authedRoute<Params>(async (request, { db, session, now }, pa
     family: familyJson(result.family, {
       managed: isManagedTier(entitlement.tier) && !result.family.preferByok,
     }),
-    member: memberJson(result.member),
+    member: selfMemberJson(result.member),
     members: result.members.map(memberJson),
     babies: result.babies.map(babyJson),
     ...(result.duplicateSubscriptionWarning ? { duplicateSubscriptionWarning: true } : {}),

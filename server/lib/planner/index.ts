@@ -31,6 +31,7 @@ import { getDeps } from "../deps";
 import { canonicalEventFingerprint, type UpsertResult } from "../events/store";
 import { HttpError } from "../http";
 import { CHAT_TIMEOUT_MS, COMPACT_TIMEOUT_MS } from "../llm/openrouter";
+import { isFeedPrepDecisionPayload } from "../nudges/feed-prep-decision";
 import { scheduleSyncPush } from "../push/sync";
 import {
   answeredLines,
@@ -1020,10 +1021,16 @@ export async function planAfterEvents(
   babyId: string,
   deviceId: string | undefined,
   memberId: string | null,
-  changes: ChangedEvent[],
+  rawChanges: ChangedEvent[],
   sourceDevice?: string,
   options: { routeDeadlineMs?: number; beforeRev?: number | null } = {},
 ): Promise<PlanAfterEventsOutcome> {
+  // Feed prep reminder decisions (Skip / Remind me in 10 min) are handled by the nudge pipeline
+  // directly: they must incur zero planner cost and never clear an unrelated open decision card.
+  const changes = rawChanges.filter(
+    (change) =>
+      !(change.event.type === "decision" && isFeedPrepDecisionPayload(change.event.payload)),
+  );
   if (changes.length === 0) return NO_IN_FLIGHT_CANCEL;
   const routeDeadlineMs = options.routeDeadlineMs ?? performance.now() + ROUTE_MAX_DURATION_MS;
   const { db, now } = getDeps();

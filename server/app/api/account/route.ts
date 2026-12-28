@@ -1,21 +1,42 @@
-import { accountPatchSchema, getAccount, patchAccount } from "@/lib/account";
+import { accountPatchSchema, getAccount, listBabies, patchAccount } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
 import { json, noContent, parse, readJson } from "@/lib/http";
 import { leaveFamily } from "@/lib/invites";
-import { memberJson } from "@/lib/serialize";
+import { isFeedPrepPushesDisabled, syncNudges } from "@/lib/nudges/sync";
+import { scheduleSyncPush } from "@/lib/push/sync";
+import { memberJson, selfMemberJson } from "@/lib/serialize";
 
-/** Returns the signed-in member and all members of the family (for "Logged by" and roles). */
+/** Returns the signed-in member (with private feed prep prefs) and all members of the family. */
 export const GET = authedRoute(async (_request, { db, session }) => {
   const { member, members } = await getAccount(db, session);
-  return json({ member: memberJson(member), members: members.map(memberJson) });
+  return json({
+    member: selfMemberJson(member),
+    members: members.map(memberJson),
+    feedPrepServerEnabled: !isFeedPrepPushesDisabled(getDeps()),
+  });
 });
 
-/** Sets the signed-in member's own display name (trimmed, 1–40 characters). */
+/** Updates the signed-in member's own display name and/or feed prep preferences. */
 export const PATCH = authedRoute(async (request, { db, session }) => {
   const patch = parse(accountPatchSchema, await readJson(request));
-  const { member, members } = await patchAccount(db, session, patch);
-  return json({ member: memberJson(member), members: members.map(memberJson) });
+  const { member, members, feedPrepChanged } = await patchAccount(db, session, patch);
+  if (feedPrepChanged) {
+    const babies = await listBabies(db, session.familyId);
+    for (const b of babies) {
+      await syncNudges(b.id);
+    }
+    scheduleSyncPush(session.familyId, {
+      excludeDevice: session.deviceHeader,
+      excludeDeviceId: session.deviceId,
+      membersChanged: true,
+    });
+  }
+  return json({
+    member: selfMemberJson(member),
+    members: members.map(memberJson),
+    feedPrepServerEnabled: !isFeedPrepPushesDisabled(getDeps()),
+  });
 });
 
 /**
