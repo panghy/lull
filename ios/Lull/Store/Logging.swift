@@ -56,14 +56,36 @@ import Foundation
         get { let v = defaults.integer(forKey: "notify.prepareLead"); return PrepareReminders.leadOptions.contains(v) ? v : PrepareReminders.defaultLead }
         set { defaults.set(newValue, forKey: "notify.prepareLead") }
     }
-    /// Feeds whose prepare alert was skipped (`FeedPrediction.loggedKey`), the latest 50.
+    /// Feeds whose prepare alert was skipped (`"<babyId>|<key>"` for scoped skips, or legacy unscoped `<key>`), the latest 50.
     var skippedPrepares: Set<String> { Set(defaults.stringArray(forKey: "notify.prepareSkipped") ?? []) }
+    /// Encodes a baby-scoped local skip entry (`"<babyId>|<key>"`), or returns `key` unchanged when `babyID` is nil.
+    static func scopedPrepareKey(_ key: String, babyID: String?) -> String {
+        guard let babyID, !babyID.isEmpty else { return key }
+        return "\(babyID.lowercased())|\(key)"
+    }
+    /// Local skipped prediction keys applicable to `babyID`: entries scoped to `babyID` (unwrapped to `<key>`)
+    /// plus legacy unscoped entries (no `|` separator). Entries scoped to any other baby are excluded.
+    func skippedPrepares(forBaby babyID: String?) -> Set<String> {
+        let target = babyID?.lowercased()
+        var out: Set<String> = []
+        for raw in defaults.stringArray(forKey: "notify.prepareSkipped") ?? [] {
+            if let sep = raw.firstIndex(of: "|") {
+                let scope = String(raw[..<sep]).lowercased()
+                let key = String(raw[raw.index(after: sep)...])
+                if let target, scope == target, !key.isEmpty { out.insert(key) }
+            } else {
+                out.insert(raw)
+            }
+        }
+        return out
+    }
     /// Signed out: the next account starts with the reminder off, 15 minutes early, nothing skipped.
     func resetPrepareReminders() {
         for k in ["notify.prepare", "notify.prepareLead", "notify.prepareSkipped"] { defaults.removeObject(forKey: k) }
     }
-    func skipPrepare(_ key: String) {
-        let list = (defaults.stringArray(forKey: "notify.prepareSkipped") ?? []).filter { $0 != key } + [key]
+    func skipPrepare(_ key: String, babyID: String? = nil) {
+        let entry = Self.scopedPrepareKey(key, babyID: babyID)
+        let list = (defaults.stringArray(forKey: "notify.prepareSkipped") ?? []).filter { $0 != entry } + [entry]
         defaults.set(Array(list.suffix(50)), forKey: "notify.prepareSkipped")
     }
     var lastLocation: String {

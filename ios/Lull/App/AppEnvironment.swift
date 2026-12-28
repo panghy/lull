@@ -14,8 +14,10 @@ final class AppEnvironment {
     let api: APIClient
     let isMock: Bool
     let nudges = LocalNudges()
-    /// "Remind me to prepare bottles": local alerts before each predicted bottle, from every plan.
+    /// "Remind me to prepare bottles": server-synced pushes when online & registered, local backup otherwise.
     let prepare = PrepareReminders()
+    /// Per-caregiver feed prep preference sync & one-time v1.1.3→v1.1.4 migration.
+    let feedPrepSync = FeedPrepSync()
     let registrar: DeviceRegistrar
     /// "Connect with OpenRouter". The mock build answers by itself: there is no OpenRouter to sign in to.
     let connector: OpenRouterConnector
@@ -208,7 +210,8 @@ final class AppEnvironment {
             let s = session
             api = HTTPAPIClient(tokenProvider: { s.token }, deviceProvider: { DeviceIdentity.shared.name })
         }
-        registrar = DeviceRegistrar(api: api)
+        let registrarDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.device.\(UUID().uuidString)") ?? .standard) : .standard
+        registrar = DeviceRegistrar(api: api, defaults: registrarDefaults)
         if isMock {
             var c = OpenRouterConnector(webAuth: { url, _ in
                 let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
@@ -310,6 +313,7 @@ final class AppEnvironment {
             self?.store.clearPlanForFreeMode()
             self?.nudges.clear()
             self?.prepare.clear()
+            Task { await self?.prepare.removeAllDelivered() }
             self?.widgets.becameFree()   // no widget keeps a plan's prediction once the plan lapsed
             self?.watchBridge.publishComplication()   // nor the Watch face
         }
@@ -346,6 +350,7 @@ final class AppEnvironment {
             self?.widgets.schedule()
             self?.watchBridge.scheduleComplication()
             self?.reschedulePrepareReminders()
+            Task { await self?.reconcileDeliveredPrepareReminders() }
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
             self?.reconcileCurrentBaby()   // the card follows a write made here at once
         }
@@ -362,12 +367,14 @@ final class AppEnvironment {
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
+            Task { await self?.reconcileDeliveredPrepareReminders() }
             self?.reconcileCurrentBaby()
         }
         store.onSyncFailed = { [weak self, store] plan, events in
             self?.ratingPrompt.errorOccurred()
-            guard self?.billing.isFree != true else { self?.nudges.clear(); return }
+            guard self?.billing.isFree != true else { self?.nudges.clear(); self?.prepare.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
+            self?.reschedulePrepareReminders()
         }
         store.onVolumeUnitChanged = { [weak self] in self?.volumeUnitChanged() }
         store.onBabyEdited = { [weak self] in self?.widgets.schedule(); self?.watchBridge.publishComplication() }
@@ -376,6 +383,8 @@ final class AppEnvironment {
         store.onSyncOK = { [weak self] in
             self?.widgets.schedule()
             n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby()
+            self?.reschedulePrepareReminders()
+            Task { await self?.reconcileDeliveredPrepareReminders() }
             self?.watchBridge.publishHints()
             self?.watchBridge.publishComplication()
             Task { await self?.watchBridge.provisionIfNeeded() }
@@ -383,6 +392,8 @@ final class AppEnvironment {
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
+        registrar.onRegistered = { [weak self] in self?.reschedulePrepareReminders() }
+        family.onAccountLoaded = { [weak self] account in self?.handleAccountLoaded(account) }
         LegacyDefaults.removeNightMode()
         if !underTest { liveActivities.start(); watchBridge.start() }
         widgets.schedule()   // a launch signed out removes what an earlier session left
@@ -421,6 +432,7 @@ final class AppEnvironment {
         Telemetry.shared.track(.signInCompleted(source: joining ? .joinInvite : .signIn, isNewFamily: s.created == true))
         billing.startListening()
         await billing.refreshStatus()
+        await family.load()
         await watchBridge.provisionIfNeeded()
     }
 
@@ -455,24 +467,84 @@ final class AppEnvironment {
         nudges.schedule(plan: plan, events: store.events, dreamFeeds: store.dreamFeedIDs)
     }
 
+    /// True when server-synced feed prep pushes are active for this device (zero local duplicates).
+    var shouldUseServerFeedPrep: Bool {
+        PrepareReminders.shouldUseServer(
+            signedIn: store.signedIn,
+            isFree: billing.isFree,
+            planNotRefreshed: store.planNotRefreshed,
+            apnsRegistered: registrar.isAPNsRegistered,
+            serverEnabled: family.feedPrepServerEnabled
+        )
+    }
+
+    /// Reconciles an incoming `AccountDTO` with local feed prep prefs (one-time migration if unset + locally on).
+    private func handleAccountLoaded(_ account: AccountDTO) {
+        if let lead = feedPrepSync.reconcileLocal(with: account, prefs: store.prefs) {
+            let memberID = account.member.id
+            Task { [weak self] in
+                guard let self else { return }
+                let ok = await self.family.setFeedPrepPrefs(enabled: true, leadMin: lead)
+                if !ok { self.feedPrepSync.clearMigrationAttempt(for: memberID) }
+                self.reschedulePrepareReminders()
+            }
+        }
+        reschedulePrepareReminders()
+    }
+
+    /// Persists the caregiver's feed prep toggle or lead time serially to `PATCH /api/account`, rolling back on failure.
+    @discardableResult
+    func saveFeedPrepPrefs(enabled: Bool? = nil, leadMin: Int? = nil) async -> Bool {
+        guard store.signedIn else {
+            if let enabled { store.prefs.prepareReminders = enabled }
+            if let leadMin { store.prefs.prepareLead = leadMin }
+            reschedulePrepareReminders()
+            return true
+        }
+        let ok = await feedPrepSync.save(enabled: enabled, leadMin: leadMin, prefs: store.prefs) { [weak self] en, lead in
+            guard let self else { return false }
+            return await self.family.setFeedPrepPrefs(enabled: en, leadMin: lead)
+        }
+        reschedulePrepareReminders()
+        return ok
+    }
+
+    /// Best-effort removal of delivered `PREPARE_BOTTLE` banners across the current baby and any other affected babies.
+    func reconcileDeliveredPrepareReminders(userInfo: [AnyHashable: Any] = [:], pullOtherBabies: Bool = false) async {
+        let named = ((userInfo["babyIds"] as? [Any]) ?? []).compactMap { ($0 as? String)?.lowercased() }
+        await prepare.reconcileAllDelivered(store: store, isFree: billing.isFree, namedBabyIDs: named, pullOtherBabies: pullOtherBabies)
+    }
+
     /// How many times the prepare alerts were rebuilt (a seam for tests).
     private(set) var prepareRescheduleCount = 0
 
-    /// The prepare-bottle alerts for the plan on screen, or none when the setting is off. Called on every plan and log change, a baby switch,
-    /// the setting's change and coming back to the app.
+    /// Clears local prepare-bottle alerts when server pushes are active (or signed out / Free), or schedules local backup alerts when offline,
+    /// before APNs registration finishes, or when the server kill switch is off.
     func reschedulePrepareReminders() {
         prepareRescheduleCount += 1
         let s = store
         guard s.signedIn, !billing.isFree else { prepare.clear(); return }
-        prepare.schedule(feeds: s.feedPredictions, now: s.now, enabled: s.prefs.prepareReminders, lead: s.prefs.prepareLead, skipped: s.prefs.skippedPrepares)
+        if shouldUseServerFeedPrep {
+            prepare.clear()
+            return
+        }
+        let feeds = s.feedPredictions
+        let skipped = s.skippedPrepareKeys(forBaby: s.currentBabyID, feeds: feeds)
+        prepare.schedule(feeds: feeds, now: s.now, enabled: s.prefs.prepareReminders, lead: s.prefs.prepareLead, skipped: skipped)
     }
 
-    /// A prepare alert's button: Remind me in 10 min here; Log it now and Skip this feed in the store.
+    /// A prepare alert's button: shared `Skip`, shared `Remind me in 10 min` (with async local fallback), and resilient `Log it now`.
     func handlePrepareAction(_ id: String, content: UNNotificationContent) async {
-        if id == PrepareCategory.snooze { prepare.snooze(content, now: store.now); return }
-        await store.handlePrepareAction(id, userInfo: content.userInfo)
-        reschedulePrepareReminders()
-        await store.flush()
+        await prepare.handleAction(
+            id,
+            content: content,
+            store: store,
+            shouldUseServer: shouldUseServerFeedPrep,
+            isFree: billing.isFree,
+            serverEnabled: family.knownFeedPrepServerEnabled
+        ) {
+            self.reschedulePrepareReminders()
+        }
     }
 
     /// The phone stops getting this account's nudges: local ones, delivered ones and pushes.
@@ -493,6 +565,7 @@ final class AppEnvironment {
         watchBridge.signedOut()
         billing.reset()
         family.reset()
+        feedPrepSync.reset()
         nudges.clear()
         prepare.clear()
         registrar.reset()

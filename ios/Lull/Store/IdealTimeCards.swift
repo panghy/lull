@@ -110,7 +110,7 @@ enum IdealTimeCards {
 
     private static func open(rowID: String, since: Date, sleepID: String?, events: [EventDTO], now: Date) -> Bool {
         let answers = events.filter { e in
-            guard e.type == EventKind.decision, !e.deleted, e.start >= since else { return false }
+            guard e.type == EventKind.decision, !e.deleted, !PrepareReminders.isFeedPrepDecision(e), e.start >= since else { return false }
             if e.text("promptId")?.hasPrefix("\(rowID):") == true { return true }
             if let sleepID, e.text("sleepId")?.lowercased() == sleepID.lowercased() { return true }
             return false

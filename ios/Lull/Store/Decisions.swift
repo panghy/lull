@@ -21,8 +21,10 @@ enum DecisionFollowUp: Equatable {
 enum DecisionText {
     static let eventLoggingChoices: Set<String> = ["putting_down", "waking_now", "feeding"]
     /// The sleep or feed these choices logged already shows in the timeline and History, so the decision row would repeat it.
+    /// Feed-prep reminder actions (`PREPARE_BOTTLE` / `:feed_prep`) only silence or snooze the reminder and never appear in the timeline or History.
     static func hidesInTimeline(_ e: EventDTO) -> Bool {
-        e.type == EventKind.decision && eventLoggingChoices.contains(e.text("choice") ?? "")
+        guard e.type == EventKind.decision else { return false }
+        return eventLoggingChoices.contains(e.text("choice") ?? "") || PrepareReminders.isFeedPrepDecision(e)
     }
 
     /// The words of the banner's buttons and the notification buttons (the server's labels are the same); "Let <him> sleep" follows the pronoun.

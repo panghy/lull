@@ -1001,6 +1001,11 @@ final class AppStore {
         (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.eventID == eventID }))) ?? []
     }
 
+    /// True while `eventID` still has an unsent op waiting in the outbox.
+    func hasPendingOp(forEventID eventID: String) -> Bool {
+        !ops(for: eventID.lowercased()).isEmpty
+    }
+
     private func op(withID id: UUID) -> PendingOp? {
         var d = FetchDescriptor<PendingOp>(predicate: #Predicate { $0.id == id }); d.fetchLimit = 1
         return (try? context.fetch(d))?.first

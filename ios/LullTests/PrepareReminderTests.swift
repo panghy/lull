@@ -14,12 +14,29 @@ import SwiftData
 
     final class FakeCenter: NudgeCenter {
         var pending: [String: UNNotificationRequest] = [:]
+        var removedIDs: [String] = []
+        var addedAsyncIDs: [String] = []
+        var delivered: [(id: String, babyId: String?, prediction: String?)] = []
+        var removedDeliveredIDs: [String] = []
         func pendingIDs(_ completion: @escaping @MainActor ([String]) -> Void) {
             let ids = Array(pending.keys)
             Task { @MainActor in completion(ids) }
         }
-        func remove(_ ids: [String]) { for i in ids { pending.removeValue(forKey: i) } }
+        func remove(_ ids: [String]) {
+            removedIDs.append(contentsOf: ids)
+            for i in ids { pending.removeValue(forKey: i) }
+        }
         func add(_ r: UNNotificationRequest) { pending[r.identifier] = r }
+        func addAsync(_ r: UNNotificationRequest) async {
+            addedAsyncIDs.append(r.identifier)
+            pending[r.identifier] = r
+        }
+        func deliveredPrepareIDs() async -> [(id: String, babyId: String?, prediction: String?)] { delivered }
+        func removeDelivered(_ ids: [String]) {
+            removedDeliveredIDs.append(contentsOf: ids)
+            let drop = Set(ids)
+            delivered.removeAll { drop.contains($0.id) }
+        }
     }
 
     func feedRow(_ id: String, _ e: Date, _ l: Date, _ la: Date, method: String?, ml: VolumeRange? = nil, dueNow: Bool? = nil) -> PlanRow {
@@ -141,7 +158,7 @@ import SwiftData
         let center = FakeCenter()
         let r = reminders(center)
         let req = try XCTUnwrap(r.requests(r.points(feeds: feeds(now: t(14)), now: t(14), lead: 15, skipped: [])).first)
-        r.snooze(req.content, now: t(14, 25))
+        await r.snooze(req.content, now: t(14, 25))
         let snoozed = try XCTUnwrap(center.pending.values.first)
         XCTAssertEqual(snoozed.content.title, "Prepare about 120 ml", "the same alert")
         XCTAssertEqual((snoozed.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 600)
@@ -160,7 +177,7 @@ import SwiftData
         let center = FakeCenter()
         let r = reminders(center)
         let req = try XCTUnwrap(r.requests(r.points(feeds: feeds(now: t(14)), now: t(14), lead: 15, skipped: [])).first)
-        r.snooze(req.content, now: t(14, 25))
+        await r.snooze(req.content, now: t(14, 25))
         XCTAssertEqual(center.pending.keys.filter { $0.hasPrefix(PrepareReminders.snoozePrefix) }.count, 1)
         // the bottle is logged: the next plan has no such prediction, so its snoozed alert goes too
         r.schedule(feeds: [], now: t(14, 30), enabled: true, lead: 15, skipped: [])
@@ -207,7 +224,7 @@ import SwiftData
         let key = FeedPrediction.loggedKey(try XCTUnwrap(s.feedPredictions.first))
         let skipped = await s.handlePrepareAction(PrepareCategory.skip, userInfo: ["prediction": key])
         XCTAssertNil(skipped)
-        XCTAssertTrue(s.prefs.skippedPrepares.contains(key))
+        XCTAssertTrue(s.prefs.skippedPrepares(forBaby: s.currentBabyID).contains(key))
         XCTAssertTrue(s.feedPredictions.contains { $0.id == "feed-1" }, "the prediction stays on the ring: only its alert is skipped")
     }
 }

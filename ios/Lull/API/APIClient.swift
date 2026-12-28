@@ -30,6 +30,7 @@ struct DeviceInfo: Encodable, Equatable {
     static let supportedTools = [
         "update_plan@1", "set_sleep_gradient@1", "show_decision@1", "ask_question@1", "set_profile_fact@1", "reply@1",
         "log_event@1", "edit_event@1", "delete_event@1", "get_events@1", "get_daily_summaries@1", "get_profile@1", "get_age_reference@1",
+        "feed_prep_push@1",
     ]
 
     init(apnsToken: String? = nil, liveActivityStartToken: String? = nil, clearsLiveActivityStartToken: Bool = false,
@@ -164,6 +165,8 @@ protocol APIClient: AnyObject {
     func account() async throws -> AccountDTO
     /// `PATCH /api/account` `{ displayName }`: only your own name.
     func setDisplayName(_ name: String) async throws -> AccountDTO
+    /// `PATCH /api/account` `{ feedPrepEnabled?, feedPrepLeadMin? }`: only your own feed prep reminder setting.
+    func setFeedPrepPrefs(enabled: Bool?, leadMin: Int?) async throws -> AccountDTO
     /// `POST /api/invites`: owners only (403 `owner_required`). 409 `family_full` at 6 caregivers; 429 `rate_limited`.
     func createInvite() async throws -> InviteDTO
     /// `DELETE /api/invites/:id`: owners only. 409 `invite_used`.
@@ -394,6 +397,11 @@ final class HTTPAPIClient: APIClient {
     func setDisplayName(_ name: String) async throws -> AccountDTO {
         try await BabyScope.$current.withValue(nil) { try await send("PATCH", "account", ["displayName": name]) }
     }
+    func setFeedPrepPrefs(enabled: Bool?, leadMin: Int?) async throws -> AccountDTO {
+        try await BabyScope.$current.withValue(nil) {
+            try await send("PATCH", "account", FeedPrepPatch(feedPrepEnabled: enabled, feedPrepLeadMin: leadMin))
+        }
+    }
     func createInvite() async throws -> InviteDTO {
         let r: InviteResponse = try await BabyScope.$current.withValue(nil) { try await send("POST", "invites", [String: String]()) }
         return r.invite
@@ -561,6 +569,19 @@ struct PatchBody: Encodable {
         try c.encode(type, forKey: .type); try c.encode(startAt, forKey: .startAt)
         try c.encode(endAt, forKey: .endAt) // null clears the end
         try c.encode(payload, forKey: .payload); try c.encode(updatedAt, forKey: .updatedAt)
+    }
+}
+
+/// Body of `PATCH /api/account` for per-caregiver feed prep preferences: omits nil keys because the server uses `z.strictObject`.
+struct FeedPrepPatch: Encodable, Equatable {
+    var feedPrepEnabled: Bool?
+    var feedPrepLeadMin: Int?
+
+    private enum CodingKeys: String, CodingKey { case feedPrepEnabled, feedPrepLeadMin }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let feedPrepEnabled { try c.encode(feedPrepEnabled, forKey: .feedPrepEnabled) }
+        if let feedPrepLeadMin { try c.encode(feedPrepLeadMin, forKey: .feedPrepLeadMin) }
     }
 }
 
