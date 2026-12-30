@@ -1,10 +1,6 @@
-Smarter feed guidance, calmer evenings, and polish across iPhone, iPad and Apple Watch.
+Bottle reminders for the whole family, and a steadier Lull.
 
-- Breast feeds: Lull now suggests which side to start on and when the next feed is likely, on Home, Coming up, Apple Watch and the Lock Screen.
-- Evening catnaps: a short nap in the early evening now counts as a nap, and Home no longer switches to night mode too soon.
-- Dynamic Island: the timer is now centered.
-- iPad: in landscape, Chat makes room for the keyboard, and Baby details look tidier.
-- Apple Watch: a rounder, easier-to-read timer, with your baby's name at the top.
-- iPhone Duo: Lull now opens smoothly.
+- Bottle reminders now reach every caregiver who turns them on, even when Lull is closed. Each person picks their own lead time in Settings > Notifications > Remind me to prepare bottles. Tap "Skip this feed" to skip that feed for the whole family, or "Remind me in 10 min" to snooze it just for you. With more than one baby, each reminder names the baby.
+- Fixed a crash that could happen when reopening Lull after several hours in the background.
 
-Thank you for all your feedback. It shapes every update.
+Thank you for your feedback. It shapes every update.
