@@ -18,16 +18,6 @@ struct HomeView: View {
     var openSettings: () -> Void = {}
     /// "Now showing Mia" with Undo, after a switch.
     @State private var babyToast: BabySwitcher.Toast?
-    #if DEBUG
-    /// Set only by LullTests' layout harness (LUL-84): a toast to show from the start, as if the baby had just been switched.
-    @Environment(\.layoutInitialBabyToast) private var layoutInitialBabyToast
-    #endif
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
-    @Environment(\.tabActive) private var tabActive
-    @Environment(\.statsHandoff) private var statsHandoff
-    @Environment(\.homeRetap) private var homeRetap
-    @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
     /// The status in full, opened from a cut status card.
@@ -86,12 +76,9 @@ struct HomeView: View {
         }
     }
 
-    @Environment(\.remindersHint) private var hintOverride
     @Environment(\.layoutMode) private var mode
     @Environment(\.contentWidth) private var contentWidth
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// Above the chip, below the status bar (EdgeMargins).
-    @Environment(\.headerTop) private var headerTop
     /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
     @State private var zoneBarHeight: Double = 0
@@ -109,7 +96,41 @@ struct HomeView: View {
     /// a fold/unfold that rebuilds Home shows the hint again once).
     @State private var chevronDismissed = false
 
+    /// Immutable action callbacks shared across HomeView's nominal layout subviews.
+    private struct HomeActions {
+        let openFeed: () -> Void
+        let openPredictedFeed: (FeedPrefill) -> Void
+        let openAsleep: () -> Void
+        let openAwake: () -> Void
+        let openDecision: (DecisionFollowUp) -> Void
+        let openChat: (String) -> Void
+        let openSettings: () -> Void
+        let openTimeline: (TodayTimeline.Entry, CGRect) -> Void
+        let openRing: (RingTarget.Action) -> Void
+        let presentRing: (RingSheet) -> Void
+        let closeRingSheet: (@escaping () -> Void) -> Void
+        let resnapPager: (LayoutMode, CGFloat, CGFloat) -> Bool
+    }
+
+    private var homeActions: HomeActions {
+        HomeActions(
+            openFeed: openFeed,
+            openPredictedFeed: openPredictedFeed,
+            openAsleep: openAsleep,
+            openAwake: openAwake,
+            openDecision: openDecision,
+            openChat: openChat,
+            openSettings: openSettings,
+            openTimeline: { entry, anchor in openTimeline(entry, anchor: anchor) },
+            openRing: { openRing($0) },
+            presentRing: { presentRing($0) },
+            closeRingSheet: { closeRingSheet(then: $0) },
+            resnapPager: { mode, width, offsetX in resnapPagerIfNeeded(mode: mode, width: width, offsetX: offsetX) }
+        )
+    }
+
     var body: some View {
+        let actions = homeActions
         GeometryReader { geo in
             // Home shows no seconds: it is built once a minute, with its model built once per tick. Only the Undo line has a short timer.
             TimelineView(.periodic(from: .now, by: 60)) { _ in
@@ -130,122 +151,246 @@ struct HomeView: View {
                 }
             }
         }
-        // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page now if it shows, else on its next appearance
-        // deferred, as on appearing: the pager's first scroll (its default anchor) cannot override it
-        // Home's tab tapped again: back to the ring (the pager's ring page, the top of the page), animated unless Reduce Motion is on
-        .onChange(of: homeRetap) {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
-                let next = HomePages.afterRetap(homePage)
-                homePage = next
-                if let next { pagerPosition.scrollTo(id: next) }
-                homeScrollPosition.scrollTo(edge: .top)
-                railScrollPosition.scrollTo(edge: .top)
-            }
-        }
-        .onChange(of: statsHandoff) {
-            if handoff.handoff(pagerShown: pagerShown) == .turnNow {
-                Task { @MainActor in
-                    var t = Transaction()
-                    t.disablesAnimations = true
-                    withTransaction(t) {
-                        homePage = HomePages.stats
-                        pagerPosition.scrollTo(id: HomePages.stats)
+        .modifier(LifecycleModifier(
+            homePage: $homePage,
+            pagerPosition: $pagerPosition,
+            homeScrollPosition: $homeScrollPosition,
+            railScrollPosition: $railScrollPosition,
+            handoff: $handoff,
+            pagerShown: pagerShown,
+            inBackground: $inBackground,
+            pinnedRestHeight: $pinnedRestHeight,
+            latestPinnedRestHeight: latestPinnedRestHeight,
+            pageInsets: $pageInsets,
+            latestPageInsets: latestPageInsets,
+            hasPageInsets: hasPageInsets,
+            pagerGeo: pagerGeo,
+            babyToast: $babyToast,
+            pageFrame: $pageFrame,
+            resnapPager: actions.resnapPager
+        ))
+        .modifier(SheetPresentationsModifier(
+            store: store,
+            family: family,
+            stirCard: $stirCard,
+            statusFull: $statusFull,
+            tookLessFor: $tookLessFor,
+            nightCard: $nightCard,
+            ringSheet: $ringSheet,
+            ringPlacement: ringPlacement,
+            afterRingSheet: $afterRingSheet,
+            actions: actions
+        ))
+        .modifier(TimelinePresentationsModifier(
+            store: store,
+            billing: billing,
+            ringSheet: $ringSheet,
+            ringPopoverSource: ringPopoverSource,
+            ringPlacement: ringPlacement,
+            timelineAnchor: timelineAnchor,
+            afterRingSheet: $afterRingSheet,
+            timelineSheet: $timelineSheet,
+            showPlanPicker: $showPlanPicker,
+            nightCard: $nightCard,
+            launchReadiness: $launchReadiness,
+            homePresentationOpen: homePresentationOpen,
+            actions: actions
+        ))
+    }
+
+    private struct LifecycleModifier: ViewModifier {
+        @Binding var homePage: Int?
+        @Binding var pagerPosition: ScrollPosition
+        @Binding var homeScrollPosition: ScrollPosition
+        @Binding var railScrollPosition: ScrollPosition
+        @Binding var handoff: StatsHandoff
+        let pagerShown: Bool
+        @Binding var inBackground: Bool
+        @Binding var pinnedRestHeight: Double
+        let latestPinnedRestHeight: Double
+        @Binding var pageInsets: EdgeInsets
+        let latestPageInsets: EdgeInsets
+        let hasPageInsets: Bool
+        let pagerGeo: PagerGeometry
+        @Binding var babyToast: BabySwitcher.Toast?
+        @Binding var pageFrame: CGRect
+        let resnapPager: (LayoutMode, CGFloat, CGFloat) -> Bool
+
+        #if DEBUG
+        @Environment(\.layoutInitialBabyToast) private var layoutInitialBabyToast
+        #endif
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.statsHandoff) private var statsHandoff
+        @Environment(\.homeRetap) private var homeRetap
+        @Environment(\.scenePhase) private var scenePhase
+        @Environment(\.layoutMode) private var mode
+
+        func body(content: Content) -> some View {
+            content
+                // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page now if it shows, else on its next appearance
+                // deferred, as on appearing: the pager's first scroll (its default anchor) cannot override it
+                // Home's tab tapped again: back to the ring (the pager's ring page, the top of the page), animated unless Reduce Motion is on
+                .onChange(of: homeRetap) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                        let next = HomePages.afterRetap(homePage)
+                        homePage = next
+                        if let next { pagerPosition.scrollTo(id: next) }
+                        homeScrollPosition.scrollTo(edge: .top)
+                        railScrollPosition.scrollTo(edge: .top)
                     }
                 }
-            }
-        }
-        .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .background:
-                inBackground = true
-            case .active:
-                inBackground = false
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) {
-                    if latestPinnedRestHeight > 0, pinnedRestHeight != latestPinnedRestHeight {
-                        pinnedRestHeight = latestPinnedRestHeight
-                    }
-                    if hasPageInsets, pageInsets != latestPageInsets {
-                        pageInsets = latestPageInsets
-                    }
-                }
-                if HomePages.usesPages(mode) {
-                    if !resnapPagerIfNeeded(mode: mode, width: pagerGeo.width, offsetX: pagerGeo.offsetX),
-                       pagerPosition.viewID(type: Int.self) == nil {
-                        var restore = Transaction()
-                        restore.disablesAnimations = true
-                        withTransaction(restore) {
-                            pagerPosition.scrollTo(id: homePage ?? HomePages.initial)
+                .onChange(of: statsHandoff) {
+                    if handoff.handoff(pagerShown: pagerShown) == .turnNow {
+                        Task { @MainActor in
+                            var t = Transaction()
+                            t.disablesAnimations = true
+                            withTransaction(t) {
+                                homePage = HomePages.stats
+                                pagerPosition.scrollTo(id: HomePages.stats)
+                            }
                         }
                     }
                 }
-            case .inactive:
-                break
-            @unknown default:
-                break
-            }
+                .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
+                .onChange(of: scenePhase) { _, phase in
+                    switch phase {
+                    case .background:
+                        inBackground = true
+                    case .active:
+                        inBackground = false
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            if latestPinnedRestHeight > 0, pinnedRestHeight != latestPinnedRestHeight {
+                                pinnedRestHeight = latestPinnedRestHeight
+                            }
+                            if hasPageInsets, pageInsets != latestPageInsets {
+                                pageInsets = latestPageInsets
+                            }
+                        }
+                        if HomePages.usesPages(mode) {
+                            if !resnapPager(mode, pagerGeo.width, pagerGeo.offsetX),
+                               pagerPosition.viewID(type: Int.self) == nil {
+                                var restore = Transaction()
+                                restore.disablesAnimations = true
+                                withTransaction(restore) {
+                                    pagerPosition.scrollTo(id: homePage ?? HomePages.initial)
+                                }
+                            }
+                        }
+                    case .inactive:
+                        break
+                    @unknown default:
+                        break
+                    }
+                }
+                #if DEBUG
+                .onAppear { if babyToast == nil, let t = layoutInitialBabyToast { babyToast = t } }
+                #endif
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         }
-        #if DEBUG
-        .onAppear { if babyToast == nil, let t = layoutInitialBabyToast { babyToast = t } }
-        #endif
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
-        // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
-        .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
-        .sheet(item: $statusFull) { f in StatusFullCard(full: f, now: store.now, calendar: store.calendar).formSheet() }
-        .sheet(item: $tookLessFor) { e in
-            TookLessSheet(event: e, unit: store.volumeUnit) { d in store.answerBottle(e, d.answer, offered: d.offered, took: d.took) }
+    }
+
+    private struct SheetPresentationsModifier: ViewModifier {
+        @Bindable var store: AppStore
+        @Bindable var family: FamilyModel
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.headerTop) private var headerTop
+
+        func body(content: Content) -> some View {
+            content
+                // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
+                .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
+                .sheet(item: $statusFull) { f in StatusFullCard(full: f, now: store.now, calendar: store.calendar).formSheet() }
+                .sheet(item: $tookLessFor) { e in
+                    TookLessSheet(event: e, unit: store.volumeUnit) { d in store.answerBottle(e, d.answer, offered: d.offered, took: d.took) }
+                }
+                .sheet(item: $nightCard) { c in
+                    switch c {
+                    case .backAsleep: BackAsleepSheet(store: store).formSheet()
+                    case .upForTheDay: UpForTheDaySheet(store: store).formSheet()
+                    }
+                }
+                // someone joined the family: a quiet one-time banner under the header
+                .overlay(alignment: .top) {
+                    if let n = family.joinNotice {
+                        FamilyNoticeBanner(notice: n, initial: String(n.title.first ?? "?")) { withAnimation { family.dismissJoinNotice() } }
+                            .padding(.horizontal, 20).padding(.top, 56 + headerTop).transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                // the card: the system's own sheet with the card's content and detents, on the iPhone and, where a popover does not fit, on the iPad
+                .sheet(item: Binding(get: { ringSheet.flatMap { HomeView.asPopover($0, mode: mode, placement: ringPlacement) ? nil : $0 } },
+                                     set: { if $0 == nil { if ringSheet.map({ !HomeView.asPopover($0, mode: mode, placement: ringPlacement) }) == true { ringSheet = nil } } else { ringSheet = $0 } }),
+                       onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in
+                    RingSheetContentView(store: store, sheet: s, inPopover: false, ringSheet: $ringSheet, nightCard: $nightCard, actions: actions)
+                }
         }
-        .sheet(item: $nightCard) { c in
-            switch c {
-            case .backAsleep: BackAsleepSheet(store: store).formSheet()
-            case .upForTheDay: UpForTheDaySheet(store: store).formSheet()
-            }
-        }
-        // someone joined the family: a quiet one-time banner under the header
-        .overlay(alignment: .top) {
-            if let n = family.joinNotice {
-                FamilyNoticeBanner(notice: n, initial: String(n.title.first ?? "?")) { withAnimation { family.dismissJoinNotice() } }
-                    .padding(.horizontal, 20).padding(.top, 56 + headerTop).transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        // the card: the system's own sheet with the card's content and detents, on the iPhone and, where a popover does not fit, on the iPad
-        .sheet(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? nil : $0 } },
-                             set: { if $0 == nil { if ringSheet.map({ !asPopover($0) }) == true { ringSheet = nil } } else { ringSheet = $0 } }),
-               onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
-        // LUL-185: Coming up ring cards opened from the Today timeline anchor their iPad/Duo popover directly to the tapped row
-        .popover(item: Binding(get: { ringPopoverSource == .timeline ? ringSheet.flatMap { asPopover($0) ? $0 : nil } : nil },
-                               set: { if $0 == nil { if ringPopoverSource == .timeline { ringSheet = nil } } else { ringSheet = $0 } }),
-                 attachmentAnchor: .rect(.rect(timelineAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
-            ringSheetContent(s, inPopover: true)
-                .frame(width: Self.popoverWidth(s, textSize: dynamicTypeSize))
-                .frame(minHeight: Self.popoverMinHeight(s, textSize: dynamicTypeSize))
-                .presentationCompactAdaptation(.sheet)
-                .presentationBackground(PadPopover.background)
-                .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
-        }
-        .sheet(item: $timelineSheet) { s in
-            if case .entries(let ids) = s {
-                // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
-                TimelineEntriesSheet(store: store, ids: ids, padDetail: RingPopover.usesPopover(mode)).formSheet()
-            } else { ringSheetContent(s).formSheet() }
-        }
-        .sheet(isPresented: $showPlanPicker) {
-            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .home) {
-                Task { await store.refresh(showPlanning: true) }
-            }
-        }
-        // a card or sheet opened from Home: not the calm moment the rating prompt waits for (LUL-8)
-        .onChange(of: homePresentationOpen) { _, open in if open { store.ratingPrompt?.cancel() } }
-        // LUL-148: bounded 300 ms fallback so compact Home never stays hidden if any measurement callback is skipped.
-        .task(id: mode == .compact && launchReadiness.needsFallbackTimer) {
-            guard mode == .compact && launchReadiness.needsFallbackTimer else { return }
-            try? await Task.sleep(for: HomeLaunchReadiness.fallbackTimeout)
-            guard !Task.isCancelled, !launchReadiness.hasSettled else { return }
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { launchReadiness.markTimedOut() }
+    }
+
+    private struct TimelinePresentationsModifier: ViewModifier {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        @Binding var ringSheet: RingSheet?
+        let ringPopoverSource: RingPopoverSource
+        let ringPlacement: RingPopover.Placement?
+        let timelineAnchor: CGRect
+        @Binding var afterRingSheet: (() -> Void)?
+        @Binding var timelineSheet: RingSheet?
+        @Binding var showPlanPicker: Bool
+        @Binding var nightCard: NightCardItem?
+        @Binding var launchReadiness: HomeLaunchReadiness
+        let homePresentationOpen: Bool
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+        func body(content: Content) -> some View {
+            content
+                // LUL-185: Coming up ring cards opened from the Today timeline anchor their iPad/Duo popover directly to the tapped row
+                .popover(item: Binding(get: { ringPopoverSource == .timeline ? ringSheet.flatMap { HomeView.asPopover($0, mode: mode, placement: ringPlacement) ? $0 : nil } : nil },
+                                       set: { if $0 == nil { if ringPopoverSource == .timeline { ringSheet = nil } } else { ringSheet = $0 } }),
+                         attachmentAnchor: .rect(.rect(timelineAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
+                    RingSheetContentView(store: store, sheet: s, inPopover: true, ringSheet: $ringSheet, nightCard: $nightCard, actions: actions)
+                        .frame(width: HomeView.popoverWidth(s, textSize: dynamicTypeSize))
+                        .frame(minHeight: HomeView.popoverMinHeight(s, textSize: dynamicTypeSize))
+                        .presentationCompactAdaptation(.sheet)
+                        .presentationBackground(PadPopover.background)
+                        .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
+                }
+                .sheet(item: $timelineSheet) { s in
+                    if case .entries(let ids) = s {
+                        // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
+                        TimelineEntriesSheet(store: store, ids: ids, padDetail: RingPopover.usesPopover(mode)).formSheet()
+                    } else {
+                        RingSheetContentView(store: store, sheet: s, inPopover: false, ringSheet: $ringSheet, nightCard: $nightCard, actions: actions).formSheet()
+                    }
+                }
+                .sheet(isPresented: $showPlanPicker) {
+                    PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .home) {
+                        Task { await store.refresh(showPlanning: true) }
+                    }
+                }
+                // a card or sheet opened from Home: not the calm moment the rating prompt waits for (LUL-8)
+                .onChange(of: homePresentationOpen) { _, open in if open { store.ratingPrompt?.cancel() } }
+                // LUL-148: bounded 300 ms fallback so compact Home never stays hidden if any measurement callback is skipped.
+                .task(id: mode == .compact && launchReadiness.needsFallbackTimer) {
+                    guard mode == .compact && launchReadiness.needsFallbackTimer else { return }
+                    try? await Task.sleep(for: HomeLaunchReadiness.fallbackTimeout)
+                    guard !Task.isCancelled, !launchReadiness.hasSettled else { return }
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) { launchReadiness.markTimedOut() }
+                }
         }
     }
 
@@ -254,49 +399,64 @@ struct HomeView: View {
     }
 
     /// `inPopover`: shown in a popover on the iPad (a ring card then has its own width and height).
-    @ViewBuilder private func ringSheetContent(_ s: RingSheet, inPopover: Bool = false) -> some View {
-        switch s {
-        case .edit(let e): EventEditor(store: store, event: e)
-        case .entries(let ids):
-            if RingPopover.usesPopover(mode) {
-                // the iPad: each entry in full, with an Edit button
-                let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
-                PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan,
-                                                          account: store.familyAccount(), unit: store.volumeUnit),
-                                     palette: store.home.isNight ? .night : .day,
-                                     onBackAsleep: groupOffersBackAsleep(es) ? { closeRingSheet { nightCard = .backAsleep } } : nil,
-                                     onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { presentRing(.edit(e)) } } },
-                                     onClose: { ringSheet = nil })
-            } else {
-                RingEntriesPopover(store: store, ids: ids, width: 320, palette: store.home.isNight ? .night : .day,
-                                   onBackAsleep: { closeRingSheet { nightCard = .backAsleep } }) { e in
-                    closeRingSheet { presentRing(.edit(e)) }
+    private func ringSheetContent(_ s: RingSheet, inPopover: Bool = false) -> some View {
+        RingSheetContentView(store: store, sheet: s, inPopover: inPopover, ringSheet: $ringSheet, nightCard: $nightCard, actions: homeActions)
+    }
+
+    private struct RingSheetContentView: View {
+        @Bindable var store: AppStore
+        let sheet: RingSheet
+        let inPopover: Bool
+        @Binding var ringSheet: RingSheet?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+
+        var body: some View {
+            switch sheet {
+            case .edit(let e): EventEditor(store: store, event: e)
+            case .entries(let ids):
+                if RingPopover.usesPopover(mode) {
+                    // the iPad: each entry in full, with an Edit button
+                    let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
+                    PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan,
+                                                              account: store.familyAccount(), unit: store.volumeUnit),
+                                         palette: store.home.isNight ? .night : .day,
+                                         onBackAsleep: HomeView.groupOffersBackAsleep(es, store: store) ? { actions.closeRingSheet { nightCard = .backAsleep } } : nil,
+                                         onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { actions.closeRingSheet { actions.presentRing(.edit(e)) } } },
+                                         onClose: { ringSheet = nil })
+                } else {
+                    RingEntriesPopover(store: store, ids: ids, width: 320, palette: store.home.isNight ? .night : .day,
+                                       onBackAsleep: { actions.closeRingSheet { nightCard = .backAsleep } }) { e in
+                        actions.closeRingSheet { actions.presentRing(.edit(e)) }
+                    }
                 }
+            case .predicted(let p):
+                RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: p.suggestedSide, calendar: store.calendar), onLog: {
+                    // the Feeding card, prefilled: the bottle's amount and milk, or the breast feed's side; nothing is logged until it is saved
+                    let milk = LogPrefs.openingMilk(last: store.prefs.savedLastMilk, feedingTypes: store.baby?.feedingTypes ?? [])
+                    let f = FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: p.suggestedSide)
+                    actions.closeRingSheet { actions.openPredictedFeed(f) }
+                }), inPopover: inPopover)
+            case .pastNap(let n):
+                PadNapPopover(nap: n,
+                              onEdit: { if let e = store.events.first(where: { $0.id == n.sleepID }) { actions.closeRingSheet { actions.presentRing(.edit(e)) } } },
+                              onAsk: { text in actions.closeRingSheet { actions.openChat(text) } },
+                              onClose: { ringSheet = nil })
+            case .decision(let e): DecisionDetailView(store: store, event: e)
+            case .wakeUp(let t): WakeUpSheet(store: store, target: t)
+            case .stir(let c):
+                RingCardView(content: .stir(c, onEdit: { if let e = store.events.first(where: { $0.id == c.stirID }) { actions.closeRingSheet { actions.presentRing(.edit(e)) } } },
+                                            onBackAsleep: { actions.closeRingSheet { nightCard = .backAsleep } }), inPopover: inPopover)
+            case .current(let c):
+                RingCardView(content: .current(c, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
+                                               onWake: { actions.closeRingSheet(actions.openAwake) },
+                                               onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { actions.closeRingSheet { actions.presentRing(.edit(e)) } } },
+                                               onAsk: { text in actions.closeRingSheet { actions.openChat(text) } }), inPopover: inPopover)
+            case .planned(let c):
+                RingCardView(content: .planned(c, onAsk: { text in actions.closeRingSheet { actions.openChat(text) } }), inPopover: inPopover)
             }
-        case .predicted(let p):
-            RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: p.suggestedSide, calendar: store.calendar), onLog: {
-                // the Feeding card, prefilled: the bottle's amount and milk, or the breast feed's side; nothing is logged until it is saved
-                let milk = LogPrefs.openingMilk(last: store.prefs.savedLastMilk, feedingTypes: store.baby?.feedingTypes ?? [])
-                let f = FeedPrefill(prediction: p, now: store.now, lastMilk: milk, suggestedSide: p.suggestedSide)
-                closeRingSheet { openPredictedFeed(f) }
-            }), inPopover: inPopover)
-        case .pastNap(let n):
-            PadNapPopover(nap: n,
-                          onEdit: { if let e = store.events.first(where: { $0.id == n.sleepID }) { closeRingSheet { presentRing(.edit(e)) } } },
-                          onAsk: { text in closeRingSheet { openChat(text) } },
-                          onClose: { ringSheet = nil })
-        case .decision(let e): DecisionDetailView(store: store, event: e)
-        case .wakeUp(let t): WakeUpSheet(store: store, target: t)
-        case .stir(let c):
-            RingCardView(content: .stir(c, onEdit: { if let e = store.events.first(where: { $0.id == c.stirID }) { closeRingSheet { presentRing(.edit(e)) } } },
-                                        onBackAsleep: { closeRingSheet { nightCard = .backAsleep } }), inPopover: inPopover)
-        case .current(let c):
-            RingCardView(content: .current(c, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
-                                           onWake: { closeRingSheet(then: openAwake) },
-                                           onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { closeRingSheet { presentRing(.edit(e)) } } },
-                                           onAsk: { text in closeRingSheet { openChat(text) } }), inPopover: inPopover)
-        case .planned(let c):
-            RingCardView(content: .planned(c, onAsk: { text in closeRingSheet { openChat(text) } }), inPopover: inPopover)
         }
     }
 
@@ -341,14 +501,17 @@ struct HomeView: View {
         }
         ringSheet = s
     }
+
     /// A group with a stir he can still settle from offers Back asleep.
-    private func groupOffersBackAsleep(_ es: [EventDTO]) -> Bool {
+    private static func groupOffersBackAsleep(_ es: [EventDTO], store: AppStore) -> Bool {
         es.contains { $0.type == EventKind.stir && (StirCard(stir: $0, events: store.events, now: store.now, calendar: store.calendar)?.offersBackAsleep ?? false) }
     }
 
     /// A ring popup is a popover where it presents as one and, on the iPad, where its ideal size fits under, over or beside the tapped
     /// target (LUL-73, in that order); else the card.
-    private func asPopover(_ s: RingSheet) -> Bool { RingPopover.presentsAsPopover(s, mode: mode) && ringPlacement != nil }
+    private static func asPopover(_ s: RingSheet, mode: LayoutMode, placement: RingPopover.Placement?) -> Bool {
+        RingPopover.presentsAsPopover(s, mode: mode) && placement != nil
+    }
 
     /// Under, over or beside the target, or nil for the card: from the popup's ideal size and the room in the window. The iPhone's small popovers
     /// (a group, a predicted feed, a stir) keep their place.
@@ -390,7 +553,10 @@ struct HomeView: View {
     }
 
     /// The entries of the "…" marker whose popover is open (the ring rings it in sand).
-    private var openGroupIDs: [String]? { if case .entries(let ids) = ringSheet { return ids }; return nil }
+    private static func openGroupIDs(for ringSheet: RingSheet?) -> [String]? {
+        if case .entries(let ids) = ringSheet { return ids }
+        return nil
+    }
 
     private func openRing(_ a: RingTarget.Action) {
         switch a {
@@ -421,147 +587,687 @@ struct HomeView: View {
     static let pageMargin: CGFloat = 20
     static let statusPadding: CGFloat = 14
     static func statusTextWidth(screenWidth: CGFloat) -> CGFloat { screenWidth - 2 * pageMargin - 2 * statusPadding }
-    private func fadeMask(chevron: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
-            // the "more below" chevron sits in a clear band at the foot, over no words
-            Color.clear.frame(height: chevron ? Self.chevronBand : 0)
-        }
-    }
     /// The clear band the chevron sits in: its 44 pt tap target.
     static let chevronBand: CGFloat = 44
 
-    /// The ring with its centre and its tap areas.
-    @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
-        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn, unit: store.volumeUnit, feedingTypes: store.baby?.feedingTypes ?? [], baby: store.baby)
-        let palette: RingPalette = h.isNight ? .night : .day
-        // the dome, with the context pill inside it (part of the centre)
-        ZStack {
-            // the sea under the dome, behind the ring: its far crests recede behind the dome's lower edge (its own canvas: the ring never
-            // redraws per frame)
-            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .water)
-            DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
-                .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
-            // the dawn and the moon over the ring, so the arc's badges and ghosts go behind them
-            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .celestials)
-            let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
-                                                  visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
-            HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
-            PlanningLightView(boxWidth: CGFloat(metrics.side), mode: planning, palette: palette, paused: scenePhase != .active)
-            // the centre block sits midway between the top of the window line and the horizon; DayRingCenter caps only its title/numerals at AX1
-            // so the context pill (DayRingChip) scales freely with Dynamic Type (LUL-140)
-            DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
-                .position(metrics.layout.centerBlockPosition)
-            // on top: the feeds' (and later the sleeps') tap areas, only where they are
-            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) {
-                ringAnchor = RingPopover.anchor(center: $0.center)
-                ringPopoverSource = .ring
-                openRing($0.action)
+    /// The zone bar, only within the hour of its event (as the ring's centre counts down); hidden, the ring gets its room (HomeFit).
+    private static func visibleZoneBar(store: AppStore, home h: HomeModel, now: Date, stale: Bool) -> ZoneBarModel? {
+        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale, plan: store.plan) : nil
+    }
+
+    /// The ring with its centre and its tap areas (extracted nominal View so layouts stay shallow).
+    private struct RingBlockView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let metrics: RingMetrics
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.tabActive) private var tabActive
+        @Environment(\.scenePhase) private var scenePhase
+
+        var body: some View {
+            let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
+                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn, unit: store.volumeUnit, feedingTypes: store.baby?.feedingTypes ?? [], baby: store.baby)
+            let palette: RingPalette = h.isNight ? .night : .day
+            // the dome, with the context pill inside it (part of the centre)
+            ZStack {
+                // the sea under the dome, behind the ring: its far crests recede behind the dome's lower edge (its own canvas: the ring never
+                // redraws per frame)
+                HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .water)
+                DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: HomeView.openGroupIDs(for: ringSheet))
+                    .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
+                // the dawn and the moon over the ring, so the arc's badges and ghosts go behind them
+                HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .celestials)
+                let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
+                                                      visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
+                HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
+                PlanningLightView(boxWidth: CGFloat(metrics.side), mode: planning, palette: palette, paused: scenePhase != .active)
+                // the centre block sits midway between the top of the window line and the horizon; DayRingCenter caps only its title/numerals at AX1
+                // so the context pill (DayRingChip) scales freely with Dynamic Type (LUL-140)
+                DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
+                    .position(metrics.layout.centerBlockPosition)
+                // on top: the feeds' (and later the sleeps') tap areas, only where they are
+                DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) {
+                    ringAnchor = RingPopover.anchor(center: $0.center)
+                    ringPopoverSource = .ring
+                    actions.openRing($0.action)
+                }
             }
+            .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }
+            .popover(item: Binding(get: { ringPopoverSource == .ring ? ringSheet.flatMap { HomeView.asPopover($0, mode: mode, placement: ringPlacement) ? $0 : nil } : nil },
+                                   set: { if $0 == nil { if ringPopoverSource == .ring { ringSheet = nil } } else { ringSheet = $0 } }),
+                     attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
+                RingPopoverContentView(
+                    store: store,
+                    sheet: s,
+                    ringSheet: $ringSheet,
+                    afterRingSheet: $afterRingSheet,
+                    nightCard: $nightCard,
+                    actions: actions
+                )
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
+            .layoutProbe("dayRing")   // LUL-84: LullTests' layout harness (debug only)
         }
-        .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }
-        .popover(item: Binding(get: { ringPopoverSource == .ring ? ringSheet.flatMap { asPopover($0) ? $0 : nil } : nil },
-                               set: { if $0 == nil { if ringPopoverSource == .ring { ringSheet = nil } } else { ringSheet = $0 } }),
-                 attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
+    }
+
+    private struct RingPopoverContentView: View {
+        @Bindable var store: AppStore
+        let sheet: RingSheet
+        @Binding var ringSheet: RingSheet?
+        @Binding var afterRingSheet: (() -> Void)?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+        var body: some View {
             Group {
                 // the one popover on the iPhone too: a group's entries
-                if RingPopover.presentsAsPopover(s, mode: .compact) {
+                if RingPopover.presentsAsPopover(sheet, mode: .compact) {
                     // a group's list stays a popover at the marker even on the iPhone (Liquid Glass), sized to its rows
                     // on the iPhone the system's glass; on the iPad the darker backing of its larger popovers
                     if RingPopover.usesPopover(mode) {
-                        ringSheetContent(s).presentationCompactAdaptation(.popover).presentationBackground(PadPopover.background)
+                        RingSheetContentView(store: store, sheet: sheet, inPopover: false, ringSheet: $ringSheet, nightCard: $nightCard, actions: actions)
+                            .presentationCompactAdaptation(.popover).presentationBackground(PadPopover.background)
                     } else {
-                        ringSheetContent(s).presentationCompactAdaptation(.popover)
+                        RingSheetContentView(store: store, sheet: sheet, inPopover: false, ringSheet: $ringSheet, nightCard: $nightCard, actions: actions)
+                            .presentationCompactAdaptation(.popover)
                     }
                 } else {
                     // the iPad's sizes: an editor 440 wide, a card 480, the nap and the group their own; as tall as the content
-                    ringSheetContent(s, inPopover: true).frame(width: Self.popoverWidth(s, textSize: dynamicTypeSize))
-                        .frame(minHeight: Self.popoverMinHeight(s, textSize: dynamicTypeSize)).presentationCompactAdaptation(.sheet)
+                    RingSheetContentView(store: store, sheet: sheet, inPopover: true, ringSheet: $ringSheet, nightCard: $nightCard, actions: actions)
+                        .frame(width: HomeView.popoverWidth(sheet, textSize: dynamicTypeSize))
+                        .frame(minHeight: HomeView.popoverMinHeight(sheet, textSize: dynamicTypeSize))
+                        .presentationCompactAdaptation(.sheet)
                         // a dark glass, as in the mock: the ring's big centre text must not show through the rows
                         .presentationBackground(PadPopover.background)
                 }
             }
-                // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
-                .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
+            // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
+            .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
         }
-        .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
-        .layoutProbe("dayRing")   // LUL-84: LullTests' layout harness (debug only)
+    }
+
+    private struct ZoneBarSectionView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        var showsTimeLeft: Bool = true
+
+        var body: some View {
+            if let bar = HomeView.visibleZoneBar(store: store, home: h, now: now, stale: stale) {
+                ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: showsTimeLeft)
+            }
+        }
     }
 
     /// The zone bar, the one thing to read or answer, the buttons and the running feed.
-    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true, withStatus: Bool = true) -> some View {
-        if withZoneBar { zoneBar(h, now: now, stale: stale) }
-        if withStatus {
-            pinnedStatus(h, now: now)
-            offlineLine
-        }
-        buttons(h)
-        if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
-    }
+    private struct StatusBlockView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let narrow: Bool
+        var withZoneBar: Bool = true
+        var withStatus: Bool = true
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
 
-    /// The zone bar, only within the hour of its event (as the ring's centre counts down); hidden, the ring gets its room (HomeFit).
-    private func visibleZoneBar(_ h: HomeModel, now: Date, stale: Bool) -> ZoneBarModel? {
-        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale, plan: store.plan) : nil
-    }
-
-    @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
-        if let bar = visibleZoneBar(h, now: now, stale: stale) {
-            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: showsTimeLeft)
+        var body: some View {
+            if withZoneBar { ZoneBarSectionView(store: store, h: h, now: now, stale: stale) }
+            if withStatus {
+                PinnedStatusView(store: store, h: h, now: now, statusFull: $statusFull, tookLessFor: $tookLessFor, nightCard: $nightCard, openDecision: actions.openDecision)
+                OfflineLineView(store: store)
+            }
+            BigButtonsView(store: store, h: h, stirCard: $stirCard, openFeed: actions.openFeed, openAsleep: actions.openAsleep, openAwake: actions.openAwake)
+            if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: actions.openFeed) }
         }
     }
 
     /// The iPhone structure (also the iPad's portrait, in a column at most 680 points wide): the ring scrolls with its cards, the status and
     /// the buttons are pinned under it.
     private func phoneLayout(_ h: HomeModel, now: Date, stale: Bool, width: Double, height: Double, container: Double? = nil) -> some View {
-        // on the iPad (portrait) the status and the buttons follow the ring directly; on the iPhone they are pinned under the scroll
-        let pinned = mode == .compact
-        // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned. A
-        // decision card is pinned in the buttons' place (they are hidden while it asks), so its choices are never under the zone bar
-        let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize) && store.homeDecision(now: now) == nil
-            && store.bottleFollowUp(now: store.now) == nil   // LUL-81: the bottle card is pinned as a decision card is
-        // the part under the ring is about 330 points; the top bar and the fade take another 60
-        let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
-        // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
-        // fit, to 230 pt at least, and only then does the zone bar scroll under it and the page scroll (HomeFit)
-        // the bar shows only within the hour; its room is not kept: the ring is centred in the space there is
-        let window = h.zoneBar(now: now, approximate: stale, plan: store.plan)
-        let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
-        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height - headerTop,   // the margin above the chip
-                              zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)
-        let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
-        let barPinned = !pinned || fit.zoneBarPinned
-        // LUL-108: the reminders hint sits under the ring on the iPhone page; the rest of the cards come after it
-        let hintShown = pinned && RemindersHintCard.decision(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) != .hidden
-        let hintPageHeight = HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + Self.fade)
-        let hintTopGap = HomeScroll.topGap(visible: hintPageHeight, content: metrics.layout.boxSize.height)
-        let ringPage = VStack(spacing: 0) {
+        PhoneLayoutView(
+            store: store,
+            billing: billing,
+            h: h,
+            now: now,
+            stale: stale,
+            width: width,
+            height: height,
+            container: container,
+            zoneBarHeight: $zoneBarHeight,
+            pinnedRestHeight: $pinnedRestHeight,
+            latestPinnedRestHeight: $latestPinnedRestHeight,
+            homeScroll: $homeScroll,
+            homeScrollPosition: $homeScrollPosition,
+            chevronDismissed: $chevronDismissed,
+            pageInsets: $pageInsets,
+            latestPageInsets: $latestPageInsets,
+            hasPageInsets: $hasPageInsets,
+            inBackground: inBackground,
+            launchReadiness: $launchReadiness,
+            homePage: $homePage,
+            pagerPosition: $pagerPosition,
+            pagerGeo: $pagerGeo,
+            handoff: $handoff,
+            pagerShown: $pagerShown,
+            statsVisible: $statsVisible,
+            babyToast: $babyToast,
+            capsuleRetired: $capsuleRetired,
+            showPlanPicker: $showPlanPicker,
+            stirCard: $stirCard,
+            statusFull: $statusFull,
+            tookLessFor: $tookLessFor,
+            nightCard: $nightCard,
+            ringSheet: $ringSheet,
+            ringPopoverSource: $ringPopoverSource,
+            ringAnchor: $ringAnchor,
+            ringBoxFrame: $ringBoxFrame,
+            ringPlacement: ringPlacement,
+            afterRingSheet: $afterRingSheet,
+            actions: homeActions
+        )
+    }
+
+    private struct RingPageConfig {
+        let pinned: Bool
+        let statusScrolls: Bool
+        let barPinned: Bool
+        let hasBar: Bool
+        let hintShown: Bool
+        let fitMeasured: Bool
+        let metrics: RingMetrics
+        let window: ZoneBarModel?
+        let hintPageHeight: Double
+        let hintTopGap: Double
+        let width: Double
+    }
+
+    private struct PhoneLayoutView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let width: Double
+        let height: Double
+        let container: Double?
+        @Binding var zoneBarHeight: Double
+        @Binding var pinnedRestHeight: Double
+        @Binding var latestPinnedRestHeight: Double
+        @Binding var homeScroll: HomeScroll.Signal
+        @Binding var homeScrollPosition: ScrollPosition
+        @Binding var chevronDismissed: Bool
+        @Binding var pageInsets: EdgeInsets
+        @Binding var latestPageInsets: EdgeInsets
+        @Binding var hasPageInsets: Bool
+        let inBackground: Bool
+        @Binding var launchReadiness: HomeLaunchReadiness
+        @Binding var homePage: Int?
+        @Binding var pagerPosition: ScrollPosition
+        @Binding var pagerGeo: PagerGeometry
+        @Binding var handoff: StatsHandoff
+        @Binding var pagerShown: Bool
+        @Binding var statsVisible: Bool
+        @Binding var babyToast: BabySwitcher.Toast?
+        @Binding var capsuleRetired: Bool
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.remindersHint) private var hintOverride
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+        @Environment(\.headerTop) private var headerTop
+
+        private var hintModel: RemindersHintModel { hintOverride ?? AppEnvironment.shared.remindersHint }
+        private var billingBannerShows: Bool { billing.status?.showBillingGraceBanner == true || billing.status?.showTransitionGraceBanner == true }
+
+        var body: some View {
+            // on the iPad (portrait) the status and the buttons follow the ring directly; on the iPhone they are pinned under the scroll
+            let pinned = mode == .compact
+            // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned. A
+            // decision card is pinned in the buttons' place (they are hidden while it asks), so its choices are never under the zone bar
+            let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize) && store.homeDecision(now: now) == nil
+                && store.bottleFollowUp(now: store.now) == nil   // LUL-81: the bottle card is pinned as a decision card is
+            // the part under the ring is about 330 points; the top bar and the fade take another 60
+            let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
+            // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
+            // fit, to 230 pt at least, and only then does the zone bar scroll under it and the page scroll (HomeFit)
+            // the bar shows only within the hour; its room is not kept: the ring is centred in the space there is
+            let window = h.zoneBar(now: now, approximate: stale, plan: store.plan)
+            let hasBar = HomeView.visibleZoneBar(store: store, home: h, now: now, stale: stale) != nil
+            let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height - headerTop,   // the margin above the chip
+                                  zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)
+            let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
+            let barPinned = !pinned || fit.zoneBarPinned
+            // LUL-108: the reminders hint sits under the ring on the iPhone page; the rest of the cards come after it
+            let hintShown = pinned && RemindersHintCard.decision(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) != .hidden
+            let hintPageHeight = HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + HomeView.fade)
+            let hintTopGap = HomeScroll.topGap(visible: hintPageHeight, content: metrics.layout.boxSize.height)
+            let config = RingPageConfig(
+                pinned: pinned,
+                statusScrolls: statusScrolls,
+                barPinned: barPinned,
+                hasBar: hasBar,
+                hintShown: hintShown,
+                fitMeasured: fit.measured,
+                metrics: metrics,
+                window: window,
+                hintPageHeight: hintPageHeight,
+                hintTopGap: hintTopGap,
+                width: width
+            )
+            let homeLaunchReady = launchReadiness.isReady(
+                pinned: pinned,
+                fitMeasured: fit.measured,
+                hasPageInsets: hasPageInsets,
+                scrollVisible: homeScroll.visible,
+                hasZoneBar: hasBar,
+                zoneBarHeight: zoneBarHeight
+            )
+            let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
+            let outerWidth: CGFloat? = pinned ? nil : CGFloat(container ?? width)
+            // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
+            // the dots above the bar.
+            VStack(spacing: 0) {
+                TopBarView(store: store, babyToast: $babyToast, capsuleRetired: $capsuleRetired, openSettings: actions.openSettings)
+                    .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).frame(width: columnWidth).zIndex(1)   // a capsule below the chip floats over the pages
+                PhonePagerView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    config: config,
+                    columnWidth: columnWidth,
+                    pageInsets: pageInsets,
+                    zoneBarHeight: $zoneBarHeight,
+                    pinnedRestHeight: $pinnedRestHeight,
+                    latestPinnedRestHeight: $latestPinnedRestHeight,
+                    homeScroll: $homeScroll,
+                    homeScrollPosition: $homeScrollPosition,
+                    chevronDismissed: $chevronDismissed,
+                    inBackground: inBackground,
+                    launchReadiness: $launchReadiness,
+                    homePage: $homePage,
+                    pagerPosition: $pagerPosition,
+                    pagerGeo: $pagerGeo,
+                    handoff: $handoff,
+                    pagerShown: $pagerShown,
+                    statsVisible: $statsVisible,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    actions: actions
+                )
+                HomePageDots(page: homePage, mode: mode).frame(height: HomeView.dotsHeight)
+            }
+            .frame(width: outerWidth)
+            .opacity(homeLaunchReady ? 1 : 0)
+            .accessibilityHidden(!homeLaunchReady)
+            .animation(nil, value: homeLaunchReady)
+            .onChange(of: homeLaunchReady, initial: true) { _, ready in
+                guard ready, !launchReadiness.hasSettled else { return }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { launchReadiness.markSettled() }
+            }
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { next in
+                latestPageInsets = next
+                if !hasPageInsets || !inBackground {
+                    pageInsets = next
+                    hasPageInsets = true
+                }
+            }
+        }
+    }
+
+    /// One page of the pager: the column, kept inside the safe area, in a page as wide as the scroll view.
+    /// Nominal wrapper so `page(...)`'s generic `Content` stays a shallow nominal View (LUL-188).
+    private struct HomePagerPage<Content: View>: View {
+        let columnWidth: CGFloat?
+        let pageInsets: EdgeInsets
+        let content: Content
+
+        init(columnWidth: CGFloat?, pageInsets: EdgeInsets, @ViewBuilder content: () -> Content) {
+            self.columnWidth = columnWidth
+            self.pageInsets = pageInsets
+            self.content = content()
+        }
+
+        var body: some View {
+            content
+                .frame(width: columnWidth)
+                .padding(.leading, pageInsets.leading).padding(.trailing, pageInsets.trailing)
+                .containerRelativeFrame(.horizontal)
+                .animation(nil, value: pageInsets)
+        }
+    }
+
+    private struct PhonePagerView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let config: RingPageConfig
+        let columnWidth: CGFloat?
+        let pageInsets: EdgeInsets
+        @Binding var zoneBarHeight: Double
+        @Binding var pinnedRestHeight: Double
+        @Binding var latestPinnedRestHeight: Double
+        @Binding var homeScroll: HomeScroll.Signal
+        @Binding var homeScrollPosition: ScrollPosition
+        @Binding var chevronDismissed: Bool
+        let inBackground: Bool
+        @Binding var launchReadiness: HomeLaunchReadiness
+        @Binding var homePage: Int?
+        @Binding var pagerPosition: ScrollPosition
+        @Binding var pagerGeo: PagerGeometry
+        @Binding var handoff: StatsHandoff
+        @Binding var pagerShown: Bool
+        @Binding var statsVisible: Bool
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+
+        var body: some View {
+            // the pages span the whole width (a swipe works beside the column too); their content is the column
+            // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
+            // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    if HomePages.pages(mode).contains(HomePages.stats) {
+                        // computed only once the page scrolls into view (and kept while it is off screen); the id goes last: the pager's
+                        // position reads it from the page's outermost view
+                        HomePagerPage(columnWidth: columnWidth, pageInsets: pageInsets) {
+                            StatsView(store: store, active: statsVisible)
+                        }
+                        .onScrollVisibilityChange(threshold: 0.01) { statsVisible = $0 }
+                        .id(HomePages.stats)
+                    }
+                    HomePagerPage(columnWidth: columnWidth, pageInsets: pageInsets) {
+                        PhoneRingPageView(
+                            store: store,
+                            billing: billing,
+                            h: h,
+                            now: now,
+                            stale: stale,
+                            config: config,
+                            zoneBarHeight: $zoneBarHeight,
+                            pinnedRestHeight: $pinnedRestHeight,
+                            latestPinnedRestHeight: $latestPinnedRestHeight,
+                            homeScroll: $homeScroll,
+                            homeScrollPosition: $homeScrollPosition,
+                            chevronDismissed: $chevronDismissed,
+                            inBackground: inBackground,
+                            launchReadiness: launchReadiness,
+                            showPlanPicker: $showPlanPicker,
+                            stirCard: $stirCard,
+                            statusFull: $statusFull,
+                            tookLessFor: $tookLessFor,
+                            nightCard: $nightCard,
+                            ringSheet: $ringSheet,
+                            ringPopoverSource: $ringPopoverSource,
+                            ringAnchor: $ringAnchor,
+                            ringBoxFrame: $ringBoxFrame,
+                            ringPlacement: ringPlacement,
+                            afterRingSheet: $afterRingSheet,
+                            actions: actions
+                        )
+                    }
+                    .id(HomePages.ring)
+                    HomePagerPage(columnWidth: columnWidth, pageInsets: pageInsets) {
+                        HomeFeedPage(store: store, open: actions.openTimeline)
+                    }
+                    .id(HomePages.feed)
+                }
+                .scrollTargetLayout()
+            }
+            .ignoresSafeArea(.container, edges: .horizontal)
+            .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
+            // opens directly on the current page (the ring by default): the middle of three pages (Stats, the ring, the feed), the first of two
+            .defaultScrollAnchor(HomePages.initialAnchor(page: homePage, mode: mode), for: .initialOffset)
+            .modifier(PagerStateModifier(
+                pagerShown: $pagerShown,
+                handoff: $handoff,
+                homePage: $homePage,
+                pagerPosition: $pagerPosition,
+                pagerGeo: $pagerGeo,
+                launchReadiness: $launchReadiness,
+                resnapPager: actions.resnapPager
+            ))
+        }
+    }
+
+    private struct PagerStateModifier: ViewModifier {
+        @Binding var pagerShown: Bool
+        @Binding var handoff: StatsHandoff
+        @Binding var homePage: Int?
+        @Binding var pagerPosition: ScrollPosition
+        @Binding var pagerGeo: PagerGeometry
+        @Binding var launchReadiness: HomeLaunchReadiness
+        let resnapPager: (LayoutMode, CGFloat, CGFloat) -> Bool
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.scenePhase) private var scenePhase
+
+        func body(content: Content) -> some View {
+            content
+                .onAppear {
+                    pagerShown = true
+                    if handoff.pagerAppeared() {
+                        Task { @MainActor in
+                            var t = Transaction()
+                            t.disablesAnimations = true
+                            withTransaction(t) {
+                                homePage = HomePages.stats
+                                pagerPosition.scrollTo(id: HomePages.stats)
+                            }
+                        }
+                    }
+                }
+                .onDisappear { pagerShown = false }
+                .scrollPosition($pagerPosition)
+                .onChange(of: pagerPosition.viewID(type: Int.self)) { _, id in
+                    guard scenePhase == .active, let id else { return }
+                    homePage = id
+                }
+                .onScrollGeometryChange(for: PagerGeometry.self) {
+                    PagerGeometry(
+                        width: $0.containerSize.width.rounded(),
+                        contentWidth: $0.contentSize.width.rounded(),
+                        offsetX: $0.contentOffset.x.rounded()
+                    )
+                } action: { old, new in
+                    pagerGeo = new
+                    guard HomePages.shouldResnap(pagerAligned: launchReadiness.pagerAligned, isActive: scenePhase == .active, oldWidth: old.width, newWidth: new.width) else { return }
+                    let snapped = resnapPager(mode, new.width, new.offsetX)
+                    if !launchReadiness.pagerAligned && !snapped,
+                       HomePages.isPagerGeometryAligned(page: homePage, mode: mode, pageWidth: new.width, contentWidth: new.contentWidth, offsetX: new.offsetX) {
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) { launchReadiness.markPagerAligned() }
+                    }
+                }
+        }
+    }
+
+    private struct PhoneRingPageView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let config: RingPageConfig
+        @Binding var zoneBarHeight: Double
+        @Binding var pinnedRestHeight: Double
+        @Binding var latestPinnedRestHeight: Double
+        @Binding var homeScroll: HomeScroll.Signal
+        @Binding var homeScrollPosition: ScrollPosition
+        @Binding var chevronDismissed: Bool
+        let inBackground: Bool
+        let launchReadiness: HomeLaunchReadiness
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        var body: some View {
+            VStack(spacing: 0) {
+                PhoneRingScrollView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    config: config,
+                    homeScroll: $homeScroll,
+                    homeScrollPosition: $homeScrollPosition,
+                    chevronDismissed: $chevronDismissed,
+                    launchReadiness: launchReadiness,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    actions: actions
+                )
+                // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
+                if config.pinned {
+                    PhonePinnedSectionView(
+                        store: store,
+                        h: h,
+                        now: now,
+                        stale: stale,
+                        config: config,
+                        zoneBarHeight: $zoneBarHeight,
+                        pinnedRestHeight: $pinnedRestHeight,
+                        latestPinnedRestHeight: $latestPinnedRestHeight,
+                        inBackground: inBackground,
+                        launchReadiness: launchReadiness,
+                        stirCard: $stirCard,
+                        statusFull: $statusFull,
+                        tookLessFor: $tookLessFor,
+                        nightCard: $nightCard,
+                        actions: actions
+                    )
+                }
+            }
+        }
+    }
+
+    private struct PhoneRingScrollView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let config: RingPageConfig
+        @Binding var homeScroll: HomeScroll.Signal
+        @Binding var homeScrollPosition: ScrollPosition
+        @Binding var chevronDismissed: Bool
+        let launchReadiness: HomeLaunchReadiness
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        var body: some View {
+            let showsChevron = config.pinned && homeScroll.showsChevron(dismissed: chevronDismissed)
             // The ring, centred in the space above the pinned section; the page scrolls only when even a 230 pt ring does not fit.
             ScrollView {
-                VStack(spacing: 12) {
-                    ringBlock(h, now: now, stale: stale, metrics: metrics)
-                        // LUL-108: with the hint under it the ring keeps the place it has centred: the same gap above it, never half the hint
-                        .padding(.top, hintShown && barPinned && !statusScrolls ? hintTopGap : 0)
-                        // shown once the pinned section is measured (or launch fallback fires), and resized without animation: no visible jump in size
-                        .opacity(!pinned || fit.measured || launchReadiness.timedOut ? 1 : 0)
-                        .animation(nil, value: metrics.side)
-                    // the reminders hint, directly under the ring: only when nothing else is in the notice stack (it yields to every card)
-                    if hintShown {
-                        RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree)
-                    }
-                    // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
-                    if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.belowFoldGap) }
-                    if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
-                    if statusScrolls { pronounCard(compact: false); pinnedStatus(h, now: now); offlineLine }
-                    scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned, withHint: !pinned)
-                }
-                // with room to spare the ring is centred between the chip and the status card (the leftover splits evenly); more than fits scrolls
-                // (with the hint the top gap is set by hand, to the same value: the page is top-aligned then)
-                .frame(minHeight: pinned ? hintPageHeight : nil, alignment: hintShown ? .top : .center)
-                .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above
+                PhoneRingScrollContentView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    config: config,
+                    launchReadiness: launchReadiness,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    actions: actions
+                )
             }
             .scrollPosition($homeScrollPosition)
             .onScrollGeometryChange(for: HomeScroll.Signal.self) { g in
@@ -572,142 +1278,193 @@ struct HomeView: View {
             }
             .scrollIndicators(.hidden)
             .refreshable { await store.pullToRefresh() }
-            .mask(fadeMask(chevron: pinned && homeScroll.showsChevron(dismissed: chevronDismissed)))
+            .mask(FadeMaskView(chevron: showsChevron))
             .accessibilityIdentifier("homeScroll")   // before the overlay, or the hint inherits it
             .layoutProbe("homeScroll")
             .overlay(alignment: .bottom) {
                 // more below than fits (large text, a short phone): a small glass chevron, until the first scroll
-                if pinned && homeScroll.showsChevron(dismissed: chevronDismissed) {
-                    // a 28 pt glass circle in a 44 pt tap target, in the clear band at the foot of the page (fadeMask), over no words
-                    Button { withAnimation { homeScrollPosition.scrollTo(edge: .bottom) } } label: {
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            .frame(width: 28, height: 28).glassButton(.plain, in: Circle())
-                            .frame(width: Self.chevronBand, height: Self.chevronBand).contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("More below").accessibilityIdentifier("homeMoreBelow")
-                    .transition(.opacity)
+                if showsChevron {
+                    MoreBelowChevronButton { withAnimation { homeScrollPosition.scrollTo(edge: .bottom) } }
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: homeScroll.showsChevron(dismissed: chevronDismissed))
-            // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
-            if pinned {
-                VStack(spacing: 12) {
-                    if barPinned { zoneBar(h, now: now, stale: stale) }
-                    VStack(spacing: 12) {
-                        // the one-time pronoun question is pinned with the status, never below the fold under the ring
-                        if !statusScrolls { pronounCard(compact: RingMetrics.isNarrow(width: width)) }
-                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, withStatus: !statusScrolls)
-                    }
-                    .padding(.bottom, 6)
-                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { next in
-                        guard next > 0 else { return }
-                        latestPinnedRestHeight = next
-                        if pinnedRestHeight == 0 || !inBackground { pinnedRestHeight = next }
-                    }
-                }
-                // the one place the bar's height is measured: the full bar as pinned, hidden and taking no room, whether the bar shows, is
-                // kept as room, or scrolls under the ring (shorter there); two measurers that disagreed set the layout cycling
-                .background(alignment: .top) {
-                    if let w = window {
-                        ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
-                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
-                            .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { if $0 > 0 { zoneBarHeight = $0 } }
-                    }
-                }
-                .padding(.horizontal, Self.pageMargin)
-                // the bar comes and goes (on the hour before its event) in its own place, with a short ease after initial launch settles (never with Reduce Motion)
-                .animation(launchReadiness.allowsZoneBarAnimation(reduceMotion: reduceMotion) ? .easeInOut(duration: 0.25) : nil, value: hasBar)
-            }
         }
-        let homeLaunchReady = launchReadiness.isReady(
-            pinned: pinned,
-            fitMeasured: fit.measured,
-            hasPageInsets: hasPageInsets,
-            scrollVisible: homeScroll.visible,
-            hasZoneBar: hasBar,
-            zoneBarHeight: zoneBarHeight
-        )
-        let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
-        let outerWidth: CGFloat? = pinned ? nil : CGFloat(container ?? width)
-        // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
-        // the dots above the bar.
-        return VStack(spacing: 0) {
-            topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).frame(width: columnWidth).zIndex(1)   // a capsule below the chip floats over the pages
-            // the pages span the whole width (a swipe works beside the column too); their content is the column
-            // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
-            // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    if HomePages.pages(mode).contains(HomePages.stats) {
-                        // computed only once the page scrolls into view (and kept while it is off screen); the id goes last: the pager's
-                        // position reads it from the page's outermost view
-                        page(StatsView(store: store, active: statsVisible), columnWidth: columnWidth)
-                            .onScrollVisibilityChange(threshold: 0.01) { statsVisible = $0 }.id(HomePages.stats)
-                    }
-                    page(ringPage, columnWidth: columnWidth).id(HomePages.ring)
-                    page(feedPage, columnWidth: columnWidth).id(HomePages.feed)
-                }
-                .scrollTargetLayout()
-            }
-            .ignoresSafeArea(.container, edges: .horizontal)
-            .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
-            // opens directly on the current page (the ring by default): the middle of three pages (Stats, the ring, the feed), the first of two
-            .defaultScrollAnchor(HomePages.initialAnchor(page: homePage, mode: mode), for: .initialOffset)
-            .onAppear {
-                pagerShown = true
-                if handoff.pagerAppeared() {
-                    Task { @MainActor in
-                        var t = Transaction()
-                        t.disablesAnimations = true
-                        withTransaction(t) {
-                            homePage = HomePages.stats
-                            pagerPosition.scrollTo(id: HomePages.stats)
-                        }
-                    }
-                }
-            }
-            .onDisappear { pagerShown = false }
-            .scrollPosition($pagerPosition)
-            .onChange(of: pagerPosition.viewID(type: Int.self)) { _, id in
-                guard scenePhase == .active, let id else { return }
-                homePage = id
-            }
-            .onScrollGeometryChange(for: PagerGeometry.self) {
-                PagerGeometry(
-                    width: $0.containerSize.width.rounded(),
-                    contentWidth: $0.contentSize.width.rounded(),
-                    offsetX: $0.contentOffset.x.rounded()
+    }
+
+    private struct PhoneRingScrollContentView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let config: RingPageConfig
+        let launchReadiness: HomeLaunchReadiness
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.remindersHint) private var hintOverride
+
+        private var hintModel: RemindersHintModel { hintOverride ?? AppEnvironment.shared.remindersHint }
+        private var billingBannerShows: Bool { billing.status?.showBillingGraceBanner == true || billing.status?.showTransitionGraceBanner == true }
+
+        var body: some View {
+            VStack(spacing: 12) {
+                RingBlockView(
+                    store: store,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    metrics: config.metrics,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    nightCard: $nightCard,
+                    actions: actions
                 )
-            } action: { old, new in
-                pagerGeo = new
-                guard HomePages.shouldResnap(pagerAligned: launchReadiness.pagerAligned, isActive: scenePhase == .active, oldWidth: old.width, newWidth: new.width) else { return }
-                let snapped = resnapPagerIfNeeded(mode: mode, width: new.width, offsetX: new.offsetX)
-                if !launchReadiness.pagerAligned && !snapped,
-                   HomePages.isPagerGeometryAligned(page: homePage, mode: mode, pageWidth: new.width, contentWidth: new.contentWidth, offsetX: new.offsetX) {
-                    var t = Transaction()
-                    t.disablesAnimations = true
-                    withTransaction(t) { launchReadiness.markPagerAligned() }
+                    // LUL-108: with the hint under it the ring keeps the place it has centred: the same gap above it, never half the hint
+                    .padding(.top, config.hintShown && config.barPinned && !config.statusScrolls ? config.hintTopGap : 0)
+                    // shown once the pinned section is measured (or launch fallback fires), and resized without animation: no visible jump in size
+                    .opacity(!config.pinned || config.fitMeasured || launchReadiness.timedOut ? 1 : 0)
+                    .animation(nil, value: config.metrics.side)
+                // the reminders hint, directly under the ring: only when nothing else is in the notice stack (it yields to every card)
+                if config.hintShown {
+                    RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree)
+                }
+                // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
+                if !config.barPinned, let bar = HomeView.visibleZoneBar(store: store, home: h, now: now, stale: stale) {
+                    ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: false)
+                        .padding(.top, HomeFit.belowFoldGap)
+                }
+                if !config.pinned {
+                    StatusBlockView(
+                        store: store,
+                        h: h,
+                        now: now,
+                        stale: stale,
+                        narrow: false,
+                        stirCard: $stirCard,
+                        statusFull: $statusFull,
+                        tookLessFor: $tookLessFor,
+                        nightCard: $nightCard,
+                        actions: actions
+                    )
+                }
+                if config.statusScrolls {
+                    PronounCardView(store: store, compact: false)
+                    PinnedStatusView(store: store, h: h, now: now, statusFull: $statusFull, tookLessFor: $tookLessFor, nightCard: $nightCard, openDecision: actions.openDecision)
+                    OfflineLineView(store: store)
+                }
+                ScrollingCardsView(store: store, billing: billing, now: now, withPronounCard: !config.pinned, withHint: !config.pinned, showPlanPicker: $showPlanPicker)
+            }
+            // with room to spare the ring is centred between the chip and the status card (the leftover splits evenly); more than fits scrolls
+            // (with the hint the top gap is set by hand, to the same value: the page is top-aligned then)
+            .frame(minHeight: config.pinned ? config.hintPageHeight : nil, alignment: config.hintShown ? .top : .center)
+            .padding(.horizontal, HomeView.pageMargin).padding(.top, 6).padding(.bottom, HomeView.fade)   // the header is pinned above
+        }
+    }
+
+    private struct FadeMaskView: View {
+        var chevron: Bool = false
+
+        var body: some View {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: HomeView.fade)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: HomeView.fade)
+                // the "more below" chevron sits in a clear band at the foot, over no words
+                Color.clear.frame(height: chevron ? HomeView.chevronBand : 0)
+            }
+        }
+    }
+
+    private struct MoreBelowChevronButton: View {
+        let action: () -> Void
+
+        var body: some View {
+            // a 28 pt glass circle in a 44 pt tap target, in the clear band at the foot of the page (fadeMask), over no words
+            Button(action: action) {
+                Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    .frame(width: 28, height: 28).glassButton(.plain, in: Circle())
+                    .frame(width: HomeView.chevronBand, height: HomeView.chevronBand).contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More below").accessibilityIdentifier("homeMoreBelow")
+            .transition(.opacity)
+        }
+    }
+
+    private struct PhonePinnedSectionView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let config: RingPageConfig
+        @Binding var zoneBarHeight: Double
+        @Binding var pinnedRestHeight: Double
+        @Binding var latestPinnedRestHeight: Double
+        let inBackground: Bool
+        let launchReadiness: HomeLaunchReadiness
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            VStack(spacing: 12) {
+                if config.barPinned { ZoneBarSectionView(store: store, h: h, now: now, stale: stale) }
+                VStack(spacing: 12) {
+                    // the one-time pronoun question is pinned with the status, never below the fold under the ring
+                    if !config.statusScrolls { PronounCardView(store: store, compact: RingMetrics.isNarrow(width: config.width)) }
+                    StatusBlockView(
+                        store: store,
+                        h: h,
+                        now: now,
+                        stale: stale,
+                        narrow: RingMetrics.isNarrow(width: config.width),
+                        withZoneBar: false,
+                        withStatus: !config.statusScrolls,
+                        stirCard: $stirCard,
+                        statusFull: $statusFull,
+                        tookLessFor: $tookLessFor,
+                        nightCard: $nightCard,
+                        actions: actions
+                    )
+                }
+                .padding(.bottom, 6)
+                .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { next in
+                    guard next > 0 else { return }
+                    latestPinnedRestHeight = next
+                    if pinnedRestHeight == 0 || !inBackground { pinnedRestHeight = next }
                 }
             }
-            HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
-        }
-        .frame(width: outerWidth)
-        .opacity(homeLaunchReady ? 1 : 0)
-        .accessibilityHidden(!homeLaunchReady)
-        .animation(nil, value: homeLaunchReady)
-        .onChange(of: homeLaunchReady, initial: true) { _, ready in
-            guard ready, !launchReadiness.hasSettled else { return }
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { launchReadiness.markSettled() }
-        }
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { next in
-            latestPageInsets = next
-            if !hasPageInsets || !inBackground {
-                pageInsets = next
-                hasPageInsets = true
+            // the one place the bar's height is measured: the full bar as pinned, hidden and taking no room, whether the bar shows, is
+            // kept as room, or scrolls under the ring (shorter there); two measurers that disagreed set the layout cycling
+            .background(alignment: .top) {
+                if let w = config.window {
+                    ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
+                        .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true).layoutProbesOff()
+                        .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { if $0 > 0 { zoneBarHeight = $0 } }
+                }
             }
+            .padding(.horizontal, HomeView.pageMargin)
+            // the bar comes and goes (on the hour before its event) in its own place, with a short ease after initial launch settles (never with Reduce Motion)
+            .animation(launchReadiness.allowsZoneBarAnimation(reduceMotion: reduceMotion) ? .easeInOut(duration: 0.25) : nil, value: config.hasBar)
         }
     }
 
@@ -740,13 +1497,6 @@ struct HomeView: View {
         return true
     }
 
-    /// One page of the pager: the column, kept inside the safe area, in a page as wide as the scroll view.
-    private func page<V: View>(_ content: V, columnWidth: CGFloat?) -> some View {
-        content.frame(width: columnWidth)
-            .padding(.leading, pageInsets.leading).padding(.trailing, pageInsets.trailing)
-            .containerRelativeFrame(.horizontal)
-            .animation(nil, value: pageInsets)
-    }
     /// The side safe areas the pager runs under, measured on the page's column (which respects them).
     @State private var pageInsets = EdgeInsets()
     @State private var latestPageInsets = EdgeInsets()
@@ -766,53 +1516,212 @@ struct HomeView: View {
     @State private var pagerShown = false
     @State private var statsVisible = false
 
-    /// Page 2: the day's feed, newest first, in the same column.
-    private var feedPage: some View { HomeFeedPage(store: store, open: openTimeline) }
-
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 760); on the right, in a
     /// column, the status, the buttons and the cards. `size` is the safe area's (the ring is sized to it); `safeBottom` the inset under it:
     /// LUL-44: the cards' scroll runs down to the screen's bottom edge, its resting room under the last row inside it (`HomeScrollBleed`).
     private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double, side: Double = LayoutMode.sideColumnWidth) -> some View {
-        let leftWidth = size.width - side - 3 * 28
-        let zoneBar = visibleZoneBar(h, now: now, stale: stale)
-        // the context pill is inside the dome (TF31): only the chip's row, the margins and the zone bar (when it shows) are kept
-        let available = WideRingFit.availableHeight(sizeHeight: size.height, hasZoneBar: zoneBar != nil)
-        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: available))
-        let topGap = WideRingFit.topGap(slack: available - metrics.boxHeight)
-        let scrollsStatus = dynamicTypeSize.isAccessibilitySize
-        return HStack(alignment: .top, spacing: 28) {
+        WideLayoutView(
+            store: store,
+            billing: billing,
+            h: h,
+            now: now,
+            stale: stale,
+            size: size,
+            safeBottom: safeBottom,
+            side: side,
+            babyToast: $babyToast,
+            capsuleRetired: $capsuleRetired,
+            showPlanPicker: $showPlanPicker,
+            stirCard: $stirCard,
+            statusFull: $statusFull,
+            tookLessFor: $tookLessFor,
+            nightCard: $nightCard,
+            ringSheet: $ringSheet,
+            ringPopoverSource: $ringPopoverSource,
+            ringAnchor: $ringAnchor,
+            ringBoxFrame: $ringBoxFrame,
+            ringPlacement: ringPlacement,
+            afterRingSheet: $afterRingSheet,
+            actions: homeActions
+        )
+    }
+
+    private struct WideLayoutView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let size: CGSize
+        let safeBottom: Double
+        let side: Double
+        @Binding var babyToast: BabySwitcher.Toast?
+        @Binding var capsuleRetired: Bool
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.headerTop) private var headerTop
+
+        var body: some View {
+            let leftWidth = size.width - side - 3 * 28
+            let zoneBar = HomeView.visibleZoneBar(store: store, home: h, now: now, stale: stale)
+            // the context pill is inside the dome (TF31): only the chip's row, the margins and the zone bar (when it shows) are kept
+            let available = WideRingFit.availableHeight(sizeHeight: size.height, hasZoneBar: zoneBar != nil)
+            let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: available))
+            let topGap = WideRingFit.topGap(slack: available - metrics.boxHeight)
+            HStack(alignment: .top, spacing: 28) {
+                WideLeftColumnView(
+                    store: store,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    metrics: metrics,
+                    topGap: topGap,
+                    zoneBar: zoneBar,
+                    babyToast: $babyToast,
+                    capsuleRetired: $capsuleRetired,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    nightCard: $nightCard,
+                    actions: actions
+                )
+                WideRightColumnView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    safeBottom: safeBottom,
+                    side: side,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    actions: actions
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
+        }
+    }
+
+    private struct WideLeftColumnView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let metrics: RingMetrics
+        let topGap: Double
+        let zoneBar: ZoneBarModel?
+        @Binding var babyToast: BabySwitcher.Toast?
+        @Binding var capsuleRetired: Bool
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        var body: some View {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone
-                topBar.zIndex(1)
+                TopBarView(store: store, babyToast: $babyToast, capsuleRetired: $capsuleRetired, openSettings: actions.openSettings).zIndex(1)
                 // the ring rides high, toward the chip: a capped gap above it, the rest below
                 Spacer(minLength: 0).frame(maxHeight: topGap)
-                ringBlock(h, now: now, stale: stale, metrics: metrics)
+                RingBlockView(
+                    store: store,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    metrics: metrics,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    nightCard: $nightCard,
+                    actions: actions
+                )
                 if let bar = zoneBar {
                     ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                 }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private struct WideRightColumnView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let safeBottom: Double
+        let side: Double
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+        var body: some View {
+            let scrollsStatus = dynamicTypeSize.isAccessibilitySize
             VStack(spacing: 12) {
                 // LUL-170: up to .xxxLarge the status and buttons stay pinned above the scroll; at accessibility sizes
                 // (.accessibility1 and up) they become the first item inside homeScroll so the full timeline stays reachable.
                 if !scrollsStatus {
-                    statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                    StatusBlockView(
+                        store: store,
+                        h: h,
+                        now: now,
+                        stale: stale,
+                        narrow: false,
+                        withZoneBar: false,
+                        stirCard: $stirCard,
+                        statusFull: $statusFull,
+                        tookLessFor: $tookLessFor,
+                        nightCard: $nightCard,
+                        actions: actions
+                    )
                 }
-                ScrollView {
-                    VStack(spacing: 12) {
-                        if scrollsStatus {
-                            statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
-                        }
-                        scrollingCards(h, now: now, stale: stale)
-                        TodayTimelineView(store: store, open: openTimeline)
-                    }
-                    .padding(.bottom, HomeScrollBleed.wideBottomPadding(safeBottom: safeBottom))
-                }
-                .scrollIndicators(.hidden)
-                .refreshable { await store.pullToRefresh() }
-                .accessibilityIdentifier("homeScroll")
-                .frame(minHeight: 0, maxHeight: .infinity)
+                WideRightScrollView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    safeBottom: safeBottom,
+                    scrollsStatus: scrollsStatus,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    actions: actions
+                )
             }
             .frame(width: side)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -820,46 +1729,194 @@ struct HomeView: View {
             // LUL-44: no floating crop line above the bottom edge: the cards scroll under the home indicator to the screen's edge
             .ignoresSafeArea(.container, edges: .bottom)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
+    }
+
+    private struct WideRightScrollView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let safeBottom: Double
+        let scrollsStatus: Bool
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        let actions: HomeActions
+
+        var body: some View {
+            ScrollView {
+                VStack(spacing: 12) {
+                    if scrollsStatus {
+                        StatusBlockView(
+                            store: store,
+                            h: h,
+                            now: now,
+                            stale: stale,
+                            narrow: false,
+                            withZoneBar: false,
+                            stirCard: $stirCard,
+                            statusFull: $statusFull,
+                            tookLessFor: $tookLessFor,
+                            nightCard: $nightCard,
+                            actions: actions
+                        )
+                    }
+                    ScrollingCardsView(store: store, billing: billing, now: now, showPlanPicker: $showPlanPicker)
+                    TodayTimelineView(store: store, open: actions.openTimeline)
+                }
+                .padding(.bottom, HomeScrollBleed.wideBottomPadding(safeBottom: safeBottom))
+            }
+            .scrollIndicators(.hidden)
+            .refreshable { await store.pullToRefresh() }
+            .accessibilityIdentifier("homeScroll")
+            .frame(minHeight: 0, maxHeight: .infinity)
+        }
     }
 
     /// Beside the rail in a narrow content area (the unfolded Duo in portrait, or in landscape with a safe area at its sides): one column, no pages. The ring, the zone bar, the status and
     /// the buttons, then the cards and the day's feed under them, all scrolling together.
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double) -> some View {
-        let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
-        let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
-        // LUL-174: only compact-height rail windows (< 700 pt, e.g. unfolded Duo landscape) centre the hero in the first screenful;
-        // taller single-column rail windows (unfolded Duo portrait ~860 pt, portrait iPads >= 1045 pt) anchor the hero under the top bar
-        // so the status card sits directly under the ring (no dead gap) and Coming Up / Today timeline start above the fold.
-        let centres = RailColumnFit.centresHero(visible: railVisible)
-        let tall = railVisible > 0 && !centres
-        let topGap = RailColumnFit.topGap(visible: railVisible, leftover: 0)
-        return VStack(spacing: 0) {
-            topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
+        RailColumnLayoutView(
+            store: store,
+            billing: billing,
+            h: h,
+            now: now,
+            stale: stale,
+            size: size,
+            safeBottom: safeBottom,
+            railVisible: $railVisible,
+            railStatusHeight: $railStatusHeight,
+            railScrollPosition: $railScrollPosition,
+            babyToast: $babyToast,
+            capsuleRetired: $capsuleRetired,
+            showPlanPicker: $showPlanPicker,
+            stirCard: $stirCard,
+            statusFull: $statusFull,
+            tookLessFor: $tookLessFor,
+            nightCard: $nightCard,
+            ringSheet: $ringSheet,
+            ringPopoverSource: $ringPopoverSource,
+            ringAnchor: $ringAnchor,
+            ringBoxFrame: $ringBoxFrame,
+            ringPlacement: ringPlacement,
+            afterRingSheet: $afterRingSheet,
+            actions: homeActions
+        )
+    }
+
+    private struct RailColumnLayoutView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let size: CGSize
+        let safeBottom: Double
+        @Binding var railVisible: Double
+        @Binding var railStatusHeight: Double
+        @Binding var railScrollPosition: ScrollPosition
+        @Binding var babyToast: BabySwitcher.Toast?
+        @Binding var capsuleRetired: Bool
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+        @Environment(\.headerTop) private var headerTop
+
+        var body: some View {
+            VStack(spacing: 0) {
+                TopBarView(store: store, babyToast: $babyToast, capsuleRetired: $capsuleRetired, openSettings: actions.openSettings)
+                    .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
+                RailColumnScrollView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    size: size,
+                    safeBottom: safeBottom,
+                    railVisible: $railVisible,
+                    railStatusHeight: $railStatusHeight,
+                    railScrollPosition: $railScrollPosition,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    actions: actions
+                )
+            }
+        }
+    }
+
+    private struct RailColumnScrollView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let size: CGSize
+        let safeBottom: Double
+        @Binding var railVisible: Double
+        @Binding var railStatusHeight: Double
+        @Binding var railScrollPosition: ScrollPosition
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        var body: some View {
             ScrollView {
-                VStack(spacing: RailColumnFit.spacing) {
-                    // compact (< 700 pt): ring with 6 pt top gap and Spacer before status; anchored (>= 700 pt): ring near the top, status directly below
-                    VStack(spacing: RailColumnFit.spacing) {
-                        ringBlock(h, now: now, stale: stale, metrics: metrics)
-                            .padding(.top, centres ? topGap : 0)
-                        if let bar = visibleZoneBar(h, now: now, stale: stale) {
-                            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
-                        }
-                        if centres { Spacer(minLength: 0) }
-                        VStack(spacing: RailColumnFit.spacing) { statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false) }
-                            .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railStatusHeight) >= 1 { railStatusHeight = $0 } }
-                    }
-                    .frame(minHeight: centres ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
-                    VStack(spacing: RailColumnFit.spacing) {
-                        scrollingCards(h, now: now, stale: stale)
-                        TodayTimelineView(store: store, open: openTimeline)
-                    }
-                    .padding(.top, tall ? RailColumnFit.tallTimelineGap - RailColumnFit.spacing : 0)
-                }
-                .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, tall ? RailColumnFit.tallTopPadding : RailColumnFit.topPadding)
-                // the chip's margin, and the home indicator's room (LUL-44: the scroll runs to the screen's bottom edge)
-                .padding(.bottom, HomeScrollBleed.railBottomPadding(safeBottom: safeBottom))
+                RailColumnScrollContentView(
+                    store: store,
+                    billing: billing,
+                    h: h,
+                    now: now,
+                    stale: stale,
+                    size: size,
+                    safeBottom: safeBottom,
+                    railVisible: railVisible,
+                    railStatusHeight: $railStatusHeight,
+                    showPlanPicker: $showPlanPicker,
+                    stirCard: $stirCard,
+                    statusFull: $statusFull,
+                    tookLessFor: $tookLessFor,
+                    nightCard: $nightCard,
+                    ringSheet: $ringSheet,
+                    ringPopoverSource: $ringPopoverSource,
+                    ringAnchor: $ringAnchor,
+                    ringBoxFrame: $ringBoxFrame,
+                    ringPlacement: ringPlacement,
+                    afterRingSheet: $afterRingSheet,
+                    actions: actions
+                )
             }
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)
@@ -876,257 +1933,410 @@ struct HomeView: View {
         }
     }
 
+    private struct RailColumnScrollContentView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let h: HomeModel
+        let now: Date
+        let stale: Bool
+        let size: CGSize
+        let safeBottom: Double
+        let railVisible: Double
+        @Binding var railStatusHeight: Double
+        @Binding var showPlanPicker: Bool
+        @Binding var stirCard: StirCardItem?
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        @Binding var ringSheet: RingSheet?
+        @Binding var ringPopoverSource: RingPopoverSource
+        @Binding var ringAnchor: CGRect
+        @Binding var ringBoxFrame: CGRect
+        let ringPlacement: RingPopover.Placement?
+        @Binding var afterRingSheet: (() -> Void)?
+        let actions: HomeActions
+
+        @Environment(\.layoutMode) private var mode
+
+        var body: some View {
+            let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
+            let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
+            // LUL-174: only compact-height rail windows (< 700 pt, e.g. unfolded Duo landscape) centre the hero in the first screenful;
+            // taller single-column rail windows (unfolded Duo portrait ~860 pt, portrait iPads >= 1045 pt) anchor the hero under the top bar
+            // so the status card sits directly under the ring (no dead gap) and Coming Up / Today timeline start above the fold.
+            let centres = RailColumnFit.centresHero(visible: railVisible)
+            let tall = railVisible > 0 && !centres
+            let topGap = RailColumnFit.topGap(visible: railVisible, leftover: 0)
+            VStack(spacing: RailColumnFit.spacing) {
+                // compact (< 700 pt): ring with 6 pt top gap and Spacer before status; anchored (>= 700 pt): ring near the top, status directly below
+                VStack(spacing: RailColumnFit.spacing) {
+                    RingBlockView(
+                        store: store,
+                        h: h,
+                        now: now,
+                        stale: stale,
+                        metrics: metrics,
+                        ringSheet: $ringSheet,
+                        ringPopoverSource: $ringPopoverSource,
+                        ringAnchor: $ringAnchor,
+                        ringBoxFrame: $ringBoxFrame,
+                        ringPlacement: ringPlacement,
+                        afterRingSheet: $afterRingSheet,
+                        nightCard: $nightCard,
+                        actions: actions
+                    )
+                        .padding(.top, centres ? topGap : 0)
+                    if let bar = HomeView.visibleZoneBar(store: store, home: h, now: now, stale: stale) {
+                        ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
+                    }
+                    if centres { Spacer(minLength: 0) }
+                    VStack(spacing: RailColumnFit.spacing) {
+                        StatusBlockView(
+                            store: store,
+                            h: h,
+                            now: now,
+                            stale: stale,
+                            narrow: false,
+                            withZoneBar: false,
+                            stirCard: $stirCard,
+                            statusFull: $statusFull,
+                            tookLessFor: $tookLessFor,
+                            nightCard: $nightCard,
+                            actions: actions
+                        )
+                    }
+                    .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railStatusHeight) >= 1 { railStatusHeight = $0 } }
+                }
+                .frame(minHeight: centres ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
+                VStack(spacing: RailColumnFit.spacing) {
+                    ScrollingCardsView(store: store, billing: billing, now: now, showPlanPicker: $showPlanPicker)
+                    TodayTimelineView(store: store, open: actions.openTimeline)
+                }
+                .padding(.top, tall ? RailColumnFit.tallTimelineGap - RailColumnFit.spacing : 0)
+            }
+            .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, tall ? RailColumnFit.tallTopPadding : RailColumnFit.topPadding)
+            // the chip's margin, and the home indicator's room (LUL-44: the scroll runs to the screen's bottom edge)
+            .padding(.bottom, HomeScrollBleed.railBottomPadding(safeBottom: safeBottom))
+        }
+    }
+
     /// The baby's name chip: pinned at the top of every page, top left (no heading). Beside it, for a few seconds, the undo capsule ("Diaper
     /// saved · Undo", "Now showing Mia · Undo"): trailing on the iPhone, centred over the ring column on the iPad and the unfolded Duo, and
     /// just below the chip row, centred, when it does not fit there (`UndoCapsuleFit`).
     private var topBar: some View {
-        HeaderCapsuleLayout(alignment: UndoCapsuleFit.alignment(mode)) {
-            BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
-            // ticks once a second only while a message can show, so the chip does not redraw every second at rest
-            if capsuleDeadline != nil && !capsuleRetired {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in headerCapsule(now: store.now) }
-            }
-        }
-        .frame(minHeight: 40)
-        .clearsStatusCluster(side: EdgeMargins.side(mode))
-        // retire the timer when the last message runs out
-        .task(id: capsuleDeadline) {
-            capsuleRetired = false
-            guard let d = capsuleDeadline else { return }
-            if UndoCapsuleFit.ticks(deadline: d, now: store.now) { try? await Task.sleep(for: .seconds(d.timeIntervalSince(store.now) + 0.2)) }
-            if !Task.isCancelled { capsuleRetired = true }
-        }
-    }
-    /// When the saved line and the baby toast have both run out (nil: neither has been shown).
-    private var capsuleDeadline: Date? {
-        UndoCapsuleFit.deadline(savedAt: store.lastSaved?.at, savedSeconds: store.lastSaved?.seconds ?? AppStore.savedLineSeconds,
-                                toastAt: babyToast?.at, toastSeconds: BabySwitcher.Toast.seconds)
+        TopBarView(store: store, babyToast: $babyToast, capsuleRetired: $capsuleRetired, openSettings: openSettings)
     }
     @State private var capsuleRetired = false
 
-    /// The capsule for the newer live message, if any.
-    @ViewBuilder private func headerCapsule(now: Date) -> some View {
-        let saved = store.visibleSaved(now: now)
-        let toast = babyToast.flatMap { $0.visible(at: now) ? $0 : nil }
-        let message = UndoCapsuleFit.pick(savedAt: saved?.at, toastAt: toast?.at)
-        Group {
-            if message == .saved, let saved {
-                UndoCapsule(text: saved.text, textID: "savedLine", canUndo: saved.canUndo, undoID: "undo", mark: {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(UndoCapsule<EmptyView>.savedCheck)
-                        .accessibilityHidden(true)
-                }, onUndo: { store.undoLastSaved() })
-                .id("saved-\(saved.at.timeIntervalSince1970)")
-                .transition(.undoCapsule(reduceMotion: reduceMotion))
-            } else if message == .toast, let t = toast {
-                BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
-                    .id("toast-\(t.at.timeIntervalSince1970)")
+    private struct TopBarView: View {
+        @Bindable var store: AppStore
+        @Binding var babyToast: BabySwitcher.Toast?
+        @Binding var capsuleRetired: Bool
+        let openSettings: () -> Void
+
+        @Environment(\.layoutMode) private var mode
+
+        /// When the saved line and the baby toast have both run out (nil: neither has been shown).
+        private var capsuleDeadline: Date? {
+            UndoCapsuleFit.deadline(savedAt: store.lastSaved?.at, savedSeconds: store.lastSaved?.seconds ?? AppStore.savedLineSeconds,
+                                    toastAt: babyToast?.at, toastSeconds: BabySwitcher.Toast.seconds)
+        }
+
+        var body: some View {
+            HeaderCapsuleLayout(alignment: UndoCapsuleFit.alignment(mode)) {
+                BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
+                // ticks once a second only while a message can show, so the chip does not redraw every second at rest
+                if capsuleDeadline != nil && !capsuleRetired {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        HeaderCapsuleView(store: store, babyToast: $babyToast, now: store.now)
+                    }
+                }
+            }
+            .frame(minHeight: 40)
+            .clearsStatusCluster(side: EdgeMargins.side(mode))
+            // retire the timer when the last message runs out
+            .task(id: capsuleDeadline) {
+                capsuleRetired = false
+                guard let d = capsuleDeadline else { return }
+                if UndoCapsuleFit.ticks(deadline: d, now: store.now) { try? await Task.sleep(for: .seconds(d.timeIntervalSince(store.now) + 0.2)) }
+                if !Task.isCancelled { capsuleRetired = true }
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.3), value: message)
+    }
+
+    /// The capsule for the newer live message, if any.
+    private struct HeaderCapsuleView: View {
+        @Bindable var store: AppStore
+        @Binding var babyToast: BabySwitcher.Toast?
+        let now: Date
+
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let saved = store.visibleSaved(now: now)
+            let toast = babyToast.flatMap { $0.visible(at: now) ? $0 : nil }
+            let message = UndoCapsuleFit.pick(savedAt: saved?.at, toastAt: toast?.at)
+            Group {
+                if message == .saved, let saved {
+                    UndoCapsule(text: saved.text, textID: "savedLine", canUndo: saved.canUndo, undoID: "undo", mark: {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(UndoCapsule<EmptyView>.savedCheck)
+                            .accessibilityHidden(true)
+                    }, onUndo: { store.undoLastSaved() })
+                    .id("saved-\(saved.at.timeIntervalSince1970)")
+                    .transition(.undoCapsule(reduceMotion: reduceMotion))
+                } else if message == .toast, let t = toast {
+                    BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
+                        .id("toast-\(t.at.timeIntervalSince1970)")
+                }
+            }
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.3), value: message)
+        }
     }
 
     /// Once, for an account that has a baby but no pronoun yet.
     /// The one-time pronoun question. `compact`, on a narrow phone (an SE): one row, "Which fits?" beside the chips and the close button, so
     /// the pinned section leaves the ring its anchor times; VoiceOver reads the whole question either way.
-    @ViewBuilder private func pronounCard(compact: Bool = false) -> some View {
-        if store.shouldAskPronoun {
-            let question = "Lull says they for now. Which fits?"
-            let chips = PronounChips(selection: Binding(get: { nil }, set: { if let p = $0 { Task { await store.choosePronoun(p) } } }), idPrefix: "pronounCard",
-                                     compact: compact).disabled(store.savingPronoun)
-            let close = Button { store.dismissPronounCard() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44) }
-                .accessibilityLabel("Not now").accessibilityIdentifier("pronounCard.dismiss").foregroundStyle(Theme.textDim)
-            Group {
-                if compact {
-                    HStack(spacing: 6) {
-                        Text("Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
-                            .accessibilityLabel(question).accessibilityIdentifier("pronounCard.title")
-                        Spacer(minLength: 4)
-                        chips
-                        close.padding(.trailing, -10)
-                    }
-                    .padding(.vertical, 8).padding(.leading, 14).padding(.trailing, 4)
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Lull says \"they\" for now. Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+    private struct PronounCardView: View {
+        @Bindable var store: AppStore
+        var compact: Bool = false
+
+        var body: some View {
+            if store.shouldAskPronoun {
+                let question = "Lull says they for now. Which fits?"
+                let chips = PronounChips(selection: Binding(get: { nil }, set: { if let p = $0 { Task { await store.choosePronoun(p) } } }), idPrefix: "pronounCard",
+                                         compact: compact).disabled(store.savingPronoun)
+                let close = Button { store.dismissPronounCard() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44) }
+                    .accessibilityLabel("Not now").accessibilityIdentifier("pronounCard.dismiss").foregroundStyle(Theme.textDim)
+                Group {
+                    if compact {
+                        HStack(spacing: 6) {
+                            Text("Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
                                 .accessibilityLabel(question).accessibilityIdentifier("pronounCard.title")
-                            Spacer()
-                            close
+                            Spacer(minLength: 4)
+                            chips
+                            close.padding(.trailing, -10)
                         }
-                        chips
+                        .padding(.vertical, 8).padding(.leading, 14).padding(.trailing, 4)
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Lull says \"they\" for now. Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                                    .accessibilityLabel(question).accessibilityIdentifier("pronounCard.title")
+                                Spacer()
+                                close
+                            }
+                            chips
+                        }
+                        .padding(14)
                     }
-                    .padding(14)
+                }
+                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+                .accessibilityElement(children: .contain).accessibilityIdentifier("pronounCard")
+            }
+        }
+    }
+
+    private struct ScrollingCardsView: View {
+        @Bindable var store: AppStore
+        @Bindable var billing: BillingManager
+        let now: Date
+        var withPronounCard: Bool = true
+        var withHint: Bool = true
+        @Binding var showPlanPicker: Bool
+
+        @Environment(\.remindersHint) private var hintOverride
+
+        private var hintModel: RemindersHintModel { hintOverride ?? AppEnvironment.shared.remindersHint }
+        private var billingBannerShows: Bool { billing.status?.showBillingGraceBanner == true || billing.status?.showTransitionGraceBanner == true }
+
+        var body: some View {
+            if withPronounCard { PronounCardView(store: store) }
+            if billing.status?.showBillingGraceBanner == true {
+                BillingGraceBanner()
+            }
+            if billing.status?.showTransitionGraceBanner == true {
+                TransitionGraceBanner(until: billing.status?.transitionGraceUntil, now: now,
+                                      isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                    showPlanPicker = true
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
-            .accessibilityElement(children: .contain).accessibilityIdentifier("pronounCard")
+            if billing.isFree {
+                FreeModeHomePill(isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                    showPlanPicker = true
+                }
+            }
+            if let d = store.doctorNotice(on: .home) {
+                DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
+            }
+            if let n = store.planNotice {
+                if n.showsFlag {
+                    Label(n.text(calendar: store.calendar, now: store.now), systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+                } else {
+                    UnloggedSleepLine(notice: n, calendar: store.calendar, now: store.now)
+                }
+            }
+            if let notice = store.babyNotice {
+                // the baby on screen was removed on another phone
+                Button { store.babyNotice = nil } label: {
+                    Label(notice, systemImage: "info.circle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityIdentifier("babyNotice").accessibilityHint("Dismiss")
+            }
+            if let notice = store.openSleepNotice {
+                // LUL-112: a double tap was dropped and another caregiver had started this sleep
+                Button { store.openSleepNotice = nil } label: {
+                    Label(notice, systemImage: "info.circle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityIdentifier("openSleepNotice").accessibilityHint("Dismiss")
+            }
+            if let err = store.lastError {
+                Button { store.lastError = nil } label: {
+                    Label(err, systemImage: "exclamationmark.triangle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityIdentifier("lastError").accessibilityHint("Dismiss")
+            }
+            if withHint { RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) }
         }
     }
 
-    @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool, withPronounCard: Bool = true, withHint: Bool = true) -> some View {
-        if withPronounCard { pronounCard() }
-        if billing.status?.showBillingGraceBanner == true {
-            BillingGraceBanner()
-        }
-        if billing.status?.showTransitionGraceBanner == true {
-            TransitionGraceBanner(until: billing.status?.transitionGraceUntil, now: now,
-                                  isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
-                showPlanPicker = true
-            }
-        }
-        if billing.isFree {
-            FreeModeHomePill(isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
-                showPlanPicker = true
-            }
-        }
-        if let d = store.doctorNotice(on: .home) {
-            DoctorLine(text: d.text) { store.dismissDoctorNotice(on: .home) }
-        }
-        if let n = store.planNotice {
-            if n.showsFlag {
-                Label(n.text(calendar: store.calendar, now: store.now), systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
-            } else {
-                UnloggedSleepLine(notice: n, calendar: store.calendar, now: store.now)
-            }
-        }
-        if let notice = store.babyNotice {
-            // the baby on screen was removed on another phone
-            Button { store.babyNotice = nil } label: {
-                Label(notice, systemImage: "info.circle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).accessibilityIdentifier("babyNotice").accessibilityHint("Dismiss")
-        }
-        if let notice = store.openSleepNotice {
-            // LUL-112: a double tap was dropped and another caregiver had started this sleep
-            Button { store.openSleepNotice = nil } label: {
-                Label(notice, systemImage: "info.circle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).accessibilityIdentifier("openSleepNotice").accessibilityHint("Dismiss")
-        }
-        if let err = store.lastError {
-            Button { store.lastError = nil } label: {
-                Label(err, systemImage: "exclamationmark.triangle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).accessibilityIdentifier("lastError").accessibilityHint("Dismiss")
-        }
-        if withHint { RemindersHintCard(store: store, hint: hintModel, billingBanner: billingBannerShows, freePill: billing.isFree) }
-    }
-
-    /// The reminders hint's model: the app's, or the layout harness's.
-    private var hintModel: RemindersHintModel { hintOverride ?? AppEnvironment.shared.remindersHint }
-    private var billingBannerShows: Bool { billing.status?.showBillingGraceBanner == true || billing.status?.showTransitionGraceBanner == true }
-
-    /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
     /// One quiet line under the status while offline (or the pulls keep failing): no icon, no button. The planning light goes on as it is.
-    @ViewBuilder private var offlineLine: some View {
-        if store.offlineLineShown {
-            Text(OfflineLine.text).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-                .accessibilityIdentifier("offlineLine")
+    private struct OfflineLineView: View {
+        @Bindable var store: AppStore
+
+        var body: some View {
+            if store.offlineLineShown {
+                Text(OfflineLine.text).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    .accessibilityIdentifier("offlineLine")
+            }
+            StaleLineView(store: store)
         }
-        staleLine
     }
 
     /// A stale plan: "Plan not refreshed · Try again" in the same quiet style, Try again asking for a new plan (as pull to refresh does);
     /// "Refreshing the plan…" while it runs; a failure's short note under it.
-    @ViewBuilder private var staleLine: some View {
-        if store.replanning {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Refreshing the plan…").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-            .accessibilityElement(children: .combine).accessibilityIdentifier("staleLine")
-        } else if store.staleLineShown {
-            VStack(alignment: .leading, spacing: 2) {
+    private struct StaleLineView: View {
+        @Bindable var store: AppStore
+
+        var body: some View {
+            if store.replanning {
                 HStack(spacing: 6) {
-                    Text("Plan not refreshed").foregroundStyle(Theme.textDim)
-                    Text("·").foregroundStyle(Theme.textDim).accessibilityHidden(true)
-                    Button("Try again") { Task { await store.retryPlan() } }
-                        .buttonStyle(.plain).foregroundStyle(Theme.accent)
-                        .accessibilityHint("Refreshes the plan").accessibilityIdentifier("staleTryAgain")
+                    ProgressView().controlSize(.mini)
+                    Text("Refreshing the plan…").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
-                if let note = store.staleNote {
-                    Text(note).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("replanNote")
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                .accessibilityElement(children: .combine).accessibilityIdentifier("staleLine")
+            } else if store.staleLineShown {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Plan not refreshed").foregroundStyle(Theme.textDim)
+                        Text("·").foregroundStyle(Theme.textDim).accessibilityHidden(true)
+                        Button("Try again") { Task { await store.retryPlan() } }
+                            .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                            .accessibilityHint("Refreshes the plan").accessibilityIdentifier("staleTryAgain")
+                    }
+                    if let note = store.staleNote {
+                        Text(note).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("replanNote")
+                    }
                 }
+                .font(Theme.ui(13))
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("staleLine")
             }
-            .font(Theme.ui(13))
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-            .accessibilityElement(children: .contain).accessibilityIdentifier("staleLine")
         }
     }
 
-    @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
-        switch store.homeSlot(home: h, now: now) {
-        case .decision:
-            if let d = store.homeDecision(now: now) {
-                DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
-                    if let follow = store.choose($0, in: d) { openDecision(follow) }
-                }
-            }
-        case .bottle(let c):
-            // LUL-81: how the bottle just logged went, in the decision card's place (the big buttons stay: the next feed or a nap may start)
-            BottleFollowUpBanner(card: c, unit: store.volumeUnit, calendar: store.calendar,
-                                 onAnswer: { store.answerBottle(c.event, $0) }, onTookLess: { tookLessFor = c.event })
-        case .question:
-            if let q = store.question {
-                // A new question (or a retry after a failed send) starts with no answers picked.
-                QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
-                    .id("\(q.id)-\(store.answerAttempt)")
-            }
-        case .headline:
-            if let line = store.headlineLine(h, now: now) {
-            let headline = line.text
-            // the planner's own line, when it says more than the headline
-            let detail = HomeModel.statusDetail(statusLine: store.visibleStatusLine, headline: headline, home: h, plan: store.plan, now: now)
-            VStack(alignment: .leading, spacing: 4) {
-                // two lines each; cut, the words open in full
-                StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail, compactHeadline: line.compactText) { statusFull = StatusFull(headline: headline, detail: detail) }
-                nightLine(h, now: now).padding(.top, 6)
-            }
-            .padding(Self.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
-            .layoutProbe("statusCard")
-            }
-        case .none:
-            EmptyView()
-        }
-    }
+    /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
+    private struct PinnedStatusView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        let now: Date
+        @Binding var statusFull: StatusFull?
+        @Binding var tookLessFor: EventDTO?
+        @Binding var nightCard: NightCardItem?
+        let openDecision: (DecisionFollowUp) -> Void
 
-    /// At night, under the status: "Stirred at 1:20 AM" with Back asleep, or "Awake since 4:55 AM. Up for good?" with Up for the day.
-    @ViewBuilder private func nightLine(_ h: HomeModel, now: Date) -> some View {
-        if let s = StirLine.make(events: store.events, now: now, calendar: store.calendar) {
-            NightLine(text: s.text, icon: "waveform", iconTint: Theme.sand, pill: "Back asleep", pillID: "backAsleep") { nightCard = .backAsleep }
-        } else if let up = UpLine.text(h, now: now, calendar: store.calendar) {
-            NightLine(text: up, icon: "moon.stars", iconTint: Theme.textDim, pill: "Up for the day", pillIcon: "sun.max.fill", pillID: "upForTheDay") {
-                nightCard = .upForTheDay
+        var body: some View {
+            switch store.homeSlot(home: h, now: now) {
+            case .decision:
+                if let d = store.homeDecision(now: now) {
+                    DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
+                        if let follow = store.choose($0, in: d) { openDecision(follow) }
+                    }
+                }
+            case .bottle(let c):
+                // LUL-81: how the bottle just logged went, in the decision card's place (the big buttons stay: the next feed or a nap may start)
+                BottleFollowUpBanner(card: c, unit: store.volumeUnit, calendar: store.calendar,
+                                     onAnswer: { store.answerBottle(c.event, $0) }, onTookLess: { tookLessFor = c.event })
+            case .question:
+                if let q = store.question {
+                    // A new question (or a retry after a failed send) starts with no answers picked.
+                    QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers, on: .home) } }
+                        .id("\(q.id)-\(store.answerAttempt)")
+                }
+            case .headline:
+                if let line = store.headlineLine(h, now: now) {
+                    let headline = line.text
+                    // the planner's own line, when it says more than the headline
+                    let detail = HomeModel.statusDetail(statusLine: store.visibleStatusLine, headline: headline, home: h, plan: store.plan, now: now)
+                    VStack(alignment: .leading, spacing: 4) {
+                        // two lines each; cut, the words open in full
+                        StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail, compactHeadline: line.compactText) { statusFull = StatusFull(headline: headline, detail: detail) }
+                        nightLine(h, now: now).padding(.top, 6)
+                    }
+                    .padding(HomeView.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+                    .layoutProbe("statusCard")
+                }
+            case .none:
+                EmptyView()
+            }
+        }
+
+        /// At night, under the status: "Stirred at 1:20 AM" with Back asleep, or "Awake since 4:55 AM. Up for good?" with Up for the day.
+        @ViewBuilder private func nightLine(_ h: HomeModel, now: Date) -> some View {
+            if let s = StirLine.make(events: store.events, now: now, calendar: store.calendar) {
+                NightLine(text: s.text, icon: "waveform", iconTint: Theme.sand, pill: "Back asleep", pillID: "backAsleep") { nightCard = .backAsleep }
+            } else if let up = UpLine.text(h, now: now, calendar: store.calendar) {
+                NightLine(text: up, icon: "moon.stars", iconTint: Theme.textDim, pill: "Up for the day", pillIcon: "sun.max.fill", pillID: "upForTheDay") {
+                    nightCard = .upForTheDay
+                }
             }
         }
     }
 
     /// The two big buttons, hidden while a decision card asks: its choices are the actions then (option A).
-    @ViewBuilder private func buttons(_ h: HomeModel) -> some View {
-        if store.homeDecision(now: store.now) == nil { bigButtons(h) }
-    }
+    private struct BigButtonsView: View {
+        @Bindable var store: AppStore
+        let h: HomeModel
+        @Binding var stirCard: StirCardItem?
+        let openFeed: () -> Void
+        let openAsleep: () -> Void
+        let openAwake: () -> Void
 
-    @ViewBuilder private func bigButtons(_ h: HomeModel) -> some View {
-        let sleepLocked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)   // the lock runs out on its own: draw again then
-        GlassEffectContainer(spacing: 12) {
-            // from the accessibility sizes the two buttons sit one above the other, each as wide as the screen
-            let stack = Theme.stacksRows(dynamicTypeSize)
-            let layout = stack ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                switch h.phase {
-                case .awake:
-                    GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: sleepLocked, id: "btn.asleep") { Haptics.tap(); openAsleep() }
-                    GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
-                case .asleep:
-                    GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
-                    // at night: Night waking, or Up for the day from 90 min before the morning window
-                    GlassActionButton(title: WakeKind.of(h, now: store.now).title, action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") {
-                        Haptics.tap(); openAwake()
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+        var body: some View {
+            if store.homeDecision(now: store.now) == nil {
+                let sleepLocked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)   // the lock runs out on its own: draw again then
+                GlassEffectContainer(spacing: 12) {
+                    // from the accessibility sizes the two buttons sit one above the other, each as wide as the screen
+                    let stack = Theme.stacksRows(dynamicTypeSize)
+                    let layout = stack ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
+                        switch h.phase {
+                        case .awake:
+                            GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: sleepLocked, id: "btn.asleep") { Haptics.tap(); openAsleep() }
+                            GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
+                        case .asleep:
+                            GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
+                            // at night: Night waking, or Up for the day from 90 min before the morning window
+                            GlassActionButton(title: WakeKind.of(h, now: store.now).title, action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") {
+                                Haptics.tap(); openAwake()
+                            }
+                        }
                     }
                 }
             }
