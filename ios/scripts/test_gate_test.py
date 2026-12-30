@@ -1001,6 +1001,7 @@ class MethodSkipTests(unittest.TestCase):
         "Lul186WakeTapUITests/testIPadTheWokeUpRowInTheRightColumnOpensAFormSheetAndSaveAndUndoWork",
         "Lul186WakeTapUITests/testVisualShots",
         "Lul187FeedPrepUITests/testShots",
+        "Lul188HomeResumeUITests/testShots",
         "Lul78EndCardUITests/testPhoneShots",
         "Lul81BottleFollowUpUITests/testPhoneShots",
         "MarginAuditUITests/testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin",
