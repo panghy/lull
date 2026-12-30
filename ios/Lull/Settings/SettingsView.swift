@@ -257,8 +257,6 @@ struct SettingsView: View {
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @Environment(\.inTab) private var inTab
-    @Environment(\.tabActive) private var tabActive
     @Bindable private var store = AppEnvironment.shared.store
     @Bindable private var billing = AppEnvironment.shared.billing
     @State private var showPlanPicker = false
@@ -284,6 +282,7 @@ struct SettingsView: View {
     /// Live Activities on this phone (the switch), and allowed in iOS Settings.
     @State private var liveOn = true
     @State private var liveSystemOn = true
+    @State private var part = SettingsPart.initial
 
     init(api: APIClient, aboutSupport: AboutSupportModel? = nil, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         let m = SettingsModel(api: api)
@@ -293,512 +292,72 @@ struct SettingsView: View {
         self.onSignOut = onSignOut
     }
 
-    /// The same card as onboarding's key step.
-    private var keySheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    StepTitle(title: "Your OpenRouter key", subtitle: "Lull plans with a model you choose, paid from your own OpenRouter account.")
-                    KeyCard(model: model)
-                }.padding(.horizontal, 24).padding(.bottom, 30)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Backdrop())
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showKeyCard = false }.accessibilityIdentifier("keyCardClose") } }
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .presentationDetents([.large])
-    }
-
-    /// The page behind the key row: the key's status, Change key (the card of onboarding's key step) and Debug.
-    private var keyPage: some View {
-        Form {
-            Section {
-                LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
-                if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
-                if let note = model.ownerNote {
-                    // a caregiver: the key is the owner's (#190)
-                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("keyOwnerNote")
-                } else {
-                    // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
-                    Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
-                    Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
-                }
-                if model.canChange, model.hasUnsavedConnectedKey {
-                    HStack {
-                        Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
-                        Spacer()
-                        Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
-                            .accessibilityIdentifier("keyWaitingSave")
-                    }
-                }
-                if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
-            }
-            .settingsCard()
-            Section {
-                NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
-            }
-            .settingsCard()
-        }
-        .scrollContentBackground(.hidden)
-        .background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
-        .navigationTitle("OpenRouter key").navigationBarTitleDisplayMode(.inline)
-    }
-
-    @Environment(\.layoutMode) private var mode
-    @Environment(\.contentWidth) private var contentWidth
-    @Environment(\.headerTop) private var headerTop
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var part = SettingsPart.initial
-    /// Above both headings of the split, so they sit on one line.
-    private var splitTop: CGFloat { SettingsPart.splitTop(headerTop: headerTop) }
-
-    /// One block of the list: the same sections whichever way they are shown. The rows sit on a frosted material (the cards of Home);
-    /// the switches and the segmented control are the system's Liquid Glass.
-    @ViewBuilder private func block(_ b: SettingsPart.Block) -> some View {
-        switch b {
-        case .babies:
-            // Each baby's he, she or they is in its card.
-            BabiesSection(store: store, card: $babyCard, adding: $addingBaby).settingsCard()
-        case .stats:
-            Section {
-                HStack(spacing: 12) {
-                    IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
-                    // one line each at the usual sizes ("Midnight to midnight" wrapped to three); the accessibility sizes may wrap
-                    Text("Day boundary").foregroundStyle(Theme.text)
-                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
-                    Spacer(minLength: 8)
-                    Picker("Day boundary", selection: $statsBoundary) {
-                        ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
-                    .accessibilityIdentifier("stats.boundary")
-                }
-            } header: { SettingsGlass.header("Stats", id: "statsSettings") }
-            footer: {
-                Text(statsBoundary == DayBoundary.wake.rawValue
-                     ? "A day runs from the morning wake-up to the next one, so a night counts for the day before it."
-                     : "A day runs from midnight to midnight; a night is split at midnight.")
-                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-            }
-            .settingsCard()
-            Section {
-                HStack(spacing: 12) {
-                    IconTile(symbol: "drop.fill", tint: Theme.mint)
-                    Text("Volume units").foregroundStyle(Theme.text)
-                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
-                    Spacer(minLength: 8)
-                    Picker("Volume units", selection: Binding(get: { store.volumeUnit }, set: { u in Task { await model.setVolumeUnit(u) } })) {
-                        ForEach(VolumeUnit.allCases, id: \.self) { Text($0.symbol).tag($0) }
-                    }
-                    .pickerStyle(.segmented).frame(maxWidth: 140).labelsHidden()
-                    .disabled(!model.canChange || model.unitBusy)
-                    .accessibilityIdentifier("volumeUnit.picker")
-                }
-            } header: { SettingsGlass.header("Units", id: "unitsSettings") }
-            footer: {
-                if let note = model.unitError ?? model.ownerNote {
-                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("volumeUnit.note")
-                } else {
-                    Text("Bottles are shown and logged in \(store.volumeUnit == .oz ? "fluid ounces" : "millilitres") for everyone in the family.")
-                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-                }
-            }
-            .settingsCard()
-        case .subscription:
-            SubscriptionSection(
-                billing: billing,
-                isOwner: store.isFamilyOwner,
-                ownerName: store.familyOwnerName,
-                onSubscribe: { showPlanPicker = true },
-                onConnectKey: { model.beginKeyCard(); showKeyCard = true },
-                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } },
-                hasSavedKey: model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil,
-                byokBusy: model.byokBusy,
-                byokError: model.byokError,
-                onEnableByok: { Task { if await model.setPreferByok(true) { await afterByokChange() } } },
-                onSwitchBack: { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
-            )
-        case .modelKey:
-            Section {
-                if let s = model.settings {
-                    // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
-                    let modelRow = HStack(spacing: 12) {
-                        IconTile(symbol: "sparkles", tint: Theme.lavender)
-                        LabelValueRow(label: Text("Model").foregroundStyle(Theme.text),
-                                      value: Text(s.model.map { ModelPicker.displayName(for: $0, shortlist: s.shortlist, chosen: model.chosenNames) } ?? "Managed").foregroundStyle(Theme.textDim).oneLine())
-                        if model.canChange { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim) }
-                    }
-                    if model.canChange {
-                        Button { showModelPicker = true } label: { modelRow }.accessibilityIdentifier("modelPicker")
-                    } else {
-                        // a caregiver: read-only (the owner's, #190)
-                        modelRow.accessibilityElement(children: .combine).accessibilityIdentifier("modelReadOnly")
-                    }
-                    if let e = model.modelError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelError") }
-                    if let note = s.modelNote {
-                        Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
-                    }
-                    if model.canChange {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
-                            Picker("Reasoning", selection: Binding(get: { s.reasoning ?? "medium" }, set: { v in Task { await model.setReasoning(v) } })) {
-                                ForEach(["off", "low", "medium", "high"], id: \.self) { Text(SettingsModel.reasoningTitle($0)).tag($0) }
-                            }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
-                        }
-                    } else {
-                        // a caregiver: plain text, like the model row (the owner's, #190)
-                        LabelValueRow(label: Text("How hard it thinks").foregroundStyle(Theme.text),
-                                      value: Text(SettingsModel.reasoningTitle(s.reasoning ?? "medium")).foregroundStyle(Theme.textDim).oneLine())
-                            .accessibilityElement(children: .combine).accessibilityIdentifier("reasoningReadOnly")
-                    }
-                } else if let e = model.error {
-                    Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("settingsLoadError")
-                } else { ProgressView() }
-                // One row for the key: it leads to the page with Change key and Debug.
-                NavigationLink {
-                    keyPage
-                } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "key.fill", tint: Theme.sand)
-                        LabelValueRow(label: Text("OpenRouter key").foregroundStyle(Theme.text).oneLine().layoutPriority(1),
-                                      value: ViewThatFits(in: .horizontal) {
-                                          // the end of the key when there is room, else just "Connected"
-                                          Text(model.keyStatusShort).oneLine()
-                                          Text(model.keyStatusShort.hasPrefix("Connected") ? "Connected" : model.keyStatusShort).oneLine()
-                                      }.foregroundStyle(model.hasUnsavedConnectedKey ? Theme.sand : Theme.textDim))
-                    }
-                }.accessibilityIdentifier("keyRow")
-                if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
-                LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
-                // LUL-7: when the owner's own key fails (no key, no credit, refused), included AI is one tap away (owner only).
-                let hasSavedKey = model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil
-                if SettingsPart.showsModelKeySwitchBack(isOwner: model.canChange, billing: billing.status, hasSavedKey: hasSavedKey,
-                                                        usesSplit: SettingsPart.usesSplit(mode, contentWidth: contentWidth)) {
-                    Button(BillingCopy.switchBackToIncludedAI) {
-                        if hasSavedKey { confirmSwitchBack = true }
-                        else { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
-                    }
-                    .foregroundStyle(Theme.lavender).disabled(model.byokBusy)
-                    .accessibilityIdentifier("modelKey.switchBackToIncludedAI")
-                    if let e = model.byokError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelKey.byokError") }
-                }
-            } header: { SettingsGlass.header("Model & key", id: "modelKey") }
-            footer: {
-                if let note = model.ownerNote {
-                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("ownerNote")
-                }
-            }
-            .settingsCard()
-        case .notifications:
-            Section {
-                switch notificationStatus {
-                case .authorized, .provisional, .ephemeral:
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "bell.fill", tint: Theme.sunset)
-                        Text("Alerts").foregroundStyle(Theme.text); Spacer()
-                        Text("On").foregroundStyle(Theme.textDim)
-                    }.accessibilityElement(children: .combine).accessibilityIdentifier("notificationsOn")
-                case .denied:
-                    Button("Open iOS Settings to allow alerts") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                    }.accessibilityIdentifier("notificationsOpenSettings")
-                case .notDetermined:
-                    Button("Allow notifications") {
-                        Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
-                    }.accessibilityIdentifier("notificationsAllow")
-                default: EmptyView()
-                }
-                // a reminder before each predicted bottle, with the amount to make
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle(isOn: Binding(get: { prepareOn }, set: { on in
-                        prepareOn = on
-                        if on, notificationStatus == .notDetermined {
-                            Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
-                        }
-                        Task {
-                            await AppEnvironment.shared.saveFeedPrepPrefs(enabled: on, leadMin: on ? prepareLead : nil)
-                            syncPrepareStateFromAccount()
-                        }
-                    })) {
-                        HStack(spacing: 12) {
-                            IconTile(symbol: "waterbottle.fill", tint: RingPalette.day.mint)
-                            Text("Remind me to prepare bottles").foregroundStyle(Theme.text)
-                        }
-                    }
-                    .tint(Theme.accent).accessibilityIdentifier("prepare.toggle")
-                    if store.babies.count > 1 {
-                        Text("Covers all your babies.")
-                            .font(.footnote).foregroundStyle(Theme.textDim)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
-                            .accessibilityIdentifier("prepare.allBabiesNote")
-                    }
-                    if let err = family.feedPrepError {
-                        Text(err)
-                            .font(Theme.ui(13)).foregroundStyle(Theme.coral)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
-                            .accessibilityIdentifier("prepare.error")
-                    }
-                }
-                if prepareOn {
-                    Picker("How early", selection: Binding(get: { prepareLead }, set: { v in
-                        prepareLead = v
-                        Task {
-                            await AppEnvironment.shared.saveFeedPrepPrefs(leadMin: v)
-                            syncPrepareStateFromAccount()
-                        }
-                    })) {
-                        ForEach(PrepareReminders.leadOptions, id: \.self) { Text("\($0) min").tag($0) }
-                    }
-                    .foregroundStyle(Theme.text).accessibilityIdentifier("prepare.lead")
-                }
-                // the Lock Screen, Dynamic Island and Watch cards: on by default; off ends them and stops the server's
-                Toggle(isOn: Binding(get: { liveOn }, set: { on in
-                    liveOn = on
-                    Task { await AppEnvironment.shared.liveActivities.setEnabled(on) }
-                })) {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "platter.filled.bottom.iphone", tint: Theme.lavender)
-                        Text("Live Activities").foregroundStyle(Theme.text)
-                    }
-                }
-                .tint(Theme.accent).accessibilityIdentifier("liveActivities.toggle")
-                if liveOn && !liveSystemOn {
-                    HStack(spacing: 12) {
-                        Text("Off in iOS Settings").foregroundStyle(Theme.textDim)
-                        Spacer()
-                        Button("Open Settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        }
-                        .accessibilityIdentifier("liveActivities.openSettings")
-                    }
-                    .accessibilityElement(children: .contain)
-                }
-            } header: { SettingsGlass.header("Notifications", id: "notifications") }
-            .settingsCard()
-        case .caregivers:
-            CaregiversSection(family: family, addCaregiver: { addingCaregiver = true }, leave: { confirmLeave = true })
-        case .account:
-            Section {
-                YourNameRow(family: family)
-                Button { end(deleteAccount: false) } label: { Text("Sign out").foregroundStyle(ending ? Theme.textDim : Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
-                Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
-                if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
-            } header: { SettingsGlass.header("Account", id: "account") } footer: {
-                Text(family.deleteFooter).accessibilityIdentifier("accountFootnote")
-            }
-            .settingsCard()
-        case .about:
-            Section {
-                Link("Privacy Policy", destination: BillingCopy.privacyURL).foregroundStyle(Theme.text)
-                    .accessibilityIdentifier("about.privacy")
-                Link("Terms of Use", destination: BillingCopy.termsURL).foregroundStyle(Theme.text)
-                    .accessibilityIdentifier("about.terms")
-                Link("Support", destination: BillingCopy.supportURL).foregroundStyle(Theme.text)
-                    .accessibilityIdentifier("about.support")
-                Button {
-                    emailSupport()
-                } label: {
-                    Text("Email Support").foregroundStyle(Theme.text)
-                }
-                .accessibilityIdentifier("about.emailSupport")
-                if let notice = aboutSupport.mailUnavailableNotice {
-                    Text(notice)
-                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("about.emailSupportNotice")
-                }
-                Link("Rate Lull on the App Store", destination: BillingCopy.writeReviewURL).foregroundStyle(Theme.text)
-                    .accessibilityIdentifier("about.rateLull")
-                if billing.status?.overrideReason == "founder" && !SettingsPart.showsModelKey(for: billing.status) {
-                    NavigationLink("Debug: last 50 calls") { DebugView(model: model) }
-                        .accessibilityIdentifier("about.founderDebug")
-                }
-                Button {
-                    aboutSupport.copyVersion()
-                } label: {
-                    LabelValueRow(
-                        label: Text("Version").foregroundStyle(Theme.text),
-                        value: Text(aboutSupport.versionCopied ? "Copied" : aboutSupport.versionDisplay)
-                            .foregroundStyle(aboutSupport.versionCopied ? Theme.accent : Theme.textDim)
-                            .monospacedDigit()
-                            .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                    )
-                }
-                .accessibilityIdentifier("about.version")
-                .accessibilityLabel(aboutSupport.versionAccessibilityLabel)
-                .accessibilityValue(aboutSupport.versionCopied ? "Copied" : "")
-                .accessibilityHint("Double-tap to copy")
-            } header: { SettingsGlass.header("About", id: "about") } footer: {
-                Text(BillingCopy.nonMedicalDisclosure)
-                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-                    .accessibilityIdentifier("settings.nonMedicalDisclosure")
-            }
-            .settingsCard()
-        }
-    }
-
-    /// The list of sections, all of them (the iPhone and the iPad's portrait) or the ones of one part (the split's detail).
-    private func form(_ blocks: [SettingsPart.Block]) -> some View {
-        Form {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in block(b) }
-        }
-        .scrollContentBackground(.hidden).accessibilityIdentifier("settingsForm")
-        // the floating bar is over the end of the list (the stack does not pass its inset on): leave room so the last row scrolls clear of it
-        .contentMargins(.bottom, inTab && !mode.usesRail ? 96 : 0, for: .scrollContent)
-    }
-
-    private var sidebar: some View {
-        List {
-            ForEach(SettingsPart.visibleCases(for: billing.status)) { p in
-                Button { part = p } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: p.icon, tint: p.tint)
-                        Text(p.title).foregroundStyle(part == p ? Theme.accent : Theme.text)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
-                            .accessibilityIdentifier("settingsChevron.\(p.id)")
-                    }
-                }
-                .listRowBackground(part == p ? AnyView(Theme.accent.opacity(0.18)) : AnyView(SettingsGlass.card))
-                .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
-        .padding(.trailing, SettingsPart.splitDividerGutter)   // clear of the hairline, whatever margins the system keeps (LUL-17)
-    }
-
-    /// The split's sections list under its heading, on the detail heading's line.
-    private var sidebarColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsGlass.heading("Settings", id: "settingsHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
-            sidebar
-        }
-        .frame(width: CGFloat(SettingsPart.sidebarWidth))
-    }
-
-    /// The detail's heading and form, clear of the hairline on their side too.
-    private func splitDetail(_ blocks: [SettingsPart.Block]) -> some View {
-        VStack(spacing: 0) {
-            SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
-            form(blocks).contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
-        }
-        .padding(.leading, SettingsPart.splitDividerGutter)
-    }
-
-    /// The title and the Done button belong to the stack the list is in.
-    private func titled<V: View>(_ v: V) -> some View {
-        // the stack paints its own opaque background: the backdrop goes on the stack's root (and as the navigation container's background)
-        v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
-            .navigationTitle(SettingsPart.usesSplit(mode, contentWidth: contentWidth) ? "" : "Settings").navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
-            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
-    }
-
     var body: some View {
-        Group {
-            Group {
-                if SettingsPart.usesSplit(mode, contentWidth: contentWidth) {
-                    HStack(spacing: 0) {
-                        sidebarColumn
-                        Rectangle().fill(Theme.line).frame(width: 1)
-                        // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
-                        NavigationStack {
-                            titled(splitDetail(part.blocks).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
-                            // in the tab no empty bar pushes the heading down; a page pushed from here keeps its back bar
-                            .toolbar(inTab ? .hidden : .automatic, for: .navigationBar)
-                        }
-                        .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
-                    }
-                    .padding(.leading, SettingsPart.splitLeadingInset)   // beside the rail, as the single list
-                } else {
-                    NavigationStack { titled(form(SettingsPart.visibleListBlocks(for: billing.status))) }.padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
-                }
-            }
-            .background(Backdrop())
-            .scrollDismissesKeyboard(.interactively)
-            .sheet(isPresented: $showPlanPicker) {
-                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .settings) {
-                    Task { await model.load(); await store.refresh(showPlanning: true) }
-                }
-            }
-            .sheet(isPresented: $showKeyCard) { keySheet.formSheet() }
-            .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)).formSheet() }
-            .sheet(isPresented: $addingBaby) { AddBabySheet(store: store).formSheet() }
-            .sheet(isPresented: $showModelPicker) {
-                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { row in
-                    await model.setModel(row.id, name: row.name)
-                }
-                .formSheet()
-            }
-            .onChange(of: model.keySavedCount) { _, _ in
-                showKeyCard = false
-                Task { await billing.refreshStatus(); await store.refresh(showPlanning: true) }
-            }
-            .sheet(isPresented: $addingCaregiver) { AddCaregiverSheet(family: family, familyBabies: store.babies.compactMap(\.name)).formSheet() }
-            .confirmationDialog(family.leaveConfirmation,
-                                isPresented: $confirmLeave, titleVisibility: .visible) {
-                Button("Leave", role: .destructive) { Task { await leaveFamily() } }.accessibilityIdentifier("confirmLeaveFamily")
-            }
-            .confirmationDialog("Make \(needsOwner?.displayName ?? "someone") an owner first? A family always keeps an owner.",
-                                isPresented: Binding(get: { needsOwner != nil }, set: { if !$0 { needsOwner = nil } }), titleVisibility: .visible) {
-                Button("Make \(needsOwner?.displayName ?? "them") owner") { if let m = needsOwner { Task { await family.makeOwner(m); await leaveFamily() } } }
-                    .accessibilityIdentifier("makeOwnerThenLeave")
-            }
-            .alert(BillingCopy.switchBackAlertTitle, isPresented: $confirmSwitchBack) {
-                Button(BillingCopy.deleteKeyAndSwitchBack, role: .destructive) {
-                    Task { if await model.switchBackToIncludedAI() { await afterByokChange() } }
-                }.accessibilityIdentifier("modelKey.confirmSwitchBack")
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(BillingCopy.switchBackAlertMessage)
-            }
-            .confirmationDialog(family.deleteConfirmation, isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
-            }
-            .confirmationDialog("\(unsynced ?? 0) change(s) have not reached the server yet. Sign out anyway and lose them?",
-                                isPresented: Binding(get: { unsynced != nil }, set: { if !$0 { unsynced = nil } }), titleVisibility: .visible) {
-                Button("Sign out and lose them", role: .destructive) { end(deleteAccount: false, force: true) }.accessibilityIdentifier("confirmSignOutUnsynced")
-            }
-        }
-        .task {
-            syncPrepareStateFromAccount()
-            await billing.refreshStatus()
-            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
-            await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
-        }
-        .onChange(of: family.account) { _, _ in syncPrepareStateFromAccount() }
-        // optional BYOK turned on or off (here or on another phone): Model & key shows or hides
-        .onChange(of: billing.status?.preferByok) { _, _ in
-            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
-            Task { await model.load() }
-        }
-        .onChange(of: billing.status?.tier) { oldTier, newTier in
-            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
-            if oldTier != newTier {
-                Task {
-                    await model.load()
-                    if newTier?.isActive == true { await store.refresh(showPlanning: true) }
-                }
-            }
-        }
-        // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
-        .task(id: model.settings?.model) { await model.resolveModelName() }
-        .onAppear { aboutSupport.dismissTransientNotices(); family.clearFeedPrepError(); syncPrepareStateFromAccount() }
-        // the page stays alive between visits: after a failed load, showing it again tries again
-        .onChange(of: tabActive) { _, active in
-            if active {
-                aboutSupport.dismissTransientNotices()
-                family.clearFeedPrepError()
-                syncPrepareStateFromAccount()
-                Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus(); await family.load() }
-            }
-        }
+        SettingsContentLayout(
+            model: model,
+            aboutSupport: aboutSupport,
+            store: store,
+            billing: billing,
+            family: family,
+            part: $part,
+            statsBoundary: $statsBoundary,
+            babyCard: $babyCard,
+            addingBaby: $addingBaby,
+            addingCaregiver: $addingCaregiver,
+            confirmLeave: $confirmLeave,
+            confirmDelete: $confirmDelete,
+            showPlanPicker: $showPlanPicker,
+            showKeyCard: $showKeyCard,
+            showModelPicker: $showModelPicker,
+            confirmSwitchBack: $confirmSwitchBack,
+            prepareOn: $prepareOn,
+            prepareLead: $prepareLead,
+            liveOn: $liveOn,
+            liveSystemOn: liveSystemOn,
+            notificationStatus: notificationStatus,
+            endError: endError,
+            ending: ending,
+            onDismiss: { dismiss() },
+            onAfterByokChange: { await afterByokChange() },
+            onLoadNotificationStatus: { await loadNotificationStatus() },
+            onSyncPrepareState: { syncPrepareStateFromAccount() },
+            onEnd: { deleteAccount, force in end(deleteAccount: deleteAccount, force: force) },
+            onEmailSupport: { emailSupport() }
+        )
+        .modifier(SettingsSheetsModifier(
+            model: model,
+            store: store,
+            billing: billing,
+            family: family,
+            showPlanPicker: $showPlanPicker,
+            showKeyCard: $showKeyCard,
+            babyCard: $babyCard,
+            addingBaby: $addingBaby,
+            showModelPicker: $showModelPicker,
+            addingCaregiver: $addingCaregiver
+        ))
+        .modifier(SettingsDialogsModifier(
+            model: model,
+            family: family,
+            confirmLeave: $confirmLeave,
+            needsOwner: $needsOwner,
+            confirmSwitchBack: $confirmSwitchBack,
+            confirmDelete: $confirmDelete,
+            unsynced: $unsynced,
+            onLeaveFamily: { await leaveFamily() },
+            onAfterByokChange: { await afterByokChange() },
+            onEnd: { deleteAccount, force in end(deleteAccount: deleteAccount, force: force) }
+        ))
+        .modifier(SettingsObserversModifier(
+            model: model,
+            aboutSupport: aboutSupport,
+            store: store,
+            billing: billing,
+            family: family,
+            part: $part,
+            onSyncPrepareState: { syncPrepareStateFromAccount() },
+            onLoadNotificationStatus: { await loadNotificationStatus() }
+        ))
     }
 
     private func emailSupport() {
@@ -864,6 +423,946 @@ struct SettingsView: View {
             case .unsyncedWrites(let n): unsynced = n
             }
         }
+    }
+}
+
+private struct SettingsContentLayout: View {
+    let model: SettingsModel
+    let aboutSupport: AboutSupportModel
+    let store: AppStore
+    let billing: BillingManager
+    let family: FamilyModel
+    @Binding var part: SettingsPart
+    @Binding var statsBoundary: String
+    @Binding var babyCard: BabyDTO?
+    @Binding var addingBaby: Bool
+    @Binding var addingCaregiver: Bool
+    @Binding var confirmLeave: Bool
+    @Binding var confirmDelete: Bool
+    @Binding var showPlanPicker: Bool
+    @Binding var showKeyCard: Bool
+    @Binding var showModelPicker: Bool
+    @Binding var confirmSwitchBack: Bool
+    @Binding var prepareOn: Bool
+    @Binding var prepareLead: Int
+    @Binding var liveOn: Bool
+    let liveSystemOn: Bool
+    let notificationStatus: UNAuthorizationStatus?
+    let endError: String?
+    let ending: Bool
+    let onDismiss: () -> Void
+    let onAfterByokChange: @MainActor () async -> Void
+    let onLoadNotificationStatus: @MainActor () async -> Void
+    let onSyncPrepareState: () -> Void
+    let onEnd: (_ deleteAccount: Bool, _ force: Bool) -> Void
+    let onEmailSupport: () -> Void
+
+    @Environment(\.inTab) private var inTab
+    @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
+
+    var body: some View {
+        Group {
+            if SettingsPart.usesSplit(mode, contentWidth: contentWidth) {
+                HStack(spacing: 0) {
+                    SettingsSidebarColumn(billing: billing, part: $part)
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                    // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
+                    NavigationStack {
+                        SettingsSplitDetail(
+                            title: part.title,
+                            blocks: part.blocks,
+                            model: model,
+                            aboutSupport: aboutSupport,
+                            store: store,
+                            billing: billing,
+                            family: family,
+                            statsBoundary: $statsBoundary,
+                            babyCard: $babyCard,
+                            addingBaby: $addingBaby,
+                            addingCaregiver: $addingCaregiver,
+                            confirmLeave: $confirmLeave,
+                            confirmDelete: $confirmDelete,
+                            showPlanPicker: $showPlanPicker,
+                            showKeyCard: $showKeyCard,
+                            showModelPicker: $showModelPicker,
+                            confirmSwitchBack: $confirmSwitchBack,
+                            prepareOn: $prepareOn,
+                            prepareLead: $prepareLead,
+                            liveOn: $liveOn,
+                            liveSystemOn: liveSystemOn,
+                            notificationStatus: notificationStatus,
+                            endError: endError,
+                            ending: ending,
+                            onAfterByokChange: onAfterByokChange,
+                            onLoadNotificationStatus: onLoadNotificationStatus,
+                            onSyncPrepareState: onSyncPrepareState,
+                            onEnd: onEnd,
+                            onEmailSupport: onEmailSupport
+                        )
+                        .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(SettingsTitledModifier(onDismiss: onDismiss))
+                        // in the tab no empty bar pushes the heading down; a page pushed from here keeps its back bar
+                        .toolbar(inTab ? .hidden : .automatic, for: .navigationBar)
+                    }
+                    .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
+                }
+                .padding(.leading, SettingsPart.splitLeadingInset)   // beside the rail, as the single list
+            } else {
+                NavigationStack {
+                    SettingsFormView(
+                        blocks: SettingsPart.visibleListBlocks(for: billing.status),
+                        model: model,
+                        aboutSupport: aboutSupport,
+                        store: store,
+                        billing: billing,
+                        family: family,
+                        statsBoundary: $statsBoundary,
+                        babyCard: $babyCard,
+                        addingBaby: $addingBaby,
+                        addingCaregiver: $addingCaregiver,
+                        confirmLeave: $confirmLeave,
+                        confirmDelete: $confirmDelete,
+                        showPlanPicker: $showPlanPicker,
+                        showKeyCard: $showKeyCard,
+                        showModelPicker: $showModelPicker,
+                        confirmSwitchBack: $confirmSwitchBack,
+                        prepareOn: $prepareOn,
+                        prepareLead: $prepareLead,
+                        liveOn: $liveOn,
+                        liveSystemOn: liveSystemOn,
+                        notificationStatus: notificationStatus,
+                        endError: endError,
+                        ending: ending,
+                        onAfterByokChange: onAfterByokChange,
+                        onLoadNotificationStatus: onLoadNotificationStatus,
+                        onSyncPrepareState: onSyncPrepareState,
+                        onEnd: onEnd,
+                        onEmailSupport: onEmailSupport
+                    )
+                    .modifier(SettingsTitledModifier(onDismiss: onDismiss))
+                }
+                .padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
+            }
+        }
+        .background(Backdrop())
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+/// The title and the Done button belong to the stack the list is in.
+private struct SettingsTitledModifier: ViewModifier {
+    let onDismiss: () -> Void
+    @Environment(\.inTab) private var inTab
+    @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
+
+    func body(content: Content) -> some View {
+        // the stack paints its own opaque background: the backdrop goes on the stack's root (and as the navigation container's background)
+        content
+            .background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
+            .navigationTitle(SettingsPart.usesSplit(mode, contentWidth: contentWidth) ? "" : "Settings")
+            .navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { onDismiss() }.accessibilityIdentifier("closeSettings") } } }
+    }
+}
+
+private struct SettingsSidebarRowBackground: View {
+    let selected: Bool
+    var body: some View {
+        if selected {
+            Theme.accent.opacity(0.18)
+        } else {
+            SettingsGlass.card
+        }
+    }
+}
+
+/// The split's sections list under its heading, on the detail heading's line.
+private struct SettingsSidebarColumn: View {
+    let billing: BillingManager
+    @Binding var part: SettingsPart
+    @Environment(\.headerTop) private var headerTop
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGlass.heading("Settings", id: "settingsHeading")
+                .padding(.horizontal, 20)
+                .padding(.top, SettingsPart.splitTop(headerTop: headerTop))
+                .padding(.bottom, 4)
+            List {
+                ForEach(SettingsPart.visibleCases(for: billing.status)) { p in
+                    Button { part = p } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: p.icon, tint: p.tint)
+                            Text(p.title).foregroundStyle(part == p ? Theme.accent : Theme.text)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                                .accessibilityIdentifier("settingsChevron.\(p.id)")
+                        }
+                    }
+                    .listRowBackground(SettingsSidebarRowBackground(selected: part == p))
+                    .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+            .padding(.trailing, SettingsPart.splitDividerGutter)   // clear of the hairline, whatever margins the system keeps (LUL-17)
+        }
+        .frame(width: CGFloat(SettingsPart.sidebarWidth))
+    }
+}
+
+/// The detail's heading and form, clear of the hairline on their side too.
+private struct SettingsSplitDetail: View {
+    let title: String
+    let blocks: [SettingsPart.Block]
+    let model: SettingsModel
+    let aboutSupport: AboutSupportModel
+    let store: AppStore
+    let billing: BillingManager
+    let family: FamilyModel
+    @Binding var statsBoundary: String
+    @Binding var babyCard: BabyDTO?
+    @Binding var addingBaby: Bool
+    @Binding var addingCaregiver: Bool
+    @Binding var confirmLeave: Bool
+    @Binding var confirmDelete: Bool
+    @Binding var showPlanPicker: Bool
+    @Binding var showKeyCard: Bool
+    @Binding var showModelPicker: Bool
+    @Binding var confirmSwitchBack: Bool
+    @Binding var prepareOn: Bool
+    @Binding var prepareLead: Int
+    @Binding var liveOn: Bool
+    let liveSystemOn: Bool
+    let notificationStatus: UNAuthorizationStatus?
+    let endError: String?
+    let ending: Bool
+    let onAfterByokChange: @MainActor () async -> Void
+    let onLoadNotificationStatus: @MainActor () async -> Void
+    let onSyncPrepareState: () -> Void
+    let onEnd: (_ deleteAccount: Bool, _ force: Bool) -> Void
+    let onEmailSupport: () -> Void
+    @Environment(\.headerTop) private var headerTop
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsGlass.heading(title, id: "settingsDetailHeading")
+                .padding(.horizontal, 20)
+                .padding(.top, SettingsPart.splitTop(headerTop: headerTop))
+                .padding(.bottom, 4)
+            SettingsFormView(
+                blocks: blocks,
+                model: model,
+                aboutSupport: aboutSupport,
+                store: store,
+                billing: billing,
+                family: family,
+                statsBoundary: $statsBoundary,
+                babyCard: $babyCard,
+                addingBaby: $addingBaby,
+                addingCaregiver: $addingCaregiver,
+                confirmLeave: $confirmLeave,
+                confirmDelete: $confirmDelete,
+                showPlanPicker: $showPlanPicker,
+                showKeyCard: $showKeyCard,
+                showModelPicker: $showModelPicker,
+                confirmSwitchBack: $confirmSwitchBack,
+                prepareOn: $prepareOn,
+                prepareLead: $prepareLead,
+                liveOn: $liveOn,
+                liveSystemOn: liveSystemOn,
+                notificationStatus: notificationStatus,
+                endError: endError,
+                ending: ending,
+                onAfterByokChange: onAfterByokChange,
+                onLoadNotificationStatus: onLoadNotificationStatus,
+                onSyncPrepareState: onSyncPrepareState,
+                onEnd: onEnd,
+                onEmailSupport: onEmailSupport
+            )
+            .contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+        }
+        .padding(.leading, SettingsPart.splitDividerGutter)
+    }
+}
+
+/// The list of sections, all of them (the iPhone and the iPad's portrait) or the ones of one part (the split's detail).
+private struct SettingsFormView: View {
+    let blocks: [SettingsPart.Block]
+    let model: SettingsModel
+    let aboutSupport: AboutSupportModel
+    let store: AppStore
+    let billing: BillingManager
+    let family: FamilyModel
+    @Binding var statsBoundary: String
+    @Binding var babyCard: BabyDTO?
+    @Binding var addingBaby: Bool
+    @Binding var addingCaregiver: Bool
+    @Binding var confirmLeave: Bool
+    @Binding var confirmDelete: Bool
+    @Binding var showPlanPicker: Bool
+    @Binding var showKeyCard: Bool
+    @Binding var showModelPicker: Bool
+    @Binding var confirmSwitchBack: Bool
+    @Binding var prepareOn: Bool
+    @Binding var prepareLead: Int
+    @Binding var liveOn: Bool
+    let liveSystemOn: Bool
+    let notificationStatus: UNAuthorizationStatus?
+    let endError: String?
+    let ending: Bool
+    let onAfterByokChange: @MainActor () async -> Void
+    let onLoadNotificationStatus: @MainActor () async -> Void
+    let onSyncPrepareState: () -> Void
+    let onEnd: (_ deleteAccount: Bool, _ force: Bool) -> Void
+    let onEmailSupport: () -> Void
+    @Environment(\.inTab) private var inTab
+    @Environment(\.layoutMode) private var mode
+
+    var body: some View {
+        Form {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
+                SettingsBlockView(
+                    block: b,
+                    model: model,
+                    aboutSupport: aboutSupport,
+                    store: store,
+                    billing: billing,
+                    family: family,
+                    statsBoundary: $statsBoundary,
+                    babyCard: $babyCard,
+                    addingBaby: $addingBaby,
+                    addingCaregiver: $addingCaregiver,
+                    confirmLeave: $confirmLeave,
+                    confirmDelete: $confirmDelete,
+                    showPlanPicker: $showPlanPicker,
+                    showKeyCard: $showKeyCard,
+                    showModelPicker: $showModelPicker,
+                    confirmSwitchBack: $confirmSwitchBack,
+                    prepareOn: $prepareOn,
+                    prepareLead: $prepareLead,
+                    liveOn: $liveOn,
+                    liveSystemOn: liveSystemOn,
+                    notificationStatus: notificationStatus,
+                    endError: endError,
+                    ending: ending,
+                    onAfterByokChange: onAfterByokChange,
+                    onLoadNotificationStatus: onLoadNotificationStatus,
+                    onSyncPrepareState: onSyncPrepareState,
+                    onEnd: onEnd,
+                    onEmailSupport: onEmailSupport
+                )
+            }
+        }
+        .scrollContentBackground(.hidden).accessibilityIdentifier("settingsForm")
+        // the floating bar is over the end of the list (the stack does not pass its inset on): leave room so the last row scrolls clear of it
+        .contentMargins(.bottom, inTab && !mode.usesRail ? 96 : 0, for: .scrollContent)
+    }
+}
+
+/// One block of the list: the same sections whichever way they are shown. The rows sit on a frosted material (the cards of Home);
+/// the switches and the segmented control are the system's Liquid Glass.
+private struct SettingsBlockView: View {
+    let block: SettingsPart.Block
+    let model: SettingsModel
+    let aboutSupport: AboutSupportModel
+    let store: AppStore
+    let billing: BillingManager
+    let family: FamilyModel
+    @Binding var statsBoundary: String
+    @Binding var babyCard: BabyDTO?
+    @Binding var addingBaby: Bool
+    @Binding var addingCaregiver: Bool
+    @Binding var confirmLeave: Bool
+    @Binding var confirmDelete: Bool
+    @Binding var showPlanPicker: Bool
+    @Binding var showKeyCard: Bool
+    @Binding var showModelPicker: Bool
+    @Binding var confirmSwitchBack: Bool
+    @Binding var prepareOn: Bool
+    @Binding var prepareLead: Int
+    @Binding var liveOn: Bool
+    let liveSystemOn: Bool
+    let notificationStatus: UNAuthorizationStatus?
+    let endError: String?
+    let ending: Bool
+    let onAfterByokChange: @MainActor () async -> Void
+    let onLoadNotificationStatus: @MainActor () async -> Void
+    let onSyncPrepareState: () -> Void
+    let onEnd: (_ deleteAccount: Bool, _ force: Bool) -> Void
+    let onEmailSupport: () -> Void
+
+    var body: some View {
+        switch block {
+        case .babies:
+            // Each baby's he, she or they is in its card.
+            BabiesSection(store: store, card: $babyCard, adding: $addingBaby).settingsCard()
+        case .stats:
+            SettingsStatsSections(model: model, store: store, statsBoundary: $statsBoundary)
+        case .subscription:
+            SubscriptionSection(
+                billing: billing,
+                isOwner: store.isFamilyOwner,
+                ownerName: store.familyOwnerName,
+                onSubscribe: { showPlanPicker = true },
+                onConnectKey: { model.beginKeyCard(); showKeyCard = true },
+                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } },
+                hasSavedKey: model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil,
+                byokBusy: model.byokBusy,
+                byokError: model.byokError,
+                onEnableByok: { Task { if await model.setPreferByok(true) { await onAfterByokChange() } } },
+                onSwitchBack: { Task { if await model.switchBackToIncludedAI() { await onAfterByokChange() } } }
+            )
+        case .modelKey:
+            SettingsModelKeySection(
+                model: model,
+                billing: billing,
+                showKeyCard: $showKeyCard,
+                showModelPicker: $showModelPicker,
+                confirmSwitchBack: $confirmSwitchBack,
+                onAfterByokChange: onAfterByokChange
+            )
+        case .notifications:
+            SettingsNotificationsSection(
+                store: store,
+                family: family,
+                notificationStatus: notificationStatus,
+                prepareOn: $prepareOn,
+                prepareLead: $prepareLead,
+                liveOn: $liveOn,
+                liveSystemOn: liveSystemOn,
+                onLoadNotificationStatus: onLoadNotificationStatus,
+                onSyncPrepareState: onSyncPrepareState
+            )
+        case .caregivers:
+            CaregiversSection(family: family, addCaregiver: { addingCaregiver = true }, leave: { confirmLeave = true })
+        case .account:
+            SettingsAccountSection(
+                family: family,
+                confirmDelete: $confirmDelete,
+                endError: endError,
+                ending: ending,
+                onEnd: onEnd
+            )
+        case .about:
+            SettingsAboutSection(
+                model: model,
+                aboutSupport: aboutSupport,
+                billing: billing,
+                onEmailSupport: onEmailSupport
+            )
+        }
+    }
+}
+
+private struct SettingsStatsSections: View {
+    let model: SettingsModel
+    let store: AppStore
+    @Binding var statsBoundary: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Section {
+            HStack(spacing: 12) {
+                IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
+                // one line each at the usual sizes ("Midnight to midnight" wrapped to three); the accessibility sizes may wrap
+                Text("Day boundary").foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                Spacer(minLength: 8)
+                Picker("Day boundary", selection: $statsBoundary) {
+                    ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
+                .accessibilityIdentifier("stats.boundary")
+            }
+        } header: { SettingsGlass.header("Stats", id: "statsSettings") }
+        footer: {
+            Text(statsBoundary == DayBoundary.wake.rawValue
+                 ? "A day runs from the morning wake-up to the next one, so a night counts for the day before it."
+                 : "A day runs from midnight to midnight; a night is split at midnight.")
+                .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        }
+        .settingsCard()
+        Section {
+            HStack(spacing: 12) {
+                IconTile(symbol: "drop.fill", tint: Theme.mint)
+                Text("Volume units").foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                Spacer(minLength: 8)
+                Picker("Volume units", selection: Binding(get: { store.volumeUnit }, set: { u in Task { await model.setVolumeUnit(u) } })) {
+                    ForEach(VolumeUnit.allCases, id: \.self) { Text($0.symbol).tag($0) }
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 140).labelsHidden()
+                .disabled(!model.canChange || model.unitBusy)
+                .accessibilityIdentifier("volumeUnit.picker")
+            }
+        } header: { SettingsGlass.header("Units", id: "unitsSettings") }
+        footer: {
+            if let note = model.unitError ?? model.ownerNote {
+                Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("volumeUnit.note")
+            } else {
+                Text("Bottles are shown and logged in \(store.volumeUnit == .oz ? "fluid ounces" : "millilitres") for everyone in the family.")
+                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            }
+        }
+        .settingsCard()
+    }
+}
+
+private struct SettingsModelKeySection: View {
+    let model: SettingsModel
+    let billing: BillingManager
+    @Binding var showKeyCard: Bool
+    @Binding var showModelPicker: Bool
+    @Binding var confirmSwitchBack: Bool
+    let onAfterByokChange: @MainActor () async -> Void
+    @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
+
+    var body: some View {
+        Section {
+            if let s = model.settings {
+                // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
+                let modelRow = HStack(spacing: 12) {
+                    IconTile(symbol: "sparkles", tint: Theme.lavender)
+                    LabelValueRow(label: Text("Model").foregroundStyle(Theme.text),
+                                  value: Text(s.model.map { ModelPicker.displayName(for: $0, shortlist: s.shortlist, chosen: model.chosenNames) } ?? "Managed").foregroundStyle(Theme.textDim).oneLine())
+                    if model.canChange { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim) }
+                }
+                if model.canChange {
+                    Button { showModelPicker = true } label: { modelRow }.accessibilityIdentifier("modelPicker")
+                } else {
+                    // a caregiver: read-only (the owner's, #190)
+                    modelRow.accessibilityElement(children: .combine).accessibilityIdentifier("modelReadOnly")
+                }
+                if let e = model.modelError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelError") }
+                if let note = s.modelNote {
+                    Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
+                }
+                if model.canChange {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
+                        Picker("Reasoning", selection: Binding(get: { s.reasoning ?? "medium" }, set: { v in Task { await model.setReasoning(v) } })) {
+                            ForEach(["off", "low", "medium", "high"], id: \.self) { Text(SettingsModel.reasoningTitle($0)).tag($0) }
+                        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
+                    }
+                } else {
+                    // a caregiver: plain text, like the model row (the owner's, #190)
+                    LabelValueRow(label: Text("How hard it thinks").foregroundStyle(Theme.text),
+                                  value: Text(SettingsModel.reasoningTitle(s.reasoning ?? "medium")).foregroundStyle(Theme.textDim).oneLine())
+                        .accessibilityElement(children: .combine).accessibilityIdentifier("reasoningReadOnly")
+                }
+            } else if let e = model.error {
+                Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("settingsLoadError")
+            } else { ProgressView() }
+            // One row for the key: it leads to the page with Change key and Debug.
+            NavigationLink {
+                SettingsKeyPage(model: model, showKeyCard: $showKeyCard)
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "key.fill", tint: Theme.sand)
+                    LabelValueRow(label: Text("OpenRouter key").foregroundStyle(Theme.text).oneLine().layoutPriority(1),
+                                  value: ViewThatFits(in: .horizontal) {
+                                      // the end of the key when there is room, else just "Connected"
+                                      Text(model.keyStatusShort).oneLine()
+                                      Text(model.keyStatusShort.hasPrefix("Connected") ? "Connected" : model.keyStatusShort).oneLine()
+                                  }.foregroundStyle(model.hasUnsavedConnectedKey ? Theme.sand : Theme.textDim))
+                }
+            }.accessibilityIdentifier("keyRow")
+            if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
+            LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
+            // LUL-7: when the owner's own key fails (no key, no credit, refused), included AI is one tap away (owner only).
+            let hasSavedKey = model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil
+            if SettingsPart.showsModelKeySwitchBack(isOwner: model.canChange, billing: billing.status, hasSavedKey: hasSavedKey,
+                                                    usesSplit: SettingsPart.usesSplit(mode, contentWidth: contentWidth)) {
+                Button(BillingCopy.switchBackToIncludedAI) {
+                    if hasSavedKey { confirmSwitchBack = true }
+                    else { Task { if await model.switchBackToIncludedAI() { await onAfterByokChange() } } }
+                }
+                .foregroundStyle(Theme.lavender).disabled(model.byokBusy)
+                .accessibilityIdentifier("modelKey.switchBackToIncludedAI")
+                if let e = model.byokError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelKey.byokError") }
+            }
+        } header: { SettingsGlass.header("Model & key", id: "modelKey") }
+        footer: {
+            if let note = model.ownerNote {
+                Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("ownerNote")
+            }
+        }
+        .settingsCard()
+    }
+}
+
+private struct SettingsNotificationsSection: View {
+    let store: AppStore
+    let family: FamilyModel
+    let notificationStatus: UNAuthorizationStatus?
+    @Binding var prepareOn: Bool
+    @Binding var prepareLead: Int
+    @Binding var liveOn: Bool
+    let liveSystemOn: Bool
+    let onLoadNotificationStatus: @MainActor () async -> Void
+    let onSyncPrepareState: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Section {
+            switch notificationStatus {
+            case .authorized, .provisional, .ephemeral:
+                HStack(spacing: 12) {
+                    IconTile(symbol: "bell.fill", tint: Theme.sunset)
+                    Text("Alerts").foregroundStyle(Theme.text); Spacer()
+                    Text("On").foregroundStyle(Theme.textDim)
+                }.accessibilityElement(children: .combine).accessibilityIdentifier("notificationsOn")
+            case .denied:
+                Button("Open iOS Settings to allow alerts") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }.accessibilityIdentifier("notificationsOpenSettings")
+            case .notDetermined:
+                Button("Allow notifications") {
+                    Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await onLoadNotificationStatus() }
+                }.accessibilityIdentifier("notificationsAllow")
+            default: EmptyView()
+            }
+            // a reminder before each predicted bottle, with the amount to make
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: Binding(get: { prepareOn }, set: { on in
+                    prepareOn = on
+                    if on, notificationStatus == .notDetermined {
+                        Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await onLoadNotificationStatus() }
+                    }
+                    Task {
+                        await AppEnvironment.shared.saveFeedPrepPrefs(enabled: on, leadMin: on ? prepareLead : nil)
+                        onSyncPrepareState()
+                    }
+                })) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "waterbottle.fill", tint: RingPalette.day.mint)
+                        Text("Remind me to prepare bottles").foregroundStyle(Theme.text)
+                    }
+                }
+                .tint(Theme.accent).accessibilityIdentifier("prepare.toggle")
+                if store.babies.count > 1 {
+                    Text("Covers all your babies.")
+                        .font(.footnote).foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
+                        .accessibilityIdentifier("prepare.allBabiesNote")
+                }
+                if let err = family.feedPrepError {
+                    Text(err)
+                        .font(Theme.ui(13)).foregroundStyle(Theme.coral)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
+                        .accessibilityIdentifier("prepare.error")
+                }
+            }
+            if prepareOn {
+                Picker("How early", selection: Binding(get: { prepareLead }, set: { v in
+                    prepareLead = v
+                    Task {
+                        await AppEnvironment.shared.saveFeedPrepPrefs(leadMin: v)
+                        onSyncPrepareState()
+                    }
+                })) {
+                    ForEach(PrepareReminders.leadOptions, id: \.self) { Text("\($0) min").tag($0) }
+                }
+                .foregroundStyle(Theme.text).accessibilityIdentifier("prepare.lead")
+            }
+            // the Lock Screen, Dynamic Island and Watch cards: on by default; off ends them and stops the server's
+            Toggle(isOn: Binding(get: { liveOn }, set: { on in
+                liveOn = on
+                Task { await AppEnvironment.shared.liveActivities.setEnabled(on) }
+            })) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "platter.filled.bottom.iphone", tint: Theme.lavender)
+                    Text("Live Activities").foregroundStyle(Theme.text)
+                }
+            }
+            .tint(Theme.accent).accessibilityIdentifier("liveActivities.toggle")
+            if liveOn && !liveSystemOn {
+                HStack(spacing: 12) {
+                    Text("Off in iOS Settings").foregroundStyle(Theme.textDim)
+                    Spacer()
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    .accessibilityIdentifier("liveActivities.openSettings")
+                }
+                .accessibilityElement(children: .contain)
+            }
+        } header: { SettingsGlass.header("Notifications", id: "notifications") }
+        .settingsCard()
+    }
+}
+
+private struct SettingsAccountSection: View {
+    let family: FamilyModel
+    @Binding var confirmDelete: Bool
+    let endError: String?
+    let ending: Bool
+    let onEnd: (_ deleteAccount: Bool, _ force: Bool) -> Void
+
+    var body: some View {
+        Section {
+            YourNameRow(family: family)
+            Button { onEnd(false, false) } label: { Text("Sign out").foregroundStyle(ending ? Theme.textDim : Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
+            Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
+            if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
+        } header: { SettingsGlass.header("Account", id: "account") } footer: {
+            Text(family.deleteFooter).accessibilityIdentifier("accountFootnote")
+        }
+        .settingsCard()
+    }
+}
+
+private struct SettingsAboutSection: View {
+    let model: SettingsModel
+    let aboutSupport: AboutSupportModel
+    let billing: BillingManager
+    let onEmailSupport: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Section {
+            Link("Privacy Policy", destination: BillingCopy.privacyURL).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("about.privacy")
+            Link("Terms of Use", destination: BillingCopy.termsURL).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("about.terms")
+            Link("Support", destination: BillingCopy.supportURL).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("about.support")
+            Button {
+                onEmailSupport()
+            } label: {
+                Text("Email Support").foregroundStyle(Theme.text)
+            }
+            .accessibilityIdentifier("about.emailSupport")
+            if let notice = aboutSupport.mailUnavailableNotice {
+                Text(notice)
+                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("about.emailSupportNotice")
+            }
+            Link("Rate Lull on the App Store", destination: BillingCopy.writeReviewURL).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("about.rateLull")
+            if billing.status?.overrideReason == "founder" && !SettingsPart.showsModelKey(for: billing.status) {
+                NavigationLink("Debug: last 50 calls") { DebugView(model: model) }
+                    .accessibilityIdentifier("about.founderDebug")
+            }
+            Button {
+                aboutSupport.copyVersion()
+            } label: {
+                LabelValueRow(
+                    label: Text("Version").foregroundStyle(Theme.text),
+                    value: Text(aboutSupport.versionCopied ? "Copied" : aboutSupport.versionDisplay)
+                        .foregroundStyle(aboutSupport.versionCopied ? Theme.accent : Theme.textDim)
+                        .monospacedDigit()
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                )
+            }
+            .accessibilityIdentifier("about.version")
+            .accessibilityLabel(aboutSupport.versionAccessibilityLabel)
+            .accessibilityValue(aboutSupport.versionCopied ? "Copied" : "")
+            .accessibilityHint("Double-tap to copy")
+        } header: { SettingsGlass.header("About", id: "about") } footer: {
+            Text(BillingCopy.nonMedicalDisclosure)
+                .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                .accessibilityIdentifier("settings.nonMedicalDisclosure")
+        }
+        .settingsCard()
+    }
+}
+
+/// The same card as onboarding's key step.
+private struct SettingsKeySheet: View {
+    let model: SettingsModel
+    @Binding var showKeyCard: Bool
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    StepTitle(title: "Your OpenRouter key", subtitle: "Lull plans with a model you choose, paid from your own OpenRouter account.")
+                    KeyCard(model: model)
+                }.padding(.horizontal, 24).padding(.bottom, 30)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Backdrop())
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showKeyCard = false }.accessibilityIdentifier("keyCardClose") } }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.large])
+    }
+}
+
+/// The page behind the key row: the key's status, Change key (the card of onboarding's key step) and Debug.
+private struct SettingsKeyPage: View {
+    let model: SettingsModel
+    @Binding var showKeyCard: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
+                if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
+                if let note = model.ownerNote {
+                    // a caregiver: the key is the owner's (#190)
+                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("keyOwnerNote")
+                } else {
+                    // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
+                    Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
+                    Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.canChange, model.hasUnsavedConnectedKey {
+                    HStack {
+                        Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
+                        Spacer()
+                        Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
+                            .accessibilityIdentifier("keyWaitingSave")
+                    }
+                }
+                if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
+            }
+            .settingsCard()
+            Section {
+                NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
+            }
+            .settingsCard()
+        }
+        .scrollContentBackground(.hidden)
+        .background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
+        .navigationTitle("OpenRouter key").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SettingsSheetsModifier: ViewModifier {
+    let model: SettingsModel
+    let store: AppStore
+    let billing: BillingManager
+    let family: FamilyModel
+    @Binding var showPlanPicker: Bool
+    @Binding var showKeyCard: Bool
+    @Binding var babyCard: BabyDTO?
+    @Binding var addingBaby: Bool
+    @Binding var showModelPicker: Bool
+    @Binding var addingCaregiver: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showPlanPicker) {
+                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .settings) {
+                    Task { await model.load(); await store.refresh(showPlanning: true) }
+                }
+            }
+            .sheet(isPresented: $showKeyCard) { SettingsKeySheet(model: model, showKeyCard: $showKeyCard).formSheet() }
+            .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)).formSheet() }
+            .sheet(isPresented: $addingBaby) { AddBabySheet(store: store).formSheet() }
+            .sheet(isPresented: $showModelPicker) {
+                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { row in
+                    await model.setModel(row.id, name: row.name)
+                }
+                .formSheet()
+            }
+            .onChange(of: model.keySavedCount) { _, _ in
+                showKeyCard = false
+                Task { await billing.refreshStatus(); await store.refresh(showPlanning: true) }
+            }
+            .sheet(isPresented: $addingCaregiver) { AddCaregiverSheet(family: family, familyBabies: store.babies.compactMap(\.name)).formSheet() }
+    }
+}
+
+private struct SettingsDialogsModifier: ViewModifier {
+    let model: SettingsModel
+    let family: FamilyModel
+    @Binding var confirmLeave: Bool
+    @Binding var needsOwner: MemberDTO?
+    @Binding var confirmSwitchBack: Bool
+    @Binding var confirmDelete: Bool
+    @Binding var unsynced: Int?
+    let onLeaveFamily: @MainActor () async -> Void
+    let onAfterByokChange: @MainActor () async -> Void
+    let onEnd: (_ deleteAccount: Bool, _ force: Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(family.leaveConfirmation,
+                                isPresented: $confirmLeave, titleVisibility: .visible) {
+                Button("Leave", role: .destructive) { Task { await onLeaveFamily() } }.accessibilityIdentifier("confirmLeaveFamily")
+            }
+            .confirmationDialog("Make \(needsOwner?.displayName ?? "someone") an owner first? A family always keeps an owner.",
+                                isPresented: Binding(get: { needsOwner != nil }, set: { if !$0 { needsOwner = nil } }), titleVisibility: .visible) {
+                Button("Make \(needsOwner?.displayName ?? "them") owner") { if let m = needsOwner { Task { await family.makeOwner(m); await onLeaveFamily() } } }
+                    .accessibilityIdentifier("makeOwnerThenLeave")
+            }
+            .alert(BillingCopy.switchBackAlertTitle, isPresented: $confirmSwitchBack) {
+                Button(BillingCopy.deleteKeyAndSwitchBack, role: .destructive) {
+                    Task { if await model.switchBackToIncludedAI() { await onAfterByokChange() } }
+                }.accessibilityIdentifier("modelKey.confirmSwitchBack")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(BillingCopy.switchBackAlertMessage)
+            }
+            .confirmationDialog(family.deleteConfirmation, isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete account", role: .destructive) { onEnd(true, false) }.accessibilityIdentifier("confirmDeleteAccount")
+            }
+            .confirmationDialog("\(unsynced ?? 0) change(s) have not reached the server yet. Sign out anyway and lose them?",
+                                isPresented: Binding(get: { unsynced != nil }, set: { if !$0 { unsynced = nil } }), titleVisibility: .visible) {
+                Button("Sign out and lose them", role: .destructive) { onEnd(false, true) }.accessibilityIdentifier("confirmSignOutUnsynced")
+            }
+    }
+}
+
+private struct SettingsObserversModifier: ViewModifier {
+    let model: SettingsModel
+    let aboutSupport: AboutSupportModel
+    let store: AppStore
+    let billing: BillingManager
+    let family: FamilyModel
+    @Binding var part: SettingsPart
+    let onSyncPrepareState: () -> Void
+    let onLoadNotificationStatus: @MainActor () async -> Void
+    @Environment(\.tabActive) private var tabActive
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                onSyncPrepareState()
+                await billing.refreshStatus()
+                part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+                await model.load(); await onLoadNotificationStatus(); await store.refreshBabies(); await family.load()
+            }
+            .onChange(of: family.account) { _, _ in onSyncPrepareState() }
+            // optional BYOK turned on or off (here or on another phone): Model & key shows or hides
+            .onChange(of: billing.status?.preferByok) { _, _ in
+                part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+                Task { await model.load() }
+            }
+            .onChange(of: billing.status?.tier) { oldTier, newTier in
+                part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+                if oldTier != newTier {
+                    Task {
+                        await model.load()
+                        if newTier?.isActive == true { await store.refresh(showPlanning: true) }
+                    }
+                }
+            }
+            // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
+            .task(id: model.settings?.model) { await model.resolveModelName() }
+            .onAppear { aboutSupport.dismissTransientNotices(); family.clearFeedPrepError(); onSyncPrepareState() }
+            // the page stays alive between visits: after a failed load, showing it again tries again
+            .onChange(of: tabActive) { _, active in
+                if active {
+                    aboutSupport.dismissTransientNotices()
+                    family.clearFeedPrepError()
+                    onSyncPrepareState()
+                    Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await onLoadNotificationStatus(); await family.load() }
+                }
+            }
     }
 }
 
