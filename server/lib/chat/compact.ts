@@ -1,6 +1,6 @@
 /**
- * Keeps the conversation small (spec 5.7 "Context size"): the model sees the last 40 turns
- * word for word, and older turns as a rolling summary made by one extra model call.
+ * Keeps the conversation small (spec 5.7 "Context size", LUL-13 Phase 1b): the model sees the
+ * last 20 turns word for word, and older turns as a rolling summary made by one extra model call.
  */
 import { eq } from "drizzle-orm";
 
@@ -38,14 +38,14 @@ const MAX_INPUT_CHARS = 60_000;
 
 export interface CompactOptions {
   /**
-   * When true (used after slow >= 30 s turns), skip normal >50 compaction and compact only if
-   * the uncompacted history has already exceeded the hard cap (`MAX_UNCOMPACTED_TURNS`, 60).
+   * When true (used after slow >= 30 s turns), skip normal >30 compaction and compact only if
+   * the uncompacted history has already exceeded the hard cap (`MAX_UNCOMPACTED_TURNS`, 40).
    */
   onlyIfOverCap?: boolean;
 }
 
 /**
- * Folds the oldest turns into the summary once more than 50 turns are waiting (or >60 when
+ * Folds the oldest turns into the summary once more than 30 turns are waiting (or >40 when
  * `onlyIfOverCap` is set). Returns true when a summary was saved. A failed call changes
  * nothing; the next turn tries again.
  */

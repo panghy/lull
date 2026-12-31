@@ -9,7 +9,13 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { toolDefinitions, toolsForTurn, supportedTools } from "./registry";
+import {
+  supportedTools,
+  toolDefinitions,
+  toolsForTurn,
+  WIRE_TOOL_DESCRIPTIONS,
+  wireJsonSchemaOf,
+} from "./registry";
 import {
   DECISION_CHOICES,
   FULL_MANIFEST,
@@ -126,8 +132,8 @@ describe("the tool registry", () => {
         type: "function",
         function: {
           name: "reply",
-          description: TOOL_DESCRIPTIONS.reply,
-          parameters: jsonSchemaOf("reply"),
+          description: WIRE_TOOL_DESCRIPTIONS.reply,
+          parameters: wireJsonSchemaOf("reply"),
         },
       },
     ]);

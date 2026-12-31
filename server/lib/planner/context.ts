@@ -20,6 +20,7 @@ import { openQuestion, questionJson, type QuestionRow } from "../questions";
 import type { EventRow } from "../serialize";
 import { pronounForms } from "../pronoun";
 import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../time";
+import type { TurnPurpose } from "../tools/registry";
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
 import { liveDecision } from "./decision-card";
@@ -36,7 +37,6 @@ import {
   estimateBottleVolumeMl,
   formatVolume,
   formatVolumeRange,
-  mlToOz,
 } from "./volume";
 
 /** Events are loaded this far back: enough for yesterday's summary and its night before. */
@@ -197,7 +197,17 @@ export function isPlannerVisibleEvent(row: Pick<EventRow, "type" | "payload">): 
   return !(row.type === "decision" && isFeedPrepDecisionPayload(row.payload));
 }
 
-function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit = "ml") {
+export interface EventForModelOptions {
+  /** On plan turns, omit UUIDs from non-sleep events (keep full sleep IDs and all IDs on chat turns). */
+  omitNonSleepId?: boolean;
+}
+
+function eventForModel(
+  row: EventRow,
+  timeZone: string,
+  volumeUnit: VolumeUnit = "ml",
+  options: EventForModelOptions = {},
+) {
   let payload: Record<string, unknown> = row.payload;
   if (row.type === "decision" && typeof row.payload.choice === "string") {
     payload = { decided: decisionPhrase(row.payload.choice) };
@@ -209,13 +219,10 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
     payload = {
       ...row.payload,
       ...(typeof row.payload.takenMl === "number"
-        ? { takenOz: mlToOz(row.payload.takenMl), taken: formatVolume(row.payload.takenMl, "oz") }
+        ? { taken: formatVolume(row.payload.takenMl, "oz") }
         : {}),
       ...(typeof row.payload.offeredMl === "number"
-        ? {
-            offeredOz: mlToOz(row.payload.offeredMl),
-            offered: formatVolume(row.payload.offeredMl, "oz"),
-          }
+        ? { offered: formatVolume(row.payload.offeredMl, "oz") }
         : {}),
     };
   }
@@ -226,8 +233,9 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
     const { endedBy: _mark, endedByAt: _at, ...rest } = payload;
     payload = rest;
   }
+  const includeId = !(options.omitNonSleepId && row.type !== "sleep");
   return {
-    id: row.id,
+    ...(includeId ? { id: row.id } : {}),
     type: row.type,
     startAt: toLocalIso(row.startAt, timeZone),
     ...(row.endAt ? { endAt: toLocalIso(row.endAt, timeZone) } : {}),
@@ -243,10 +251,57 @@ function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit =
   };
 }
 
+export interface RowsForModelOptions {
+  /** On plan turns, omit `gradient.ladder` on non-open sleep rows while keeping full ladder on open/stirring sleeps. */
+  compactNonOpenLadders?: boolean;
+  /** Currently open sleep event id, if any. */
+  openSleepId?: string | null;
+  /** Start instant of the currently open sleep (fallback match before `sleepEventId` is linked). */
+  openSleepStartAt?: Date | null;
+  /** True when the night is open (bedtime row retains its full ladder). */
+  openNight?: boolean;
+}
+
 /** Plan rows with local times, the way the model writes them. */
-export function rowsForModel(rows: PlanRow[], timeZone: string, volumeUnit: VolumeUnit = "ml") {
+export function rowsForModel(
+  rows: PlanRow[],
+  timeZone: string,
+  volumeUnit: VolumeUnit = "ml",
+  options: RowsForModelOptions = {},
+) {
   const local = (iso: string | undefined) =>
     iso ? toLocalIso(new Date(iso), timeZone) : undefined;
+  const openSleepId = options.openSleepId ?? null;
+  // If an open sleep exists but has not been linked onto a row yet, also preserve the nearest sleep row's ladder.
+  let fallbackOpenRowId: string | null = null;
+  if (
+    options.compactNonOpenLadders &&
+    openSleepId &&
+    options.openSleepStartAt &&
+    !rows.some((r) => r.sleepEventId === openSleepId)
+  ) {
+    const startMs = options.openSleepStartAt.getTime();
+    const nearest = rows
+      .filter((r) => (r.kind === "nap" || r.kind === "bedtime") && !r.sleepEventId)
+      .sort(
+        (a, b) =>
+          Math.abs(Date.parse(a.gradient?.idealDown ?? a.likely) - startMs) -
+          Math.abs(Date.parse(b.gradient?.idealDown ?? b.likely) - startMs),
+      )[0];
+    if (
+      nearest &&
+      Math.abs(Date.parse(nearest.gradient?.idealDown ?? nearest.likely) - startMs) <= 90 * 60_000
+    ) {
+      fallbackOpenRowId = nearest.id;
+    }
+  }
+  const keepLadder = (row: PlanRow): boolean => {
+    if (!options.compactNonOpenLadders) return true;
+    if (openSleepId !== null && row.sleepEventId === openSleepId) return true;
+    if (fallbackOpenRowId !== null && row.id === fallbackOpenRowId) return true;
+    if (options.openNight && row.kind === "bedtime") return true;
+    return false;
+  };
   return rows.map((row) => ({
     ...row,
     earliest: local(row.earliest),
@@ -255,33 +310,34 @@ export function rowsForModel(rows: PlanRow[], timeZone: string, volumeUnit: Volu
     ...(row.hardLimit ? { hardLimit: local(row.hardLimit) } : {}),
     ...(row.dueAt ? { dueAt: local(row.dueAt) } : {}),
     ...(volumeUnit === "oz" && row.volumeMl
-      ? {
-          volumeOz: { min: mlToOz(row.volumeMl.min), max: mlToOz(row.volumeMl.max) },
-          volume: formatVolumeRange(row.volumeMl.min, row.volumeMl.max, "oz"),
-        }
+      ? { volume: formatVolumeRange(row.volumeMl.min, row.volumeMl.max, "oz") }
       : {}),
     ...(row.gradient
       ? {
-          gradient: {
-            ...row.gradient,
-            ...Object.fromEntries(
-              (
-                [
-                  "cueFrom",
-                  "idealDown",
-                  "mustDownBy",
-                  "canWakeFrom",
-                  "shouldWakeBy",
-                  "mustWakeBy",
-                ] as const
-              )
-                .filter((key) => row.gradient![key] !== undefined)
-                .map((key) => [key, local(row.gradient![key])]),
-            ),
-            ...(row.gradient.stirPoints
-              ? { stirPoints: row.gradient.stirPoints.map((point) => local(point)) }
-              : {}),
-          },
+          gradient: (() => {
+            const { ladder, ...restGradient } = row.gradient!;
+            return {
+              ...restGradient,
+              ...Object.fromEntries(
+                (
+                  [
+                    "cueFrom",
+                    "idealDown",
+                    "mustDownBy",
+                    "canWakeFrom",
+                    "shouldWakeBy",
+                    "mustWakeBy",
+                  ] as const
+                )
+                  .filter((key) => row.gradient![key] !== undefined)
+                  .map((key) => [key, local(row.gradient![key])]),
+              ),
+              ...(row.gradient!.stirPoints
+                ? { stirPoints: row.gradient!.stirPoints.map((point) => local(point)) }
+                : {}),
+              ...(keepLadder(row) && ladder !== undefined ? { ladder } : {}),
+            };
+          })(),
         }
       : {}),
   }));
@@ -377,8 +433,17 @@ export function newbornFeedPlanOf(
   });
 }
 
-export function contextForModel(context: PlanningContext): Record<string, unknown> {
+export interface ContextForModelOptions {
+  /** Turn purpose: `"plan"` compacts non-sleep event IDs and non-open sleep ladders; `"chat"` keeps full IDs and ladders. */
+  purpose?: TurnPurpose;
+}
+
+export function contextForModel(
+  context: PlanningContext,
+  options: ContextForModelOptions = {},
+): Record<string, unknown> {
   const { timeZone, now, day } = context;
+  const isPlanTurn = options.purpose === "plan";
   const volumeUnit = context.volumeUnit ?? context.family?.volumeUnit ?? "ml";
   const local = localParts(now, timeZone);
   const dayAgo = now.getTime() - 24 * 3_600_000;
@@ -392,6 +457,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
   const decision = openDecision(context);
   const question = context.question ? questionJson(context.question, now) : undefined;
   const openStir = day.openSleep ? unsettledStirFor(context.events, day.openSleep, now) : undefined;
+  const effectiveNight = context.plan ? publicNight(context.plan.night) : context.night;
+  const openNight = effectiveNight !== null && effectiveNight.endedAt === undefined;
 
   return {
     now: toLocalIso(now, timeZone),
@@ -433,10 +500,6 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
             estimatedVolumeMl: estimatedBottleVolume,
             ...(volumeUnit === "oz"
               ? {
-                  estimatedVolumeOz: {
-                    min: mlToOz(estimatedBottleVolume.min),
-                    max: mlToOz(estimatedBottleVolume.max),
-                  },
                   estimatedVolume: formatVolumeRange(
                     estimatedBottleVolume.min,
                     estimatedBottleVolume.max,
@@ -450,7 +513,7 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     profile: {
       facts: context.facts,
       activeStatuses: context.activeStatuses.map((status) => ({
-        eventId: status.id,
+        ...(isPlanTurn ? {} : { eventId: status.id }),
         kind: status.payload.kind,
         since: toLocalIso(status.startAt, timeZone),
         ...(status.payload.details ? { details: status.payload.details } : {}),
@@ -482,7 +545,7 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
         },
     // What the app shows as the night: see "The night" in the prompt. Before the first plan
     // (LUL-121) there is no plan to say it, so it is the night by the clock rule.
-    night: nightForModel(context.plan ? publicNight(context.plan.night) : context.night, timeZone),
+    night: nightForModel(effectiveNight, timeZone),
     today: {
       ...(day.dayStart ? { morningWake: toLocalIso(day.dayStart, timeZone) } : {}),
       napsSoFar: day.napsToday.length,
@@ -491,12 +554,17 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     yesterday: context.yesterday,
     eventsLast24h: recent
       .filter(isPlannerVisibleEvent)
-      .map((row) => eventForModel(row, timeZone, volumeUnit)),
+      .map((row) => eventForModel(row, timeZone, volumeUnit, { omitNonSleepId: isPlanTurn })),
     currentPlan: context.plan
       ? {
           status: context.plan.status,
           madeAt: toLocalIso(context.plan.createdAt, timeZone),
-          rows: rowsForModel(context.plan.rows as PlanRow[], timeZone, volumeUnit),
+          rows: rowsForModel(context.plan.rows as PlanRow[], timeZone, volumeUnit, {
+            compactNonOpenLadders: isPlanTurn,
+            openSleepId: day.openSleep?.id ?? null,
+            openSleepStartAt: day.openSleep?.startAt ?? null,
+            openNight,
+          }),
         }
       : null,
     ...(decision ? { openDecision: { id: decision.id, text: decision.text } } : {}),

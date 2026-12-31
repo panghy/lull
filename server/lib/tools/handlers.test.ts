@@ -574,13 +574,10 @@ describe("Scenario 7: update_plan and set_sleep_gradient totals integration", ()
     const result = out.result as any;
     expect(result.totals.calendarDay.feeds.bottle).toMatchObject({
       loggedMl: 118,
-      loggedOz: 4,
       loggedVolume: "4 oz",
       plannedMlRange: { min: 618, max: 633 },
-      plannedOzRange: { min: 20.9, max: 21.4 },
       plannedVolume: "20.9–21.4 oz",
       projectedMlRange: { min: 736, max: 751 },
-      projectedOzRange: { min: 24.9, max: 25.4 },
       projectedVolume: "24.9–25.4 oz",
     });
 
@@ -593,7 +590,6 @@ describe("Scenario 7: update_plan and set_sleep_gradient totals integration", ()
     expect(grad.ok).toBe(true);
     if (!grad.ok) return;
     expect((grad.result as any).totals.dayAndNight.feeds.bottle).toMatchObject({
-      loggedOz: 4,
       loggedVolume: "4 oz",
     });
   });
