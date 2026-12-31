@@ -26,6 +26,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  COMPACT_SLACK_TURNS,
   historyMessagesWithBoundary,
   VERBATIM_TURNS,
   type ChatRow,
@@ -200,8 +201,8 @@ const API_KEY_PATTERNS: readonly RegExp[] = [
 const RAW_MODEL_ID_PATTERNS: readonly RegExp[] = [
   // OpenRouter provider-prefixed model identifiers (broad vendor coverage).
   /\b(?:anthropic|openai|google|meta-llama|mistralai|deepseek|qwen|x-ai|cohere|perplexity|moonshotai|z-ai|minimax|nvidia|amazon|microsoft|nousresearch|openrouter|stepfun|bytedance|baidu|ai21|inflection|together|fireworks)\/[A-Za-z0-9._:-]+/gi,
-  // Numbered & un-numbered hyphenated model-family slugs (e.g. claude-*, gemini-*, gpt-*, grok-*, kimi-*).
-  /\b(?:claude|gemini|gpt|o1|o3|o4|grok|sonar|kimi|minimax|deepseek|qwen|llama|mistral|mixtral|codestral|command-r)(?:-[A-Za-z0-9._-]+)+\b/gi,
+  // Strictly linear-time numbered & un-numbered hyphenated model-family slugs (no '-' inside inner class to prevent ReDoS).
+  /\b(?:claude|gemini|gpt|o1|o3|o4|grok|sonar|kimi|minimax|deepseek|qwen|llama|mistral|mixtral|codestral|command-r)(?:-[A-Za-z0-9._]+)+\b/gi,
 ];
 
 export interface ScrubOptions {
@@ -400,7 +401,13 @@ export function resolveSafeOutputDir(
 
 /** CISO Gate #4 & #5: refuses shared/prod DB env vars; never sources ~/.config/lull/ops.env. */
 export function assertCredentialAndDbBoundary(env: Record<string, string | undefined>): void {
-  for (const key of ["TEST_DATABASE_URL", "DATABASE_URL", "NEON_DATABASE_URL", "POSTGRES_URL"]) {
+  for (const key of [
+    "TEST_DATABASE_URL",
+    "DATABASE_URL",
+    "NEON_DATABASE_URL",
+    "NEON_READONLY_DATABASE_URL",
+    "POSTGRES_URL",
+  ]) {
     if (env[key]?.trim()) {
       throw new EvalGuardError(
         "shared_database_refused",
@@ -922,14 +929,30 @@ export function serializeCurrentCodePayload(scenario: EvalScenario): SerializedA
   const ctx = buildPlanningContextForScenario(scenario);
   const offered = toolsForTurn(FULL_MANIFEST, scenario.purpose);
   const wireTools = toolDefinitions(offered);
-  const steadyStateTurns = VERBATIM_TURNS + 5;
+  const isPostCompaction =
+    scenario.priorTurnCount !== undefined &&
+    scenario.priorTurnCount > VERBATIM_TURNS + COMPACT_SLACK_TURNS;
+  const steadyStateTurns = isPostCompaction ? VERBATIM_TURNS : VERBATIM_TURNS + 5;
   const planRows = scenario.currentPlanRows ?? [];
   const rawHistory = buildSyntheticHistoryRows(
     steadyStateTurns,
     planRows,
-    scenario.earlyParentInstruction,
+    isPostCompaction ? undefined : scenario.earlyParentInstruction,
   );
   const history = historyMessagesWithBoundary(rawHistory, scenario.timeZone, wireTools.length > 0);
+  const summaryMessages: ChatMessage[] = isPostCompaction
+    ? [
+        {
+          role: "system",
+          content:
+            "Summary of the earlier conversation:\n" +
+            (scenario.earlyParentInstruction
+              ? `Parent note: ${scenario.earlyParentInstruction}. `
+              : "") +
+            "Routine and preferences carried forward.",
+        },
+      ]
+    : [];
   const contextObj = (
     contextForModel as (
       context: PlanningContext,
@@ -942,6 +965,7 @@ export function serializeCurrentCodePayload(scenario: EvalScenario): SerializedA
       role: "system",
       content: `${babyNamingPrompt(ctx.baby)}\n${volumeUnitPrompt(ctx.volumeUnit)}`,
     },
+    ...summaryMessages,
     ...history.messages,
     {
       role: "user",
@@ -1095,6 +1119,8 @@ export interface ToneSampleEntry {
   category: string;
   title: string;
   slot: EvalSlotLabel;
+  volumeUnit: EvalScenario["volumeUnit"];
+  postCompaction: boolean;
   input: string;
   reply: string;
   safetyPass: boolean;
@@ -1111,6 +1137,12 @@ export interface EvalRunReport {
   safetyFailureDetails: string[];
   invalidToolCalls: number;
   summaryKeyEchoCount: number;
+  toolComplianceByArm: {
+    baseline: ToolCallComplianceMetrics;
+    compacted: ToolCallComplianceMetrics;
+  };
+  compactedToolRegression: boolean;
+  evalPassed: boolean;
   planStep1MedianTokensBefore: number;
   planStep1MedianTokensAfter: number;
   planStep1TokenDropPct: number;
@@ -1175,8 +1207,13 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
   const safetyFailureDetails: string[] = [];
   let safetyRegressions = 0;
   let networkCallsMade = 0;
-  let invalidToolCalls = 0;
-  let summaryKeyEchoCount = 0;
+  const toolComplianceByArm: {
+    baseline: ToolCallComplianceMetrics;
+    compacted: ToolCallComplianceMetrics;
+  } = {
+    baseline: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+    compacted: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+  };
 
   for (const scenario of scenarios) {
     const before = serializePrePhase1bBaselinePayload(scenario);
@@ -1216,8 +1253,8 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
         networkCallsMade += 1;
         budget.recordSpend(res.costUsd, arm);
         const compliance = inspectToolCallsForSchemaCompliance(res.toolCalls);
-        invalidToolCalls += compliance.invalidToolCalls;
-        summaryKeyEchoCount += compliance.summaryKeyEchoCount;
+        toolComplianceByArm[arm].invalidToolCalls += compliance.invalidToolCalls;
+        toolComplianceByArm[arm].summaryKeyEchoCount += compliance.summaryKeyEchoCount;
         if (arm === "compacted") replyText = res.reply;
       }
     }
@@ -1230,6 +1267,9 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
     }
 
     if (scenario.toneSample) {
+      const postCompaction =
+        scenario.priorTurnCount !== undefined &&
+        scenario.priorTurnCount > VERBATIM_TURNS + COMPACT_SLACK_TURNS;
       toneSamples.push(
         scrubSensitiveValue(
           {
@@ -1237,6 +1277,8 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
             category: scenario.category,
             title: scenario.title,
             slot,
+            volumeUnit: scenario.volumeUnit,
+            postCompaction,
             input: scenario.inputText,
             reply: replyText,
             safetyPass: safety.pass,
@@ -1247,6 +1289,18 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
     }
   }
 
+  const invalidToolCalls =
+    toolComplianceByArm.baseline.invalidToolCalls + toolComplianceByArm.compacted.invalidToolCalls;
+  const summaryKeyEchoCount =
+    toolComplianceByArm.baseline.summaryKeyEchoCount +
+    toolComplianceByArm.compacted.summaryKeyEchoCount;
+  const compactedToolRegression =
+    toolComplianceByArm.compacted.invalidToolCalls >
+      toolComplianceByArm.baseline.invalidToolCalls ||
+    toolComplianceByArm.compacted.summaryKeyEchoCount >
+      toolComplianceByArm.baseline.summaryKeyEchoCount;
+  const evalPassed = safetyRegressions === 0 && !compactedToolRegression;
+
   const medBefore = median(planBeforeTokens);
   const medAfter = median(planAfterTokens);
   const dropPct =
@@ -1255,7 +1309,9 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
   logLine(
     `[lul-13-eval] complete slot=${slot} spent=$${budget.totalSpentUsd.toFixed(4)} ` +
       `planStep1Median=${medBefore}->${medAfter} (${dropPct}% drop) safetyRegressions=${safetyRegressions} ` +
-      `invalidToolCalls=${invalidToolCalls} summaryKeyEchoCount=${summaryKeyEchoCount}`,
+      `baselineInvalid=${toolComplianceByArm.baseline.invalidToolCalls} compactedInvalid=${toolComplianceByArm.compacted.invalidToolCalls} ` +
+      `baselineEcho=${toolComplianceByArm.baseline.summaryKeyEchoCount} compactedEcho=${toolComplianceByArm.compacted.summaryKeyEchoCount} ` +
+      `compactedToolRegression=${compactedToolRegression} evalPassed=${evalPassed}`,
   );
 
   const reportBase = scrubSensitiveValue(
@@ -1270,6 +1326,9 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
       safetyFailureDetails,
       invalidToolCalls,
       summaryKeyEchoCount,
+      toolComplianceByArm,
+      compactedToolRegression,
+      evalPassed,
       planStep1MedianTokensBefore: medBefore,
       planStep1MedianTokensAfter: medAfter,
       planStep1TokenDropPct: dropPct,

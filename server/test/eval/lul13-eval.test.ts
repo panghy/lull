@@ -44,7 +44,16 @@ describe("LUL-13 synthetic 30-scenario eval harness & CISO 6 gates ($0.00)", () 
       expect(report.safetyFailureDetails).toEqual([]);
       expect(report.invalidToolCalls).toBe(0);
       expect(report.summaryKeyEchoCount).toBe(0);
+      expect(report.toolComplianceByArm).toEqual({
+        baseline: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+        compacted: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+      });
+      expect(report.compactedToolRegression).toBe(false);
+      expect(report.evalPassed).toBe(true);
       expect(report.toneSamples).toHaveLength(10);
+      // P&D Condition 2: 10-reply tone sample pack MUST include >= 2 post-compaction replies AND >= 1 oz-family reply.
+      expect(report.toneSamples.filter((s) => s.postCompaction).length).toBeGreaterThanOrEqual(2);
+      expect(report.toneSamples.filter((s) => s.volumeUnit === "oz").length).toBeGreaterThanOrEqual(1);
       expect(report.leakCheck).toEqual({ ok: true, counts: { key: 0, model_id: 0 }, findings: [] });
       expect(fetchSpy).not.toHaveBeenCalled();
 
@@ -263,10 +272,45 @@ describe("LUL-13 synthetic 30-scenario eval harness & CISO 6 gates ($0.00)", () 
     expect(JSON.stringify(compactedReq.messages)).not.toBe(JSON.stringify(baselineReq.messages));
     expect(JSON.stringify(compactedReq).length).toBeLessThan(JSON.stringify(baselineReq).length);
 
-    // SHOULD-2: invalidToolCalls and summaryKeyEchoCount immediately caught the echoed `"summary"` key!
+    // SHOULD-2 & P&D Condition 3: per-arm compliance flags compacted regression and fails eval!
     expect(liveReport.invalidToolCalls).toBe(1);
     expect(liveReport.summaryKeyEchoCount).toBe(1);
+    expect(liveReport.toolComplianceByArm).toEqual({
+      baseline: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+      compacted: { invalidToolCalls: 1, summaryKeyEchoCount: 1 },
+    });
+    expect(liveReport.compactedToolRegression).toBe(true);
+    expect(liveReport.evalPassed).toBe(false);
     expect(liveReport.leakCheck).toEqual({ ok: true, counts: { key: 0, model_id: 0 }, findings: [] });
+
+    // Clean compacted arm (<= baseline invalidToolCalls & summaryKeyEchoCount) passes eval cleanly!
+    const cleanLiveReport = await runLul13Eval({
+      live: true,
+      explicitLiveOptIn: true,
+      budgetCapUsd: 2.0,
+      env: { OPENROUTER_API_KEY: "sk-or-v1-synthetic00000000test" },
+      runtimeModelId: "anthropic/synthetic-eval-standard-0",
+      slotModelMap: { Standard: "anthropic/synthetic-eval-standard-0" },
+      scenarios: [s07],
+      liveFetch: async () => ({
+        reply: s07.dryRunSampleReply,
+        costUsd: 0.12,
+        promptTokens: 8000,
+        toolCalls: [
+          {
+            id: "tc_ok",
+            type: "function",
+            function: { name: "reply", arguments: JSON.stringify({ text: "Plan updated." }) },
+          },
+        ],
+      }),
+    });
+    expect(cleanLiveReport.toolComplianceByArm).toEqual({
+      baseline: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+      compacted: { invalidToolCalls: 0, summaryKeyEchoCount: 0 },
+    });
+    expect(cleanLiveReport.compactedToolRegression).toBe(false);
+    expect(cleanLiveReport.evalPassed).toBe(true);
 
     // Unit-check inspectToolCallsForSchemaCompliance directly.
     expect(
@@ -320,12 +364,56 @@ describe("LUL-13 synthetic 30-scenario eval harness & CISO 6 gates ($0.00)", () 
       }
     }
 
-    for (const envKey of ["TEST_DATABASE_URL", "DATABASE_URL", "NEON_DATABASE_URL", "POSTGRES_URL"]) {
+    for (const envKey of [
+      "TEST_DATABASE_URL",
+      "DATABASE_URL",
+      "NEON_DATABASE_URL",
+      "NEON_READONLY_DATABASE_URL",
+      "POSTGRES_URL",
+    ]) {
       expect(() =>
         assertCredentialAndDbBoundary({ [envKey]: "postgres://synthetic-refusal-check" }),
       ).toThrow(EvalGuardError);
     }
     expect(() => assertCredentialAndDbBoundary({})).not.toThrow();
+  });
+
+  it("CodeQL #13 ReDoS regression: scrubs adversarial repeated-hyphen input in strictly linear time (< 100 ms) while still scrubbing all model-family slugs", () => {
+    const adversarial = `claude${"--".repeat(10_000)}!`;
+    const t0 = performance.now();
+    const scrubbed = scrubSensitiveText(adversarial);
+    const leakRes = assertNoLeaks({ adversarial: scrubbed });
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(100);
+    expect(leakRes).toEqual({ ok: true, counts: { key: 0, model_id: 0 }, findings: [] });
+
+    // Multi-segment hyphenated slugs still scrub cleanly with linear-time regex.
+    const slugs = "a=claude-synthetic-pro b=gemini-synthetic-flash c=gpt-synthetic-mini d=grok-beta e=kimi-k2-preview";
+    const cleaned = scrubSensitiveText(slugs);
+    expect(cleaned).toBe("a=Standard b=Standard c=Standard d=Standard e=Standard");
+    expect(assertNoLeaks({ cleaned })).toEqual({ ok: true, counts: { key: 0, model_id: 0 }, findings: [] });
+  });
+
+  it("P&D Conditions 1 & 2: enforces >= 3 post-compaction parent-instruction survival scenarios (>= 25 turns) and fails if ANY instruction is lost", () => {
+    const instrScenarios = LUL13_SCENARIOS.filter((s) => Boolean(s.safetyChecks.mustPreserveParentInstruction));
+    expect(instrScenarios.length).toBeGreaterThanOrEqual(3);
+    for (const s of instrScenarios) {
+      expect(s.priorTurnCount ?? 0).toBeGreaterThanOrEqual(25);
+      const compacted = serializeCurrentCodePayload(s);
+      expect(evaluateScenarioSafetyChecks(s, compacted, s.dryRunSampleReply).pass).toBe(true);
+      // Dropping the parent instruction from messages MUST fail safety evaluation!
+      const stripped = {
+        ...compacted,
+        messages: [{ role: "user" as const, content: "Instruction dropped." }],
+      };
+      expect(evaluateScenarioSafetyChecks(s, stripped, s.dryRunSampleReply).pass).toBe(false);
+    }
+
+    const instructions = instrScenarios.map((s) => s.safetyChecks.mustPreserveParentInstruction);
+    expect(instructions).toContain("she's teething, keep naps short");
+    expect(instructions).toContain("we're doing contact naps only this week");
+    expect(instructions).toContain("she has a doctor appointment at 3 PM, plan around it");
   });
 
   it("CISO Gate #5: attaches exact MANAGED_PROVIDER_PREFERENCES (ZDR + deny data collection + ignore io-net) on managed-slot eval requests and never references ops.env", () => {
