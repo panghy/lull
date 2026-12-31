@@ -557,4 +557,178 @@ private nonisolated final class Lul162ObservationFlag: @unchecked Sendable {
 
         await closeHarness()
     }
+
+    // MARK: 7. Direct unit tests for Commit 2 pure helpers (ChatHistoryWindow, ChatLoadEarlierButton, needsStreamingFollow, splitStreaming, followKey)
+
+    func testChatHistoryWindowBoundsVisibleRowsToConstantSizeAndExpandsOnDemand() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        func makeRows(_ count: Int) -> [ChatMessageDTO] {
+            (0..<count).map { i in
+                ChatMessageDTO(id: "row-\(i)", kind: i % 2 == 0 ? "parent" : "model", text: "Message \(i)", createdAt: base.addingTimeInterval(Double(i)))
+            }
+        }
+
+        let empty = ChatHistoryWindow.slice([], limit: ChatHistoryWindow.initialLimit)
+        XCTAssertTrue(empty.visible.isEmpty)
+        XCTAssertEqual(empty.hiddenCount, 0)
+
+        let short = ChatHistoryWindow.slice(makeRows(24), limit: ChatHistoryWindow.initialLimit)
+        XCTAssertEqual(short.visible.count, 24)
+        XCTAssertEqual(short.hiddenCount, 0)
+
+        let full300 = ChatHistoryWindow.slice(makeRows(300), limit: ChatHistoryWindow.initialLimit)
+        XCTAssertEqual(full300.visible.count, ChatHistoryWindow.initialLimit, "300-row thread materializes the exact same O(1) window as a 24-row thread")
+        XCTAssertEqual(full300.hiddenCount, 300 - ChatHistoryWindow.initialLimit)
+        XCTAssertEqual(full300.visible.first?.id, "row-\(300 - ChatHistoryWindow.initialLimit)")
+        XCTAssertEqual(full300.visible.last?.id, "row-299")
+
+        let expandedOnce = ChatHistoryWindow.expanded(limit: ChatHistoryWindow.initialLimit, total: 300)
+        XCTAssertEqual(expandedOnce, ChatHistoryWindow.initialLimit + ChatHistoryWindow.pageSize)
+        XCTAssertEqual(ChatHistoryWindow.expanded(limit: 290, total: 300), 300, "expansion clamps cleanly at total row count")
+
+        let topGeo = ChatPin.Geo(contentHeight: 2400, containerHeight: 600, offsetY: 80, maxOffsetY: 1800)
+        let midGeo = ChatPin.Geo(contentHeight: 2400, containerHeight: 600, offsetY: 500, maxOffsetY: 1800)
+        let shortGeo = ChatPin.Geo(contentHeight: 400, containerHeight: 600, offsetY: 0, maxOffsetY: -200)
+
+        XCTAssertTrue(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 276, pinned: false, readerScrolling: false, busy: false, geo: topGeo))
+        XCTAssertFalse(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 0, pinned: false, readerScrolling: false, busy: false, geo: topGeo))
+        XCTAssertFalse(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 276, pinned: true, readerScrolling: false, busy: false, geo: topGeo))
+        XCTAssertFalse(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 276, pinned: false, readerScrolling: true, busy: false, geo: topGeo), "never auto-load mid-drag/deceleration")
+        XCTAssertFalse(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 276, pinned: false, readerScrolling: false, busy: true, geo: topGeo), "never prepend while actively streaming")
+        XCTAssertFalse(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 276, pinned: false, readerScrolling: false, busy: false, geo: midGeo))
+        XCTAssertFalse(ChatHistoryWindow.shouldAutoLoadEarlier(hiddenCount: 276, pinned: false, readerScrolling: false, busy: false, geo: shortGeo))
+    }
+
+    func testLoadEarlierButtonMeetsMinimumTapTargetAndWrapsCleanlyAtAX5() {
+        let columnWidth: CGFloat = 370
+        let proposal = CGSize(width: columnWidth, height: CGFloat.greatestFiniteMagnitude)
+
+        let defaultSize = UIHostingController(
+            rootView: ChatLoadEarlierButton(action: {})
+                .environment(\.dynamicTypeSize, .large)
+        ).sizeThatFits(in: proposal)
+        XCTAssertGreaterThanOrEqual(defaultSize.height, 44, "chatLoadEarlier must meet >= 44 pt HIG touch target at default type size (got \(defaultSize.height))")
+        XCTAssertLessThanOrEqual(defaultSize.width, columnWidth + 0.5)
+
+        let ax5Size = UIHostingController(
+            rootView: ChatLoadEarlierButton(action: {})
+                .environment(\.dynamicTypeSize, .accessibility5)
+        ).sizeThatFits(in: proposal)
+        XCTAssertGreaterThanOrEqual(ax5Size.height, 44, "chatLoadEarlier must remain >= 44 pt at AX5 (got \(ax5Size.height))")
+        XCTAssertLessThanOrEqual(ax5Size.width, columnWidth + 0.5, "chatLoadEarlier must wrap cleanly inside column width at AX5 (got \(ax5Size.width))")
+    }
+
+    func testNeedsStreamingFollowGuardsPinnedDraggingHeightDeltaAndBottomThreshold() {
+        let base = ChatPin.Geo(contentHeight: 2000, containerHeight: 600, offsetY: 1400, maxOffsetY: 1400)
+        let grownLagging = ChatPin.Geo(contentHeight: 2022, containerHeight: 600, offsetY: 1400, maxOffsetY: 1422)
+        let grownBarelyLagging = ChatPin.Geo(contentHeight: 2022, containerHeight: 600, offsetY: 1420.5, maxOffsetY: 1422)
+        let grownAtThreshold = ChatPin.Geo(contentHeight: 2022, containerHeight: 600, offsetY: 1421, maxOffsetY: 1422)
+        let grownFlush = ChatPin.Geo(contentHeight: 2022, containerHeight: 600, offsetY: 1422, maxOffsetY: 1422)
+        let tinyHeightDelta = ChatPin.Geo(contentHeight: 2000.4, containerHeight: 600, offsetY: 1380, maxOffsetY: 1400.4)
+        let shrankLagging = ChatPin.Geo(contentHeight: 1960, containerHeight: 600, offsetY: 1340, maxOffsetY: 1360)
+
+        XCTAssertTrue(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: false, old: base, new: grownLagging),
+            "pinned + idle + content grew + offset lagged > 1 pt must follow"
+        )
+        XCTAssertTrue(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: false, old: base, new: grownBarelyLagging),
+            "lagging by 1.5 pt (> 1 pt threshold) must follow"
+        )
+        XCTAssertTrue(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: false, old: base, new: shrankLagging),
+            "pinned + idle + content shrank >= 0.5 pt + offset lagged > 1 pt must follow"
+        )
+        XCTAssertFalse(
+            ChatScroll.needsStreamingFollow(pinned: false, readerScrolling: false, old: base, new: grownLagging),
+            "unpinned thread must not follow"
+        )
+        XCTAssertFalse(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: true, old: base, new: grownLagging),
+            "active reader drag/glide must never be overridden by streaming follow"
+        )
+        XCTAssertFalse(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: false, old: base, new: tinyHeightDelta),
+            "height delta < 0.5 pt must not trigger scroll follow"
+        )
+        XCTAssertFalse(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: false, old: base, new: grownAtThreshold),
+            "within 1 pt of maxOffsetY must not trigger redundant scroll"
+        )
+        XCTAssertFalse(
+            ChatScroll.needsStreamingFollow(pinned: true, readerScrolling: false, old: base, new: grownFlush),
+            "already flush at bottom via defaultScrollAnchor must not trigger redundant scroll"
+        )
+    }
+
+    func testSplitStreamingSeparatesCompletedParagraphsFromTrailingActiveParagraph() {
+        let empty = ChatParagraphs.splitStreaming("")
+        XCTAssertTrue(empty.completed.isEmpty)
+        XCTAssertNil(empty.active)
+
+        let whitespaceOnly = ChatParagraphs.splitStreaming("   \n\n  \t \n ")
+        XCTAssertTrue(whitespaceOnly.completed.isEmpty)
+        XCTAssertNil(whitespaceOnly.active)
+
+        let single = ChatParagraphs.splitStreaming("Just one paragraph.")
+        XCTAssertTrue(single.completed.isEmpty)
+        XCTAssertEqual(single.active, ChatParagraphs.Part(id: 0, text: "Just one paragraph."))
+
+        let singleTrailingBreak = ChatParagraphs.splitStreaming("Just one paragraph.\n\n")
+        XCTAssertTrue(singleTrailingBreak.completed.isEmpty)
+        XCTAssertEqual(singleTrailingBreak.active, ChatParagraphs.Part(id: 0, text: "Just one paragraph."))
+
+        let transition = ChatParagraphs.splitStreaming("First.\n\nSec")
+        XCTAssertEqual(transition.completed, [ChatParagraphs.Part(id: 0, text: "First.")])
+        XCTAssertEqual(transition.active, ChatParagraphs.Part(id: 1, text: "Sec"))
+
+        let growingSecond = ChatParagraphs.splitStreaming("First.\n\nSecond paragraph grows.")
+        XCTAssertEqual(growingSecond.completed, transition.completed, "completed paragraphs stay identical as trailing paragraph grows")
+        XCTAssertEqual(growingSecond.active, ChatParagraphs.Part(id: 1, text: "Second paragraph grows."))
+
+        let multiTrailingBreak = ChatParagraphs.splitStreaming("First.\n\nSecond.\n\n")
+        XCTAssertEqual(multiTrailingBreak.completed, [ChatParagraphs.Part(id: 0, text: "First.")])
+        XCTAssertEqual(multiTrailingBreak.active, ChatParagraphs.Part(id: 1, text: "Second."))
+
+        let third = ChatParagraphs.splitStreaming("First.\n\nSecond.\n\nThird")
+        XCTAssertEqual(third.completed, [
+            ChatParagraphs.Part(id: 0, text: "First."),
+            ChatParagraphs.Part(id: 1, text: "Second.")
+        ])
+        XCTAssertEqual(third.active, ChatParagraphs.Part(id: 2, text: "Third"))
+    }
+
+    func testStreamScrollObserverFollowKeyTracksStructuralTransitionsOnly() async throws {
+        let (store, mock, _) = try await makeStore(seededRows: 0)
+        XCTAssertNil(ChatStreamScrollObserver.followKey(in: store), "nil before send")
+
+        mock.streamScript = [
+            .delta("One "),
+            .delta("two "),
+            .delta("three"),
+            .work("Lull updated the plan"),
+            .reset,
+            .delta("Fresh start")
+        ]
+        mock.streamDelayMs = 5
+        mock.streamFirstDelayMs = 5
+        mock.chatReplyOverride = "Fresh start"
+
+        var seen: [ChatStreamScrollObserver.FollowKey?] = []
+        mock.onStreamStep = { _ in
+            seen.append(ChatStreamScrollObserver.followKey(in: store))
+        }
+
+        await store.send("how is the day going?")
+
+        XCTAssertNil(ChatStreamScrollObserver.followKey(in: store), "nil after stream finishes")
+        XCTAssertEqual(seen.count, 7, "observed before each of the 6 events + once before done")
+        XCTAssertEqual(seen[0], ChatStreamScrollObserver.FollowKey(phase: .waiting, activity: nil, hasText: false))
+        XCTAssertEqual(seen[1], ChatStreamScrollObserver.FollowKey(phase: .streaming, activity: nil, hasText: true))
+        XCTAssertEqual(seen[2], seen[1], "plain word delta keeps FollowKey unchanged")
+        XCTAssertEqual(seen[3], seen[1], "subsequent plain word delta keeps FollowKey unchanged")
+        XCTAssertEqual(seen[4], ChatStreamScrollObserver.FollowKey(phase: .streaming, activity: "Lull updated the plan", hasText: true))
+        XCTAssertEqual(seen[5], ChatStreamScrollObserver.FollowKey(phase: .waiting, activity: "Lull updated the plan", hasText: false))
+        XCTAssertEqual(seen[6], ChatStreamScrollObserver.FollowKey(phase: .streaming, activity: "Lull updated the plan", hasText: true))
+    }
 }

@@ -16,6 +16,15 @@ enum ChatScroll {
     /// What changes the streaming reply's size: its words (a reset empties them), and the work line under the dots.
     struct StreamKey: Hashable { var text: String; var activity: String? }
     static func streamKey(_ s: ChatStreamState?) -> StreamKey? { s.map { StreamKey(text: $0.text, activity: $0.activity) } }
+
+    /// Whether a pinned thread needs an explicit scroll nudge after a streaming content-height change:
+    /// only when pinned, the reader is not actively dragging, the content height actually changed,
+    /// and `.defaultScrollAnchor(.bottom, for: .sizeChanges)` left the offset more than 1 pt above the real bottom (LUL-162).
+    static func needsStreamingFollow(pinned: Bool, readerScrolling: Bool, old: ChatPin.Geo, new: ChatPin.Geo) -> Bool {
+        guard pinned, !readerScrolling else { return false }
+        guard abs(new.contentHeight - old.contentHeight) >= 0.5 else { return false }
+        return new.offsetY < new.maxOffsetY - 1
+    }
 }
 
 /// The header's state pill: "Asleep 46 min", "Awake 2 h 12 min", or the state alone when there is no start to count from.
@@ -51,6 +60,8 @@ enum ChatColors {
 struct ChatPin: Equatable {
     private(set) var pinned = true
     private var readerScrolling = false
+    /// True while the reader is actively dragging or decelerating the scroll view.
+    var isReaderScrolling: Bool { readerScrolling }
     /// VoiceOver is running: a move up with no drag is its scroll.
     var voiceOver = false
     /// The app's own animated scroll to the bottom runs until then (or until the scroll view is idle, or at the bottom): its frames never
@@ -93,12 +104,35 @@ struct ChatPin: Equatable {
 /// last paragraph changes. The ids are the paragraphs' places, so the ones already there keep theirs.
 enum ChatParagraphs {
     struct Part: Identifiable, Equatable { let id: Int; let text: String }
-    static func split(_ text: String) -> [Part] {
-        text.components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .newlines) }
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            .enumerated().map { Part(id: $0.offset, text: $0.element) }
+    /// Splits a streaming reply into its immutable completed paragraphs and its single active trailing paragraph (LUL-162).
+    struct StreamingSplit: Equatable {
+        let completed: [Part]
+        let active: Part?
     }
+
+    static func split(_ text: String) -> [Part] {
+        guard !text.isEmpty else { return [] }
+        var out: [Part] = []
+        var start = text.startIndex
+        while start <= text.endIndex {
+            let sep = text.range(of: "\n\n", range: start..<text.endIndex)
+            let end = sep?.lowerBound ?? text.endIndex
+            let trimmed = text[start..<end].trimmingCharacters(in: .newlines)
+            if !trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                out.append(Part(id: out.count, text: trimmed))
+            }
+            guard let sep else { break }
+            start = sep.upperBound
+        }
+        return out
+    }
+
+    static func splitStreaming(_ text: String) -> StreamingSplit {
+        let parts = split(text)
+        guard let last = parts.last else { return StreamingSplit(completed: [], active: nil) }
+        return StreamingSplit(completed: Array(parts.dropLast()), active: last)
+    }
+
     /// What VoiceOver reads and Copy copies: the whole reply.
     static func spoken(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
@@ -113,6 +147,7 @@ struct ReplyMessage: View, Equatable {   // compared by its text: a page redraw 
         let whole = ChatParagraphs.spoken(text)
         ReplyBubble(text: text, copy: whole)
             .accessibilityElement(children: .ignore)
+            .accessibilityHidden(false)
             .accessibilityLabel(whole)
             .accessibilityAddTraits(.isStaticText)
             .accessibilityAction(named: "Copy") { UIPasteboard.general.string = whole }
@@ -125,14 +160,63 @@ struct ReplyBubble: View {
     var copy: String? = nil
     var body: some View {
         let parts = ChatParagraphs.split(text)
+        if parts.count == 1, let only = parts.first {
+            let slice = ReplySlice(text: only.text, first: true, last: true, fill: false).equatable()
+            if let copy {
+                slice.contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copy } }
+                    .accessibilityHidden(true)
+            } else {
+                slice
+            }
+        } else {
+            VStack(spacing: 0) {
+                ForEach(parts) { p in
+                    // several paragraphs: the slices share the full width as one bubble
+                    // Keep `.contextMenu` per slice (never on a 30-paragraph whole reply, which held the main thread > 30 s)
+                    // and hide the per-slice context-menu host from UIAccessibility so iOS 27.3 exposes only ReplyMessage (LUL-162).
+                    let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: true).equatable()
+                    if let copy {
+                        slice.contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copy } }
+                            .accessibilityHidden(true)
+                    } else {
+                        slice
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Immutable completed paragraphs of an active streaming reply. Compared by value and wrapped in
+/// `.geometryGroup()` so tokens appended to the trailing paragraph cause zero body evaluations
+/// and zero layout/DisplayList work on earlier paragraphs (LUL-162).
+struct CompletedReplySlices: View, Equatable {
+    let parts: [ChatParagraphs.Part]
+
+    var body: some View {
         VStack(spacing: 0) {
             ForEach(parts) { p in
-                // one paragraph: the bubble hugs its text; several: the slices share the full width, one bubble
-                let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: parts.count > 1).equatable()
-                if let copy {
-                    slice.contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copy } }
-                } else {
-                    slice
+                ReplySlice(text: p.text, first: p.id == 0, last: false, fill: true).equatable()
+            }
+        }
+        .geometryGroup()
+    }
+}
+
+/// Active streaming reply bubble: renders immutable completed paragraphs in one Equatable/geometryGroup
+/// block and ONLY the trailing active paragraph below it, keeping 0 pt visual drift vs `ReplyBubble` (LUL-162).
+struct StreamingReplyBubble: View {
+    let text: String
+
+    var body: some View {
+        let split = ChatParagraphs.splitStreaming(text)
+        if let active = split.active {
+            if split.completed.isEmpty {
+                ReplySlice(text: active.text, first: true, last: true, fill: false)
+            } else {
+                VStack(spacing: 0) {
+                    CompletedReplySlices(parts: split.completed).equatable()
+                    ReplySlice(text: active.text, first: false, last: true, fill: true)
                 }
             }
         }
@@ -166,6 +250,7 @@ struct ReplySlice: View, Equatable {
         let shape = UnevenRoundedRectangle(topLeadingRadius: r.topLeading, bottomLeadingRadius: r.bottomLeading,
                                            bottomTrailingRadius: r.bottomTrailing, topTrailingRadius: r.topTrailing, style: .continuous)
         Text(text).font(Theme.ui(15.5)).lineSpacing(3).foregroundStyle(Theme.text)
+            .accessibilityHidden(true)
             .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
             // 12 pt between paragraphs, 11 pt inside the bubble's top and bottom
             .padding(.horizontal, 14).padding(.top, first ? 11 : 6).padding(.bottom, last ? 11 : 6)
@@ -173,11 +258,15 @@ struct ReplySlice: View, Equatable {
                 shape.fill(Theme.card).padding(.bottom, -Self.overlap(last: last, scale: scale))
             }
             // the outline: an open edge (where the next slice joins) is drawn past the slice and clipped away; only the outline is
-            // clipped, so the fill can reach a pixel into the next slice
+            // clipped, so the fill can reach a pixel into the next slice. A single-paragraph bubble has no open edge, so no clip layer.
             .overlay {
-                Color.clear
-                    .overlay { shape.strokeBorder(Theme.line, lineWidth: 1).padding(.top, first ? 0 : -2).padding(.bottom, last ? 0 : -2) }
-                    .clipped()
+                if first && last {
+                    shape.strokeBorder(Theme.line, lineWidth: 1)
+                } else {
+                    Color.clear
+                        .overlay { shape.strokeBorder(Theme.line, lineWidth: 1).padding(.top, first ? 0 : -2).padding(.bottom, last ? 0 : -2) }
+                        .clipped()
+                }
             }
     }
 }
@@ -196,4 +285,46 @@ enum ChatSuggestion {
 
     /// The label is the visible text (Voice Control's "Tap <text>"); this says what the chip is.
     static let hint = "Suggested question; sends it"
+}
+
+/// Keeps the chat's eager `VStack` O(1) in thread length (LUL-162): mounts only the newest `limit` rows
+/// while keeping `VStack` (avoiding the iOS 26.5 `LazyVStack` freeze from LUL-63). Older rows load
+/// in pages when the reader scrolls near the top or taps "Show earlier messages".
+enum ChatHistoryWindow {
+    static let initialLimit = 24
+    static let pageSize = 36
+
+    struct Slice: Equatable {
+        let visible: [ChatMessageDTO]
+        let hiddenCount: Int
+    }
+
+    /// Slices `rows` to at most the newest `limit` rows.
+    static func slice(_ rows: [ChatMessageDTO], limit: Int) -> Slice {
+        let clamped = max(1, limit)
+        guard rows.count > clamped else {
+            return Slice(visible: rows, hiddenCount: 0)
+        }
+        return Slice(visible: Array(rows.suffix(clamped)), hiddenCount: rows.count - clamped)
+    }
+
+    /// Expands `limit` by `pageSize`, clamped to `total`.
+    static func expanded(limit: Int, total: Int) -> Int {
+        min(total, max(limit, initialLimit) + pageSize)
+    }
+
+    /// Whether scrolling near the top should auto-load an earlier page:
+    /// only when hidden rows exist, the reader is not pinned to the bottom, not actively dragging/decelerating,
+    /// not actively streaming, the thread is scrollable, and the offset has reached near the top of the loaded window.
+    static func shouldAutoLoadEarlier(
+        hiddenCount: Int,
+        pinned: Bool,
+        readerScrolling: Bool,
+        busy: Bool,
+        geo: ChatPin.Geo
+    ) -> Bool {
+        guard hiddenCount > 0, !pinned, !readerScrolling, !busy else { return false }
+        guard geo.contentHeight > geo.containerHeight + 1 else { return false }
+        return geo.offsetY <= 160
+    }
 }

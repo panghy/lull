@@ -12,7 +12,6 @@ struct ChatView: View {
     @Environment(\.tabActive) private var tabActive
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
-    private var input: String { get { store.chatInput } nonmutating set { store.chatInput = newValue } }
     /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
     @State private var answeredHere: Set<String> = []
     @FocusState private var focused: Bool
@@ -30,6 +29,8 @@ struct ChatView: View {
     @State private var sendGate = ChatComposer.SendGate()
     /// UI tests only (LULL_MOCK=1 and LULL_CHAT_REDRAW_MS): the page redraws this often, as it can on a busy phone (LUL-62).
     @State private var redrawTick = 0
+    /// How many newest collapsed rows are currently materialized in the eager `VStack` (LUL-162).
+    @State private var historyLimit = ChatHistoryWindow.initialLimit
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
     static func collapsed(_ msgs: [ChatMessageDTO]) -> [ChatMessageDTO] {
@@ -47,9 +48,10 @@ struct ChatView: View {
     var body: some View {
         let _ = redrawTick
         let rows = Self.collapsed(store.chat)
+        let window = ChatHistoryWindow.slice(rows, limit: historyLimit)
         let history = ChatHistoryList.make(
             store: store,
-            rows: rows,
+            rows: window.visible,
             answeredHere: answeredHere,
             isFree: billing.isFree,
             onUndo: { store.undo($0) },
@@ -57,13 +59,17 @@ struct ChatView: View {
                 answeredHere.insert("\(q.id)-\(store.answerAttempt)")
                 Task { await store.answer(q, answers: a, on: .chat) }
             },
-            onRetry: { id in Task { await store.retryChat(failureID: id) } }
+            onRetry: { id in
+                resetHistoryWindow()
+                Task { await store.retryChat(failureID: id) }
+            }
         )
         VStack(spacing: 0) {
             header
             ChatScrollArea(
                 store: store,
                 history: history,
+                hiddenCount: window.hiddenCount,
                 scrollKey: ChatScroll.key(rows, busy: store.chatBusy),
                 lastRowIsParent: rows.last?.kind == "parent",
                 focused: focused,
@@ -75,6 +81,9 @@ struct ChatView: View {
                 onUserScroll: {
                     ChatTrace.shared.mark("scroll")
                     hold.end()
+                },
+                onLoadEarlier: {
+                    historyLimit = ChatHistoryWindow.expanded(limit: historyLimit, total: rows.count)
                 }
             )
             if billing.isFree {
@@ -82,9 +91,18 @@ struct ChatView: View {
                     showPlanPicker = true
                 }
             } else {
-                chips
-                inputBar
+                ChatComposerArea(
+                    store: store,
+                    focused: $focused,
+                    returnGate: $returnGate,
+                    hold: $hold,
+                    sendGate: $sendGate,
+                    onLocalSend: resetHistoryWindow
+                )
             }
+        }
+        .onChange(of: store.currentEpoch) { _, _ in
+            historyLimit = ChatHistoryWindow.initialLimit
         }
         .onChange(of: store.replyAnnouncement) { _, a in
             // said once, when the reply is complete
@@ -130,7 +148,7 @@ struct ChatView: View {
         // a message started elsewhere ("Ask about this nap" on Home): in the field to edit and send, never sent by itself
         .task(id: store.chatDraft) {
             guard let d = store.chatDraft else { return }
-            input = d; store.chatDraft = nil; focused = true
+            store.chatInput = d; store.chatDraft = nil; focused = true
         }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
         .onChange(of: tabActive) { _, active in
@@ -230,12 +248,46 @@ struct ChatView: View {
         UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6, bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20, style: .continuous)
     }
 
+    /// Resets an expanded history window back to the O(1) initial window on local send or retry (LUL-162).
+    private func resetHistoryWindow() {
+        if historyLimit != ChatHistoryWindow.initialLimit {
+            historyLimit = ChatHistoryWindow.initialLimit
+        }
+    }
+
+    /// The field's height with one line, and the send button's: they match, the button at the bottom as the field grows (as Messages).
+    static let fieldHeight: CGFloat = 52
+}
+
+/// Owns the suggestion chip and composer bar so keystrokes in `store.chatInput` invalidate only this view,
+/// never `ChatView.body` or the 300-row history inputs (LUL-162).
+private struct ChatComposerArea: View {
+    @Bindable var store: AppStore
+    var focused: FocusState<Bool>.Binding
+    @Binding var returnGate: ChatComposer.ReturnGate
+    @Binding var hold: ChatComposer.FocusHold
+    @Binding var sendGate: ChatComposer.SendGate
+    let onLocalSend: () -> Void
+
+    private var input: String { get { store.chatInput } nonmutating set { store.chatInput = newValue } }
+    private var canSend: Bool { ChatComposer.canSend(input, busy: store.chatBusy || !sendGate.open) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            chips
+            inputBar
+        }
+    }
+
     /// One suggested follow-up from the server (or "What can you do?"): a tap sends it. Hidden while a reply streams and while the
     /// composer has text; the row keeps its height, so the thread does not jump as the chip comes and goes.
     private var chips: some View {
         HStack(spacing: 8) {
             if let s = ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy || !sendGate.open, input: input) {
-                Button { Task { await store.send(s) } } label: { Text(s).lineLimit(1).truncationMode(.tail).suggestion() }
+                Button {
+                    onLocalSend()
+                    Task { await store.send(s) }
+                } label: { Text(s).lineLimit(1).truncationMode(.tail).suggestion() }
                     .accessibilityHint(ChatSuggestion.hint).accessibilityIdentifier("chatSuggestion")
             } else {
                 // a hidden chip keeps the row's height at every text size
@@ -245,11 +297,6 @@ struct ChatView: View {
         }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
     }
 
-    private var canSend: Bool { ChatComposer.canSend(input, busy: store.chatBusy || !sendGate.open) }
-
-    /// The field's height with one line, and the send button's: they match, the button at the bottom as the field grows (as Messages).
-    static let fieldHeight: CGFloat = 52
-
     /// The input is glass: the field in a glass capsule, Send a tinted glass circle as tall as the one-line field.
     /// The keyboard's return key reads Send and sends; on a hardware keyboard Return sends and Shift+Return adds a line.
     private var inputBar: some View {
@@ -257,7 +304,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Message", text: $store.chatInput, prompt: Text("Ask about sleep, feeds…").foregroundStyle(.secondary), axis: .vertical)
-                        .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(ChatColors.action)
+                        .lineLimit(1...4).focused(focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(ChatColors.action)
                         .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send)
                         // a hardware keyboard: Return sends, Shift+Return lets the line through
                         // (an input method composing: Return confirms its text and is left to the text view)
@@ -275,14 +322,14 @@ struct ChatView: View {
                             if let text = returnGate.change(old: old, new: new) { input = text; send() }
                         }
                 }
-                .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: Self.fieldHeight)
+                .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: ChatView.fieldHeight)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
                 .accessibilityElement(children: .contain).accessibilityIdentifier("chatField")
                 Button(action: send) {
                     // on: the sun-yellow glass with a dark arrow; off (nothing to send, or a reply coming): no glass, a faint circle and a light
                     // arrow at 32% (the dark one would vanish on the dark sky)
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(canSend ? ChatColors.onSend : Theme.text)
-                        .frame(width: Self.fieldHeight, height: Self.fieldHeight)
+                        .frame(width: ChatView.fieldHeight, height: ChatView.fieldHeight)
                         .contentShape(Circle())   // the whole circle is the target (52 pt, over the 44 pt minimum)
                 }
                 .buttonStyle(.plain)
@@ -297,6 +344,7 @@ struct ChatView: View {
     /// Sends and keeps the keyboard up (as Messages): scrolling the conversation is what puts it away.
     private func send() {
         guard canSend, sendGate.start(epoch: store.currentEpoch) else { return }
+        onLocalSend()
         let t = input; input = ""
         ChatTrace.shared.mark("send")
         #if DEBUG
@@ -305,7 +353,7 @@ struct ChatView: View {
         #endif
         // if the send itself takes the focus (until the frame after it), it comes back once (see hold), so the keyboard stays up
         hold.start(at: Date())
-        focused = true
+        focused.wrappedValue = true
         // LUL-60: the empty box reaches the screen first. The new bubble and the thread's layout take a few frames' work; started in
         // the same turn (as the keyboard's Send does, from inside the text view's change), they held the sent text on screen ~200 ms.
         // A switch to another baby in that frame drops the message rather than send it to that baby.
@@ -324,8 +372,10 @@ struct ChatView: View {
 }
 
 /// The chat thread's saved rows, isolated from `store.chatStream` and compared by value: streaming tokens never invalidate these rows,
-/// and redraws of `ChatView` or `ChatScrollArea` skip the `ForEach` whenever history inputs are unchanged (LUL-95).
+/// and redraws of `ChatView` or `ChatScrollArea` skip the `ForEach` whenever history inputs are unchanged (LUL-95, LUL-162).
 struct ChatHistoryList: View, Equatable {
+    static let chunkSize = 24
+
     let rows: [ChatMessageDTO]
     let retries: [String: String]
     let account: AccountDTO?
@@ -375,11 +425,112 @@ struct ChatHistoryList: View, Equatable {
             Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                 .multilineTextAlignment(.center).padding(.top, 40)
         } else {
-            // Single VStack subview inside the outer thread stack so the outer layout caches all history rows as one box while streaming.
+            let chunks = Self.makeChunks(
+                rows: rows,
+                retries: retries,
+                account: account,
+                answeredHere: answeredHere,
+                answerAttempt: answerAttempt,
+                isFree: isFree,
+                retryDisabled: retryDisabled,
+                onUndo: onUndo,
+                onAnswer: onAnswer,
+                onRetry: onRetry
+            )
+            // Single geometry-grouped VStack of immutable chunks so SwiftUI DisplayList skips all finished rows in O(1)
+            // while streaming, and appends only re-diff the trailing chunk (LUL-95, LUL-162).
             VStack(spacing: 10) {
-                ForEach(rows) { m in row(m, retry: retries[m.id]).id(m.id) }
+                ForEach(chunks) { chunk in
+                    chunk.equatable()
+                }
             }
+            .geometryGroup()
         }
+    }
+
+    private static func makeChunks(
+        rows: [ChatMessageDTO],
+        retries: [String: String],
+        account: AccountDTO?,
+        answeredHere: Set<String>,
+        answerAttempt: Int,
+        isFree: Bool,
+        retryDisabled: Bool,
+        onUndo: @escaping (ChatMessageDTO) -> Void,
+        onAnswer: @escaping (QuestionDTO, [QuestionAnswer]) -> Void,
+        onRetry: @escaping (String) -> Void
+    ) -> [ChatHistoryChunk] {
+        var chunks: [ChatHistoryChunk] = []
+        chunks.reserveCapacity((rows.count + chunkSize - 1) / chunkSize)
+        var start = 0
+        while start < rows.count {
+            let end = min(start + chunkSize, rows.count)
+            let slice = Array(rows[start..<end])
+            var chunkRetries: [String: String] = [:]
+            if !retries.isEmpty {
+                for m in slice {
+                    if let r = retries[m.id] { chunkRetries[m.id] = r }
+                }
+            }
+            var hasQuestion = false
+            var answeredQuestionIDs: Set<String> = []
+            for m in slice where m.kind == "question" {
+                hasQuestion = true
+                if ChatQuestionLayout.isAnswered(m, chat: rows, answeredHere: answeredHere, attempt: answerAttempt) {
+                    answeredQuestionIDs.insert(m.id)
+                }
+            }
+            chunks.append(ChatHistoryChunk(
+                id: chunks.count,
+                rows: slice,
+                retries: chunkRetries,
+                account: account,
+                answeredQuestionIDs: answeredQuestionIDs,
+                hasQuestion: hasQuestion,
+                answerAttempt: answerAttempt,
+                isFree: isFree,
+                retryDisabled: retryDisabled,
+                onUndo: onUndo,
+                onAnswer: onAnswer,
+                onRetry: onRetry
+            ))
+            start = end
+        }
+        return chunks
+    }
+}
+
+/// One immutable page of up to `ChatHistoryList.chunkSize` finished rows: earlier pages stay equal across
+/// new sends and replies, and `.geometryGroup()` isolates each page in SwiftUI's DisplayList (LUL-162).
+private struct ChatHistoryChunk: View, Identifiable, Equatable {
+    let id: Int
+    let rows: [ChatMessageDTO]
+    let retries: [String: String]
+    let account: AccountDTO?
+    let answeredQuestionIDs: Set<String>
+    let hasQuestion: Bool
+    let answerAttempt: Int
+    let isFree: Bool
+    let retryDisabled: Bool
+    let onUndo: (ChatMessageDTO) -> Void
+    let onAnswer: (QuestionDTO, [QuestionAnswer]) -> Void
+    let onRetry: (String) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id
+            && lhs.rows == rhs.rows
+            && lhs.retries == rhs.retries
+            && lhs.account == rhs.account
+            && lhs.answeredQuestionIDs == rhs.answeredQuestionIDs
+            && (!lhs.hasQuestion || lhs.answerAttempt == rhs.answerAttempt)
+            && (lhs.retries.isEmpty || (lhs.isFree == rhs.isFree && lhs.retryDisabled == rhs.retryDisabled))
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(rows) { m in row(m, retry: retries[m.id]) }
+        }
+        .geometryGroup()
     }
 
     /// `retry`: the latest failed reply, recent and with no reply after it: Retry under it, sending this message again.
@@ -407,7 +558,7 @@ struct ChatHistoryList: View, Equatable {
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
             .accessibilityElement(children: .contain).accessibilityIdentifier("receipt")
         case "question":
-            let answered = ChatQuestionLayout.isAnswered(m, chat: rows, answeredHere: answeredHere, attempt: answerAttempt)
+            let answered = answeredQuestionIDs.contains(m.id)
             VStack(alignment: .leading, spacing: 8) {
                 if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15.5)).lineSpacing(3).accessibilityIdentifier("chatQuestionText") }
                 if let q = m.question { ChatQuestion(question: q, answered: answered) { a in onAnswer(q, a) }.id("\(q.id)-\(answerAttempt)") }
@@ -436,74 +587,166 @@ struct ChatHistoryList: View, Equatable {
     }
 }
 
-/// Owns the chat `ScrollView`, its pin state, and its scroll position so streaming autoscroll never invalidates `ChatView` (LUL-95).
+/// Loads an earlier page of history rows when the thread is windowed (LUL-162).
+/// Uses a continuous rounded rectangle (`minHeight: 44`, multiline centered) so AX5 text wraps cleanly
+/// without crowding circular capsule endcaps and meets HIG minimum touch-target guidelines.
+struct ChatLoadEarlierButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        Button(action: action) {
+            Text("Show earlier messages")
+                .font(Theme.ui(13, weight: .semibold))
+                .foregroundStyle(Theme.textDim)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+                .background(shape.fill(Theme.card))
+                .overlay(shape.stroke(Theme.line))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Loads earlier messages in this conversation")
+        .accessibilityIdentifier("chatLoadEarlier")
+    }
+}
+
+/// Non-observable coalescer so streaming scroll nudges never mutate `@State` or invalidate `ChatScrollArea.body` (LUL-162).
+private final class ChatScrollCoalescer {
+    var pending = false
+    var animated = false
+    var streamingOnly = false
+    var loadingEarlier = false
+    var prependBaseHeight: CGFloat?
+    var prependToken = 0
+    var lastGeo: ChatPin.Geo?
+}
+
+/// Owns the chat `ScrollView` and its pin state so streaming autoscroll never invalidates `ChatView` or `ChatScrollArea` (LUL-95, LUL-162).
 private struct ChatScrollArea: View {
     let store: AppStore
     let history: ChatHistoryList
+    let hiddenCount: Int
     let scrollKey: ChatScroll.Key
     let lastRowIsParent: Bool
     let focused: Bool
     let onTapMessages: () -> Void
     let onUserScroll: () -> Void
+    let onLoadEarlier: () -> Void
     @Environment(\.tabActive) private var tabActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The thread follows the reply while pinned to the bottom (see ChatPin).
     @State private var pin = ChatPin()
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var scrollGate = ChatScrollCoalescer()
+    /// Briefly keeps `.defaultScrollAnchor(.bottom, for: .sizeChanges)` active while prepending an earlier page so reading position holds steady.
+    @State private var preservingPrepend = false
 
     var body: some View {
-        ScrollView {
-            // every row laid out, not a lazy stack: on iOS 26.5 a send with the keyboard up could set the lazy stack and the bottom
-            // anchor re-anchoring each other on every pass (rows measured, the bottom moved, measured again), freezing the page with the
-            // memory climbing (LUL-63). The server keeps 300 messages, so a pulled thread is about that many (ChatStreamUITests: a
-            // full one stays prompt), plus any of this phone's not yet on the server. The client does not trim: each turn sent here
-            // is appended, so the thread can grow past 300 until the next refreshChat replaces it with the server's.
-            VStack(spacing: 10) {
-                history.equatable()
-                // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
-                ChatStreamingSlot(store: store)
-                Color.clear.frame(height: 1).id(ChatScroll.bottomID)
+        ScrollViewReader { proxy in
+            ScrollView {
+                // every mounted row laid out in a plain VStack, not a lazy stack: on iOS 26.5 a send with the keyboard up could set a lazy stack
+                // and the bottom anchor re-anchoring each other into a freeze (LUL-63). `ChatHistoryWindow` bounds the mounted eager VStack to
+                // the newest 24 rows while streaming (O(1) at 300+ rows, LUL-162) and loads earlier pages on demand when the reader scrolls up.
+                VStack(spacing: 10) {
+                    if hiddenCount > 0 {
+                        ChatLoadEarlierButton(action: triggerLoadEarlier)
+                            .padding(.top, 8)
+                    }
+                    history.equatable()
+                    // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
+                    ChatStreamingSlot(store: store)
+                    Color.clear.frame(height: 1).id(ChatScroll.bottomID)
+                }
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
+                .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
-            .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
-            .scrollTargetLayout()   // the rows (and the bottom marker) are what the position scrolls to
+            // a short thread sits at the bottom, by the input, and the newest row stays in view when the page gets shorter (the keyboard)
+            .defaultScrollAnchor(.bottom)
+            // pinned, the bottom stays put as the reply grows (no scroll per word); a reader who scrolled up is left where they are
+            // (and briefly anchored while prepending an earlier history page above the viewport when not streaming so reading position stays put)
+            .defaultScrollAnchor((pin.pinned || preservingPrepend) ? .bottom : nil, for: .sizeChanges)
+            // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { onTapMessages() })
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { onUserScroll() }
+                updatePin { $0.phase(phase) }
+                if phase == .idle, let geo = scrollGate.lastGeo,
+                   ChatHistoryWindow.shouldAutoLoadEarlier(
+                       hiddenCount: hiddenCount,
+                       pinned: pin.pinned,
+                       readerScrolling: pin.isReaderScrolling,
+                       busy: scrollKey.busy,
+                       geo: geo
+                   ) {
+                    triggerLoadEarlier()
+                }
+            }
+            .accessibilityIdentifier("chatScroll")
+            .onAppear { toBottom(proxy, animated: false) }
+            // reaching the bottom pins the thread; a scroll away from it that is not the content or the keyboard unpins (see ChatPin)
+            .onScrollGeometryChange(for: ChatPin.Geo.self) { g in
+                // the bottom is the scroll view's real end, inset included: where scrollTo(edge: .bottom) lands (measured at rest on the
+                // 17 Pro and the iPad with the keyboard up, and on the SE at AX sizes: the offset is exactly this)
+                ChatPin.Geo(contentHeight: g.contentSize.height, containerHeight: g.containerSize.height, offsetY: g.contentOffset.y,
+                            maxOffsetY: g.contentSize.height + g.contentInsets.bottom - g.containerSize.height)
+            } action: { old, new in
+                scrollGate.lastGeo = new
+                updatePin { $0.voiceOver = UIAccessibility.isVoiceOverRunning; $0.geometry(from: old, to: new) }
+                if let baseHeight = scrollGate.prependBaseHeight, new.contentHeight > baseHeight + 1 {
+                    finishLoadEarlier()
+                }
+                // safety net when content grows while pinned and defaultScrollAnchor left the bottom slightly below the viewport
+                if ChatScroll.needsStreamingFollow(pinned: pin.pinned, readerScrolling: pin.isReaderScrolling, old: old, new: new) {
+                    toBottom(proxy, animated: false, streamingFollow: true)
+                } else if ChatHistoryWindow.shouldAutoLoadEarlier(
+                    hiddenCount: hiddenCount,
+                    pinned: pin.pinned,
+                    readerScrolling: pin.isReaderScrolling,
+                    busy: scrollKey.busy,
+                    geo: new
+                ) {
+                    triggerLoadEarlier()
+                }
+            }
+            // a new row (the message sent, a work line, a receipt, the final reply): pinned, the thread follows; a send pins it
+            .onChange(of: scrollKey) { _, _ in
+                if lastRowIsParent { updatePin { $0.sent() } }
+                if pin.pinned { toBottom(proxy) }
+            }
+            // structural stream transitions (dots <-> words, work line, reset): pinned, its last line stays in view without firing per word
+            .background {
+                ChatStreamScrollObserver(store: store) { if pin.pinned { toBottom(proxy, animated: false, streamingFollow: true) } }
+            }
+            .onChange(of: tabActive) { _, active in if active && pin.pinned { toBottom(proxy, animated: false) } }
+            // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
+            .onChange(of: focused) { _, f in if f && pin.pinned { toBottom(proxy) } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if pin.pinned { toBottom(proxy) } }
         }
-        .scrollPosition($position)
-        // a short thread sits at the bottom, by the input, and the newest row stays in view when the page gets shorter (the keyboard)
-        .defaultScrollAnchor(.bottom)
-        // pinned, the bottom stays put as the reply grows (no scroll per word); a reader who scrolled up is left where they are
-        .defaultScrollAnchor(pin.pinned ? .bottom : nil, for: .sizeChanges)
-        // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
-        .scrollDismissesKeyboard(.interactively)
-        .simultaneousGesture(TapGesture().onEnded { onTapMessages() })
-        .onScrollPhaseChange { _, phase in
-            if phase == .interacting { onUserScroll() }
-            updatePin { $0.phase(phase) }
+    }
+
+    private func triggerLoadEarlier() {
+        guard hiddenCount > 0, !scrollGate.loadingEarlier else { return }
+        scrollGate.loadingEarlier = true
+        scrollGate.prependBaseHeight = scrollGate.lastGeo?.contentHeight
+        scrollGate.prependToken &+= 1
+        let token = scrollGate.prependToken
+        // Never enable bottom size-change anchoring while actively streaming so tapping Load Earlier
+        // cannot yank the reader down to the growing bottom bubble.
+        preservingPrepend = !scrollKey.busy
+        onLoadEarlier()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            guard scrollGate.prependToken == token else { return }
+            finishLoadEarlier()
         }
-        .accessibilityIdentifier("chatScroll")
-        .onAppear { toBottom(animated: false) }
-        // reaching the bottom pins the thread; a scroll away from it that is not the content or the keyboard unpins (see ChatPin)
-        .onScrollGeometryChange(for: ChatPin.Geo.self) { g in
-            // the bottom is the scroll view's real end, inset included: where scrollTo(edge: .bottom) lands (measured at rest on the
-            // 17 Pro and the iPad with the keyboard up, and on the SE at AX sizes: the offset is exactly this)
-            ChatPin.Geo(contentHeight: g.contentSize.height, containerHeight: g.containerSize.height, offsetY: g.contentOffset.y,
-                        maxOffsetY: g.contentSize.height + g.contentInsets.bottom - g.containerSize.height)
-        } action: { old, new in
-            updatePin { $0.voiceOver = UIAccessibility.isVoiceOverRunning; $0.geometry(from: old, to: new) }
-        }
-        // a new row (the message sent, a work line, a receipt, the final reply): pinned, the thread follows; a send pins it
-        .onChange(of: scrollKey) { _, _ in
-            if lastRowIsParent { updatePin { $0.sent() } }
-            if pin.pinned { toBottom() }
-        }
-        // the reply as it streams (its words, a work line, a reset): pinned, its last line stays in view, with no animation per word
-        .background {
-            ChatStreamScrollObserver(store: store) { if pin.pinned { toBottom(animated: false) } }
-        }
-        .onChange(of: tabActive) { _, active in if active && pin.pinned { toBottom(animated: false) } }
-        // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
-        .onChange(of: focused) { _, f in if f && pin.pinned { toBottom() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if pin.pinned { toBottom() } }
+    }
+
+    private func finishLoadEarlier() {
+        scrollGate.prependBaseHeight = nil
+        scrollGate.loadingEarlier = false
+        if preservingPrepend { preservingPrepend = false }
     }
 
     /// Changes the pin, and writes it only when it changed (the geometry reports every scroll frame).
@@ -512,15 +755,36 @@ private struct ChatScrollArea: View {
         if p != pin { pin = p }
     }
 
-    /// To the newest line. After this layout pass, so a row that just arrived (or the keyboard's inset) is measured; no animation with
-    /// Reduce Motion.
-    private func toBottom(animated: Bool = true) {
+    /// To the newest line. Coalesced per main-queue turn after this layout pass, using imperative `ScrollViewProxy`
+    /// so scrolling never mutates `@State` or re-evaluates `ChatScrollArea.body` (LUL-162).
+    private func toBottom(_ proxy: ScrollViewProxy, animated: Bool = true, streamingFollow: Bool = false) {
+        if scrollGate.pending {
+            if animated { scrollGate.animated = true }
+            if !streamingFollow { scrollGate.streamingOnly = false }
+            return
+        }
+        scrollGate.pending = true
+        scrollGate.animated = animated
+        scrollGate.streamingOnly = streamingFollow
         DispatchQueue.main.async {
+            let shouldAnimate = scrollGate.animated
+            let isStreamingOnly = scrollGate.streamingOnly
+            scrollGate.pending = false
+            scrollGate.animated = false
+            scrollGate.streamingOnly = false
+            if isStreamingOnly {
+                guard pin.pinned, !pin.isReaderScrolling else { return }
+            }
             // an animated scroll passes above the bottom on its way: the pin ignores its frames until the scroll view is idle
             // to the bottom marker (the last row), not the edge: when the thread was a lazy stack the edge trusted its estimated height,
             // which jumped at the accessibility text sizes and left the SE scrolled past everything it had drawn; the marker lands exactly
-            if animated && !reduceMotion { updatePin { $0.appScrollStarted() }; withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: ChatScroll.bottomID, anchor: .bottom) } }
-            else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { position.scrollTo(id: ChatScroll.bottomID, anchor: .bottom) } }
+            if shouldAnimate && !reduceMotion {
+                updatePin { $0.appScrollStarted() }
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(ChatScroll.bottomID, anchor: .bottom) }
+            } else {
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { proxy.scrollTo(ChatScroll.bottomID, anchor: .bottom) }
+            }
         }
     }
 }
