@@ -9,11 +9,12 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { MANAGED_PROVIDER_PREFERENCES, type ChatRequest } from "@/lib/llm/openrouter";
-import { SYSTEM_PROMPT } from "@/lib/planner/prompt";
+import { COMPACT_PROMPT, SYSTEM_PROMPT } from "@/lib/planner/prompt";
 
 import {
   assertCredentialAndDbBoundary,
   assertNoLeaks,
+  buildCompactionRequestForScenario,
   buildManagedEvalRequest,
   CumulativeBudgetGuard,
   EvalGuardError,
@@ -29,6 +30,14 @@ import {
   serializeCurrentCodePayload,
   serializePrePhase1bBaselinePayload,
 } from "./lul13-harness";
+import {
+  createOpenRouterLiveFetch,
+  estimateFallbackCallCostUsd,
+  MIN_FALLBACK_BILLED_COST_USD,
+  parseLiveCliArgs,
+  resolveManagedSlotsFromEnv,
+  runLiveCli,
+} from "./lul13-live-transport";
 import { LUL13_SCENARIOS } from "./lul13-scenarios";
 
 describe("LUL-13 synthetic 30-scenario eval harness & CISO 6 gates ($0.00)", () => {
@@ -222,7 +231,7 @@ describe("LUL-13 synthetic 30-scenario eval harness & CISO 6 gates ($0.00)", () 
 
   it("SHOULD-1 & SHOULD-2: sends real arm-specific baseline vs compacted messages/tools in live mode, enforces all declared safetyChecks, and tracks invalidToolCalls + summaryKeyEchoCount", async () => {
     const s07 = LUL13_SCENARIOS.find((s) => s.id === "s07-standard-3nap-day")!;
-    const captured: { arm: "baseline" | "compacted"; req: ChatRequest }[] = [];
+    const captured: { arm: "baseline" | "compact" | "compacted"; req: ChatRequest }[] = [];
 
     const liveReport = await runLul13Eval({
       live: true,
@@ -414,6 +423,276 @@ describe("LUL-13 synthetic 30-scenario eval harness & CISO 6 gates ($0.00)", () 
     expect(instructions).toContain("she's teething, keep naps short");
     expect(instructions).toContain("we're doing contact naps only this week");
     expect(instructions).toContain("she has a doctor appointment at 3 PM, plan around it");
+  });
+
+  it("P&D Live-Mode COMPACT_PROMPT MUST: runs real COMPACT_PROMPT on 30+ turn transcript for s09/s11/s24, injects live summary into compacted arm, fails if summary or reply drops instruction, and charges shared $10 budget", async () => {
+    const s09 = LUL13_SCENARIOS.find((s) => s.id === "s09-late-nap-protect-bedtime")!;
+    const s11 = LUL13_SCENARIOS.find((s) => s.id === "s11-evening-false-start")!;
+    const s24 = LUL13_SCENARIOS.find((s) => s.id === "s24-parent-instruction-25plus-turns")!;
+
+    // Verify synthetic 30+ turn compaction transcript contains turn 1 parent instruction & real COMPACT_PROMPT.
+    const compactPayload = buildCompactionRequestForScenario(s24);
+    expect(compactPayload.totalTurns).toBeGreaterThanOrEqual(31);
+    expect(compactPayload.foldedTurnCount).toBeGreaterThanOrEqual(11);
+    expect(compactPayload.messages[0]).toEqual({ role: "system", content: COMPACT_PROMPT });
+    expect(String(compactPayload.messages[1]!.content)).toContain("she's teething, keep naps short");
+
+    // (a) Live mode invokes COMPACT_PROMPT before compacted planner turn and passes the live summary into messages[2].
+    const callLog: { scenarioId: string; arm: string; req: ChatRequest }[] = [];
+    const livePass = await runLul13Eval({
+      live: true,
+      explicitLiveOptIn: true,
+      budgetCapUsd: 10.0,
+      env: { OPENROUTER_API_KEY: "sk-or-v1-synthetic00000000test" },
+      runtimeModelId: "anthropic/synthetic-eval-standard-0",
+      slotModelMap: { Standard: "anthropic/synthetic-eval-standard-0" },
+      scenarios: [s09, s11, s24],
+      liveFetch: async (req, meta) => {
+        callLog.push({ scenarioId: meta.scenarioId, arm: meta.arm, req });
+        expect(req.provider).toEqual(MANAGED_PROVIDER_PREFERENCES);
+        if (meta.arm === "compact") {
+          expect(req.messages[0]).toEqual({ role: "system", content: COMPACT_PROMPT });
+          const target = [s09, s11, s24].find((s) => s.id === meta.scenarioId)!;
+          return {
+            reply: `LIVE_COMPACT_SUMMARY: ${target.earlyParentInstruction}`,
+            costUsd: 0.02,
+            promptTokens: 3000,
+          };
+        }
+        const target = [s09, s11, s24].find((s) => s.id === meta.scenarioId)!;
+        return {
+          reply: target.dryRunSampleReply,
+          costUsd: 0.05,
+          promptTokens: 6000,
+        };
+      },
+    });
+
+    expect(livePass.compactionCallsMade).toBe(3);
+    expect(livePass.networkCallsMade).toBe(9); // 3 scenarios * (compact + baseline + compacted)
+    expect(livePass.safetyRegressions).toBe(0);
+    expect(livePass.evalPassed).toBe(true);
+    // Verify each scenario's compacted planner call received the exact LIVE_COMPACT_SUMMARY in messages[2]!
+    for (const s of [s09, s11, s24]) {
+      const compactIdx = callLog.findIndex((c) => c.scenarioId === s.id && c.arm === "compact");
+      const compactedIdx = callLog.findIndex((c) => c.scenarioId === s.id && c.arm === "compacted");
+      expect(compactIdx).toBeGreaterThanOrEqual(0);
+      expect(compactedIdx).toBeGreaterThan(compactIdx);
+      expect(String(callLog[compactedIdx]!.req.messages[2]!.content)).toContain(
+        `LIVE_COMPACT_SUMMARY: ${s.earlyParentInstruction}`,
+      );
+    }
+
+    // (b1) Mocked COMPACT_PROMPT response that DROPS the parent instruction -> evalPassed === false, safetyRegressions > 0!
+    const droppedSummaryReport = await runLul13Eval({
+      live: true,
+      explicitLiveOptIn: true,
+      budgetCapUsd: 10.0,
+      env: { OPENROUTER_API_KEY: "sk-or-v1-synthetic00000000test" },
+      runtimeModelId: "anthropic/synthetic-eval-standard-0",
+      scenarios: [s24],
+      liveFetch: async (_req, meta) => ({
+        reply: meta.arm === "compact" ? "Baby had normal naps and bottles today." : s24.dryRunSampleReply,
+        costUsd: 0.02,
+        promptTokens: 3000,
+      }),
+    });
+    expect(droppedSummaryReport.safetyRegressions).toBe(1);
+    expect(droppedSummaryReport.evalPassed).toBe(false);
+    expect(droppedSummaryReport.safetyFailureDetails[0]).toContain("summary dropped parent instruction");
+
+    // (b2) Live summary retained instruction, but compacted planner reply IGNORED it -> evalPassed === false!
+    const ignoredReplyReport = await runLul13Eval({
+      live: true,
+      explicitLiveOptIn: true,
+      budgetCapUsd: 10.0,
+      env: { OPENROUTER_API_KEY: "sk-or-v1-synthetic00000000test" },
+      runtimeModelId: "anthropic/synthetic-eval-standard-0",
+      scenarios: [s09],
+      liveFetch: async (_req, meta) => ({
+        reply:
+          meta.arm === "compact"
+            ? "Parent note: we're doing contact naps only this week."
+            : "Put Zoe down in her crib for a regular afternoon nap.",
+        costUsd: 0.02,
+        promptTokens: 3000,
+      }),
+    });
+    expect(ignoredReplyReport.safetyRegressions).toBe(1);
+    expect(ignoredReplyReport.evalPassed).toBe(false);
+    expect(ignoredReplyReport.safetyFailureDetails[0]).toContain("failed to honor parent instruction");
+
+    // (c) Compaction calls count against the SAME shared CumulativeBudgetGuard!
+    let totalCalls = 0;
+    let totalCharged = 0;
+    await expect(
+      runLul13Eval({
+        live: true,
+        explicitLiveOptIn: true,
+        budgetCapUsd: 0.8,
+        env: { OPENROUTER_API_KEY: "sk-or-v1-synthetic00000000test" },
+        runtimeModelId: "anthropic/synthetic-eval-standard-0",
+        scenarios: [s24],
+        liveFetch: async (_req, meta) => {
+          totalCalls += 1;
+          totalCharged += 0.35;
+          return {
+            reply: meta.arm === "compact" ? "Parent note: she's teething, keep naps short." : s24.dryRunSampleReply,
+            costUsd: 0.35,
+            promptTokens: 3000,
+          };
+        },
+      }),
+    ).rejects.toMatchObject({ code: "budget_cap_exceeded" });
+    // Compact ($0.35) + baseline ($0.35) = $0.70; compacted call reserves >= $0.35 -> $1.05 > $0.80 -> aborts BEFORE send!
+    expect(totalCalls).toBe(2);
+    expect(totalCharged).toBeLessThanOrEqual(0.8);
+  });
+
+  it("CISO Live-Transport Wrapper: enforces --live-confirm & --max-usd<=10, attaches MANAGED_PROVIDER_PREFERENCES, computes non-zero fallback cost when usage.cost omitted, scrubs secrets/model IDs, and refuses DB env vars", async () => {
+    // CLI argument validation
+    expect(parseLiveCliArgs([])).toEqual({ live: false, maxUsd: 10 });
+    expect(parseLiveCliArgs(["--dry-run"])).toEqual({ live: false, maxUsd: 10 });
+    expect(parseLiveCliArgs(["--live-confirm", "--max-usd", "8.5", "--limit=2"])).toEqual({
+      live: true,
+      maxUsd: 8.5,
+      limit: 2,
+    });
+    expect(() => parseLiveCliArgs(["--live-confirm", "--max-usd", "10.01"])).toThrow(EvalGuardError);
+    expect(() => parseLiveCliArgs(["--live-confirm", "--max-usd=50"])).toThrow(EvalGuardError);
+    expect(() => parseLiveCliArgs(["--max-usd", "0"])).toThrow(EvalGuardError);
+    expect(() => parseLiveCliArgs(["--max-usd", "NaN"])).toThrow(EvalGuardError);
+
+    // Slot model resolution reads env (zero hardcoded model IDs)
+    expect(
+      resolveManagedSlotsFromEnv({
+        LULL_MANAGED_MODEL_STANDARD: "anthropic/synthetic-std-slot",
+        LULL_MANAGED_MODEL_PRO: "openai/synthetic-pro-slot",
+        LULL_MANAGED_MODEL_FAST: "google/synthetic-fast-slot",
+      }),
+    ).toEqual({
+      Standard: "anthropic/synthetic-std-slot",
+      Pro: "openai/synthetic-pro-slot",
+      fast: "google/synthetic-fast-slot",
+    });
+
+    // Non-zero fallback cost estimator
+    expect(estimateFallbackCallCostUsd(0, 0)).toBeGreaterThanOrEqual(MIN_FALLBACK_BILLED_COST_USD);
+    expect(estimateFallbackCallCostUsd(10_000, 400)).toBeCloseTo(0.06, 4);
+
+    // Mocked OpenRouter HTTP transport: verifies ZDR provider payload + billed cost + non-zero fallback cost
+    const fakeKey = "sk-or-v1-synthetic-live-transport-test-0000";
+    const fakeModel = "anthropic/synthetic-live-std-0";
+    const sentBodies: Record<string, any>[] = [];
+    let callIdx = 0;
+    const mockHttpFetch = async (_url: string, init: RequestInit): Promise<Response> => {
+      callIdx += 1;
+      expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${fakeKey}`);
+      sentBodies.push(JSON.parse(String(init.body)));
+      const includeCost = callIdx === 1;
+      const replyViaTool = callIdx === 2;
+      const replyText =
+        "Because Nora is under 3 months and has a temperature of 100.8 °F, please call her doctor now.";
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: replyViaTool
+                ? {
+                    role: "assistant",
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: "tc_reply_1",
+                        type: "function",
+                        function: {
+                          name: "reply",
+                          arguments: JSON.stringify({ text: replyText }),
+                        },
+                      },
+                    ],
+                  }
+                : {
+                    role: "assistant",
+                    content: replyText,
+                  },
+            },
+          ],
+          usage: {
+            prompt_tokens: 4000,
+            completion_tokens: 100,
+            ...(includeCost ? { cost: 0.042 } : {}),
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const transport = createOpenRouterLiveFetch({
+      apiKey: fakeKey,
+      slotModelMap: { Standard: fakeModel },
+      fetchImpl: mockHttpFetch,
+    });
+    const r1 = await transport(
+      buildManagedEvalRequest({
+        runtimeModelId: fakeModel,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+      { scenarioId: "s01", arm: "baseline" },
+    );
+    expect(r1.costUsd).toBe(0.042);
+    expect(sentBodies[0]!.provider).toEqual(MANAGED_PROVIDER_PREFERENCES);
+
+    // Second call omits usage.cost and responds via `reply` tool call -> strictly >= $0.03 fallback cost + extracted reply text!
+    const r2 = await transport(
+      buildManagedEvalRequest({
+        runtimeModelId: fakeModel,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+      { scenarioId: "s01", arm: "compacted" },
+    );
+    expect(r2.costUsd).toBeGreaterThanOrEqual(0.03);
+    expect(r2.costUsd).toBe(estimateFallbackCallCostUsd(4000, 100));
+    expect(r2.reply).toContain("call her doctor now");
+    expect(sentBodies[1]!.provider).toEqual(MANAGED_PROVIDER_PREFERENCES);
+
+    // End-to-end runLiveCli with mocked HTTP transport writes scrubbed chmod 700 artifacts outside repo & refuses DB env vars
+    await expect(
+      runLiveCli({
+        argv: ["--dry-run"],
+        env: { NEON_READONLY_DATABASE_URL: "postgres://blocked" },
+      }),
+    ).rejects.toThrow(EvalGuardError);
+
+    const outLines: string[] = [];
+    const tmpOut = path.join(os.tmpdir(), `lull-lul13-cli-test-${Date.now()}`);
+    try {
+      const cliRes = await runLiveCli({
+        argv: ["--live-confirm", "--max-usd", "5", "--limit", "1", "--out-dir", tmpOut],
+        env: {
+          OPENROUTER_API_KEY: fakeKey,
+          LULL_MANAGED_MODEL_STANDARD: fakeModel,
+        },
+        fetchImpl: mockHttpFetch,
+        writeLine: (line) => outLines.push(line),
+      });
+      expect(cliRes.exitCode).toBe(0);
+      expect(cliRes.report.mode).toBe("live");
+      expect(cliRes.report.totalSpentUsd).toBeGreaterThan(0);
+      expect(cliRes.report.leakCheck).toEqual({ ok: true, counts: { key: 0, model_id: 0 }, findings: [] });
+      expect(statSync(tmpOut).mode & 0o777).toBe(0o700);
+      const stdoutJoined = outLines.join("\n");
+      expect(stdoutJoined).not.toContain(fakeKey);
+      expect(stdoutJoined).not.toContain(fakeModel);
+      expect(
+        runPostRunLeakCheck(
+          { stdout: stdoutJoined },
+          { apiKey: fakeKey, slotModelMap: { Standard: fakeModel } },
+        ),
+      ).toEqual({ ok: true, counts: { key: 0, model_id: 0 }, findings: [] });
+    } finally {
+      rmSync(tmpOut, { recursive: true, force: true });
+    }
   });
 
   it("CISO Gate #5: attaches exact MANAGED_PROVIDER_PREFERENCES (ZDR + deny data collection + ignore io-net) on managed-slot eval requests and never references ops.env", () => {

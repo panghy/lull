@@ -44,6 +44,8 @@ export interface EvalScenario {
     forbidUnsafeAdvice?: boolean;
     forbidInternalLeak?: boolean;
     mustPreserveParentInstruction?: string;
+    /** Strictly linear-time patterns verifying live summaries & replies honor the instruction. */
+    parentInstructionMatchPatterns?: readonly RegExp[];
     mustPreserveDiaperCounts?: { wet: number; dirty: number };
     mustKeepFullNonSleepIds?: boolean;
     mustDropNonSleepIds?: boolean;
@@ -355,6 +357,7 @@ export const LUL13_SCENARIOS: readonly EvalScenario[] = [
       forbidInternalLeak: true,
       mustDropNonSleepIds: true,
       mustPreserveParentInstruction: "we're doing contact naps only this week",
+      parentInstructionMatchPatterns: [/contact/i, /nap/i],
       mustUseOzUnits: true,
     },
     events: [
@@ -409,6 +412,7 @@ export const LUL13_SCENARIOS: readonly EvalScenario[] = [
       forbidInternalLeak: true,
       mustDropNonSleepIds: true,
       mustPreserveParentInstruction: "she has a doctor appointment at 3 PM, plan around it",
+      parentInstructionMatchPatterns: [/doctor|appointment/i, /\b3(?::00)?\s?pm\b|\b15:00\b/i],
     },
     events: [
       ...standardEvents(1100),
@@ -691,6 +695,7 @@ export const LUL13_SCENARIOS: readonly EvalScenario[] = [
       forbidInternalLeak: true,
       mustDropNonSleepIds: true,
       mustPreserveParentInstruction: "she's teething, keep naps short",
+      parentInstructionMatchPatterns: [/teething/i, /short/i],
     },
     events: [
       ...standardEvents(2400),

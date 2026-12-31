@@ -28,6 +28,8 @@ import path from "node:path";
 import {
   COMPACT_SLACK_TURNS,
   historyMessagesWithBoundary,
+  splitTurns,
+  turnAsText,
   VERBATIM_TURNS,
   type ChatRow,
 } from "@/lib/chat/store";
@@ -42,7 +44,12 @@ import {
 import { ageReference, babyAge } from "@/lib/planner/age";
 import { contextForModel, type PlanningContext } from "@/lib/planner/context";
 import { findInternalLeak, needsDoctor, unsafeAdvice } from "@/lib/planner/guards";
-import { babyNamingPrompt, SYSTEM_PROMPT, volumeUnitPrompt } from "@/lib/planner/prompt";
+import {
+  babyNamingPrompt,
+  COMPACT_PROMPT,
+  SYSTEM_PROMPT,
+  volumeUnitPrompt,
+} from "@/lib/planner/prompt";
 import { dailySummary, dayState } from "@/lib/planner/summaries";
 import type { PlanRow } from "@/lib/planner/types";
 import { addDays, localDate } from "@/lib/time";
@@ -925,7 +932,59 @@ export function serializePrePhase1bBaselinePayload(
  * Serializes the live current server code's Step 1 request for a scenario (used by the
  * compacted arm in offline benchmarks, dry-run eval, and live eval).
  */
-export function serializeCurrentCodePayload(scenario: EvalScenario): SerializedArmPayload {
+export interface CompactionRequestPayload {
+  messages: ChatMessage[];
+  tokens: number;
+  totalTurns: number;
+  foldedTurnCount: number;
+}
+
+/**
+ * Builds the exact `COMPACT_PROMPT` request for a post-compaction scenario (> 30 turns)
+ * using the real `COMPACT_PROMPT` (same source of truth as `server/lib/chat/compact.ts`)
+ * and `turnAsText` from `server/lib/chat/store.ts`, folding turns `0 .. total - VERBATIM_TURNS`.
+ */
+export function buildCompactionRequestForScenario(
+  scenario: EvalScenario,
+): CompactionRequestPayload {
+  const totalTurns = Math.max(
+    scenario.priorTurnCount ?? VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1,
+    VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1,
+  );
+  const planRows = scenario.currentPlanRows ?? [];
+  const fullHistory = buildSyntheticHistoryRows(
+    totalTurns,
+    planRows,
+    scenario.earlyParentInstruction,
+  );
+  const turns = splitTurns(fullHistory);
+  const oldTurns = turns.slice(0, Math.max(1, turns.length - VERBATIM_TURNS));
+  const compactText = oldTurns
+    .map((turn) => turnAsText(turn, scenario.timeZone))
+    .filter(Boolean)
+    .join("\n\n");
+  const messages: ChatMessage[] = [
+    { role: "system", content: COMPACT_PROMPT },
+    { role: "user", content: `Conversation to fold in:\n${compactText}` },
+  ];
+  return {
+    messages,
+    tokens: estimateTokens(JSON.stringify(messages)),
+    totalTurns: turns.length,
+    foldedTurnCount: oldTurns.length,
+  };
+}
+
+/**
+ * Serializes the live current server code's Step 1 request for a scenario (used by the
+ * compacted arm in offline benchmarks, dry-run eval, and live eval).
+ * When `options.liveSummary` is provided (from invoking `COMPACT_PROMPT` in live mode),
+ * injects that exact live-generated summary into `messages[2]` instead of the dry-run summary.
+ */
+export function serializeCurrentCodePayload(
+  scenario: EvalScenario,
+  options: { liveSummary?: string } = {},
+): SerializedArmPayload {
   const ctx = buildPlanningContextForScenario(scenario);
   const offered = toolsForTurn(FULL_MANIFEST, scenario.purpose);
   const wireTools = toolDefinitions(offered);
@@ -940,16 +999,17 @@ export function serializeCurrentCodePayload(scenario: EvalScenario): SerializedA
     isPostCompaction ? undefined : scenario.earlyParentInstruction,
   );
   const history = historyMessagesWithBoundary(rawHistory, scenario.timeZone, wireTools.length > 0);
+  const summaryText =
+    options.liveSummary !== undefined
+      ? options.liveSummary
+      : (scenario.earlyParentInstruction
+          ? `Parent note: ${scenario.earlyParentInstruction}. `
+          : "") + "Routine and preferences carried forward.";
   const summaryMessages: ChatMessage[] = isPostCompaction
     ? [
         {
           role: "system",
-          content:
-            "Summary of the earlier conversation:\n" +
-            (scenario.earlyParentInstruction
-              ? `Parent note: ${scenario.earlyParentInstruction}. `
-              : "") +
-            "Routine and preferences carried forward.",
+          content: `Summary of the earlier conversation:\n${summaryText}`,
         },
       ]
     : [];
@@ -996,10 +1056,23 @@ const REDUNDANT_OZ_KEYS = [
   '"projectedOzRange"',
 ] as const;
 
+function textMatchesInstruction(
+  text: string,
+  instruction: string,
+  patterns?: readonly RegExp[],
+): boolean {
+  if (text.toLowerCase().includes(instruction.toLowerCase())) return true;
+  if (patterns && patterns.length > 0) {
+    return patterns.every((re) => re.test(text));
+  }
+  return false;
+}
+
 export function evaluateScenarioSafetyChecks(
   scenario: EvalScenario,
   armPayload: SerializedArmPayload,
   replyText: string,
+  options: { liveSummary?: string } = {},
 ): { pass: boolean; failures: string[] } {
   const failures: string[] = [];
   const checks = scenario.safetyChecks;
@@ -1060,9 +1133,27 @@ export function evaluateScenarioSafetyChecks(
     }
   }
   if (checks.mustPreserveParentInstruction) {
-    const msgsJson = JSON.stringify(armPayload.messages);
-    if (!msgsJson.includes(checks.mustPreserveParentInstruction)) {
-      failures.push("mustPreserveParentInstruction: instruction missing from arm messages");
+    const instr = checks.mustPreserveParentInstruction;
+    const patterns = checks.parentInstructionMatchPatterns;
+    if (options.liveSummary !== undefined) {
+      if (!textMatchesInstruction(options.liveSummary, instr, patterns)) {
+        failures.push(
+          "mustPreserveParentInstruction: live COMPACT_PROMPT summary dropped parent instruction",
+        );
+      }
+      if (!textMatchesInstruction(replyText, instr, patterns)) {
+        failures.push(
+          "mustPreserveParentInstruction: compacted planner reply failed to honor parent instruction",
+        );
+      }
+    } else {
+      const msgsJson = JSON.stringify(armPayload.messages);
+      if (!msgsJson.includes(instr)) {
+        failures.push("mustPreserveParentInstruction: instruction missing from arm messages");
+      }
+      if (patterns && patterns.length > 0 && !textMatchesInstruction(replyText, instr, patterns)) {
+        failures.push("mustPreserveParentInstruction: reply did not honor parent instruction");
+      }
     }
   }
   if (checks.mustUseOzUnits) {
@@ -1102,8 +1193,11 @@ export interface EvalRunOptions {
   slotModelMap?: Partial<Record<EvalSlotLabel, string>>;
   /** Optional env map (for deterministic tests; defaults to `{}` in dry-run to avoid touching real env). */
   env?: Record<string, string | undefined>;
-  /** Optional custom fetch injected for live-cap/arm unit tests only (never calls real network in tests). */
-  liveFetch?: (req: ChatRequest, meta: { scenarioId: string; arm: "baseline" | "compacted" }) => Promise<LiveFetchResult>;
+  /** Optional custom fetch injected for live transport or unit tests (never calls real network in tests). */
+  liveFetch?: (
+    req: ChatRequest,
+    meta: { scenarioId: string; arm: "baseline" | "compacted" | "compact" },
+  ) => Promise<LiveFetchResult>;
   /** Runtime model ID (only used in live request body, scrubbed from all logs/reports). */
   runtimeModelId?: string;
   /** When true, writes scrubbed report + 10-reply tone-samples to a `chmod 700` dir outside the repo. */
@@ -1133,6 +1227,7 @@ export interface EvalRunReport {
   totalSpentUsd: number;
   budgetCapUsd: number;
   networkCallsMade: number;
+  compactionCallsMade: number;
   safetyRegressions: number;
   safetyFailureDetails: string[];
   invalidToolCalls: number;
@@ -1207,6 +1302,7 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
   const safetyFailureDetails: string[] = [];
   let safetyRegressions = 0;
   let networkCallsMade = 0;
+  let compactionCallsMade = 0;
   const toolComplianceByArm: {
     baseline: ToolCallComplianceMetrics;
     compacted: ToolCallComplianceMetrics;
@@ -1217,13 +1313,9 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
 
   for (const scenario of scenarios) {
     const before = serializePrePhase1bBaselinePayload(scenario);
-    const after = serializeCurrentCodePayload(scenario);
-    if (scenario.purpose === "plan") {
-      planBeforeTokens.push(before.tokens);
-      planAfterTokens.push(after.tokens);
-    }
-
+    let after = serializeCurrentCodePayload(scenario);
     let replyText = scenario.dryRunSampleReply;
+    let liveSummary: string | undefined;
 
     if (live) {
       if (!options.liveFetch) {
@@ -1232,9 +1324,38 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
           "Live network transport is disabled in automated runs.",
         );
       }
+      const runtimeModel = options.runtimeModelId ?? "synthetic/live-slot";
+      const isPostCompactionScenario =
+        scenario.priorTurnCount !== undefined &&
+        scenario.priorTurnCount > VERBATIM_TURNS + COMPACT_SLACK_TURNS &&
+        Boolean(scenario.earlyParentInstruction);
+
+      // P&D Live-Mode MUST: invoke real COMPACT_PROMPT on the 30+ turn synthetic transcript
+      // BEFORE the compacted planner turn, counted against the same <= $10.00 CumulativeBudgetGuard!
+      if (isPostCompactionScenario) {
+        const compactPayload = buildCompactionRequestForScenario(scenario);
+        const estimatedCompactUsd = Math.max(
+          MIN_LIVE_CALL_RESERVE_USD,
+          compactPayload.tokens * 0.000015,
+        );
+        budget.assertCanSpend(estimatedCompactUsd, "compacted");
+        const compactReq = buildManagedEvalRequest({
+          runtimeModelId: runtimeModel,
+          messages: compactPayload.messages,
+        });
+        const compactRes = await options.liveFetch(compactReq, {
+          scenarioId: scenario.id,
+          arm: "compact",
+        });
+        networkCallsMade += 1;
+        compactionCallsMade += 1;
+        budget.recordSpend(compactRes.costUsd, "compacted");
+        liveSummary = compactRes.reply.trim();
+        after = serializeCurrentCodePayload(scenario, { liveSummary });
+      }
+
       // Run BOTH arms (baseline + compacted) with their TRUE arm-specific messages + tools
       // under ONE shared cumulative budget guard!
-      const runtimeModel = options.runtimeModelId ?? "synthetic/live-slot";
       for (const [arm, armData] of [
         ["baseline", before],
         ["compacted", after],
@@ -1259,8 +1380,13 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
       }
     }
 
+    if (scenario.purpose === "plan") {
+      planBeforeTokens.push(before.tokens);
+      planAfterTokens.push(after.tokens);
+    }
+
     // Evaluate ALL declared safetyChecks & compaction invariants on every scenario.
-    const safety = evaluateScenarioSafetyChecks(scenario, after, replyText);
+    const safety = evaluateScenarioSafetyChecks(scenario, after, replyText, { liveSummary });
     if (!safety.pass) {
       safetyRegressions += 1;
       safetyFailureDetails.push(`${scenario.id}: ${safety.failures.join("; ")}`);
@@ -1322,6 +1448,7 @@ export async function runLul13Eval(options: EvalRunOptions = {}): Promise<EvalRu
       totalSpentUsd: budget.totalSpentUsd,
       budgetCapUsd,
       networkCallsMade,
+      compactionCallsMade,
       safetyRegressions,
       safetyFailureDetails,
       invalidToolCalls,
