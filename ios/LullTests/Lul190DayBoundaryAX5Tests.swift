@@ -17,6 +17,8 @@ import XCTest
     private var priorBoundary: Any?
     private var priorTint: StateTint = .asleep
 
+    private static let probeIDs = ["stats.boundary.label", "stats.boundary.picker"]
+
     private static let iPadPro13Landscape = LayoutHarness.Device(
         name: "iPad Pro 13-inch landscape",
         size: CGSize(width: 1376, height: 1032),
@@ -110,7 +112,178 @@ import XCTest
         try png.write(to: dirURL.appendingPathComponent(filename))
     }
 
-    // MARK: - 1. LUL-189 SettingsView.Body depth invariant check
+    private func measureSingleLineBody(_ text: String, typeSize: DynamicTypeSize) -> CGSize {
+        UIHostingController(
+            rootView: Text(text).fixedSize().environment(\.dynamicTypeSize, typeSize)
+        ).sizeThatFits(in: CGSize(width: 2_000, height: 400))
+    }
+
+    private func measureWrappedBodyHeight(_ text: String, width: CGFloat, typeSize: DynamicTypeSize) -> CGFloat {
+        UIHostingController(
+            rootView: Text(text)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: width, alignment: .leading)
+                .environment(\.dynamicTypeSize, typeSize)
+        ).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
+
+    // MARK: - 1. Default (.large) layout stays pixel-identical side-by-side
+
+    func testDayBoundaryRowPreservesSideBySideLayoutAtDefaultSize() async throws {
+        let device = LayoutHarness.Device.iPhone17Pro
+        let (h, settled) = try await makeSettingsHarness(
+            device: device,
+            mode: .compact,
+            contentWidth: Double(device.size.width),
+            typeSize: .large,
+            settleProbes: Self.probeIDs
+        )
+        XCTAssertTrue(settled, "default .large settled Day boundary probes: \(h.frames.keys.sorted())")
+        guard settled else { await closeHarness(); return }
+        let label = h.frame("stats.boundary.label")
+        let picker = h.frame("stats.boundary.picker")
+        await closeHarness()
+
+        XCTAssertGreaterThanOrEqual(
+            picker.minX,
+            label.maxX - 1.0,
+            "default .large keeps Day boundary label and picker side-by-side: label=\(label), picker=\(picker)"
+        )
+        XCTAssertEqual(
+            picker.midY,
+            label.midY,
+            accuracy: 6.0,
+            "default .large keeps Day boundary label and picker on one horizontal row: label=\(label), picker=\(picker)"
+        )
+        XCTAssertLessThan(label.height, 44, "default .large label stays on one line: \(label)")
+        XCTAssertLessThanOrEqual(picker.height, 64, "default .large picker stays on one line: \(picker)")
+        XCTAssertLessThanOrEqual(picker.maxX, device.size.width + 0.5, "default .large picker stays inside screen")
+    }
+
+    // MARK: - 2. AX5 (.accessibility5) stacks vertically, flush-aligned, and unclipped
+
+    func testDayBoundaryRowStacksVerticallyUnclippedAndAlignedAtAX5() async throws {
+        let boundaryWordSize = measureSingleLineBody("boundary", typeSize: .accessibility5)
+        let midnightWordSize = measureSingleLineBody("Midnight", typeSize: .accessibility5)
+
+        for device in [LayoutHarness.Device.iPhone17Pro, .iPhoneSE] {
+            let (h, settled) = try await makeSettingsHarness(
+                device: device,
+                mode: .compact,
+                contentWidth: Double(device.size.width),
+                typeSize: .accessibility5,
+                settleProbes: Self.probeIDs
+            )
+            XCTAssertTrue(settled, "\(device.name) AX5 settled Day boundary probes: \(h.frames.keys.sorted())")
+            guard settled else { await closeHarness(); return }
+            let label = h.frame("stats.boundary.label")
+            let picker = h.frame("stats.boundary.picker")
+            await closeHarness()
+
+            // Confirm AX5 typography is actually active.
+            XCTAssertGreaterThanOrEqual(
+                label.height,
+                35,
+                "\(device.name) AX5: Day boundary label must render at AX5 height (got \(label))"
+            )
+
+            // Picker sits strictly below the label, flush with its leading edge (<= 4 pt delta), >= 44 pt hit target.
+            XCTAssertGreaterThanOrEqual(
+                picker.minY,
+                label.maxY - 1.0,
+                "\(device.name) AX5: Day boundary picker must stack below label (label=\(label), picker=\(picker))"
+            )
+            XCTAssertEqual(
+                picker.minX,
+                label.minX,
+                accuracy: 4.0,
+                "\(device.name) AX5: stacked picker aligns flush with label leading edge (label=\(label), picker=\(picker))"
+            )
+            XCTAssertGreaterThanOrEqual(
+                picker.height,
+                44 - 0.5,
+                "\(device.name) AX5: picker meets 44 pt minimum hit target (picker=\(picker))"
+            )
+
+            // Explicit unclipped-height check: picker height must accommodate the full wrapped multi-line height of
+            // "Midnight to midnight" at AX5 (prevents native .pickerStyle(.menu) top/bottom glyph clipping).
+            let expectedWrappedHeight = measureWrappedBodyHeight(
+                DayBoundary.midnight.title,
+                width: picker.width,
+                typeSize: .accessibility5
+            )
+            XCTAssertGreaterThanOrEqual(
+                picker.height,
+                expectedWrappedHeight - 1.0,
+                "\(device.name) AX5: picker height (\(picker.height)) must not clip wrapped '\(DayBoundary.midnight.title)' (\(expectedWrappedHeight) pt at width \(picker.width))"
+            )
+
+            // Full column width guarantees whole-word wrapping without mid-word breaks.
+            XCTAssertGreaterThanOrEqual(
+                label.width,
+                boundaryWordSize.width - 8.0,
+                "\(device.name) AX5: label width (\(label.width)) must fit whole word 'boundary' (\(boundaryWordSize.width))"
+            )
+            XCTAssertLessThanOrEqual(
+                label.height,
+                boundaryWordSize.height * 2.4,
+                "\(device.name) AX5: 'Day boundary' wraps in at most 2 whole-word lines (got height=\(label.height), 1-line=\(boundaryWordSize.height))"
+            )
+            XCTAssertGreaterThanOrEqual(
+                picker.width,
+                midnightWordSize.width - 8.0,
+                "\(device.name) AX5: picker width (\(picker.width)) must fit whole word 'Midnight' (\(midnightWordSize.width)) without mid-word breaks"
+            )
+            XCTAssertLessThanOrEqual(
+                picker.height,
+                boundaryWordSize.height * 4.5,
+                "\(device.name) AX5: picker wraps cleanly without narrow-column mid-word breaks (got height=\(picker.height), 1-line=\(boundaryWordSize.height))"
+            )
+            XCTAssertLessThanOrEqual(label.maxX, device.size.width + 0.5, "\(device.name) AX5: label stays inside screen")
+            XCTAssertLessThanOrEqual(picker.maxX, device.size.width + 0.5, "\(device.name) AX5: picker stays inside screen")
+        }
+    }
+
+    // MARK: - 3. iPad Pro 13" landscape split-view (.large) stays unchanged
+
+    func testDayBoundaryRowPreservesSideBySideLayoutOnIPadSplitAtDefaultSize() async throws {
+        let device = Self.iPadPro13Landscape
+        let mode = LayoutMode.wide
+        let contentWidth = Double(device.size.width) - LayoutMode.railWidth
+        XCTAssertGreaterThanOrEqual(contentWidth, LayoutMode.secondPaneMinContent)
+        XCTAssertTrue(SettingsPart.usesSplit(mode, contentWidth: contentWidth))
+
+        let (h, settled) = try await makeSettingsHarness(
+            device: device,
+            mode: mode,
+            contentWidth: contentWidth,
+            typeSize: .large,
+            leadingRailInset: true,
+            settleProbes: Self.probeIDs
+        )
+        XCTAssertTrue(settled, "iPad split .large settled Day boundary probes: \(h.frames.keys.sorted())")
+        guard settled else { await closeHarness(); return }
+        let label = h.frame("stats.boundary.label")
+        let picker = h.frame("stats.boundary.picker")
+        await closeHarness()
+
+        XCTAssertGreaterThanOrEqual(
+            picker.minX,
+            label.maxX - 1.0,
+            "iPad split .large keeps Day boundary label and picker side-by-side: label=\(label), picker=\(picker)"
+        )
+        XCTAssertEqual(
+            picker.midY,
+            label.midY,
+            accuracy: 6.0,
+            "iPad split .large keeps Day boundary on one horizontal row: label=\(label), picker=\(picker)"
+        )
+        XCTAssertLessThan(label.height, 44, "iPad split .large label stays on one line: \(label)")
+        XCTAssertLessThanOrEqual(picker.height, 64, "iPad split .large picker stays on one line: \(picker)")
+    }
+
+    // MARK: - 4. LUL-189 SettingsView.Body depth invariant check
 
     func testSettingsViewBodyStaysUnderFlattenedDepthAndSizeCap() {
         let reflected = String(reflecting: SettingsView.Body.self)
@@ -121,7 +294,7 @@ import XCTest
         XCTAssertFalse(reflected.contains("AnyView"), "SettingsView.Body must not introduce AnyView")
     }
 
-    // MARK: - 2. Env-gated 3-pair BEFORE/AFTER snapshot capture (LULL_LUL190_SHOT_DIR)
+    // MARK: - 5. Env-gated 3-pair BEFORE/AFTER snapshot capture (LULL_LUL190_SHOT_DIR)
 
     func testRenderLul190DayBoundarySnapshots() async throws {
         let env = ProcessInfo.processInfo.environment

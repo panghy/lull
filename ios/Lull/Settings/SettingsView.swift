@@ -866,18 +866,66 @@ private struct SettingsStatsSections: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 12) {
-                IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
-                // one line each at the usual sizes ("Midnight to midnight" wrapped to three); the accessibility sizes may wrap
-                Text("Day boundary").foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
-                Spacer(minLength: 8)
-                Picker("Day boundary", selection: $statsBoundary) {
-                    ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
+            if typeSize.isAccessibilitySize {
+                let selectedBoundary = DayBoundary(rawValue: statsBoundary) ?? .midnight
+                HStack(alignment: .top, spacing: 12) {
+                    IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
+                        .padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Day boundary")
+                            .foregroundStyle(Theme.text)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutProbe("stats.boundary.label")
+                        Menu {
+                            ForEach(DayBoundary.allCases) { option in
+                                Button {
+                                    statsBoundary = option.rawValue
+                                } label: {
+                                    if statsBoundary == option.rawValue {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(selectedBoundary.title)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .imageScale(.small)
+                            }
+                            .foregroundStyle(Theme.textDim)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .tint(Theme.textDim)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Day boundary")
+                        .accessibilityValue(selectedBoundary.title)
+                        .accessibilityIdentifier("stats.boundary")
+                        .layoutProbe("stats.boundary.picker")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
-                .accessibilityIdentifier("stats.boundary")
+            } else {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
+                    // one line each at the usual sizes ("Midnight to midnight" wrapped to three); accessibility sizes stack above
+                    Text("Day boundary").foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutProbe("stats.boundary.label")
+                    Spacer(minLength: 8)
+                    Picker("Day boundary", selection: $statsBoundary) {
+                        ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .accessibilityIdentifier("stats.boundary")
+                    .layoutProbe("stats.boundary.picker")
+                }
             }
         } header: { SettingsGlass.header("Stats", id: "statsSettings") }
         footer: {
