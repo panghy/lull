@@ -301,4 +301,63 @@ final class SettingsUITests: LullUITestCase {
             "Restoring 'Midnight to midnight' updates Day boundary at AX5: label=\(picker.label), value=\(String(describing: picker.value))"
         )
     }
+
+    // MARK: LUL-192 Settings keeps BYOK; Home & Chat hide BYOK
+
+    @MainActor func testSettingsSubscriptionKeepsBYOKInPlanPickerSheet() {
+        let app = launch(now: "2027-01-01T14:10", extra: ["LULL_TIER": "free"])
+        tap(app, "tab.settings")
+        settingsRow(app, "subscription.subscribe").tap()
+
+        XCTAssertTrue(exists(app, "planPicker.standard"), "Settings Subscribe opens PlanPickerSheet")
+        let byok = app.descendants(matching: .any)["planPicker.byok"].firstMatch
+        for _ in 0..<3 where !(byok.exists && byok.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(byok.waitForExistence(timeout: 5), "Settings PlanPickerSheet must keep planPicker.byok visible")
+        XCTAssertTrue(byok.isHittable, "Settings PlanPickerSheet BYOK link must be tappable")
+
+        byok.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["planPicker.standard"].firstMatch.waitForNonExistence(timeout: 8),
+            "Tapping BYOK in Settings PlanPickerSheet completes purchase and dismisses sheet"
+        )
+        let statusRow = app.descendants(matching: .any)["subscription.statusRow"].firstMatch
+        for _ in 0..<4 where !(statusRow.exists && statusRow.isHittable) { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(statusRow.waitForExistence(timeout: 5), "Settings Subscription statusRow is visible after BYOK purchase")
+        XCTAssertTrue(
+            app.waitUntil(timeout: 5) { statusRow.label.contains("Lull BYOK") },
+            "Settings Subscription updates to Lull BYOK after BYOK purchase: \(statusRow.label)"
+        )
+    }
+
+    @MainActor func testHomeAndChatPlanPickerSheetsHideBYOK() {
+        let app = launch(now: "2027-01-01T14:10", extra: ["LULL_TIER": "free"])
+
+        // Home → PlanPickerSheet hides BYOK and shows polished CTA + billing line.
+        let homeResume = app.descendants(matching: .any)["homeResumeAI"].firstMatch
+        for _ in 0..<4 where !(homeResume.exists && homeResume.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(homeResume.waitForExistence(timeout: 8), "Home free-mode Resume AI pill exists")
+        homeResume.tap()
+        XCTAssertTrue(exists(app, "planPicker.standard"), "Home opens PlanPickerSheet")
+        XCTAssertEqual(app.buttons["planPicker.subscribe"].firstMatch.label, "Try Standard free for 7 days")
+        XCTAssertTrue(app.staticTexts["planPicker.billingLine"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(
+            app.descendants(matching: .any)["planPicker.byok"].firstMatch.exists,
+            "Home PlanPickerSheet must NOT show planPicker.byok"
+        )
+        tap(app, "planPicker.close")
+        XCTAssertTrue(app.descendants(matching: .any)["planPicker.standard"].firstMatch.waitForNonExistence(timeout: 5))
+
+        // Chat → PlanPickerSheet hides BYOK.
+        tap(app, "tab.chat")
+        let chatResume = app.descendants(matching: .any)["chatResumeAI"].firstMatch
+        XCTAssertTrue(chatResume.waitForExistence(timeout: 8), "Chat free-mode Resume AI button exists")
+        chatResume.tap()
+        XCTAssertTrue(exists(app, "planPicker.standard"), "Chat opens PlanPickerSheet")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["planPicker.byok"].firstMatch.exists,
+            "Chat PlanPickerSheet must NOT show planPicker.byok"
+        )
+        tap(app, "planPicker.close")
+        XCTAssertTrue(app.descendants(matching: .any)["planPicker.standard"].firstMatch.waitForNonExistence(timeout: 5))
+    }
 }
