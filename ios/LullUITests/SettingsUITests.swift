@@ -165,4 +165,140 @@ final class SettingsUITests: LullUITestCase {
         while line.exists && Date() < deadline { usleep(50_000) }
         XCTAssertFalse(line.exists, "the pull re-planned: the line goes")
     }
+
+    // MARK: LUL-190 AX5 Day boundary vertical stack
+
+    /// LUL-190: at AX5 accessibility text size, Settings → Stats "Day boundary" stacks vertically (label on top,
+    /// picker value below) with aligned leading edge and full row width so neither wraps mid-word or clips, and the
+    /// picker stays reachable and interactive.
+    @MainActor func testDayBoundaryRowStacksVerticallyAtAX5WithoutMidWordWrapping() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment = [
+            "LULL_MOCK": "1",
+            "LULL_NOW": "2026-12-08T14:10",
+            "LULL_UITEST_NO_ANIM": "1",
+            "LULL_STATS_RESET": "1",
+        ]
+        app.launch()
+
+        tap(app, "tab.settings")
+        XCTAssertTrue(settingsOpened(app), "Settings opened at AX5")
+
+        let form = app.descendants(matching: .any)["settingsForm"].firstMatch
+        let label = app.staticTexts["Day boundary"].firstMatch
+        let picker = app.descendants(matching: .any)["stats.boundary"].firstMatch
+        let window = app.windows.firstMatch.frame
+        let settingsTab = app.buttons["tab.settings"].firstMatch
+        let bottomLimit: CGFloat = (settingsTab.exists && !settingsTab.frame.isEmpty && settingsTab.frame.minY > window.height * 0.75)
+            ? settingsTab.frame.minY - 8
+            : window.maxY - 8
+
+        for _ in 0..<8 {
+            if label.exists, picker.exists, !label.frame.isEmpty, !picker.frame.isEmpty,
+               label.frame.minY >= window.minY + 44, picker.isHittable, picker.frame.maxY <= bottomLimit {
+                break
+            }
+            (form.exists ? form : app).swipeUp(velocity: .slow)
+        }
+
+        XCTAssertTrue(label.waitForExistence(timeout: 5), "Day boundary label exists in Settings at AX5")
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "Day boundary picker (stats.boundary) exists in Settings at AX5")
+        XCTAssertTrue(picker.isHittable, "Day boundary picker is reachable and hittable at AX5")
+
+        let labelFrame = label.waitForSettledFrame()
+        let pickerFrame = picker.waitForSettledFrame()
+
+        XCTAssertFalse(labelFrame.isEmpty, "Day boundary label has non-empty frame")
+        XCTAssertFalse(pickerFrame.isEmpty, "Day boundary picker has non-empty frame")
+        XCTAssertGreaterThanOrEqual(
+            labelFrame.height,
+            35,
+            "Settings must actually render at AX5 text size (not default ~20 pt): label=\(labelFrame)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            pickerFrame.height,
+            44,
+            "Day boundary picker must meet 44 pt minimum hit target at AX5: picker=\(pickerFrame)"
+        )
+        XCTAssertLessThanOrEqual(labelFrame.maxX, window.maxX + 1, "Day boundary label stays inside screen: \(labelFrame) vs \(window)")
+        XCTAssertLessThanOrEqual(pickerFrame.maxX, window.maxX + 1, "Day boundary picker stays inside screen: \(pickerFrame) vs \(window)")
+
+        // Stacked vertically: picker value sits below the label, aligned flush with its leading edge.
+        XCTAssertGreaterThanOrEqual(
+            pickerFrame.minY,
+            labelFrame.maxY - 2,
+            "Day boundary picker must stack below label at AX5 instead of side-by-side: label=\(labelFrame), picker=\(pickerFrame)"
+        )
+        XCTAssertEqual(
+            pickerFrame.minX,
+            labelFrame.minX,
+            accuracy: 4,
+            "Day boundary picker must align flush with the label's leading edge at AX5: label=\(labelFrame), picker=\(pickerFrame)"
+        )
+
+        // Full row width prevents narrow-column mid-word wrapping ("Day / boun / dary", "...gh / t to / mi / dni...").
+        XCTAssertGreaterThanOrEqual(
+            labelFrame.width,
+            190,
+            "Day boundary label must be wide enough for whole words without mid-word wrapping: \(labelFrame)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            pickerFrame.width,
+            200,
+            "Day boundary picker must be wide enough for whole words without mid-word wrapping: \(pickerFrame)"
+        )
+
+        let initialText = [picker.label, (picker.value as? String) ?? ""].joined(separator: " ")
+        XCTAssertTrue(
+            initialText.contains("Midnight to midnight") || app.buttons["Midnight to midnight"].exists,
+            "Day boundary picker exposes full default option at AX5: label=\(picker.label), value=\(String(describing: picker.value))"
+        )
+
+        // Interactive check at AX5: opening the menu and selecting "Wake to wake" updates the setting cleanly.
+        picker.tap()
+        let wakeButton = app.buttons["Wake to wake"].firstMatch
+        let wakeText = app.staticTexts["Wake to wake"].firstMatch
+        let wakeOption: XCUIElement
+        if wakeButton.waitForExistence(timeout: 3) {
+            wakeOption = wakeButton
+        } else {
+            XCTAssertTrue(wakeText.waitForExistence(timeout: 3), "Day boundary picker menu opens at AX5 with 'Wake to wake'")
+            wakeOption = wakeText
+        }
+        wakeOption.tap()
+
+        XCTAssertTrue(
+            app.waitUntil(timeout: 4) {
+                let text = [picker.label, (picker.value as? String) ?? ""].joined(separator: " ")
+                return text.contains("Wake to wake")
+                    || app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A day runs from the morning wake-up'")).firstMatch.exists
+            },
+            "Selecting 'Wake to wake' updates Day boundary at AX5: label=\(picker.label), value=\(String(describing: picker.value))"
+        )
+
+        // Restore default option so subsequent tests start cleanly.
+        if !picker.isHittable { (form.exists ? form : app).swipeUp(velocity: .slow) }
+        picker.tap()
+        let midnightButton = app.buttons["Midnight to midnight"].firstMatch
+        let midnightText = app.staticTexts["Midnight to midnight"].firstMatch
+        let midnightOption: XCUIElement
+        if midnightButton.waitForExistence(timeout: 3) {
+            midnightOption = midnightButton
+        } else {
+            XCTAssertTrue(midnightText.waitForExistence(timeout: 3), "Day boundary picker menu re-opens at AX5 with 'Midnight to midnight'")
+            midnightOption = midnightText
+        }
+        midnightOption.tap()
+
+        XCTAssertTrue(
+            app.waitUntil(timeout: 4) {
+                let text = [picker.label, (picker.value as? String) ?? ""].joined(separator: " ")
+                return text.contains("Midnight to midnight")
+                    || app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A day runs from midnight to midnight'")).firstMatch.exists
+            },
+            "Restoring 'Midnight to midnight' updates Day boundary at AX5: label=\(picker.label), value=\(String(describing: picker.value))"
+        )
+    }
 }
