@@ -83,6 +83,48 @@ import XCTest
         }
     }
 
+    private func makeThinkingDots(reduceMotion: Bool) -> ThinkingDots {
+        #if DEBUG
+        ThinkingDots(environment: reduceMotion ? ["LULL_REDUCE_MOTION": "1"] : [:])
+        #else
+        ThinkingDots()
+        #endif
+    }
+
+    private func captureRGBA(of hostView: UIView, size: CGSize, scale: CGFloat = 2) throws -> (rgba: [UInt8], nonTransparentPixels: Int) {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            _ = hostView.drawHierarchy(in: hostView.bounds, afterScreenUpdates: true)
+        }
+        let cg = try XCTUnwrap(image.cgImage, "CGImage for ThinkingDots render")
+        let width = cg.width
+        let height = cg.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        var drew = false
+        rgba.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            drew = true
+        }
+        XCTAssertTrue(drew, "failed to create RGBA CGContext for ThinkingDots bitmap")
+        var nonTransparentPixels = 0
+        for i in stride(from: 3, to: rgba.count, by: 4) where rgba[i] > 20 {
+            nonTransparentPixels += 1
+        }
+        return (rgba, nonTransparentPixels)
+    }
+
     private func renderPNG<V: View>(
         _ view: V,
         size: CGSize,
@@ -228,7 +270,114 @@ import XCTest
         XCTAssertFalse(chatReflected.contains("AnyView"), "ChatView.Body must not contain AnyView")
     }
 
-    // MARK: 3. Env-gated P&D visual review snapshots (LULL_LUL172_SHOTS)
+    // MARK: 3. Direct unit tests for ThinkingDots.resolveReduceMotion
+
+    func testResolveReduceMotionHonorsDebugEnvHookAndSystemSetting() {
+        #if DEBUG
+        XCTAssertTrue(
+            ThinkingDots.resolveReduceMotion(system: false, environment: ["LULL_REDUCE_MOTION": "1"]),
+            "DEBUG hook LULL_REDUCE_MOTION=1 must activate Reduce Motion when system flag is false"
+        )
+        #else
+        XCTAssertFalse(
+            ThinkingDots.resolveReduceMotion(system: false, environment: ["LULL_REDUCE_MOTION": "1"]),
+            "Release builds must ignore LULL_REDUCE_MOTION and follow system accessibilityReduceMotion only"
+        )
+        #endif
+        XCTAssertFalse(ThinkingDots.resolveReduceMotion(system: false, environment: [:]))
+        XCTAssertFalse(ThinkingDots.resolveReduceMotion(system: false, environment: ["LULL_REDUCE_MOTION": "0"]))
+        XCTAssertFalse(ThinkingDots.resolveReduceMotion(system: false, environment: ["LULL_REDUCE_MOTION": "true"]))
+        XCTAssertTrue(ThinkingDots.resolveReduceMotion(system: true, environment: [:]))
+        XCTAssertTrue(ThinkingDots.resolveReduceMotion(system: true, environment: ["LULL_REDUCE_MOTION": "0"]))
+    }
+
+    // MARK: 4. Rendered layout, visibility & stillness verification at default and Reduce Motion
+
+    func testThinkingDotsRenderVisibleLayoutInDefaultAndReduceMotionAndHoldStill() async throws {
+        let proposal = CGSize(width: 200, height: 100)
+
+        let defaultHost = UIHostingController(rootView: makeThinkingDots(reduceMotion: false))
+        defaultHost.view.backgroundColor = .clear
+        defaultHost.safeAreaRegions = []
+        let defaultSize = defaultHost.sizeThatFits(in: proposal)
+        XCTAssertGreaterThanOrEqual(defaultSize.width, 30, "default ThinkingDots must reserve width for 3 dots: \(defaultSize)")
+        XCTAssertGreaterThanOrEqual(defaultSize.height, 20, "default ThinkingDots must reserve 22 pt height: \(defaultSize)")
+
+        let reduceMotionHost = UIHostingController(rootView: makeThinkingDots(reduceMotion: true))
+        reduceMotionHost.view.backgroundColor = .clear
+        reduceMotionHost.safeAreaRegions = []
+        let reduceMotionSize = reduceMotionHost.sizeThatFits(in: proposal)
+        XCTAssertGreaterThanOrEqual(reduceMotionSize.width, 30, "Reduce Motion ThinkingDots must reserve width for 3 dots: \(reduceMotionSize)")
+        XCTAssertGreaterThanOrEqual(reduceMotionSize.height, 20, "Reduce Motion ThinkingDots must reserve 22 pt height: \(reduceMotionSize)")
+        XCTAssertEqual(defaultSize.width, reduceMotionSize.width, accuracy: 0.5, "0 pt width drift between default and Reduce Motion")
+        XCTAssertEqual(defaultSize.height, reduceMotionSize.height, accuracy: 0.5, "0 pt height drift between default and Reduce Motion")
+
+        let waitingBubbleSize = UIHostingController(rootView: StreamingBubble(state: ChatStreamState()))
+            .sizeThatFits(in: CGSize(width: 370, height: CGFloat.greatestFiniteMagnitude))
+        XCTAssertGreaterThanOrEqual(waitingBubbleSize.height, 36, "waiting StreamingBubble must include 22 pt dots height inside 22 pt vertical padding")
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+            "the test host's window scene"
+        )
+
+        // Verify default dots draw visible non-transparent circles.
+        do {
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .dark
+            window.frame = CGRect(origin: .zero, size: defaultSize)
+            window.rootViewController = defaultHost
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+                window.windowScene = nil
+            }
+            defaultHost.view.frame = window.bounds
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            let defaultCapture = try captureRGBA(of: defaultHost.view, size: defaultSize)
+            XCTAssertGreaterThan(
+                defaultCapture.nonTransparentPixels,
+                20,
+                "default ThinkingDots must draw visible circles (got \(defaultCapture.nonTransparentPixels) pixels)"
+            )
+        }
+
+        // Verify Reduce Motion dots draw visible circles and hold completely still across 200 ms.
+        do {
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .dark
+            window.frame = CGRect(origin: .zero, size: reduceMotionSize)
+            window.rootViewController = reduceMotionHost
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+                window.windowScene = nil
+            }
+            reduceMotionHost.view.frame = window.bounds
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            let firstCapture = try captureRGBA(of: reduceMotionHost.view, size: reduceMotionSize)
+            XCTAssertGreaterThan(
+                firstCapture.nonTransparentPixels,
+                20,
+                "Reduce Motion ThinkingDots must draw visible circles (got \(firstCapture.nonTransparentPixels) pixels)"
+            )
+            #if DEBUG
+            try await Task.sleep(for: .milliseconds(200))
+            let secondCapture = try captureRGBA(of: reduceMotionHost.view, size: reduceMotionSize)
+            XCTAssertEqual(
+                firstCapture.rgba,
+                secondCapture.rgba,
+                "Reduce Motion ThinkingDots must remain pixel-identical (still, non-animated) over 200 ms"
+            )
+            #endif
+        }
+    }
+
+    // MARK: 5. Env-gated P&D visual review snapshots (LULL_LUL172_SHOTS)
 
     func testRenderLul172ThinkingDotsSnapshots() async throws {
         let env = ProcessInfo.processInfo.environment
@@ -245,14 +394,14 @@ import XCTest
         let cardSize = CGSize(width: 260, height: 120)
 
         let defaultPNG = try await renderPNG(
-            SnapshotCard(caption: "Default (animated)", dots: ThinkingDots()),
+            SnapshotCard(caption: "Default (animated)", dots: makeThinkingDots(reduceMotion: false)),
             size: cardSize
         )
         XCTAssertGreaterThan(defaultPNG.count, 1_000, "1-thinking-dots-default.png must be non-empty")
         try defaultPNG.write(to: dirURL.appendingPathComponent("1-thinking-dots-default.png"))
 
         let reduceMotionPNG = try await renderPNG(
-            SnapshotCard(caption: "Reduce Motion (still)", dots: ThinkingDots()),
+            SnapshotCard(caption: "Reduce Motion (still)", dots: makeThinkingDots(reduceMotion: true)),
             size: cardSize
         )
         XCTAssertGreaterThan(reduceMotionPNG.count, 1_000, "2-thinking-dots-reduce-motion.png must be non-empty")

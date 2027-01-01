@@ -3,9 +3,41 @@ import SwiftUI
 /// Three dots that rise and fall one after the other, the reply is on its way. With Reduce Motion they hold still.
 struct ThinkingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if DEBUG
+    private let environmentOverride: [String: String]?
+
+    init(environment: [String: String]? = nil) {
+        self.environmentOverride = environment
+    }
+    #else
+    init() {}
+    #endif
+
+    /// Resolves whether Reduce Motion is active for the thinking dots.
+    /// In DEBUG builds, `LULL_REDUCE_MOTION=1` overrides the read-only SwiftUI environment value
+    /// so UI tests on iOS 27 simulators exercise the still-dots branch (LUL-172).
+    nonisolated static func resolveReduceMotion(
+        system: Bool,
+        environment: [String: String]? = nil
+    ) -> Bool {
+        #if DEBUG
+        if system { return true }
+        let env = environment ?? ProcessInfo.processInfo.environment
+        return env["LULL_REDUCE_MOTION"] == "1"
+        #else
+        return system
+        #endif
+    }
 
     var body: some View {
-        if reduceMotion { dots(at: nil) } else {
+        #if DEBUG
+        let reduceMotionActive = Self.resolveReduceMotion(system: reduceMotion, environment: environmentOverride)
+        #else
+        let reduceMotionActive = Self.resolveReduceMotion(system: reduceMotion)
+        #endif
+        if reduceMotionActive {
+            dots(at: nil)
+        } else {
             TimelineView(.animation) { t in dots(at: t.date.timeIntervalSinceReferenceDate) }
         }
     }
@@ -19,6 +51,7 @@ struct ThinkingDots: View {
             }
         }
         .frame(height: 22)
+        .accessibilityIdentifier("chatDots")
     }
 }
 
@@ -31,7 +64,7 @@ struct StreamingBubble: View {
         Group {
             if state.text.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ThinkingDots().accessibilityIdentifier("chatDots").onAppear { ChatTrace.shared.note("dots") }
+                    ThinkingDots().onAppear { ChatTrace.shared.note("dots") }
                     if let a = state.activity { Text(a).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 11)
