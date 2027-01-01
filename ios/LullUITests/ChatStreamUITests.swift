@@ -180,6 +180,26 @@ final class ChatStreamUITests: XCTestCase {
         el(app, "chatScroll").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()   // closes the menu
     }
 
+    /// LUL-162: a finished multi-paragraph reply containing bold text, a bulleted list, and a markdown link is exposed
+    /// to VoiceOver as a single accessible element (single-read parity on iOS 27.3).
+    @MainActor func testMultiParagraphMarkdownReplyIsSingleVoiceOverElement() {
+        let reply = "**Nap plan:** Keep the last nap near 3:45 PM.\\n\\n- Dim the nursery\\n- Aim for bedtime near 7:00 PM\\n\\nGuide: [AAP Safe Sleep](https://www.healthychildren.org/sleep)\\n\\nWatch for early cues tonight."
+        let app = launch("1", extra: ["LULL_CHAT_STREAM_SPEED": "3", "LULL_CHAT_REPLY": reply])
+        send(app, "What is the evening plan?")
+        let final = app.staticTexts["modelText"]
+        XCTAssertTrue(final.waitForExistence(timeout: 40), "finished multi-paragraph reply appears")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "modelText").count, 1, "one VoiceOver element for the finished reply")
+        XCTAssertTrue(final.label.contains("**Nap plan:**"), "single read includes bold paragraph: \(final.label)")
+        XCTAssertTrue(final.label.contains("- Dim the nursery"), "single read includes bulleted list: \(final.label)")
+        XCTAssertTrue(final.label.contains("[AAP Safe Sleep]"), "single read includes link paragraph: \(final.label)")
+        XCTAssertTrue(final.label.contains("Watch for early cues tonight."), "single read includes trailing paragraph: \(final.label)")
+        // On iOS 27.3, XCUITest's recursive `staticTexts` includes nested unidentified child nodes inside `isAccessibilityElement` containers (even `parentText` & `modelText`); subtracting descendants of `modelText` proves zero separate sibling paragraph elements exist.
+        let slicePred = NSPredicate(format: "label CONTAINS 'Dim the nursery'")
+        let allSliceHits = app.staticTexts.matching(slicePred).count
+        let nestedInsideModelText = final.descendants(matching: .staticText).matching(slicePred).count
+        XCTAssertEqual(allSliceHits - nestedInsideModelText, 1, "only the single combined modelText element (no separate sibling paragraph elements) exposes the reply text")
+    }
+
     /// LUL-67, measuring only (not in the gate): the app's CPU time while a long reply streams a word at a time, into a thread of
     /// LULL_PERF_COUNT seeded messages (default 300). Run it at 300 and at 24: the difference per token is what each row costs a redraw.
     /// TEST_RUNNER_LULL_PERF=1 runs it.

@@ -38,8 +38,8 @@ struct StreamingBubble: View {
                 .background(ChatView.bubble(mine: false).fill(Theme.card))
                 .overlay(ChatView.bubble(mine: false).stroke(Theme.line))
             } else {
-                // the words a paragraph at a time, each with its slice of the bubble
-                ReplyBubble(text: state.text).onAppear { ChatTrace.shared.note("words") }
+                // the words a paragraph at a time: completed paragraphs stay immutable while only the trailing slice updates (LUL-162)
+                StreamingReplyBubble(text: state.text).onAppear { ChatTrace.shared.note("words") }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56)
@@ -64,8 +64,8 @@ struct ChatStreamingSlot: View {
     }
 }
 
-/// Observes `store.chatStream` in an isolated zero-size view so autoscroll follows streaming tokens
-/// without making `ChatView` or `ChatScrollArea` observe `store.chatStream` (LUL-95).
+/// Observes `store.chatStream` in an isolated zero-size view so autoscroll follows structural stream
+/// transitions without making `ChatView` or `ChatScrollArea` observe `store.chatStream` or fire per token (LUL-95, LUL-162).
 struct ChatStreamScrollObserver: View {
     let store: AppStore
     let onStreamChange: () -> Void
@@ -74,12 +74,25 @@ struct ChatStreamScrollObserver: View {
         ChatScroll.streamKey(store.chatStream)
     }
 
+    /// Lightweight structural key that changes only on phase/activity/reset transitions (dots <-> words),
+    /// never hashing the full streaming string or triggering scroll work on plain word tokens (LUL-162).
+    struct FollowKey: Equatable {
+        var phase: ChatStreamState.Phase
+        var activity: String?
+        var hasText: Bool
+    }
+
+    static func followKey(in store: AppStore) -> FollowKey? {
+        guard let s = store.chatStream else { return nil }
+        return FollowKey(phase: s.phase, activity: s.activity, hasText: !s.text.isEmpty)
+    }
+
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .onChange(of: Self.observedKey(in: store)) { _, _ in
+            .onChange(of: Self.followKey(in: store)) { _, _ in
                 onStreamChange()
             }
     }
