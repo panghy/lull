@@ -270,7 +270,19 @@ final class AppEnvironment {
         // the unit tests' host app shows no Live Activities
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
                                              defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
-        billing = BillingManager(api: api, backend: isMock ? MockStoreKitBackend() : LiveStoreKitBackend())
+        let storeKitBackend: StoreKitBackend
+        if isMock {
+            let mockBackend = MockStoreKitBackend()
+            #if DEBUG
+            if UITestSwitches.paywallIntroIneligible(env, isMock: isMock) {
+                mockBackend.catalog = MockStoreKitBackend.catalog(introOfferEligible: false)
+            }
+            #endif
+            storeKitBackend = mockBackend
+        } else {
+            storeKitBackend = LiveStoreKitBackend()
+        }
+        billing = BillingManager(api: api, backend: storeKitBackend)
         // The mock server and the unit tests keep the widgets' snapshot in a private temporary directory, never in the real App Group, and
         // reload no widget.
         let widgetReload: (WidgetSnapshotPublisher.Reload) -> Void = (isMock || underTest) ? { _ in } : { WidgetSnapshotPublisher.systemReload($0) }

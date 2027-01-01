@@ -48,6 +48,12 @@ nonisolated enum UITestSwitches {
         isMock && env["LULL_LA_READOUT"] == "1"
     }
 
+    /// LUL-192: forces the mock StoreKit catalog to report intro-offer ineligible so UI & snapshot tests can exercise
+    /// the non-trial paywall state deterministically (debug + mock only; zero Release impact).
+    static func paywallIntroIneligible(_ env: [String: String], isMock: Bool) -> Bool {
+        isMock && env["LULL_PAYWALL_INELIGIBLE"] == "1"
+    }
+
     /// The readout's value: "running=N phases=a,b enabled=1 system=1 error=none". `enabled` is Lull's own switch, `system` iOS
     /// Settings' (either one off means no card); `error` is what ActivityKit said to the last request, if it refused it.
     static func liveActivityReadout(phases: [String], enabled: Bool, systemEnabled: Bool, error: String?) -> String {

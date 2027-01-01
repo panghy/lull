@@ -87,7 +87,11 @@ struct StepTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(Theme.display(32, weight: .medium)).foregroundStyle(Theme.text)
-            if let subtitle { Text(subtitle).font(Theme.ui(16)).foregroundStyle(Theme.textDim) }
+                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle {
+                Text(subtitle).font(Theme.ui(16)).foregroundStyle(Theme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }.padding(.top, 8)
     }
 }
@@ -211,6 +215,8 @@ private struct PlanPickerStep: View {
                 billing: billing,
                 isOnboarding: true,
                 source: .onboarding,
+                now: model.now,
+                calendar: model.calendar,
                 onSelectManaged: { tier, cadence in _ = await model.chooseManagedPlan(tier: tier, cadence: cadence) },
                 onSelectBYOK: { cadence in _ = await model.chooseBYOKPlan(cadence: cadence) },
                 onRestore: { _ = await model.restoreFromPlanPicker() },

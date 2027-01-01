@@ -1303,7 +1303,7 @@ private struct SettingsSheetsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $showPlanPicker) {
-                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .settings) {
+                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .settings, now: { store.now }, calendar: store.calendar) {
                     Task { await model.load(); await store.refresh(showPlanning: true) }
                 }
             }

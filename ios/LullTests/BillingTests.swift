@@ -302,7 +302,7 @@ import SwiftData
                                              price: Decimal(string: "12.99")!, displayPrice: "$12.99",
                                              hasIntroFreeTrial: true, introTrialDescription: "7-day free trial")
 
-        XCTAssertEqual(PlanPickerContent.primaryTitle(tier: .standard, product: eligibleStd), "Start 7-day free trial")
+        XCTAssertEqual(PlanPickerContent.primaryTitle(tier: .standard, product: eligibleStd), "Try Standard free for 7 days")
         XCTAssertEqual(PlanPickerContent.primaryTitle(tier: .standard, product: ineligibleStd), "Subscribe to Standard")
         XCTAssertEqual(PlanPickerContent.standardSubline(for: ineligibleStd), "Cancel anytime")
         let byokText = PlanPickerContent.byokLinkText(price: "$19.99", cadence: .annual, savingsPercent: 16, product: ineligibleByok)

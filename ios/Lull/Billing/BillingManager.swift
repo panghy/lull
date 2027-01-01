@@ -35,7 +35,8 @@ final class LiveStoreKitBackend: StoreKitBackend {
             guard let tier = BillingProductID.tier(for: p.id), let cadence = BillingProductID.cadence(for: p.id) else { continue }
             let intro = p.subscription?.introductoryOffer
             let eligible = (intro?.paymentMode == .freeTrial) ? (await p.subscription?.isEligibleForIntroOffer ?? false) : false
-            let trialText: String? = eligible ? Self.trialDescription(intro?.period) : nil
+            let period: BillingTrialPeriod? = eligible ? Self.trialPeriod(intro) : nil
+            let trialText: String? = eligible ? (period?.cardDescription ?? "Free trial") : nil
             out.append(BillingProductInfo(
                 id: p.id,
                 tier: tier,
@@ -43,7 +44,8 @@ final class LiveStoreKitBackend: StoreKitBackend {
                 price: p.price,
                 displayPrice: p.displayPrice,
                 hasIntroFreeTrial: eligible,
-                introTrialDescription: trialText
+                introTrialDescription: trialText,
+                introTrialPeriod: period
             ))
         }
         return out
@@ -173,14 +175,16 @@ final class LiveStoreKitBackend: StoreKitBackend {
         return matching.renewalInfo.jwsRepresentation
     }
 
-    private static func trialDescription(_ period: Product.SubscriptionPeriod?) -> String {
-        guard let period else { return "7-day free trial" }
-        switch period.unit {
-        case .day: return "\(period.value)-day free trial"
-        case .week: return "\(period.value * 7)-day free trial"
-        case .month: return "\(period.value)-month free trial"
-        case .year: return "\(period.value)-year free trial"
-        @unknown default: return "Free trial"
+    private static func trialPeriod(_ offer: Product.SubscriptionOffer?) -> BillingTrialPeriod? {
+        guard let offer, offer.paymentMode == .freeTrial else { return nil }
+        let total = offer.period.value * max(1, offer.periodCount)
+        guard total > 0 else { return nil }
+        switch offer.period.unit {
+        case .day: return BillingTrialPeriod(unit: .day, value: total)
+        case .week: return BillingTrialPeriod(unit: .week, value: total)
+        case .month: return BillingTrialPeriod(unit: .month, value: total)
+        case .year: return BillingTrialPeriod(unit: .year, value: total)
+        @unknown default: return nil
         }
     }
 }
@@ -202,13 +206,24 @@ final class MockStoreKitBackend: StoreKitBackend {
     private(set) var finishCallCount = 0
 
     static let defaultCatalog: [BillingProductInfo] = [
-        BillingProductInfo(id: BillingProductID.standardMonthly, tier: .standard, cadence: .monthly, price: Decimal(string: "12.99")!, displayPrice: "$12.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial"),
-        BillingProductInfo(id: BillingProductID.standardAnnual, tier: .standard, cadence: .annual, price: Decimal(string: "119.99")!, displayPrice: "$119.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial"),
-        BillingProductInfo(id: BillingProductID.proMonthly, tier: .pro, cadence: .monthly, price: Decimal(string: "24.99")!, displayPrice: "$24.99", hasIntroFreeTrial: false, introTrialDescription: nil),
-        BillingProductInfo(id: BillingProductID.proAnnual, tier: .pro, cadence: .annual, price: Decimal(string: "239.99")!, displayPrice: "$239.99", hasIntroFreeTrial: false, introTrialDescription: nil),
-        BillingProductInfo(id: BillingProductID.byokMonthly, tier: .byok, cadence: .monthly, price: Decimal(string: "1.99")!, displayPrice: "$1.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial"),
-        BillingProductInfo(id: BillingProductID.byokAnnual, tier: .byok, cadence: .annual, price: Decimal(string: "19.99")!, displayPrice: "$19.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial"),
+        BillingProductInfo(id: BillingProductID.standardMonthly, tier: .standard, cadence: .monthly, price: Decimal(string: "12.99")!, displayPrice: "$12.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial", introTrialPeriod: BillingTrialPeriod(unit: .week, value: 1)),
+        BillingProductInfo(id: BillingProductID.standardAnnual, tier: .standard, cadence: .annual, price: Decimal(string: "119.99")!, displayPrice: "$119.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial", introTrialPeriod: BillingTrialPeriod(unit: .week, value: 1)),
+        BillingProductInfo(id: BillingProductID.proMonthly, tier: .pro, cadence: .monthly, price: Decimal(string: "24.99")!, displayPrice: "$24.99", hasIntroFreeTrial: false, introTrialDescription: nil, introTrialPeriod: nil),
+        BillingProductInfo(id: BillingProductID.proAnnual, tier: .pro, cadence: .annual, price: Decimal(string: "239.99")!, displayPrice: "$239.99", hasIntroFreeTrial: false, introTrialDescription: nil, introTrialPeriod: nil),
+        BillingProductInfo(id: BillingProductID.byokMonthly, tier: .byok, cadence: .monthly, price: Decimal(string: "1.99")!, displayPrice: "$1.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial", introTrialPeriod: BillingTrialPeriod(unit: .week, value: 1)),
+        BillingProductInfo(id: BillingProductID.byokAnnual, tier: .byok, cadence: .annual, price: Decimal(string: "19.99")!, displayPrice: "$19.99", hasIntroFreeTrial: true, introTrialDescription: "7-day free trial", introTrialPeriod: BillingTrialPeriod(unit: .week, value: 1)),
     ]
+
+    static func catalog(introOfferEligible: Bool) -> [BillingProductInfo] {
+        guard !introOfferEligible else { return defaultCatalog }
+        return defaultCatalog.map { item in
+            var copy = item
+            copy.hasIntroFreeTrial = false
+            copy.introTrialDescription = nil
+            copy.introTrialPeriod = nil
+            return copy
+        }
+    }
 
     func loadProducts() async throws -> [BillingProductInfo] { catalog }
 
