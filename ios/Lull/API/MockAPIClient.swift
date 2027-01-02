@@ -218,18 +218,25 @@ final class MockAPIClient: APIClient {
     }
 
     /// LULL_FEED_PREDICTIONS=1: a predicted bottle in about 25 minutes (110–130 ml) and a breast feed in about 2 hours; `=due`: the bottle
-    /// was due 10 minutes ago and nothing was logged ("Feed now"); `=overdue`: due 20 minutes ago, past the 15 minute overdue mark.
+    /// was due 10 minutes ago and nothing was logged ("Feed now"); `=overdue`: due 20 minutes ago (or `LULL_FEED_OVERDUE_MIN` in DEBUG),
+    /// past the 15 minute overdue mark.
     static func feedRows(now: Date) -> [PlanRow] {
-        let mode = ProcessInfo.processInfo.environment["LULL_FEED_PREDICTIONS"]
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        let mode = env["LULL_FEED_PREDICTIONS"]
         guard mode == "1" || mode == "due" || mode == "overdue" else { return [] }
+        let overdueMin = env["LULL_FEED_OVERDUE_MIN"].flatMap(Double.init).flatMap { $0 >= 15 ? $0 : nil } ?? 20
         let m: (Double) -> Date = { now.addingTimeInterval($0 * 60) }
-        let likely = mode == "due" ? -10.0 : (mode == "overdue" ? -20 : 25)
+        let likely = mode == "due" ? -10.0 : (mode == "overdue" ? -overdueMin : 25)
         var bottle = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: m(likely - 15), likely: m(likely), latest: m(likely + 15),
                              why: "About 3 hours since the last bottle.")
         bottle.method = "bottle"; bottle.volumeMl = VolumeRange(min: 110, max: 130); bottle.dueNow = mode == "due" || mode == "overdue" ? true : nil
         var breast = PlanRow(id: "feed-2", kind: PlanKind.feed, earliest: m(105), likely: m(120), latest: m(135), why: "After the nap.")
         breast.method = "breast"
         return [bottle, breast]
+        #else
+        return []
+        #endif
     }
 
     /// `days` days before today, varied but repeatable: a night (with a waking on some), two or three naps, bottles of formula and of breast
@@ -337,9 +344,23 @@ final class MockAPIClient: APIClient {
             e.plannedRow = napRow(id: "p-n\(i + 1)", likely: at(a.0, a.1).addingTimeInterval(10 * 60))
             if e.start < now { put(e) }
         }
-        // a past bottle was last written when it was logged, not now: BottleFollowUp reads a recent write as a late log (LUL-81)
-        put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
-                     payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: at(13, 40)))
+        // a past bottle was last written when it was logged, not now: BottleFollowUp reads a recent write as a late log (LUL-81).
+        // LUL-194 (DEBUG): LULL_LAST_FEED_AGO_MIN=none omits today's feed; =<minutes> places the last feed that many minutes before `now`.
+        #if DEBUG
+        let lastFeedOverride = ProcessInfo.processInfo.environment["LULL_LAST_FEED_AGO_MIN"]
+        #else
+        let lastFeedOverride: String? = nil
+        #endif
+        if lastFeedOverride == "none" {
+            // no feed logged today
+        } else if let raw = lastFeedOverride, let mins = Double(raw), mins >= 0 {
+            let t = now.addingTimeInterval(-mins * 60)
+            put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: t, end: t,
+                         payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: t))
+        } else {
+            put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
+                         payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: at(13, 40)))
+        }
         // LULL_BOTTLE_FOLLOWUP=1: a 120 ml formula bottle logged 4 minutes ago, finished (Home's follow-up card asks about it, LUL-81)
         if ProcessInfo.processInfo.environment["LULL_BOTTLE_FOLLOWUP"] == "1" {
             let t = now.addingTimeInterval(-4 * 60)
@@ -359,11 +380,13 @@ final class MockAPIClient: APIClient {
             put(EventDTO(id: "seed-feed-c", type: EventKind.bottle, start: at(10, 58), end: at(10, 58), payload: ["milk": "formula", "takenMl": 60], updatedAt: at(10, 58)))
             put(EventDTO(id: "seed-diaper-d", type: EventKind.diaper, start: at(11, 5), end: at(11, 5), payload: ["kind": "both"], updatedAt: now))
         }
-        // LULL_IDEAL=down: the next nap's ideal put-down time was 2 minutes ago (Home's own put-down card); =wake: a short nap since 1:42 PM
-        // whose ideal wake (should wake by 2:05) has passed (Home's own wake card)
+        // LULL_IDEAL=down: the next nap's ideal put-down time was 2 minutes ago (Home's own put-down card); =overdue: overdue nap (LUL-194);
+        // =wake: a short nap since 1:42 PM whose ideal wake (should wake by 2:05) has passed (Home's own wake card)
         var n3 = napRow(id: "p-n3", likely: at(15, 45))
+        #if DEBUG
         switch ProcessInfo.processInfo.environment["LULL_IDEAL"] {
         case "down": n3 = napRow(id: "p-n3", likely: now.addingTimeInterval(8 * 60))
+        case "overdue": n3 = napRow(id: "p-n3", likely: now.addingTimeInterval(-30 * 60))
         case "wake":
             let open = EventDTO(id: Self.seedOpenNapID, type: EventKind.sleep, start: at(13, 42), end: nil, payload: ["location": "crib"], updatedAt: now)
             put(open)
@@ -373,6 +396,7 @@ final class MockAPIClient: APIClient {
                                             shouldWakeBy: at(14, 5), mustWakeBy: at(14, 25)), sleepEventId: open.id)
         default: break
         }
+        #endif
         // LULL_BOTTLE_FOLLOWUP=1: the next nap an hour away, so no put-down card takes the follow-up card's place
         if ProcessInfo.processInfo.environment["LULL_BOTTLE_FOLLOWUP"] == "1" { n3 = napRow(id: "p-n3", likely: now.addingTimeInterval(60 * 60)) }
         plan = PlanDTO(rows: [n3, napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
@@ -399,12 +423,24 @@ final class MockAPIClient: APIClient {
         if env["LULL_DAY_START"] == "1" { put("seed-day-start", EventKind.dayStart, t(6, 50), t(6, 50), [:]) }
         put("seed-nap0", EventKind.sleep, t(9, 10), t(10, 20), ["location": "crib"])
         put("seed-nap1", EventKind.sleep, t(12, 5), t(13, 25), ["location": "crib"])
-        put("seed-breast", EventKind.breast, t(10, 45), t(11, 3), ["sides": ["left", "right"], "sideSeconds": ["left": 600, "right": 300]])
+        #if DEBUG
+        let eveningLastFeed = env["LULL_LAST_FEED_AGO_MIN"]
+        #else
+        let eveningLastFeed: String? = nil
+        #endif
+        if eveningLastFeed == "none" {
+            // no feed logged today
+        } else if let raw = eveningLastFeed, let mins = Double(raw), mins >= 0 {
+            let f = now.addingTimeInterval(-mins * 60)
+            put("seed-bottle", EventKind.bottle, f, f, ["milk": "formula", "offeredMl": 120, "takenMl": 120])
+        } else {
+            put("seed-breast", EventKind.breast, t(10, 45), t(11, 3), ["sides": ["left", "right"], "sideSeconds": ["left": 600, "right": 300]])
+            put("seed-bottle", EventKind.bottle, t(13, 40), t(13, 40), ["milk": "formula", "offeredMl": 120, "takenMl": 120])
+            put("seed-bottle-bm", EventKind.bottle, t(16, 30), t(16, 30), ["milk": "breast_milk", "offeredMl": 90, "takenMl": 90])
+            put("seed-dream", EventKind.bottle, t(20, 30), t(20, 30), ["milk": "breast_milk", "offeredMl": 60, "takenMl": 60])
+        }
         put("seed-diaper-a", EventKind.diaper, t(11, 5), t(11, 5), ["kind": "wet"])
-        put("seed-bottle", EventKind.bottle, t(13, 40), t(13, 40), ["milk": "formula", "offeredMl": 120, "takenMl": 120])
-        put("seed-bottle-bm", EventKind.bottle, t(16, 30), t(16, 30), ["milk": "breast_milk", "offeredMl": 90, "takenMl": 90])
         put("seed-diaper-b", EventKind.diaper, t(17, 0), t(17, 0), ["kind": "dirty"])
-        put("seed-dream", EventKind.bottle, t(20, 30), t(20, 30), ["milk": "breast_milk", "offeredMl": 60, "takenMl": 60])
         // LULL_BOTTLE_FOLLOWUP=1: a dream-feed bottle 4 minutes ago (Home's follow-up card at night, LUL-81)
         if ProcessInfo.processInfo.environment["LULL_BOTTLE_FOLLOWUP"] == "1" {
             let b = now.addingTimeInterval(-4 * 60)
@@ -420,10 +456,10 @@ final class MockAPIClient: APIClient {
         }
         if d == -1 {
             // after midnight: the night's plan, as the seeded night has (tomorrow's nap and bedtime; the night told by the sleeps)
-            plan = PlanDTO(rows: [napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
+            plan = PlanDTO(rows: [napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
                            dayStart: nil, createdAt: now)
         } else {
-            plan = PlanDTO(rows: [napRow(id: "p-bed", likely: t(19, 10), kind: PlanKind.bedtime)], dayStart: t(6, 50), createdAt: now)
+            plan = PlanDTO(rows: [napRow(id: "p-bed", likely: t(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now), dayStart: t(6, 50), createdAt: now)
             plan.night = NightDTO(sleepEventId: Self.seedNightID, startedAt: t(19, 10)); plan.nightKnown = true
         }
     }

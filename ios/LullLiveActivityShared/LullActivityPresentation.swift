@@ -48,10 +48,12 @@ nonisolated struct LullActivityPresentation: Equatable {
         case none
     }
 
-    /// LUL-70: "Awake 2 hr, 5 min" / "Asleep 42 min": the word and when the phase began; the views draw the time with `Fmt.elapsedText`.
+    /// LUL-70 / LUL-194: "Awake 2 hr, 5 min" / "Asleep 42 min" / "Fed 3 hr, 40 min ago": the word, when the phase began, and an optional
+    /// trailing suffix (`" ago"` for overdue feeds); the views draw the time with `Fmt.elapsedText`.
     struct Elapsed: Equatable, Sendable {
         var word: String
         var since: Date
+        var suffix: String? = nil
     }
 
     /// LUL-136 / LUL-137 (P&D Option B): ordered single-line Lock Screen target candidates for awake feed prompts.
@@ -93,6 +95,10 @@ nonisolated struct LullActivityPresentation: Equatable {
     var lockScreenTargetCandidates: [LockScreenTargetCandidate]
     /// Target line for the expanded Dynamic Island (LUL-136: never includes the breast start side).
     var islandTargetLabel: String?
+    /// LUL-194: shorter expanded Dynamic Island target without bottle volume (`"Bottle · was due 11:05 AM"`), used before dropping the target.
+    var islandTargetLabelFallback: String?
+    /// LUL-194: compact due-time label (`"was due 11:05 AM"`) for expanded Dynamic Island fallback on overdue feeds.
+    var islandWasDueLabel: String?
     /// "Asleep · <timer>" under a feed that runs during a sleep.
     var asleepSince: Date?
     /// LUL-70: the target line's elapsed time ("Awake 2 hr, 5 min · Ideal 3:35"); nil keeps the plain target line.
@@ -134,6 +140,10 @@ nonisolated struct LullActivityPresentation: Equatable {
         let reducedTarget = Self.targetLabel(phase, s, style: style, calendar: calendar, includeSide: false, includeVolume: false)
         targetLabelFallback = (reducedTarget != targetLabel) ? reducedTarget : nil
         islandTargetLabel = Self.targetLabel(phase, s, style: style, calendar: calendar, includeSide: false)
+        islandTargetLabelFallback = (reducedTarget != islandTargetLabel) ? reducedTarget : nil
+        islandWasDueLabel = (phase == .feedOverdue && s.target == .feedNow)
+            ? s.targetDate.map { "was due \(style == .full ? Fmt.time($0, calendar: calendar) : Fmt.compactTime($0, calendar: calendar))" }
+            : nil
         // VoiceOver always reads the full sentence ("3:00 PM"), never the compact "3:00p"
         let spokenTarget = style == .full ? targetLabel : Self.targetLabel(phase, s, style: .full, calendar: calendar, includeSide: false)
         elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
@@ -149,15 +159,20 @@ nonisolated struct LullActivityPresentation: Equatable {
         } else {
             pills = Self.pills(phase, s, babyId: babyId, tint: tint)
         }
-        accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: spokenTarget, undo: s.localUndo,
-                                         phase: phase, state: s, now: now, calendar: calendar)
-        // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
-        if s.localUndo == nil, let e = elapsed {
-            accessibilityLabel += ", \(e.word.lowercased()) for \(Self.elapsedMinutes(now.timeIntervalSince(e.since)))"
-        }
-        // LUL-136: VoiceOver appends "Start on the right/left side." when start side is shown on Lock Screen (.full, includeSide, targetDate present)
-        if s.localUndo == nil, s.segmentedNight != true, includeSide, style == .full, s.targetDate != nil, s.target == .feedAt || s.target == .feedNow, let side = Self.validatedSuggestedSide(s) {
-            accessibilityLabel += ". Start on the \(side) side."
+        if s.localUndo == nil, phase == .feedOverdue, let e = elapsed, e.word == "Fed" {
+            accessibilityLabel = Self.spokenOverdueFeed(name: babyName, phaseLabel: phaseLabel, clock: clock, lastFeedAt: e.since,
+                                                        state: s, style: style, includeSide: includeSide, now: now, calendar: calendar)
+        } else {
+            accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: spokenTarget, undo: s.localUndo,
+                                             phase: phase, state: s, now: now, calendar: calendar)
+            // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
+            if s.localUndo == nil, let e = elapsed {
+                accessibilityLabel += ", \(e.word.lowercased()) for \(Self.elapsedMinutes(now.timeIntervalSince(e.since)))"
+            }
+            // LUL-136: VoiceOver appends "Start on the right/left side." when start side is shown on Lock Screen (.full, includeSide, targetDate present)
+            if s.localUndo == nil, s.segmentedNight != true, includeSide, style == .full, s.targetDate != nil, s.target == .feedAt || s.target == .feedNow, let side = Self.validatedSuggestedSide(s) {
+                accessibilityLabel += ". Start on the \(side) side."
+            }
         }
     }
 
@@ -165,12 +180,13 @@ nonisolated struct LullActivityPresentation: Equatable {
     /// (a plain nap, the plain awake face); kept on awake prompts (counting up from a due time) and on countdowns. Every surface uses it.
     static func shown(_ e: Elapsed?, clock: Clock) -> Elapsed? {
         guard let e else { return nil }
-        if case .countUp(let from) = clock, from == e.since { return nil }
+        if e.suffix == nil, case .countUp(let from) = clock, from == e.since { return nil }
         return e
     }
 
-    /// LUL-70: asleep since the sleep began; awake since the last wake (`awakeSinceAt`, put-down and feed prompts). None for a breast feed
-    /// (LUL-53's), nor for a feed during a sleep, which keeps "Asleep · <timer>".
+    /// LUL-70 / LUL-194: asleep since the sleep began; for `feed_overdue` with `lastFeedAt` while awake, `"Fed"` with suffix `" ago"`;
+    /// otherwise awake since the last wake (`awakeSinceAt`, put-down and feed prompts). None for a breast feed (LUL-53's), nor for a feed
+    /// during a sleep, which keeps "Asleep · <timer>".
     static func elapsed(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, now: Date) -> Elapsed? {
         if p.isSleep {
             // LUL-138: past must-wake keeps the status line clean ("Was due <time>") instead of prepending "Asleep ...".
@@ -180,6 +196,9 @@ nonisolated struct LullActivityPresentation: Equatable {
             return Elapsed(word: "Asleep", since: start)
         }
         guard p.isPutDown || p.isFeedPrompt, s.asleepSince == nil else { return nil }
+        if p == .feedOverdue, let fed = s.lastFeedDate {
+            return Elapsed(word: "Fed", since: fed, suffix: " ago")
+        }
         return s.awakeSince.map { Elapsed(word: "Awake", since: $0) }
     }
 
@@ -355,7 +374,7 @@ nonisolated struct LullActivityPresentation: Equatable {
     ) -> [LockScreenTargetCandidate] {
         guard style == .full,
               p.isFeedPrompt,
-              s.segmentedNight != true,
+              (s.segmentedNight != true || (p == .feedOverdue && elapsed?.word == "Fed")),
               asleepSince == nil,
               elapsed != nil,
               s.target == .feedAt || s.target == .feedNow,
@@ -364,6 +383,17 @@ nonisolated struct LullActivityPresentation: Equatable {
         let t = Fmt.time(targetDate, calendar: calendar)
         // Use "due <time>" (or "was due <time>" when overdue) whenever the method word is omitted so a bare time never sits beside "Awake …".
         let timeOnly = (s.target == .feedNow && p == .feedOverdue) ? "was due \(t)" : "due \(t)"
+        // LUL-194: overdue feed with "Fed … ago" keeps "Fed …" longest and drops method/volume and due time first:
+        // 1. "Fed … ago · Bottle · was due 11:05 AM · ~4 oz"  2. "Fed … ago · was due 11:05 AM"  3. "Fed … ago"
+        if p == .feedOverdue, elapsed?.word == "Fed" {
+            let full = fullLabel ?? methodAndTime
+            var out = [LockScreenTargetCandidate(includeElapsed: true, label: full)]
+            if timeOnly != full {
+                out.append(LockScreenTargetCandidate(includeElapsed: true, label: timeOnly))
+            }
+            out.append(LockScreenTargetCandidate(includeElapsed: true, label: ""))
+            return out
+        }
         let isBottle = s.feedMethod == "bottle" || (s.feedMethod != "breast" && s.feedAmountMl != nil)
         let suffix: String? = isBottle
             ? s.feedAmountMl.map { "~\(s.unit.format($0))" }
@@ -473,6 +503,44 @@ nonisolated struct LullActivityPresentation: Equatable {
     }
 
     // MARK: VoiceOver
+
+    /// LUL-194: VoiceOver sentence for an overdue feed with `lastFeedAt`:
+    /// `"Theo, Feed overdue, 36 minutes. Last fed 3 hours 40 minutes ago. Bottle, was due at 11:05 AM, about 4 fluid ounces."`
+    static func spokenOverdueFeed(
+        name: String?,
+        phaseLabel: String,
+        clock: Clock,
+        lastFeedAt fed: Date,
+        state s: LullActivityAttributes.ContentState,
+        style: TimeStyle,
+        includeSide: Bool,
+        now: Date,
+        calendar: Calendar
+    ) -> String {
+        var sentences: [String] = []
+        let leadPrefix = name.map { "\($0), \(phaseLabel)" } ?? phaseLabel
+        if case .countUp(let from) = clock {
+            sentences.append("\(leadPrefix), \(elapsedMinutes(now.timeIntervalSince(from))).")
+        } else {
+            sentences.append("\(leadPrefix).")
+        }
+        sentences.append("Last fed \(elapsedMinutes(now.timeIntervalSince(fed))) ago.")
+        if let t = s.targetDate {
+            let at = Fmt.clockAmPm(t, calendar: calendar)
+            let subject: String = s.isDreamFeed == true
+                ? "Dream feed"
+                : (s.feedMethod == "bottle" ? "Bottle" : (s.feedMethod == "breast" ? "Breast feed" : "Feed"))
+            if let ml = s.feedAmountMl, s.feedMethod != "breast" {
+                sentences.append("\(subject), was due at \(at), about \(s.unit.spoken(ml)).")
+            } else {
+                sentences.append("\(subject), was due at \(at).")
+            }
+            if s.segmentedNight != true, includeSide, style == .full, let side = validatedSuggestedSide(s) {
+                sentences.append("Start on the \(side) side.")
+            }
+        }
+        return sentences.joined(separator: " ")
+    }
 
     static func spoken(name: String?, phaseLabel: String, clock: Clock, target: String?, undo: UndoBanner?, phase: LullActivityPhase,
                        state s: LullActivityAttributes.ContentState, now: Date, calendar: Calendar) -> String {

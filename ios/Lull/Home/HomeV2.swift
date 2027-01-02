@@ -374,6 +374,9 @@ struct RingCentre: Equatable {
     var chipShort: String? = nil
     /// LUL-70 #8: "Feed now" over the time since the last feed began ("Since last feed").
     var countsSinceLastFeed = false
+    /// LUL-194: overdue feed with a last feed logged today: pill shows "fed {ago} · {awake|asleep} {elapsed}" with a drop icon
+    /// and short form "fed {ago}".
+    var chipShowsLastFeed = false
     /// LUL-70 #10: "Nap now" counting down to the down-by: when that is ("3:10"), for VoiceOver.
     var downByClock: String? = nil
 
@@ -393,6 +396,11 @@ struct RingCentre: Equatable {
     var spoken: String {
         guard let seconds else { return label }
         if isOverdue {
+            if chipShowsLastFeed {
+                let subject = label.lowercased().hasSuffix(" overdue") ? String(label.dropLast(" overdue".count)) : label
+                let lead = seconds < 60 ? "\(subject), due now." : HomeModel.spoken("\(subject), \(HomeModel.durationText(seconds)) late.")
+                return lead + (chipSpoken.map { " \($0)" } ?? "")
+            }
             let lead = seconds < 60 ? "\(label), due now" : HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late")
             return lead + (chipSpoken.map { ", \($0)" } ?? "")
         }
@@ -419,11 +427,25 @@ struct RingCentre: Equatable {
     }
 
     /// The warm amber stopwatch: how late since `due` (whole minutes, never below 0), and a chip with the time it was due and the elapsed time.
-    static func overdue(_ label: String, since due: Date, home h: HomeModel, now: Date, calendar: Calendar) -> RingCentre {
+    /// LUL-194: for an overdue feed (`isFeed == true`) when `h.lastFeedAt` is known, the chip shows `"fed {ago} · {awake|asleep} {elapsed}"`
+    /// (short form `"fed {ago}"`) with a drop icon, keeping the due time once in the card headline below.
+    static func overdue(_ label: String, since due: Date, home h: HomeModel, now: Date, calendar: Calendar, isFeed: Bool = false) -> RingCentre {
         let late = floor(max(0, now.timeIntervalSince(due)) / 60) * 60
-        let at = Fmt.clock(due, calendar: calendar)
         let elapsed = h.centerSeconds(now: now)
         let word = h.phase == .asleep ? "asleep" : "awake"
+        if isFeed, let fed = h.lastFeedAt {
+            let ago = max(0, now.timeIntervalSince(fed))
+            let fedCompact = "fed \(HomeModel.durationCompact(ago)) ago"
+            let chip = fedCompact + (elapsed.map { " · \(word) \(HomeModel.durationCompact($0))" } ?? "")
+            let elapsedSpoken = elapsed.map { " \(h.phase == .asleep ? "Asleep" : "Awake") for \(HomeModel.spoken(HomeModel.durationText($0)))." } ?? ""
+            let spoken = "Last feed \(HomeModel.spoken(HomeModel.durationText(ago))) ago.\(elapsedSpoken)"
+            var c = RingCentre(label: label, seconds: late, isCountdown: false, chip: chip, chipSpoken: spoken, isDue: true, elapsedLabel: h.centerLabel)
+            c.isOverdue = true
+            c.chipShowsLastFeed = true
+            c.chipShort = elapsed != nil ? fedCompact : nil
+            return c
+        }
+        let at = Fmt.clock(due, calendar: calendar)
         let chip = "was due \(at)" + (elapsed.map { " · \(word) \(HomeModel.durationCompact($0))" } ?? "")
         let spoken = "was due \(at)" + (elapsed.map { ", \(word) for \(HomeModel.spoken(HomeModel.durationText($0)))" } ?? "")
         var c = RingCentre(label: label, seconds: late, isCountdown: false, chip: chip, chipSpoken: spoken, isDue: true, elapsedLabel: h.centerLabel)
@@ -510,7 +532,7 @@ struct RingCentre: Equatable {
             self = .overdue("Must wake", since: wake.mustWakeBy, home: h, now: now, calendar: calendar)
         } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
             // a feed due now is sooner than any countdown; 15 minutes late, a warm amber stopwatch
-            if due.isOverdue { self = .overdue(due.dueLabel, since: due.likely, home: h, now: now, calendar: calendar) }
+            if due.isOverdue { self = .overdue(due.dueLabel, since: due.likely, home: h, now: now, calendar: calendar, isFeed: true) }
             else if let fed = h.lastFeedAt {
                 // LUL-70 #8: the time since the last feed began, named; the pill is the awake (or asleep) time
                 self.init(label: due.dueLabel, seconds: max(0, now.timeIntervalSince(fed)), isCountdown: false, isDue: true,

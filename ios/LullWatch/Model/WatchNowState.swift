@@ -63,6 +63,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var nursingSide: String? = nil
     /// LUL-134/136: allowlisted start side (`"left"` or `"right"`) shown on the Breast tile (never in the hero).
     var suggestedStartSide: String? = nil
+    /// LUL-194: start of the last logged feed in Home's window, populated on overdue feeds so Now, AOD, and VoiceOver show time since last feed.
+    var lastFeedAt: Date? = nil
 
     var isAsleep: Bool { mode == .asleep }
 
@@ -201,13 +203,16 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         // 2. A feed that is due now ("Feed now"), or 15 minutes late ("Feed overdue", counting up from its likely time)
         let awakeFeedNight = Self.isAwakeFeedNight(plan: plan, live: live, now: now, calendar: calendar)
         if let due = feeds.last(where: \.isDueNow) {
-            let sub = feedSublines(due, unit: unit, due: true, calendar: calendar)
             let dueKind: NextTargetKind = due.isDreamFeed ? .dreamFeed : .feed
             if due.isOverdue {
+                let fed = Self.lastFeedAt(in: live, now: now, isNight: awakeFeedNight, calendar: calendar)
+                let sub = fed.map { overdueFeedSublines(due, lastFeedAt: $0, now: now, unit: unit, calendar: calendar) }
+                    ?? feedSublines(due, unit: unit, due: true, calendar: calendar)
                 return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .overdue, clock: .countUp(from: due.likely), track: .solid,
                                      subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken, isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed,
-                                     segmentedNightBand: awakeBand, nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl, volumeUnit: unit)
+                                     segmentedNightBand: awakeBand, nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl, volumeUnit: unit, lastFeedAt: fed)
             }
+            let sub = feedSublines(due, unit: unit, due: true, calendar: calendar)
             let feedClock: LullActivityPresentation.Clock
             let clockLabel: String?
             if let fed = Self.lastFeedAt(in: live, now: now, isNight: awakeFeedNight, calendar: calendar) {
@@ -344,12 +349,13 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let wakeTarget = wakeBy ?? mustWake
         func make(_ label: String, _ symbol: String, _ tint: LullActivityPresentation.Tint, overdue: Bool = false, clock: LullActivityPresentation.Clock,
                   track: LullActivityPresentation.Track = .solid, subline: String?, sublineFallback: String? = nil, spokenSubline: String? = nil,
-                  clockLabel: String? = nil, nextTargetKind: NextTargetKind? = nil, nextTargetAt: Date? = nil, predictedFeedMl: Int? = nil) -> WatchNowState {
+                  clockLabel: String? = nil, nextTargetKind: NextTargetKind? = nil, nextTargetAt: Date? = nil, predictedFeedMl: Int? = nil,
+                  lastFeedAt: Date? = nil) -> WatchNowState {
             WatchNowState(mode: .asleep, phaseLabel: label, symbol: symbol, tint: tint, clock: clock, track: track,
                           subline: subline, sublineFallback: sublineFallback, spokenSubline: spokenSubline,
                           isOverdue: overdue, openSleepId: s.id, openFeedId: openFeedId, segmentedNightBand: segBand,
                           clockLabel: clockLabel, nextTargetKind: nextTargetKind, nextTargetAt: nextTargetAt,
-                          predictedFeedMl: predictedFeedMl, volumeUnit: unit)
+                          predictedFeedMl: predictedFeedMl, volumeUnit: unit, lastFeedAt: lastFeedAt)
         }
         func wakeBySubline(_ d: Date) -> String { "wake by " + WatchFmt.short(d) }
 
@@ -372,13 +378,16 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             : predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNight,
                              unit: unit, feedingTypes: feedingTypes).filter(\.isDreamFeed)
         if let due = dueSource.last(where: \.isDueNow) {
-            let sub = feedSublines(due, unit: unit, due: true, calendar: calendar)
             let dueKind: NextTargetKind = due.isDreamFeed ? .dreamFeed : .feed
             if due.isOverdue {
+                let fed = Self.lastFeedAt(in: live, now: now, isNight: isNight, calendar: calendar)
+                let sub = fed.map { overdueFeedSublines(due, lastFeedAt: $0, now: now, unit: unit, calendar: calendar) }
+                    ?? feedSublines(due, unit: unit, due: true, calendar: calendar)
                 return make(due.dueLabel, "drop.fill", .overdue, overdue: true, clock: .countUp(from: due.likely),
                             subline: sub.full, sublineFallback: sub.fallback, spokenSubline: sub.spoken,
-                            nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl)
+                            nextTargetKind: dueKind, nextTargetAt: due.likely, predictedFeedMl: due.amountMl, lastFeedAt: fed)
             }
+            let sub = feedSublines(due, unit: unit, due: true, calendar: calendar)
             let feedClock: LullActivityPresentation.Clock
             let clockLabel: String
             if let fed = Self.lastFeedAt(in: live, now: now, isNight: isNight, calendar: calendar) {
@@ -554,8 +563,18 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         }
     }
 
-    /// VoiceOver label for `WatchHero` (and AOD when `clockLabel != nil`).
+    /// LUL-194: compact hours/minutes duration matching `HomeModel.durationCompact` ("42m", "3h", "3h 40m").
+    static func durationCompact(_ s: TimeInterval) -> String {
+        let m = max(0, Int(s / 60))
+        if m < 60 { return "\(m)m" }
+        return m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m"
+    }
+
+    /// VoiceOver label for `WatchHero` (and AOD when `clockLabel != nil` or overdue feed with `lastFeedAt`).
     func heroAccessibilityLabel(at now: Date) -> String {
+        if isOverdue, isFeedPhase, lastFeedAt != nil, let sub = spokenSubline {
+            return "\(phaseLabel). \(sub)"
+        }
         if let clockPhrase = spokenClock(at: now) {
             var parts = [phaseLabel.replacingOccurrences(of: " · ", with: ", "), clockPhrase]
             if let sub = spokenSubline ?? subline { parts.append(sub) }
@@ -568,6 +587,24 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 
     private static func sentenceCase(_ s: String) -> String {
         s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    /// LUL-194: overdue feed subline with `lastFeedAt` ("fed 3h 40m ago · ~4 oz" / "fed 3h 40m ago · start L"),
+    /// dropping volume/side before "fed …" when tight, while keeping the due time in VoiceOver.
+    private static func overdueFeedSublines(_ f: PredictedFeed, lastFeedAt fed: Date, now: Date, unit: VolumeUnit, calendar: Calendar) -> (full: String, fallback: String?, spoken: String) {
+        let ago = max(0, now.timeIntervalSince(fed))
+        let base = "fed \(durationCompact(ago)) ago"
+        let totalMin = Int(ago / 60)
+        let spokenAgo = totalMin < 1 ? "under a minute" : ComplicationFormatter.spokenDuration(hours: totalMin / 60, minutes: totalMin % 60)
+        let dueAt = Fmt.time(f.likely, calendar: calendar)
+        if let side = f.suggestedSide {
+            let short = side == "left" ? "L" : "R"
+            return ("\(base) · start \(short)", base, "Last fed \(spokenAgo) ago. Was due at \(dueAt). \(spokenStartSide(side))")
+        }
+        if let ml = f.amountMl {
+            return ("\(base) · ~\(unit.format(ml))", base, "Last fed \(spokenAgo) ago. Was due at \(dueAt), about \(unit.spoken(ml)).")
+        }
+        return (base, nil, "Last fed \(spokenAgo) ago. Was due at \(dueAt).")
     }
 
     private static func feedSublines(_ f: PredictedFeed, unit: VolumeUnit, due: Bool, omitFeedPrefix: Bool = false, calendar: Calendar = .current) -> (full: String, fallback: String?, spoken: String) {

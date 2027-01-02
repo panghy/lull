@@ -58,5 +58,7 @@ export interface LiveActivityContentState {
   asleepSinceAt?: number;
   /** LUL-70: awake put-down and feed states: when the baby last woke (the last ended sleep, within 18 h). Absent while asleep. */
   awakeSinceAt?: number;
+  /** LUL-194: feed_overdue only: start of the latest live bottle or breast feed at or before now, within 24 h (unix seconds). */
+  lastFeedAt?: number;
   staleAt?: number;
 }

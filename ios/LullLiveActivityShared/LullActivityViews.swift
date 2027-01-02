@@ -352,7 +352,9 @@ struct LullLockScreenCard: View {
 
     private func candidateText(_ candidate: LullActivityPresentation.LockScreenTargetCandidate) -> Text {
         if candidate.includeElapsed, let e = p.elapsed {
-            return LullElapsedText.text(e) + Text(" · " + candidate.label)
+            return candidate.label.isEmpty
+                ? LullElapsedText.text(e)
+                : Text("\(LullElapsedText.text(e)) · \(candidate.label)")
         }
         return Text(candidate.label)
     }
@@ -367,16 +369,88 @@ struct LullLockScreenCard: View {
 
 #endif
 
-/// LUL-70: "Awake 2 hr, 5 min": the word, then the system's self-updating elapsed time (`Fmt.elapsedText`).
+/// LUL-70 / LUL-194: "Awake 2 hr, 5 min" / "Fed 3 hr, 40 min ago": the word, then the system's self-updating elapsed time (`Fmt.elapsedText`),
+/// plus any trailing suffix (`" ago"`).
 nonisolated enum LullElapsedText {
     static func text(_ e: LullActivityPresentation.Elapsed, word: String? = nil) -> Text {
-        Text((word ?? e.word) + " ") + Fmt.elapsedText(since: e.since)
+        let label = word ?? e.word
+        let elapsed = Fmt.elapsedText(since: e.since)
+        guard let suffix = e.suffix, !suffix.isEmpty else {
+            return Text("\(label) \(elapsed)")
+        }
+        return Text("\(label) \(elapsed)\(suffix)")
     }
-    /// "Awake 2:05:13": for a line too narrow for the words (Watch Now, the Smart Stack).
+    /// "Awake 2:05:13" / "Fed 3:40:00 ago": for a line too narrow for the words (Watch Now, the Smart Stack).
     static func digital(_ e: LullActivityPresentation.Elapsed) -> Text {
-        Text(e.word + " ") + Fmt.elapsedDigital(since: e.since).monospacedDigit()
+        let span = e.suffix != nil ? Fmt.asleepMax : Fmt.elapsedMax
+        let timer = Text(timerInterval: e.since...e.since.addingTimeInterval(span), countsDown: false).monospacedDigit()
+        guard let suffix = e.suffix, !suffix.isEmpty else {
+            return Text("\(e.word) \(timer)")
+        }
+        return Text("\(e.word) \(timer)\(suffix)")
+    }
+    /// LUL-194: "Fed 3h 40m ago": compact narrow minutes-only form for the Apple Watch Smart Stack.
+    static func compact(_ e: LullActivityPresentation.Elapsed, word: String? = nil) -> Text {
+        let label = word ?? e.word
+        let elapsed = Fmt.compactElapsedMinutesText(since: e.since).monospacedDigit()
+        guard let suffix = e.suffix, !suffix.isEmpty else {
+            return Text("\(label) \(elapsed)")
+        }
+        return Text("\(label) \(elapsed)\(suffix)")
     }
 }
+
+#if os(iOS)
+/// LUL-194: Expanded Dynamic Island bottom status line. For `feed_overdue` with a `"Fed"` elapsed, renders
+/// `"Fed 3 hr, 40 min ago · Bottle · was due 11:05 AM"` (dropping volume, method, and due time before `"Fed …"` when tight);
+/// all other phases keep today's plain `islandTargetLabel`.
+struct LullIslandExpandedBottomLine: View {
+    let p: LullActivityPresentation
+    var isStale: Bool = false
+
+    private static let fontSize: CGFloat = 13
+    private static let minScaleBeforeDrop: CGFloat = 0.9
+
+    var body: some View {
+        Group {
+            if isStale {
+                Text(p.staleLine)
+            } else if let e = p.elapsed, e.word == "Fed" {
+                let scaledTargets: [(target: String, scale: CGFloat)] = Self.orderedTargets(for: p).flatMap { target in
+                    [(target, CGFloat(1.0)), (target, Self.minScaleBeforeDrop)]
+                }
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(scaledTargets.enumerated()), id: \.offset) { _, entry in
+                        Text("\(LullElapsedText.text(e)) · \(entry.target)")
+                            .font(LullActivityFont.ui(Self.fontSize * entry.scale, .medium))
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    LullElapsedText.text(e)
+                        .font(LullActivityFont.ui(Self.fontSize, .medium))
+                        .minimumScaleFactor(0.8)
+                }
+            } else {
+                Text(p.islandTargetLabel ?? "")
+            }
+        }
+        .font(LullActivityFont.ui(Self.fontSize, .medium))
+        .foregroundStyle(LullPalette.dim)
+        .lineLimit(1)
+        .monospacedDigit()
+    }
+
+    /// Ordered target suffixes tried beside `"Fed … ago · "` from richest to shortest before falling back to `"Fed … ago"` alone.
+    nonisolated static func orderedTargets(for p: LullActivityPresentation) -> [String] {
+        var out: [String] = []
+        for candidate in [p.islandTargetLabel, p.islandTargetLabelFallback, p.islandWasDueLabel] {
+            if let candidate, !candidate.isEmpty, !out.contains(candidate) {
+                out.append(candidate)
+            }
+        }
+        return out
+    }
+}
+#endif
 
 #if os(iOS)
 extension LullActivityPresentation.TimeStyle {
@@ -468,8 +542,13 @@ struct LullWatchCard: View {
                 LullWatchFitText(text: Self.phaseText(p.phaseLabel), size: 13, weight: .semibold, minScale: Self.phaseMinScale)
                     .foregroundStyle(p.tint.color)
                 if let e = Self.elapsedLine(p) {
-                    LullElapsedText.digital(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
-                        .lineLimit(1).minimumScaleFactor(Self.sublineMinScale)
+                    if e.suffix != nil {
+                        LullElapsedText.compact(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
+                            .lineLimit(1).minimumScaleFactor(Self.sublineMinScale)
+                    } else {
+                        LullElapsedText.digital(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
+                            .lineLimit(1).minimumScaleFactor(Self.sublineMinScale)
+                    }
                 } else if let sub = Self.subline(p) {
                     LullWatchSublineFitText(
                         text: sub,

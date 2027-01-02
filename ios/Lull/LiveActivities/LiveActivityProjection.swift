@@ -29,6 +29,8 @@ enum LiveActivityProjection {
     static let overdueWindow: TimeInterval = 2 * 3600
     /// LUL-64: a predicted feed's reminder ends this long after it was due (`feedEnd`), as the server's `FEED_REMINDER_WINDOW_MS`.
     static let feedReminderWindow: TimeInterval = 60 * 60
+    /// LUL-194: a feed older than 24 h is not carried on `feed_overdue` (matches server `LAST_FEED_MAX_MS`).
+    static let lastFeedMax: TimeInterval = 24 * 3600
 
     struct Input {
         var babyName: String?
@@ -111,12 +113,25 @@ enum LiveActivityProjection {
            i.now.timeIntervalSince(wake) <= Fmt.elapsedMax {
             s.awakeSinceAt = sec(wake)
         }
+        // LUL-194: as the server's `lastFeedAt`: `feed_overdue` carries the start of the latest live bottle/breast feed within 24 h.
+        if s.phaseKind == .feedOverdue, let fed = lastFeed(i.events, now: i.now),
+           i.now.timeIntervalSince(fed) <= lastFeedMax {
+            s.lastFeedAt = sec(fed)
+        }
         return s
     }
 
     /// When the baby last woke: the later of the last live sleep's end and any live `day_start` by `now`; nil while a sleep runs.
     static func lastWake(_ events: [EventDTO], now: Date) -> Date? {
         EventDTO.lastWake(in: events, now: now, requireAwake: true)
+    }
+
+    /// LUL-194: start of the latest live bottle or breast feed at or before `now` (including a running feed).
+    static func lastFeed(_ events: [EventDTO], now: Date) -> Date? {
+        events
+            .filter { !$0.deleted && ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now }
+            .map(\.start)
+            .max()
     }
 
     private static func projectBase(_ i: Input) -> State? {

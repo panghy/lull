@@ -26,6 +26,10 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
     var spoken: String
     /// LUL-134 (Option A): progress bar shows only on bounded sleep/wake countdowns, never on Awake, Asleep, Nap/Bedtime now, or Feed states.
     var showsBar: Bool
+    /// LUL-194: overdue feed subline showing time since last feed (`"fed 3h 40m ago · ~4 oz"` or `"fed 3h 40m ago"`), nil when no last feed today.
+    var subline: String? = nil
+    /// LUL-194: fallback subline dropping bottle volume before `"fed …"` when width is tight on 41 mm.
+    var sublineFallback: String? = nil
 
     static let barPhases: Set<String> = ["Time to wake", "Wake in", "Nap in", "Bedtime in"]
     /// Non-breaking space keeping time phrases (`due 12:10`, `wake by 1:12`, `nap ~3:35`, `about 9:40`) together when AX wraps after `·`.
@@ -140,13 +144,29 @@ nonisolated struct WatchNowCalmStack: Equatable, Sendable {
         // 4. Feed overdue / Dream feed overdue (never "0 min late" in the first 59 s)
         if s.isFeedPhase && s.isOverdue {
             let title = s.phaseLabel
+            var subline: String? = nil
+            var sublineFallback: String? = nil
+            if let fed = s.lastFeedAt {
+                let ago = max(0, now.timeIntervalSince(fed))
+                let fedBase = "fed \(WatchNowState.durationCompact(ago)) ago"
+                if let ml = s.predictedFeedMl {
+                    subline = "\(fedBase) · ~\(s.volumeUnit.format(ml))"
+                    sublineFallback = fedBase
+                } else {
+                    subline = fedBase
+                }
+            }
             if case .countUp(let from) = s.clock {
                 let mins = Int(max(0, now.timeIntervalSince(from)) / 60)
                 let line2: Line2 = mins < 1 ? .mutedOnly("due now") : .emphasisThenMuted(emphasis: minutesText(mins), muted: " late")
                 let latePhrase = mins < 1 ? "due now" : "\(spokenDuration(mins)) late"
-                return WatchNowCalmStack(title: title, tint: s.tint, line2: line2, spoken: "\(title), \(latePhrase).", showsBar: bar)
+                let spoken = s.lastFeedAt != nil ? s.heroAccessibilityLabel(at: now) : "\(title), \(latePhrase)."
+                return WatchNowCalmStack(title: title, tint: s.tint, line2: line2, spoken: spoken, showsBar: bar,
+                                         subline: subline, sublineFallback: sublineFallback)
             }
-            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: "\(title).", showsBar: bar)
+            let spoken = s.lastFeedAt != nil ? s.heroAccessibilityLabel(at: now) : "\(title)."
+            return WatchNowCalmStack(title: title, tint: s.tint, line2: .none, spoken: spoken, showsBar: bar,
+                                     subline: subline, sublineFallback: sublineFallback)
         }
 
         // 5. Feed in / Dream feed in (bottle volume when qualified; never start side — start side lives on Breast tile)

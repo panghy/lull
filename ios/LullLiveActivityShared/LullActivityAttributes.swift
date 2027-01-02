@@ -54,6 +54,9 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         /// LUL-70: put-down and feed prompts while no sleep runs: when the baby last woke (within 18 hours), for "Awake 2 hr, 5 min". Optional:
         /// an older server sends none.
         var awakeSinceAt: Double? = nil
+        /// LUL-194: `feed_overdue` only: start of the latest live bottle or breast feed at or before now, within 24 hours (unix seconds). Optional:
+        /// an older server sends none.
+        var lastFeedAt: Double? = nil
         var staleAt: Double?
         /// Feeding seconds, frozen while the breast feed is paused on this phone.
         var localFeedPausedSec: Int?
@@ -64,12 +67,12 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
              openEventId: String? = nil, planRowId: String? = nil, isNight: Bool? = nil, isBedtime: Bool? = nil, isDreamFeed: Bool? = nil,
              feedMethod: String? = nil, feedAmountMl: Int? = nil, feedSide: String? = nil, startedAt: Double? = nil,
              windowStartAt: Double? = nil, windowEndAt: Double? = nil, targetKind: LullActivityTargetKind? = nil, targetTimeAt: Double? = nil,
-             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil, volumeUnit: String? = nil, suggestedSide: String? = nil, segmentedNight: Bool? = nil) {
+             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil, volumeUnit: String? = nil, suggestedSide: String? = nil, segmentedNight: Bool? = nil, lastFeedAt: Double? = nil) {
             self.schemaVersion = schemaVersion; self.babyName = babyName; self.babyColorIndex = babyColorIndex; self.showBabyName = showBabyName
             self.phase = phase.rawValue; self.openEventId = openEventId; self.planRowId = planRowId; self.isNight = isNight
             self.isBedtime = isBedtime; self.isDreamFeed = isDreamFeed; self.feedMethod = feedMethod; self.feedAmountMl = feedAmountMl
             self.feedSide = feedSide; self.suggestedSide = suggestedSide; self.segmentedNight = segmentedNight; self.startedAt = startedAt; self.windowStartAt = windowStartAt; self.windowEndAt = windowEndAt
-            self.targetKind = targetKind?.rawValue; self.targetTimeAt = targetTimeAt; self.asleepSinceAt = asleepSinceAt; self.staleAt = staleAt
+            self.targetKind = targetKind?.rawValue; self.targetTimeAt = targetTimeAt; self.asleepSinceAt = asleepSinceAt; self.lastFeedAt = lastFeedAt; self.staleAt = staleAt
             self.localFeedPausedSec = localFeedPausedSec; self.localUndo = localUndo; self.inCueZone = inCueZone
             self.volumeUnit = volumeUnit
         }
@@ -88,6 +91,7 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var targetDate: Date? { Self.date(targetTimeAt) }
         var asleepSince: Date? { Self.date(asleepSinceAt) }
         var awakeSince: Date? { Self.date(awakeSinceAt) }
+        var lastFeedDate: Date? { Self.date(lastFeedAt) }
         var staleDate: Date? { Self.date(staleAt) }
 
         /// The same state without this phone's own fields: what the server would send.

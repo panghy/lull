@@ -94,7 +94,8 @@ struct NowView: View {
     }
 
     private func nowColumn(state: WatchNowState, now: Date, accessibilityLayout isAX: Bool) -> some View {
-        let gap = NowLayout.sectionSpacing(compact: compact)
+        let hasHeroSubline = !isAX && state.isOverdue && state.isFeedPhase && state.lastFeedAt != nil
+        let gap = NowLayout.sectionSpacing(compact: compact, hasHeroSubline: hasHeroSubline)
         return VStack(spacing: gap) {
             // LUL-149: baby-name row sits directly above WatchHero on its exact leading edge, clear of the system clock row.
             VStack(alignment: .leading, spacing: 0) {
@@ -233,6 +234,8 @@ enum NowLayout {
 
     /// Vertical gap between hero ↔ primary, primary ↔ tiles, and the two tile rows (tightened on compact 41/42 mm so `WatchHero` never shrinks).
     static func sectionSpacing(compact: Bool) -> CGFloat { compact ? 4 : 5 }
+    /// LUL-194: tightens vertical section spacing by 1 pt on compact 41 mm screens when the 3rd-line overdue feed subline is shown so total height stays <= 215 pt.
+    static func sectionSpacing(compact: Bool, hasHeroSubline: Bool) -> CGFloat { (compact && hasHeroSubline) ? 3 : sectionSpacing(compact: compact) }
     static func primaryHeight(compact: Bool) -> CGFloat { compact ? 38 : 42 }
     static func tileHeight(compact: Bool) -> CGFloat { compact ? 36 : 42 }
 
@@ -295,8 +298,8 @@ struct WatchHero: View {
         let isAX = dynamicTypeSize.isAccessibilitySize
         let detailPt = compact ? compactDetailSize : standardDetailSize
         let titlePt = Self.effectiveTitleSize(titleScaled: compact ? compactTitleSize : standardTitleSize, detailScaled: detailPt)
-        VStack(alignment: .leading, spacing: Self.barSpacing) {
-            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: (calm.subline != nil && !calm.showsBar) ? 0 : Self.barSpacing) {
+            VStack(alignment: .leading, spacing: (calm.subline != nil && compact && !isAX) ? 0 : 1) {
                 Text(calm.title)
                     .font(.custom("Inter", fixedSize: titlePt).weight(.semibold))
                     .foregroundStyle(calm.tint.color)
@@ -310,6 +313,9 @@ struct WatchHero: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let sub = calm.subline {
+                    overdueFeedSubline(sub, fallback: calm.sublineFallback)
+                }
             }
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.headerRowHeight(compact: compact), alignment: .leading)
             // LUL-79 + LUL-134: only bounded countdown phases draw the bar; the slot stays (clear) so pill and tiles never jump
@@ -317,13 +323,32 @@ struct WatchHero: View {
                 LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)
                     .frame(height: Self.barHeight)
                     .opacity(dimmed ? 0.6 : 1)
-            } else {
+            } else if calm.subline == nil {
                 Color.clear.frame(height: Self.barHeight)
             }
         }
         .padding(.leading, NowLayout.heroInnerLeading).padding(.trailing, NowLayout.heroInnerTrailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(calm.spoken)
+    }
+
+    /// LUL-194: single-line overdue feed subline ("fed 3h 40m ago · ~4 oz"), dropping volume before "fed …" when tight.
+    @ViewBuilder private func overdueFeedSubline(_ full: String, fallback: String?) -> some View {
+        let size: CGFloat = compact ? 10.5 : 12
+        let font = LullActivityFont.ui(size, .medium, relativeTo: .caption2)
+        Group {
+            if let fallback {
+                ViewThatFits(in: .horizontal) {
+                    Text(full).fixedSize()
+                    Text(fallback).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            } else {
+                Text(full).lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+        .font(font)
+        .monospacedDigit()
+        .foregroundStyle(LullPalette.dim)
     }
 
     private func emphasis(_ text: Text) -> Text {
