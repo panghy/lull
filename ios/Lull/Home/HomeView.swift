@@ -376,7 +376,7 @@ struct HomeView: View {
                     }
                 }
                 .sheet(isPresented: $showPlanPicker) {
-                    PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .home) {
+                    PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .home, now: { store.now }, calendar: store.calendar) {
                         Task { await store.refresh(showPlanning: true) }
                     }
                 }

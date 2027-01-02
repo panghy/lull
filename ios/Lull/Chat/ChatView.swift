@@ -119,7 +119,7 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showPlanPicker) {
-            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .chat) {
+            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .chat, now: { store.now }, calendar: store.calendar) {
                 Task { await store.refreshChat() }
             }
         }

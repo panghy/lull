@@ -292,5 +292,92 @@ final class OnboardingUITests: LullUITestCase {
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
     }
 
+    // MARK: LUL-192 Onboarding paywall polish + hide BYOK
+
+    @MainActor func testOnboardingPaywallPolishCopyBillingLineAndNoBYOK() {
+        let app = launch(now: "2027-01-01T14:10", extra: ["LULL_ONBOARDING": "1", "LULL_TIER": "free"])
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+
+        XCTAssertTrue(exists(app, "planPicker.standard"))
+        XCTAssertTrue(exists(app, "planPicker.pro"))
+        XCTAssertFalse(
+            app.descendants(matching: .any)["planPicker.byok"].firstMatch.exists,
+            "Onboarding paywall must not show planPicker.byok"
+        )
+
+        let proCard = app.descendants(matching: .any)["planPicker.pro"].firstMatch
+        XCTAssertTrue(proCard.label.contains("Cancel anytime"), "Pro card subline must say Cancel anytime: \(proCard.label)")
+        XCTAssertFalse(proCard.label.contains("Upgrade anytime"), "Pro card must not say Upgrade anytime: \(proCard.label)")
+
+        let subscribe = app.buttons["planPicker.subscribe"].firstMatch
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 5))
+        XCTAssertEqual(subscribe.label, "Try Standard free for 7 days")
+
+        let billingLine = app.staticTexts["planPicker.billingLine"].firstMatch
+        XCTAssertTrue(billingLine.waitForExistence(timeout: 5), "Eligible Standard shows billing line under CTA")
+        XCTAssertTrue(
+            billingLine.label.contains("Free for 7 days, then $119.99/year. Cancel anytime in Settings before "),
+            "Annual billing line copy: \(billingLine.label)"
+        )
+        XCTAssertTrue(billingLine.label.contains("and you won't be charged."), "Annual billing line ending: \(billingLine.label)")
+
+        // Switching to Monthly keeps the trial CTA and updates the billing line to /month.
+        let monthly = app.segmentedControls["planPicker.cadence"].buttons["Monthly"]
+        XCTAssertTrue(monthly.waitForExistence(timeout: 5))
+        monthly.tap()
+        XCTAssertEqual(subscribe.label, "Try Standard free for 7 days")
+        XCTAssertTrue(
+            app.waitUntil(timeout: 4) {
+                billingLine.exists && billingLine.label.contains("Free for 7 days, then $12.99/month.")
+            },
+            "Monthly billing line copy: \(billingLine.label)"
+        )
+
+        // Selecting Pro updates CTA to "Subscribe to Pro" and hides the billing line.
+        proCard.tap()
+        XCTAssertTrue(
+            app.waitUntil(timeout: 4) { subscribe.label == "Subscribe to Pro" },
+            "Pro CTA: \(subscribe.label)"
+        )
+        XCTAssertTrue(billingLine.waitForNonExistence(timeout: 3), "Billing line hides when Pro is selected")
+    }
+
+    @MainActor func testOnboardingPaywallIneligibleHidesTrialAndBillingLine() {
+        let app = launch(
+            now: "2027-01-01T14:10",
+            extra: ["LULL_ONBOARDING": "1", "LULL_TIER": "free", "LULL_PAYWALL_INELIGIBLE": "1"]
+        )
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+
+        XCTAssertTrue(exists(app, "planPicker.standard"))
+        XCTAssertFalse(
+            app.descendants(matching: .any)["planPicker.byok"].firstMatch.exists,
+            "Onboarding paywall must not show planPicker.byok when ineligible"
+        )
+        let subscribe = app.buttons["planPicker.subscribe"].firstMatch
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 5))
+        XCTAssertEqual(subscribe.label, "Subscribe to Standard")
+        XCTAssertFalse(
+            app.staticTexts["planPicker.billingLine"].firstMatch.exists,
+            "Billing line must be hidden when user is not trial-eligible"
+        )
+        let stdCard = app.descendants(matching: .any)["planPicker.standard"].firstMatch
+        XCTAssertTrue(stdCard.label.contains("Cancel anytime"), "Ineligible Standard card subline: \(stdCard.label)")
+    }
+
     // MARK: Planner fields
 }

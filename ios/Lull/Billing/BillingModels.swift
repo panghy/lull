@@ -37,6 +37,13 @@ enum BillingCadence: String, Codable, Equatable, Hashable, CaseIterable, Sendabl
         case .annual: "/yr"
         }
     }
+
+    var billingLineUnit: String {
+        switch self {
+        case .monthly: "month"
+        case .annual: "year"
+        }
+    }
 }
 
 enum BillingSource: String, Codable, Equatable, Hashable, Sendable {
@@ -247,6 +254,74 @@ struct BillingSyncRequest: Encodable, Equatable, Sendable {
     var signedRenewalInfo: String
 }
 
+/// StoreKit introductory free-trial duration, decoupled from `Product.SubscriptionPeriod` for pure-function testing.
+struct BillingTrialPeriod: Equatable, Hashable, Sendable {
+    enum Unit: String, Equatable, Hashable, Sendable {
+        case day, week, month, year
+    }
+
+    var unit: Unit
+    var value: Int
+
+    /// Human-readable duration for paywall CTA and Apple Guideline 3.1.2 billing line (e.g. "7 days", "14 days", "1 month").
+    /// StoreKit encodes a 7-day trial as `.week(1)`; normalize weeks to days (`value * 7`) to match the card subline.
+    var durationText: String {
+        switch unit {
+        case .day:
+            return value == 1 ? "1 day" : "\(value) days"
+        case .week:
+            let days = value * 7
+            return days == 1 ? "1 day" : "\(days) days"
+        case .month:
+            return value == 1 ? "1 month" : "\(value) months"
+        case .year:
+            return value == 1 ? "1 year" : "\(value) years"
+        }
+    }
+
+    /// Card subline wording (e.g. "7-day free trial", "1-month free trial").
+    var cardDescription: String {
+        switch unit {
+        case .day: return "\(value)-day free trial"
+        case .week: return "\(value * 7)-day free trial"
+        case .month: return "\(value)-month free trial"
+        case .year: return "\(value)-year free trial"
+        }
+    }
+
+    /// Trial end date minus 1 day (24 hours, Apple's cancel-by rule).
+    func cancelByDate(from start: Date, calendar: Calendar = .current) -> Date {
+        let trialEnd: Date
+        switch unit {
+        case .day:
+            trialEnd = calendar.date(byAdding: .day, value: value, to: start) ?? start.addingTimeInterval(Double(value) * 86_400)
+        case .week:
+            trialEnd = calendar.date(byAdding: .day, value: value * 7, to: start) ?? start.addingTimeInterval(Double(value * 7) * 86_400)
+        case .month:
+            trialEnd = calendar.date(byAdding: .month, value: value, to: start) ?? start.addingTimeInterval(Double(value * 30) * 86_400)
+        case .year:
+            trialEnd = calendar.date(byAdding: .year, value: value, to: start) ?? start.addingTimeInterval(Double(value * 365) * 86_400)
+        }
+        return calendar.date(byAdding: .day, value: -1, to: trialEnd) ?? trialEnd.addingTimeInterval(-86_400)
+    }
+
+    /// Parses a StoreKit trial description like "7-day free trial" or "1-month free trial" when `introTrialPeriod` was not supplied.
+    static func parse(from description: String?) -> BillingTrialPeriod? {
+        guard let description else { return nil }
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let firstToken = trimmed.split(separator: " ").first.map(String.init) ?? trimmed
+        let parts = firstToken.split(separator: "-", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let value = Int(parts[0]), value > 0 else { return nil }
+        switch parts[1] {
+        case "day", "days": return BillingTrialPeriod(unit: .day, value: value)
+        case "week", "weeks": return BillingTrialPeriod(unit: .week, value: value)
+        case "month", "months": return BillingTrialPeriod(unit: .month, value: value)
+        case "year", "years": return BillingTrialPeriod(unit: .year, value: value)
+        default: return nil
+        }
+    }
+}
+
 struct BillingProductInfo: Identifiable, Equatable, Hashable, Sendable {
     var id: String
     var tier: BillingTier
@@ -255,6 +330,11 @@ struct BillingProductInfo: Identifiable, Equatable, Hashable, Sendable {
     var displayPrice: String
     var hasIntroFreeTrial: Bool
     var introTrialDescription: String?
+    var introTrialPeriod: BillingTrialPeriod? = nil
+
+    var resolvedTrialPeriod: BillingTrialPeriod? {
+        introTrialPeriod ?? BillingTrialPeriod.parse(from: introTrialDescription)
+    }
 }
 
 enum BillingPricing {
@@ -286,7 +366,8 @@ enum BillingCopy {
     static func optionalByokCaregiverNote(ownerName: String?) -> String {
         "Ask \(ownerName ?? "the family's owner") to check the OpenRouter key or switch back to Lull's included AI."
     }
-    static let opaqueModelsNote = "One plan covers your whole family (up to 6 caregivers). Lull selects and continuously upgrades the underlying AI models."
+    static let paywallSubtitle = "Lull plans naps and bedtime around your baby's real day and adjusts as you log. One plan covers up to 6 caregivers."
+    static let opaqueModelsNote = "Lull selects and continuously upgrades the underlying AI models."
 
     static let privacyURL = URL(string: "https://lull.family/privacy")!
     static let termsURL = URL(string: "https://lull.family/terms")!
