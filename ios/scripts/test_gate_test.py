@@ -1002,6 +1002,7 @@ class MethodSkipTests(unittest.TestCase):
         "Lul186WakeTapUITests/testVisualShots",
         "Lul187FeedPrepUITests/testShots",
         "Lul188HomeResumeUITests/testShots",
+        "Lul193QuestionCardUITests/testVisualShots",
         "Lul78EndCardUITests/testPhoneShots",
         "Lul81BottleFollowUpUITests/testPhoneShots",
         "MarginAuditUITests/testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin",
@@ -1138,7 +1139,7 @@ class MethodSkipTests(unittest.TestCase):
 
     def test_cli_phone_and_pad_skip_methods(self):
         env = {k: v for k, v in os.environ.items()
-               if not any(tag in k for tag in ("LULL_SHOT", "LULL_PERF", "LULL_LA_SHOTS", "LULL_APPSTORE", "LULL_LUL186_SHOTS"))}
+               if not any(tag in k for tag in ("LULL_SHOT", "LULL_PERF", "LULL_LA_SHOTS", "LULL_APPSTORE", "LULL_LUL186_SHOTS", "LULL_LUL193_SHOTS"))}
         out_phone = subprocess.run(
             [sys.executable, str(HERE / "test_gate.py"), "phone-skip-methods", str(IOS / "LullUITests")],
             capture_output=True, text=True, env=env,
