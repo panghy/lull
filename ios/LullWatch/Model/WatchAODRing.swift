@@ -141,6 +141,10 @@ nonisolated enum WatchAODRing {
             if s.segmentedNightBand != nil, let sub = s.subline, sub.hasPrefix("Next feed ~") {
                 subline = sub
                 spokenSubline = s.spokenSubline ?? sub
+            } else if s.isOverdue, s.isFeedPhase, s.lastFeedAt != nil {
+                // LUL-194: overdue feed with a recent feed keeps "Fed 3h 40m ago · ~4 oz" on AOD instead of "Awake …"
+                subline = s.subline.map(WatchAODRing.sentenceCase)
+                spokenSubline = s.spokenSubline ?? subline
             } else if timerLabel != nil {
                 // LUL-134: keep "Due 9:15a" under the labelled timer on AOD (never replace with the elapsed line)
                 subline = s.subline.map(WatchAODRing.sentenceCase)
@@ -160,7 +164,7 @@ nonisolated enum WatchAODRing {
             else if let range = s.track.bar { arc = .progress(LullZoneBar.filled(range, at: now)) }
             else { arc = .halo }
             let spoken: String
-            if timerLabel != nil {
+            if timerLabel != nil || (s.isOverdue && s.isFeedPhase && s.lastFeedAt != nil) {
                 spoken = s.heroAccessibilityLabel(at: now)
             } else {
                 var parts = [label.replacingOccurrences(of: " · ", with: ", ")]
@@ -231,9 +235,11 @@ nonisolated enum WatchAODRing {
     static func isAllowedSubline(_ s: String) -> Bool {
         let at = #"^((Wake by|Ideal|Down by|Due|Feed|Dream feed|Nap|Bed|Started) )?\d{1,2}:\d{2}[ap]?( · (start [LR]|~\d+(?:\.\d)? (?:ml|oz)))?$"#
         let elapsed = #"^(Awake|Asleep) (\d+h \d{2}m|\d+m)$"#
+        let fedAgo = #"^Fed (?:\d+h(?: \d{1,2}m)?|\d+m) ago(?: · (?:start [LR]|~\d+(?:\.\d)? (?:ml|oz)))?$"#
         let nextFeed = #"^Next feed ~\d{1,2}:\d{2}(?: [AP]M|[ap])?$"#
         return s.range(of: at, options: .regularExpression) != nil
             || s.range(of: elapsed, options: .regularExpression) != nil
+            || s.range(of: fedAgo, options: .regularExpression) != nil
             || s.range(of: nextFeed, options: .regularExpression) != nil
     }
 }

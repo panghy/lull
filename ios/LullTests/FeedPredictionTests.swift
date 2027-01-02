@@ -562,9 +562,19 @@ import SwiftData
         let c = RingCentre(home: h, plan: p, now: now, calendar: cal, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now))
         XCTAssertEqual(c.label, "Feed overdue"); XCTAssertEqual(c.tone, .overdue); XCTAssertTrue(c.isDue)
         XCTAssertEqual(c.seconds, 20 * 60, "since 2:40")
-        XCTAssertEqual(c.chip, "was due 2:40 · awake 2h 22m")
+        // LUL-194: napped() logged bottle b0 at 11:40 (3h 20m ago)
+        XCTAssertEqual(c.chip, "fed 3h 20m ago · awake 2h 22m")
+        XCTAssertEqual(c.chipShort, "fed 3h 20m ago")
+        XCTAssertTrue(c.chipShowsLastFeed)
         XCTAssertFalse(c.showsElapsedWord)
-        XCTAssertEqual(c.spoken, "Feed overdue, 20 minutes late, was due 2:40, awake for 2 hours 22 minutes")
+        XCTAssertEqual(c.spoken, "Feed, 20 minutes late. Last feed 3 hours 20 minutes ago. Awake for 2 hours 22 minutes.")
+        // Without a feed logged today, the pill keeps today's "was due …" fallback
+        let noFeedToday = ev.filter { $0.id != "b0" }
+        let hNoFeed = HomeModel.make(events: noFeedToday, plan: p, now: now, calendar: cal)
+        let cNoFeed = RingCentre(home: hNoFeed, plan: p, now: now, calendar: cal, feeds: FeedPrediction.list(plan: p, events: noFeedToday, home: hNoFeed, now: now))
+        XCTAssertEqual(cNoFeed.chip, "was due 2:40 · awake 2h 22m")
+        XCTAssertFalse(cNoFeed.chipShowsLastFeed)
+        XCTAssertEqual(cNoFeed.spoken, "Feed overdue, 20 minutes late, was due 2:40, awake for 2 hours 22 minutes")
         let due = RingCentre(home: h, plan: p, now: t(14, 50), calendar: cal, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: t(14, 50)))
         XCTAssertEqual(due.tone, .due)
     }

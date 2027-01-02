@@ -900,17 +900,54 @@ struct DayRingChip: View {
     /// Its text: 3.5% of the box.
     static func fontSize(side w: CGFloat) -> CGFloat { 0.035 * w }
 
+    /// The pill's icon name: drop for an overdue feed with a last-feed time (LUL-194) or segmented-night next feed,
+    /// clock for other overdue states, sunrise at night, flag by day; nil for elapsed pills which carry their own glyph.
+    static func systemImage(for centre: RingCentre, chip: String, isNight: Bool) -> String? {
+        if centre.chipIsElapsed { return nil }
+        if centre.chipShowsLastFeed { return "drop.fill" }
+        if centre.isOverdue { return "clock" }
+        if chip.hasPrefix("Next feed ~") { return "drop.fill" }
+        return isNight ? "sunrise" : "flag"
+    }
+
+    /// Minimum scale factor allowed before the overdue-feed ring pill drops its secondary `"· awake/asleep …"` suffix.
+    static let overdueFeedFullMinScale: CGFloat = 0.85
+
+    /// LUL-194: deterministic text selection for the overdue-feed ring pill (`"fed 3h 40m ago · awake 56m"` vs `"fed 3h 40m ago"`).
+    /// Accessibility text sizes (`AX1`–`AX5`) always use `short`. At non-accessibility sizes, keeps `full` whenever the compact icon + full text
+    /// fits inside `maxWidth(side:)` at `>= 85%` scale, dropping cleanly to `short` when tighter (e.g. `XXXL`).
+    static func overdueFeedPillText(full: String, short: String, side: CGFloat, dynamicTypeSize: DynamicTypeSize) -> String {
+        guard !Theme.stacksRows(dynamicTypeSize) else { return short }
+        let layout = DayRingLayout(boxWidth: side)
+        let innerBudget = Self.maxWidth(side: side) - 2 * Self.padding(layout: layout).horizontal
+        guard innerBudget > 0 else { return short }
+        let category = DayRingLayout.uiCategory(dynamicTypeSize)
+        let factor = UIFontMetrics(forTextStyle: DayRingCenter.centerTextStyle)
+            .scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)) / 100
+        let scaledSize = Self.fontSize(side: side) * factor
+        let descriptor = UIFontDescriptor(fontAttributes: [
+            .family: "Inter",
+            .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium],
+        ])
+        let inter = UIFont(descriptor: descriptor, size: scaledSize)
+        let font = inter.familyName == "Inter" ? inter : UIFont.systemFont(ofSize: scaledSize, weight: .medium)
+        let textWidth = (full as NSString).size(withAttributes: [.font: font]).width
+        let measuredWidth = textWidth + scaledSize * 0.75 + 3.5
+        return measuredWidth <= innerBudget / Self.overdueFeedFullMinScale ? full : short
+    }
+
     /// The pill's words: with its icon, or (the elapsed pill) as it is, its short form when the full one does not fit on a line.
-    @ViewBuilder static func pillLabel(_ text: String, short: String?, systemImage: String?) -> some View {
+    @ViewBuilder static func pillLabel(_ text: String, short: String?, systemImage: String?, preferShort: Bool = false) -> some View {
+        let shown = (preferShort ? short : nil) ?? text
         if let systemImage {
-            Label(text, systemImage: systemImage)
-        } else if let short {
+            Label(shown, systemImage: systemImage)
+        } else if !preferShort, let short {
             ViewThatFits(in: .horizontal) {
-                Text(text)
+                Text(text).fixedSize()
                 Text(short)
             }
         } else {
-            Text(text)
+            Text(shown)
         }
     }
 
@@ -925,25 +962,49 @@ struct DayRingChip: View {
     let metrics: RingMetrics
     var calendar: Calendar = .current
     var plan: PlanDTO? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let w = CGFloat(metrics.side)
         let centre = RingCentre(home: home, plan: plan, now: now, calendar: calendar, feeds: ring.predictedFeeds)
         let chip = centre.hidesChip ? nil : (centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale, feeds: ring.predictedFeeds))
         let pad = Self.padding(layout: metrics.layout)
+        let preferShort = Theme.stacksRows(dynamicTypeSize)
         Group {
             if let chip {
                 // amber overdue, sand while the window is open or the plan is old; no outline. The elapsed pill ("☀ Awake 2h 05m", LUL-70)
-                // carries its own glyph, and drops the word when the largest text would not fit it ("☀ 2h 05m")
-                Self.pillLabel(chip, short: centre.chipIsElapsed ? centre.chipShort : nil,
-                           systemImage: centre.chipIsElapsed ? nil : (centre.isOverdue ? "clock" : (chip.hasPrefix("Next feed ~") ? "drop.fill" : (home.isNight ? "sunrise" : "flag"))))
+                // and overdue feed pill ("fed 3h 40m ago · awake 56m", LUL-194) drop to their short form when tight or at accessibility sizes.
+                let icon = Self.systemImage(for: centre, chip: chip, isNight: home.isNight)
+                if centre.chipShowsLastFeed, let icon {
+                    let displayText = centre.chipShort.map {
+                        Self.overdueFeedPillText(full: chip, short: $0, side: w, dynamicTypeSize: dynamicTypeSize)
+                    } ?? chip
+                    let minScale: CGFloat = (centre.chipShort != nil && displayText == chip) ? Self.overdueFeedFullMinScale : 0.7
+                    HStack(spacing: 3.5) {
+                        Image(systemName: icon)
+                            .imageScale(.small)
+                        Text(displayText)
+                    }
                     .font(Theme.ui(Self.fontSize(side: w), weight: .medium, relativeTo: DayRingCenter.centerTextStyle))
-                    .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette))
+                    .lineLimit(1).minimumScaleFactor(minScale)
                     .padding(.horizontal, pad.horizontal).padding(.vertical, pad.vertical)
                     .background(Capsule().fill(palette.chipBg))
                     .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
                     .accessibilityHidden(DayRingCenter.chipHiddenFromVoiceOver(centre))
                     .layoutProbe("zoneChip")
+                } else {
+                    let chipShort = centre.chipIsElapsed ? centre.chipShort : nil
+                    Self.pillLabel(chip, short: chipShort, systemImage: icon, preferShort: preferShort)
+                        .font(Theme.ui(Self.fontSize(side: w), weight: .medium, relativeTo: DayRingCenter.centerTextStyle))
+                        .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(.horizontal, pad.horizontal).padding(.vertical, pad.vertical)
+                        .background(Capsule().fill(palette.chipBg))
+                        .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
+                        .accessibilityHidden(DayRingCenter.chipHiddenFromVoiceOver(centre))
+                        .layoutProbe("zoneChip")
+                }
             }
         }
         .frame(maxWidth: Self.maxWidth(side: w))

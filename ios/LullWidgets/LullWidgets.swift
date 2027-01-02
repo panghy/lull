@@ -62,8 +62,7 @@ struct LullLiveActivityWidget: Widget {
                     VStack(alignment: .leading, spacing: 8) {
                         if p.undo == nil {
                             HStack(spacing: 8) {
-                                Text(context.isStale ? p.staleLine : (p.islandTargetLabel ?? ""))
-                                    .font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
+                                LullIslandExpandedBottomLine(p: p, isStale: context.isStale)
                                     .layoutPriority(1)   // the bar gives way, so "… · was due 4:50" is not cut short
                                 if p.track.showsBar { LullZoneBar(track: p.track, tint: p.tint.color, height: 4) }
                             }

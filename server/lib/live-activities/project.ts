@@ -529,6 +529,8 @@ const AWAKE_SINCE_PHASES: ReadonlySet<LiveActivityPhase> = new Set([
 ]);
 /** A wake older than this is not shown (the card's count-up runs over a bounded range). */
 export const AWAKE_SINCE_MAX_MS = 18 * HOUR_MS;
+/** LUL-194: a feed older than 24 h is not carried on `feed_overdue` (matches iOS `LiveActivityProjection.lastFeedMax`). */
+export const LAST_FEED_MAX_MS = 24 * HOUR_MS;
 
 /** When the baby last woke: the latest end of a live sleep that has ended by `now`, unless a sleep is still running. */
 export function lastWakeAt(events: EventRow[], nowMs: number): Date | undefined {
@@ -542,6 +544,16 @@ export function lastWakeAt(events: EventRow[], nowMs: number): Date | undefined 
   return last;
 }
 
+/** LUL-194: start of the latest live bottle or breast feed at or before `now` (including a running feed). */
+export function lastFeedAt(events: EventRow[], nowMs: number): Date | undefined {
+  let last: Date | undefined;
+  for (const ev of events) {
+    if ((ev.type !== "feed_bottle" && ev.type !== "feed_breast") || !isLiveAt(ev, nowMs)) continue;
+    if (!last || ev.startAt.getTime() > last.getTime()) last = ev.startAt;
+  }
+  return last;
+}
+
 /**
  * Pure Live Activity state projection matching §3 and §4 of the iOS Live Activities spec.
  * Returns `null` when no Live Activity should be active for this baby at `now`.
@@ -550,11 +562,22 @@ export function projectLiveActivityState(
   input: LiveActivityProjectionInput,
 ): LiveActivityContentState | null {
   const state = projectLiveActivityStateBase(input);
-  if (!state || !AWAKE_SINCE_PHASES.has(state.phase) || state.asleepSinceAt !== undefined) return state;
+  if (!state) return null;
   const nowMs = input.now.getTime();
-  const since = lastWakeAt(input.events, nowMs);
-  if (!since || nowMs - since.getTime() > AWAKE_SINCE_MAX_MS) return state;
-  return { ...state, awakeSinceAt: unixSec(since) };
+  let result = state;
+  if (AWAKE_SINCE_PHASES.has(state.phase) && state.asleepSinceAt === undefined) {
+    const since = lastWakeAt(input.events, nowMs);
+    if (since && nowMs - since.getTime() <= AWAKE_SINCE_MAX_MS) {
+      result = { ...result, awakeSinceAt: unixSec(since) };
+    }
+  }
+  if (state.phase === "feed_overdue") {
+    const fed = lastFeedAt(input.events, nowMs);
+    if (fed && nowMs - fed.getTime() <= LAST_FEED_MAX_MS) {
+      result = { ...result, lastFeedAt: unixSec(fed) };
+    }
+  }
+  return result;
 }
 
 function projectLiveActivityStateBase(

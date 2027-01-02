@@ -585,15 +585,24 @@ final class Lul134WatchFeedNowLabelTests: XCTestCase {
         XCTAssertEqual(feedNowFallback.spoken, "Feed now, 1 hour 15 minutes awake.")
         XCTAssertFalse(feedNowFallback.showsBar)
 
-        // 11. Feed overdue (NO progress bar)
+        // 11. Feed overdue (NO progress bar; LUL-194: shows fed-ago subline when a feed exists today, unchanged when none)
         let feedOverdue = WatchNowCalmStack.from(state: WatchNowState.compute(events: [bottle("b1", at: t(6, 20))],
                                                                               plan: PlanDTO(rows: [feedRow(likely: t(8, 55))], createdAt: t(7, 0)),
                                                                               now: now, calendar: cal),
                                                  now: now, calendar: cal)
         XCTAssertEqual(feedOverdue.title, "Feed overdue")
         XCTAssertEqual(feedOverdue.line2, .emphasisThenMuted(emphasis: "20 min", muted: " late"))
-        XCTAssertEqual(feedOverdue.spoken, "Feed overdue, 20 minutes late.")
+        XCTAssertEqual(feedOverdue.subline, "fed 2h 55m ago")
+        XCTAssertEqual(feedOverdue.spoken, "Feed overdue. Last fed 2 hours 55 minutes ago. Was due at 8:55 AM.")
         XCTAssertFalse(feedOverdue.showsBar)
+
+        let feedOverdueNoFeed = WatchNowCalmStack.from(state: WatchNowState.compute(events: [],
+                                                                                    plan: PlanDTO(rows: [feedRow(likely: t(8, 55))], createdAt: t(7, 0)),
+                                                                                    now: now, calendar: cal),
+                                                       now: now, calendar: cal)
+        XCTAssertEqual(feedOverdueNoFeed.line2, .emphasisThenMuted(emphasis: "20 min", muted: " late"))
+        XCTAssertNil(feedOverdueNoFeed.subline)
+        XCTAssertEqual(feedOverdueNoFeed.spoken, "Feed overdue, 20 minutes late.")
 
         // 12. Live m:ss exception (a): Feeding (active nursing running, paused, and no-side; NO progress bar)
         let feedStart = now.addingTimeInterval(-(12 * 60 + 34))
