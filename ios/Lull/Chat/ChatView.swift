@@ -1146,28 +1146,73 @@ struct ChatQuestion: View {
     var onDone: ([QuestionAnswer]) -> Void
     @State private var answers: [QuestionAnswer] = []
     @State private var text = ""
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         if answered || answers.count >= question.items.count { EmptyView() }
         else {
             let item = question.items[answers.count]
+            VStack(alignment: .leading, spacing: 14) {
+                Text(item.text)
+                    .font(Theme.ui(16, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    QuestionOptions(options: item.options, idPrefix: "chatOption") { o in
+                        add(QuestionAnswer(itemId: item.id, option: o, text: nil, skipped: false))
+                    }
+                    if item.allowText {
+                        freeTextRow(item: item)
+                            .padding(.top, 8)
+                            .layoutProbe("chatQuestion.textRow")
+                    }
+                    QuestionSkipFooter(accessibilityID: "chatQuestion.skip") {
+                        add(QuestionAnswer(itemId: item.id, option: nil, text: nil, skipped: true))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func freeTextRow(item: QuestionItem) -> some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isEmpty = trimmed.isEmpty
+        let field = TextField("", text: $text, prompt: Text("Or type an answer…").foregroundStyle(.white.opacity(0.7)))
+            .font(Theme.ui(15))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(minHeight: QuestionOptionsLayout.pillMinHeight)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.32), lineWidth: 1))
+            .accessibilityIdentifier("chatQuestion.input")
+        let sendShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let send = Button {
+            guard !isEmpty else { return }
+            add(QuestionAnswer(itemId: item.id, option: nil, text: trimmed, skipped: false))
+            text = ""
+        } label: {
+            Text("Send")
+                .font(Theme.ui(15, weight: .semibold))
+                .foregroundStyle(isEmpty ? Color.white.opacity(0.92) : Theme.lavenderSolid)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: Theme.stacksRows(dynamicTypeSize) ? .infinity : nil, minHeight: QuestionOptionsLayout.pillMinHeight)
+                .background(sendShape.fill(isEmpty ? .white.opacity(0.18) : .white))
+                .overlay(sendShape.stroke(.white.opacity(isEmpty ? 0.38 : 0), lineWidth: 1))
+                .contentShape(sendShape)
+        }
+        .buttonStyle(.plain)
+        .disabled(isEmpty)
+        .accessibilityIdentifier("chatQuestion.send")
+
+        if Theme.stacksRows(dynamicTypeSize) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(item.text).font(Theme.ui(16, weight: .semibold))
-                FlowRow(spacing: 8) {
-                    ForEach(item.options, id: \.self) { o in
-                        Button { add(QuestionAnswer(itemId: item.id, option: o, text: nil, skipped: false)) } label: {
-                            Text(o).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.lavenderSolid)
-                                .padding(.horizontal, 12).frame(minHeight: 40).background(Capsule().fill(.white))
-                        }.accessibilityIdentifier("chatOption.\(o)")
-                    }
-                    Button("Skip") { add(QuestionAnswer(itemId: item.id, option: nil, text: nil, skipped: true)) }.foregroundStyle(.white.opacity(0.8))
-                }
-                if item.allowText {
-                    HStack {
-                        TextField("Or type", text: $text).textFieldStyle(.roundedBorder).foregroundStyle(.black)
-                        Button("Send") { add(QuestionAnswer(itemId: item.id, option: nil, text: text, skipped: false)); text = "" }.disabled(text.isEmpty)
-                    }
-                }
+                field
+                send
+            }
+        } else {
+            HStack(spacing: 8) {
+                field
+                send
             }
         }
     }

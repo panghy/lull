@@ -81,9 +81,11 @@ final class AppEnvironment {
             // LULL_ONBOARDING=1: a new, signed-out account with no key, no events and no plan (the first-run flow).
             let firstRun = env["LULL_ONBOARDING"] == "1"
             if !firstRun { session.token = "mock-token" }
+            let questionPreset = env["LULL_QUESTION"].flatMap(MockAPIClient.QuestionPreset.init(rawValue:))
             let mock = MockAPIClient(clock: clock, seed: env["LULL_SEED"] != "0" && !firstRun, decision: env["LULL_DECISION"] == "1" || env["LULL_DECISION"] == "putdown",
-                                     question: env["LULL_QUESTION"] == "1", offline: env["LULL_OFFLINE"] == "1", hasKey: !firstRun,
+                                     question: questionPreset != nil, offline: env["LULL_OFFLINE"] == "1", hasKey: !firstRun,
                                      lastNight: env["LULL_LAST_NIGHT"] == "1", planNight: env["LULL_PLAN_NIGHT"])
+            mock.questionPreset = questionPreset
             // LULL_MISSING_ROUTES=settings,onboarding,plan,chat: the proposed routes answer 404, like the server today.
             // LULL_SLOW_PULL=<seconds>: every pull takes that long (the planning light shows while it runs).
             if let d = Double(env["LULL_SLOW_PULL"] ?? "") { mock.onSnapshot = { try? await Task.sleep(for: .seconds(d)) } }

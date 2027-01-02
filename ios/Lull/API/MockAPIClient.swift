@@ -22,8 +22,19 @@ final class MockAPIClient: APIClient {
     private var model = "anthropic/claude-sonnet-5.5"
     private var reasoning = "medium"
     private var key: String? = "sk-or-v1-9f3a1c7e2b"
+    /// LUL-193: deterministic mock Home question presets (`LULL_QUESTION=1|diapers|temp|two`, debug/mock only).
+    nonisolated enum QuestionPreset: String, Equatable, Sendable {
+        case standard = "1"
+        case diapers = "diapers"
+        case temp = "temp"
+        case two = "two"
+    }
+
     private var hasDecision = false
     private var hasQuestion = false
+    var questionPreset: QuestionPreset? {
+        didSet { if questionPreset != nil { hasQuestion = true } }
+    }
     /// The baby's profile on the server: empty for a new account.
     /// The oldest baby: colour slot 0, as the server gives the account's first baby.
     var baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: nil, birthDate: nil, dueDate: nil, feedingTypes: [], colorIndex: 0) {
@@ -437,11 +448,33 @@ final class MockAPIClient: APIClient {
     /// Items of the open set that were already answered (a partial answer leaves the others open).
     private var answeredItemIDs: Set<String> = []
     private var questionDTO: QuestionDTO? {
-        hasQuestion ? QuestionDTO(id: "q1", items: [
-            QuestionItem(id: "i1", text: "Is he still hungry?", options: ["Yes", "A little", "No"]),
-            QuestionItem(id: "i2", text: "Did he take the full bottle?", options: ["Full", "Half", "Less"])]
-                .filter { !answeredItemIDs.contains($0.id) },
-                                  askedAt: clock(), expiresAt: clock().addingTimeInterval(600)) : nil
+        guard hasQuestion else { return nil }
+        let now = clock()
+        let preset = questionPreset ?? .standard
+        let (id, items, ttl): (String, [QuestionItem], TimeInterval) = switch preset {
+        case .standard:
+            ("q1", [
+                QuestionItem(id: "i1", text: "Is he still hungry?", options: ["Yes", "A little", "No"]),
+                QuestionItem(id: "i2", text: "Did he take the full bottle?", options: ["Full", "Half", "Less"]),
+            ], 600)
+        case .diapers:
+            ("q-diapers", [
+                QuestionItem(id: "d1", text: "Has Arden had wet diapers as usual this morning?",
+                             options: ["Yes, as usual", "Fewer than usual", "None since waking", "Not sure"]),
+            ], 660)
+        case .temp:
+            ("q-temp", [
+                QuestionItem(id: "t1", text: "Temperature?",
+                             options: ["No fever", "Under 38 °C / 100.4 °F", "38 °C / 100.4 °F or higher", "Not checked"]),
+            ], 660)
+        case .two:
+            ("q-two", [
+                QuestionItem(id: "b1", text: "Did he take the full bottle?",
+                             options: ["Yes, all of it", "Some of it"]),
+            ], 660)
+        }
+        let remaining = items.filter { !answeredItemIDs.contains($0.id) }
+        return remaining.isEmpty ? nil : QuestionDTO(id: id, items: remaining, askedAt: now, expiresAt: now.addingTimeInterval(ttl))
     }
 
     /// The planner's escalation rule, simplified: the word "fever" in what the parent wrote or answered.
@@ -756,6 +789,23 @@ final class MockAPIClient: APIClient {
                 ChatMessageDTO(id: "cg4", kind: "model", text: "Thanks. His next nap is still planned near 3:35.", createdAt: t.addingTimeInterval(-890)),
             ]
         }
+        #if DEBUG
+        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "question" {
+            let t = clock()
+            let q = QuestionDTO(
+                id: "tq",
+                items: [QuestionItem(id: "t1", text: "What signs are you seeing?",
+                                     options: ["Drooling", "Chewing hands", "Waking more", "Not yet"],
+                                     allowText: true)],
+                askedAt: t.addingTimeInterval(-240),
+                expiresAt: t.addingTimeInterval(660)
+            )
+            chat = [
+                ChatMessageDTO(id: "sq1", kind: "parent", text: "I think he might be teething today.", createdAt: t.addingTimeInterval(-300)),
+                ChatMessageDTO(id: "sq2", kind: "question", text: "What signs are you seeing?", createdAt: t.addingTimeInterval(-240), question: q),
+            ]
+        }
+        #endif
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "1" {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),
@@ -907,6 +957,7 @@ final class MockAPIClient: APIClient {
             answeredItemIDs = []
         }
         hasQuestion = false
+        questionPreset = nil
         var msgs = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
         if escalates { msgs.append(doctorLine(now, origin: origin)) }
         if id == "tq" || id == "uq" {
@@ -1469,6 +1520,7 @@ final class MockAPIClient: APIClient {
         var statuses: [String] = []
         var hasDecision = false
         var hasQuestion = false
+        var questionPreset: QuestionPreset?
     }
     private var boxes: [String: Box] = [:]
     static let secondBabyID = "9b1d2c3e-0000-4000-8000-0000000000b2"
@@ -1493,9 +1545,9 @@ final class MockAPIClient: APIClient {
     private func activate(_ id: String) {
         let current = activeID ?? baby.id
         guard id != current else { activeID = current; return }
-        boxes[current] = Box(stored: stored, revision: revision, chat: chat, plan: plan, statuses: statuses, hasDecision: hasDecision, hasQuestion: hasQuestion)
+        boxes[current] = Box(stored: stored, revision: revision, chat: chat, plan: plan, statuses: statuses, hasDecision: hasDecision, hasQuestion: hasQuestion, questionPreset: questionPreset)
         let b = boxes.removeValue(forKey: id) ?? Box()
-        stored = b.stored; revision = b.revision; chat = b.chat; plan = b.plan; statuses = b.statuses; hasDecision = b.hasDecision; hasQuestion = b.hasQuestion
+        stored = b.stored; revision = b.revision; chat = b.chat; plan = b.plan; statuses = b.statuses; hasDecision = b.hasDecision; hasQuestion = b.hasQuestion; questionPreset = b.questionPreset
         activeID = id
     }
 

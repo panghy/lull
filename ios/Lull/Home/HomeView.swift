@@ -2512,27 +2512,28 @@ struct QuestionCard: View {
                     Capsule().fill(.white).frame(width: g.size.width * left / total)
                 }
             }.frame(height: 4)
-            HStack {
-                Text("Lull asks").font(Theme.ui(12, weight: .semibold)).textCase(.uppercase)
-                Spacer()
-                Text("goes away in \(max(1, Int(ceil(left / 60)))) min").font(Theme.ui(12))
-            }.foregroundStyle(.white.opacity(0.85))
+            headerRow(left: left)
             if index < question.items.count {
                 let item = question.items[index]
-                Text(item.text).font(Theme.ui(17, weight: .semibold)).foregroundStyle(.white)
-                HStack(spacing: 8) {
-                    ForEach(item.options, id: \.self) { o in
-                        Button { answer(option: o) } label: {
-                            Text(o).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.lavenderSolid)
-                                .padding(.horizontal, 12).frame(minHeight: 40).background(Capsule().fill(.white))
-                        }.accessibilityIdentifier("question.option.\(o)")
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(item.text)
+                        .font(Theme.ui(17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        QuestionOptions(options: item.options, idPrefix: "question.option") { option in
+                            answer(option: option)
+                        }
+                        QuestionSkipFooter(accessibilityID: "question.skip") {
+                            answer(option: nil)
+                        }
                     }
-                    Spacer(minLength: 0)
-                    Button("Skip") { answer(option: nil) }.font(Theme.ui(13)).foregroundStyle(.white.opacity(0.8)).accessibilityIdentifier("question.skip")
                 }
             }
         }
-        .padding(14).background(RoundedRectangle(cornerRadius: 18).fill(Theme.lavenderSolid))
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.lavenderSolid))
         .offset(x: drag)
         // A horizontal drag on the card skips the question. It is a UIKit pan the pager's own pan waits for, so inside the Home pager the
         // drag is the card's and never turns the page (a SwiftUI gesture, even a high priority one, only sometimes won against it).
@@ -2544,6 +2545,34 @@ struct QuestionCard: View {
             .onChanged { drag = $0.translation.width }
             .onEnded { finishDrag($0.translation.width) }, including: hosted ? .subviews : .all)
         .accessibilityElement(children: .contain).accessibilityIdentifier("questionCard")
+        .layoutProbe("questionCard")
+    }
+
+    @ViewBuilder private func headerRow(left: TimeInterval) -> some View {
+        let leftLabel = HStack(spacing: 0) {
+            Text("Lull asks").font(Theme.ui(12, weight: .semibold)).textCase(.uppercase)
+            if let step = QuestionOptionsLayout.stepText(index: index, count: question.items.count) {
+                Text(" · ").font(Theme.ui(12, weight: .medium))
+                Text(step)
+                    .font(Theme.ui(12, weight: .medium))
+                    .accessibilityIdentifier("question.step")
+            }
+        }
+        let rightLabel = Text("goes away in \(max(1, Int(ceil(left / 60)))) min")
+            .font(Theme.ui(12))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                leftLabel.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                rightLabel.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                leftLabel.fixedSize(horizontal: false, vertical: true)
+                rightLabel.fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundStyle(.white.opacity(0.85))
     }
 
     private func finishDrag(_ w: CGFloat) {
