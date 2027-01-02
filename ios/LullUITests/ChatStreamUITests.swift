@@ -62,14 +62,37 @@ final class ChatStreamUITests: XCTestCase {
 
     @MainActor func testReduceMotionKeepsTheDotsStillButShown() {
         let app = XCUIApplication()
+        // Keep `-UIAccessibilityReduceMotionEnabled YES` for UIKit/iOS 26 coverage, and pass the DEBUG-only
+        // `LULL_REDUCE_MOTION=1` hook because iOS 27 simulators do not propagate that launch argument into
+        // SwiftUI's read-only `\.accessibilityReduceMotion` environment (LUL-172).
         app.launchArguments = ["-UIAccessibilityReduceMotionEnabled", "YES"]
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat", "LULL_CHAT_STREAM": "slow"]
+        app.launchEnvironment = [
+            "LULL_MOCK": "1",
+            "LULL_NOW": "2026-12-08T14:10",
+            "LULL_SHEET": "chat",
+            "LULL_CHAT_STREAM": "slow",
+            "LULL_REDUCE_MOTION": "1"
+        ]
         app.launch()
         send(app, "hello")
-        XCTAssertTrue(el(app, "chatDots").waitForExistence(timeout: 5))
+        let dots = el(app, "chatDots")
+        XCTAssertTrue(dots.waitForExistence(timeout: 5), "thinking dots must exist in Reduce Motion")
         let waiting = el(app, "chatReplyWaiting")
-        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(waiting.frame.height, 36, "dots must add visible height inside the waiting bubble, not collapse to EmptyView padding")
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5), "waiting reply bubble must exist in Reduce Motion")
+        // Allow initial autoscroll after send() to settle before sampling static frames.
+        usleep(200_000)
+        let settledDotsFrame = dots.frame
+        let settledWaitingFrame = waiting.frame
+        XCTAssertGreaterThan(settledDotsFrame.width, 0, "dots must render non-zero width in Reduce Motion: \(settledDotsFrame)")
+        XCTAssertGreaterThan(settledDotsFrame.height, 0, "dots must render non-zero height in Reduce Motion: \(settledDotsFrame)")
+        XCTAssertGreaterThanOrEqual(settledWaitingFrame.height, 36, "dots must add visible height inside the waiting bubble, not collapse to EmptyView padding")
+        // Stay in the 12 s slow-stream waiting phase and verify the still dots remain visibly shown with a static frame.
+        usleep(300_000)
+        XCTAssertTrue(dots.exists, "thinking dots must stay shown while waiting in Reduce Motion")
+        XCTAssertEqual(dots.frame.width, settledDotsFrame.width, accuracy: 0.5, "still dots keep static width")
+        XCTAssertEqual(dots.frame.height, settledDotsFrame.height, accuracy: 0.5, "still dots keep static height")
+        XCTAssertEqual(dots.frame.minY, settledDotsFrame.minY, accuracy: 0.5, "still dots stay vertically stationary")
+        XCTAssertEqual(waiting.frame.height, settledWaitingFrame.height, accuracy: 0.5, "waiting bubble keeps static height")
     }
 
     // MARK: Following a long reply
