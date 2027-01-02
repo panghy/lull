@@ -1317,3 +1317,107 @@ describe("LUL-54 wake lead is 60 min (matches iOS Home, Watch and widgets)", () 
     });
   });
 });
+
+describe("LUL-194 overdue feed lastFeedAt", () => {
+  const overdueFeed = feedRow("feed-1", "feed", "11:05", {
+    earliestHHMM: "10:50",
+    latestHHMM: "11:20",
+    method: "bottle",
+    volumeMl: { min: 110, max: 130 },
+  });
+  const feedPlan = { rows: [overdueFeed], logRev: 5 };
+
+  it("sets lastFeedAt to the unix seconds of the latest live bottle or breast feed start within 24h on feed_overdue, keeping awakeSinceAt unchanged", () => {
+    const wake = ev("sleep", dt("09:30"), { id: "00000000-0000-4000-8000-000000009401", endAt: dt("10:45") });
+    const earlierBottle = ev("feed_bottle", dt("06:30"), { id: "00000000-0000-4000-8000-000000009402", rev: 1 });
+    const latestBreast = ev("feed_breast", dt("08:01"), {
+      id: "00000000-0000-4000-8000-000000009403",
+      endAt: dt("08:25"),
+      payload: { sides: ["left"] },
+      rev: 2,
+    });
+    const deletedFeed = ev("feed_bottle", dt("09:15"), {
+      id: "00000000-0000-4000-8000-000000009404",
+      deletedAt: dt("09:20"),
+      rev: 3,
+    });
+
+    const state = project({
+      now: dt("11:41"),
+      plan: feedPlan,
+      events: [wake, earlierBottle, latestBreast, deletedFeed],
+    });
+
+    expect(state).toMatchObject({
+      phase: "feed_overdue",
+      awakeSinceAt: unixSec(dt("10:45")),
+      lastFeedAt: unixSec(dt("08:01")),
+    });
+  });
+
+  it("includes a feed with endAt === null (still running / chat-logged bottle) and ignores future feeds", () => {
+    const runningBottle = ev("feed_bottle", dt("08:01"), {
+      id: "00000000-0000-4000-8000-000000009405",
+      endAt: null,
+      rev: 2,
+    });
+    const futureBottle = ev("feed_bottle", dt("12:00"), {
+      id: "00000000-0000-4000-8000-000000009406",
+      rev: 3,
+    });
+    const state = project({
+      now: dt("11:41"),
+      plan: feedPlan,
+      events: [runningBottle, futureBottle],
+    });
+    expect(state).toMatchObject({
+      phase: "feed_overdue",
+      lastFeedAt: unixSec(dt("08:01")),
+    });
+  });
+
+  it("omits lastFeedAt when there is no feed or the latest feed is older than 24h, and includes an exact 24h boundary", () => {
+    const noFeed = project({ now: dt("11:41"), plan: feedPlan, events: [] });
+    expect(noFeed?.phase).toBe("feed_overdue");
+    expect(noFeed).not.toHaveProperty("lastFeedAt");
+
+    const oldFeed = ev("feed_bottle", new Date(dt("11:41").getTime() - (24 * 60 * 60 + 1) * 1000), {
+      id: "00000000-0000-4000-8000-000000009407",
+      rev: 1,
+    });
+    const stale = project({ now: dt("11:41"), plan: feedPlan, events: [oldFeed] });
+    expect(stale?.phase).toBe("feed_overdue");
+    expect(stale).not.toHaveProperty("lastFeedAt");
+
+    const exact24h = ev("feed_bottle", new Date(dt("11:41").getTime() - 24 * 60 * 60 * 1000), {
+      id: "00000000-0000-4000-8000-000000009408",
+      rev: 2,
+    });
+    const atBoundary = project({ now: dt("11:41"), plan: feedPlan, events: [exact24h] });
+    expect(atBoundary).toMatchObject({
+      phase: "feed_overdue",
+      lastFeedAt: unixSec(exact24h.startAt),
+    });
+  });
+
+  it("omits lastFeedAt on feed_due, feed_upcoming, put_down, and sleep phases", () => {
+    const bottle = ev("feed_bottle", dt("08:01"), { id: "00000000-0000-4000-8000-000000009409", rev: 1 });
+    const upcoming = project({ now: dt("10:45"), plan: feedPlan, events: [bottle] });
+    expect(upcoming?.phase).toBe("feed_upcoming");
+    expect(upcoming).not.toHaveProperty("lastFeedAt");
+
+    const due = project({ now: dt("11:10"), plan: feedPlan, events: [bottle] });
+    expect(due?.phase).toBe("feed_due");
+    expect(due).not.toHaveProperty("lastFeedAt");
+
+    const nap = napRow("nap-2", { likely: "13:00", idealDown: "13:00", mustDownBy: "13:15", shouldWakeBy: "14:30" });
+    const putDown = project({ now: dt("13:20"), plan: { rows: [nap], logRev: 5 }, events: [bottle] });
+    expect(putDown?.phase).toBe("put_down_overdue");
+    expect(putDown).not.toHaveProperty("lastFeedAt");
+
+    const sleep = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000009410", rev: 2 });
+    const napping = project({ now: dt("13:20"), plan: { rows: [nap], logRev: 5 }, events: [bottle, sleep] });
+    expect(napping?.phase).toBe("nap");
+    expect(napping).not.toHaveProperty("lastFeedAt");
+  });
+});
