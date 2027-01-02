@@ -140,9 +140,7 @@ export interface DailySummary {
   feedCount: number;
   /** Bottle volume taken, in ml. Breast feeds have no volume. */
   bottleMl: number;
-  /** Bottle volume taken in US fl oz (rounded to 0.1 oz); present when family uses "oz". */
-  bottleOz?: number;
-  /** Formatted bottle volume in the family's display unit; present when family uses "oz". */
+  /** Formatted bottle volume in the family's display unit (exact LUL-34 R1 per-bottle oz sum); present when family uses "oz". */
   bottleVolume?: string;
   diapers: { wet: number; dirty: number };
 }
@@ -221,9 +219,7 @@ export function dailySummary(
     nightWakings: Math.max(0, night.length - 1),
     feedCount: feeds.length,
     bottleMl,
-    ...(volumeUnit === "oz"
-      ? { bottleOz: sumMlAsOz(bottleMls), bottleVolume: formatOz(sumMlAsOz(bottleMls)) }
-      : {}),
+    ...(volumeUnit === "oz" ? { bottleVolume: formatOz(sumMlAsOz(bottleMls)) } : {}),
     diapers: {
       wet: diapers.filter((d) => d.payload.kind === "wet" || d.payload.kind === "both").length,
       dirty: diapers.filter((d) => d.payload.kind === "dirty" || d.payload.kind === "both").length,

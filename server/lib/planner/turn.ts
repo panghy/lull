@@ -476,7 +476,7 @@ function reasoningSetting(level: ReasoningLevel, mandatory: boolean): ChatReques
 function openingMessage(context: PlanningContext, input: TurnInput): string {
   const said = input.opening.from === "parent" ? "Parent says" : "Trigger";
   return [
-    `Context (JSON):\n${JSON.stringify(contextForModel(context))}`,
+    `Context (JSON):\n${JSON.stringify(contextForModel(context, { purpose: input.purpose }))}`,
     ...(input.instruction ? [input.instruction] : []),
     `${said}: ${input.opening.text}`,
   ].join("\n\n");

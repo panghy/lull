@@ -80,10 +80,7 @@ export interface FeedTotals {
     loggedMl: number;
     plannedMlRange: MlRange;
     projectedMlRange: MlRange;
-    /** Present when the family uses fluid ounces (`volumeUnit === "oz"`). */
-    loggedOz?: number;
-    plannedOzRange?: MlRange;
-    projectedOzRange?: MlRange;
+    /** Formatted oz strings (exact LUL-34 R1 per-bottle sums); present when the family uses `"oz"`. */
     loggedVolume?: string;
     plannedVolume?: string;
     projectedVolume?: string;
@@ -284,9 +281,6 @@ function summarizeFeeds(
             const projectedMinOz = round1(loggedOz + plannedMinOz);
             const projectedMaxOz = round1(loggedOz + plannedMaxOz);
             return {
-              loggedOz,
-              plannedOzRange: { min: plannedMinOz, max: plannedMaxOz },
-              projectedOzRange: { min: projectedMinOz, max: projectedMaxOz },
               loggedVolume: formatOz(loggedOz),
               plannedVolume: formatOzRange(plannedMinOz, plannedMaxOz),
               projectedVolume: formatOzRange(projectedMinOz, projectedMaxOz),

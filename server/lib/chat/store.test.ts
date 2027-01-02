@@ -117,8 +117,8 @@ describe("the stored thread as model messages", () => {
 
     const messages = historyMessages(rows, "UTC");
 
-    // All 45 uncompacted turns stay (44 records of one message each, then 1 full turn of two messages),
-    // so turns 41..50 never drop message 1 and invalidate the cached record prefix before compaction.
+    // All 25 uncompacted turns stay (24 records of one message each, then 1 full turn of two messages),
+    // so turns 21..30 never drop message 1 and invalidate the cached record prefix before compaction.
     expect(FULL_TURNS).toBe(1);
     expect(messages).toHaveLength(VERBATIM_TURNS + 5 - FULL_TURNS + FULL_TURNS * 2);
     expect(messages[0]).toEqual({
@@ -126,14 +126,14 @@ describe("the stored thread as model messages", () => {
       content: 'Parent (15:00): message 1\nLull then: said: "answer 1"',
     });
     expect(messages.slice(-2)).toEqual([
-      { role: "user", content: "Parent (15:00): message 45" },
-      { role: "assistant", content: "answer 45" },
+      { role: "user", content: `Parent (15:00): message ${VERBATIM_TURNS + 5}` },
+      { role: "assistant", content: `answer ${VERBATIM_TURNS + 5}` },
     ]);
   });
 
-  it("hard-caps uncompacted history at MAX_UNCOMPACTED_TURNS (60) when compaction never ran (80 turns, no summary)", () => {
+  it("hard-caps uncompacted history at MAX_UNCOMPACTED_TURNS (40) when compaction never ran (60 turns, no summary)", () => {
     const rows: ChatRow[] = [];
-    for (let i = 1; i <= 80; i += 1) {
+    for (let i = 1; i <= 60; i += 1) {
       rows.push(
         chatRow("parent", { text: `message ${i}` }),
         chatRow("model_text", { text: `answer ${i}` }),
@@ -142,16 +142,16 @@ describe("the stored thread as model messages", () => {
 
     const messages = historyMessages(rows, "UTC");
 
-    expect(MAX_UNCOMPACTED_TURNS).toBe(60);
-    // 59 compact records + 1 full turn of 2 messages = 61 messages; oldest 20 turns dropped.
+    expect(MAX_UNCOMPACTED_TURNS).toBe(40);
+    // 39 compact records + 1 full turn of 2 messages = 41 messages; oldest 20 turns dropped.
     expect(messages).toHaveLength(MAX_UNCOMPACTED_TURNS - FULL_TURNS + FULL_TURNS * 2);
     expect(messages[0]).toEqual({
       role: "user",
       content: 'Parent (15:00): message 21\nLull then: said: "answer 21"',
     });
     expect(messages.slice(-2)).toEqual([
-      { role: "user", content: "Parent (15:00): message 80" },
-      { role: "assistant", content: "answer 80" },
+      { role: "user", content: "Parent (15:00): message 60" },
+      { role: "assistant", content: "answer 60" },
     ]);
   });
 
@@ -229,7 +229,7 @@ describe("the stored thread as model messages", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [call("p2", "update_plan", { rows: [] })],
+        tool_calls: [call("p2", "update_plan", { summary: "update_plan ()" })],
       },
       { role: "tool", tool_call_id: "p2", content: '{"saved":true}' },
     ]);

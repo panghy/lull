@@ -242,16 +242,13 @@ describe("LUL-34 volume units (server)", () => {
       expect(parsedCtx.volumeUnit).toBe("oz");
       expect(parsedCtx.today.summarySoFar).toMatchObject({
         bottleMl: 118,
-        bottleOz: 4,
         bottleVolume: "4 oz",
       });
       const bottleCtx = parsedCtx.eventsLast24h.find((e: any) => e.type === "feed_bottle");
       expect(bottleCtx.payload).toMatchObject({
         takenMl: 118,
-        takenOz: 4,
         taken: "4 oz",
         offeredMl: 148,
-        offeredOz: 5,
         offered: "5 oz",
       });
 
@@ -308,24 +305,20 @@ describe("LUL-34 volume units (server)", () => {
       const eventsRes = toolResults.find((r: any) => Array.isArray(r.events));
       expect(eventsRes.events[0].payload).toMatchObject({
         takenMl: 118,
-        takenOz: 4,
         taken: "4 oz",
       });
 
       const summariesRes = toolResults.find((r: any) => Array.isArray(r.days));
       expect(summariesRes.days[0]).toMatchObject({
         bottleMl: 118,
-        bottleOz: 4,
         bottleVolume: "4 oz",
       });
 
       const planRes = toolResults.find((r: any) => r.saved === true);
       expect(planRes.totals.calendarDay.feeds.bottle).toMatchObject({
         loggedMl: 118,
-        loggedOz: 4,
         loggedVolume: "4 oz",
         plannedMlRange: { min: 591, max: 633 },
-        plannedOzRange: { min: 20, max: 21.4 },
         plannedVolume: "20–21.4 oz",
       });
 

@@ -317,7 +317,7 @@ describe("OpenRouter prompt caching", () => {
     }
   });
 
-  it("places breakpoints on naming system msg and history boundary (max 4) and keeps turns 41..45 append-only without shifting turn 1", async () => {
+  it("places breakpoints on naming system msg and history boundary (max 4) and keeps turns 21..25 append-only without shifting turn 1", async () => {
     ctx.useDeps({
       managedConfig: {
         ...TEST_MANAGED_CONFIG,
@@ -327,10 +327,10 @@ describe("OpenRouter prompt caching", () => {
     const session = await ctx.signInReady({ sub: "cache-append-only" });
     ctx.setNow(utc("08:00"));
 
-    // Run 44 quick turns (between VERBATIM_TURNS=40 and compaction at >50) so we verify:
+    // Run 24 quick turns (between VERBATIM_TURNS=20 and compaction at >30) so we verify:
     // 1) breakpoint count stays <= 4,
-    // 2) turns 41..44 keep turn 1 intact (append-only, no .slice(-40) shift!),
-    // 3) compaction at turn 51 marks COMPACT_PROMPT for explicit-breakpoint providers.
+    // 2) turns 21..24 keep turn 1 intact (append-only, no .slice(-20) shift!),
+    // 3) compaction at turn 31 marks COMPACT_PROMPT for explicit-breakpoint providers.
     ctx.openrouter.respond = (call) =>
       messageText(call.body.messages[0]!.content).startsWith("Summarize")
         ? say("Summary of earlier turns.")
@@ -341,34 +341,34 @@ describe("OpenRouter prompt caching", () => {
       await chat(session.token, `msg ${i}`);
     }
 
-    const call42 = ctx.openrouter.chats[VERBATIM_TURNS + 1]!;
-    const call44 = ctx.openrouter.chats[VERBATIM_TURNS + 3]!;
-    expect(countCacheBreakpoints(call42.body.messages)).toBe(3);
-    expect(countCacheBreakpoints(call44.body.messages)).toBe(3);
-    expect(countCacheBreakpoints(call44.body.messages)).toBeLessThanOrEqual(MAX_CACHE_BREAKPOINTS);
+    const call22 = ctx.openrouter.chats[VERBATIM_TURNS + 1]!;
+    const call24 = ctx.openrouter.chats[VERBATIM_TURNS + 3]!;
+    expect(countCacheBreakpoints(call22.body.messages)).toBe(3);
+    expect(countCacheBreakpoints(call24.body.messages)).toBe(3);
+    expect(countCacheBreakpoints(call24.body.messages)).toBeLessThanOrEqual(MAX_CACHE_BREAKPOINTS);
 
-    // Turn 1 is STILL at index 2 (after SYSTEM_PROMPT and babyNamingPrompt) on both turn 42 and turn 44!
-    expect(messageText(call42.body.messages[2]!.content)).toContain("msg 1");
-    expect(messageText(call44.body.messages[2]!.content)).toContain("msg 1");
+    // Turn 1 is STILL at index 2 (after SYSTEM_PROMPT and babyNamingPrompt) on both turn 22 and turn 24!
+    expect(messageText(call22.body.messages[2]!.content)).toContain("msg 1");
+    expect(messageText(call24.body.messages[2]!.content)).toContain("msg 1");
 
-    // 3-breakpoint shape [BP0, BP2, BP3] with 5-turn stride: turns 42 (stablePrefixCount=40) and
-    // 44 (stablePrefixCount=42) pin BP2 to the exact same message index (41), so the entire prefix
+    // 3-breakpoint shape [BP0, BP2, BP3] with 5-turn stride: turns 22 (stablePrefixCount=20) and
+    // 24 (stablePrefixCount=22) pin BP2 to the exact same message index (21), so the entire prefix
     // THROUGH BP2 (inclusive of BP2's 1h cache_control marker!) is 100% byte-identical.
-    const bp42 = breakpointsOf(call42.body.messages);
-    const bp44 = breakpointsOf(call44.body.messages);
-    expect(bp42).toHaveLength(3);
-    expect(bp44).toHaveLength(3);
-    expect(bp42[0]).toEqual({ index: 0, control: EPHEMERAL_CACHE_1H });
-    expect(hasCacheBreakpoint(call42.body.messages[1]!)).toBe(false);
-    const stableEnd42 = bp42[1]!.index;
-    expect(bp44[1]!.index).toBe(stableEnd42);
-    expect(bp42[1]!.control).toEqual(EPHEMERAL_CACHE_1H);
-    expect(bp42[2]!.control).toEqual(EPHEMERAL_CACHE);
-    expect(JSON.stringify(call44.body.messages.slice(0, stableEnd42 + 1))).toBe(
-      JSON.stringify(call42.body.messages.slice(0, stableEnd42 + 1)),
+    const bp22 = breakpointsOf(call22.body.messages);
+    const bp24 = breakpointsOf(call24.body.messages);
+    expect(bp22).toHaveLength(3);
+    expect(bp24).toHaveLength(3);
+    expect(bp22[0]).toEqual({ index: 0, control: EPHEMERAL_CACHE_1H });
+    expect(hasCacheBreakpoint(call22.body.messages[1]!)).toBe(false);
+    const stableEnd22 = bp22[1]!.index;
+    expect(bp24[1]!.index).toBe(stableEnd22);
+    expect(bp22[1]!.control).toEqual(EPHEMERAL_CACHE_1H);
+    expect(bp22[2]!.control).toEqual(EPHEMERAL_CACHE);
+    expect(JSON.stringify(call24.body.messages.slice(0, stableEnd22 + 1))).toBe(
+      JSON.stringify(call22.body.messages.slice(0, stableEnd22 + 1)),
     );
 
-    // Push past VERBATIM_TURNS + COMPACT_SLACK_TURNS (50) to trigger compaction.
+    // Push past VERBATIM_TURNS + COMPACT_SLACK_TURNS (30) to trigger compaction.
     for (let i = VERBATIM_TURNS + 5; i <= VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1; i += 1) {
       await ctx.advance(60_000);
       await chat(session.token, `msg ${i}`);
@@ -389,11 +389,11 @@ describe("OpenRouter prompt caching", () => {
     expect(countCacheBreakpoints(compactCall!.body.messages)).toBe(1);
   }, 60_000);
 
-  it("caps history at 60 turns when 80 turns accumulate with no summary, and lets over-cap compaction bypass only the slow-turn skip", async () => {
+  it("caps history at MAX_UNCOMPACTED_TURNS (40) when 60 turns accumulate with no summary, and lets over-cap compaction bypass only the slow-turn skip", async () => {
     const session = await ctx.signInReady({ sub: "cache-hard-cap" });
     ctx.setNow(utc("08:00"));
 
-    // Seed 55 uncompacted turns (above normal >50 compaction threshold, below 60 hard cap):
+    // Seed 35 uncompacted turns (above normal >30 compaction threshold, below 40 hard cap):
     // onlyIfOverCap (used after slow >=30 s turns) skips compaction.
     const makeRows = (from: number, to: number) => {
       const out = [];
@@ -419,27 +419,29 @@ describe("OpenRouter prompt caching", () => {
       return out;
     };
 
-    await ctx.db.insert(chatMessage).values(makeRows(1, 55));
+    const aboveNormal = VERBATIM_TURNS + COMPACT_SLACK_TURNS + 5; // 35
+    const overCapTotal = MAX_UNCOMPACTED_TURNS + 20; // 60
+    await ctx.db.insert(chatMessage).values(makeRows(1, aboveNormal));
     expect(await compactIfNeeded(session.family.id, session.baby.id, { onlyIfOverCap: true })).toBe(
       false,
     );
     expect(ctx.openrouter.chats).toHaveLength(0);
 
-    // Seed up to 80 uncompacted turns with no summary:
-    // the request caps history to the newest 60 turns (turns 21..80, dropping 1..20).
-    await ctx.db.insert(chatMessage).values(makeRows(56, 80));
+    // Seed up to 60 uncompacted turns with no summary:
+    // the request caps history to the newest 40 turns (turns 21..60, dropping 1..20).
+    await ctx.db.insert(chatMessage).values(makeRows(aboveNormal + 1, overCapTotal));
     ctx.setNow(utc("10:00"));
     ctx.openrouter.script(say("Got it.\nSuggest: How is today going?"));
-    await chat(session.token, "turn 81");
+    await chat(session.token, "turn 61");
 
-    const turn81Call = ctx.openrouter.chats[0]!;
-    const historyMsgs = turn81Call.body.messages.slice(2, -1);
-    // 59 compact records (turns 21..79) + 1 full turn (turn 80: user + assistant) = 61 messages.
+    const turn61Call = ctx.openrouter.chats[0]!;
+    const historyMsgs = turn61Call.body.messages.slice(2, -1);
+    // 39 compact records (turns 21..59) + 1 full turn (turn 60: user + assistant) = 41 messages.
     expect(historyMsgs).toHaveLength(MAX_UNCOMPACTED_TURNS + 1);
     expect(messageText(historyMsgs[0]!.content)).toContain("seed 21");
     expect(messageText(historyMsgs[0]!.content)).not.toContain("seed 1\n");
 
-    // Over the 60-turn hard cap, onlyIfOverCap DOES run compaction.
+    // Over the 40-turn hard cap, onlyIfOverCap DOES run compaction.
     ctx.openrouter.script(say("Compact summary of turns 1..41."));
     expect(await compactIfNeeded(session.family.id, session.baby.id, { onlyIfOverCap: true })).toBe(
       true,

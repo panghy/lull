@@ -920,8 +920,8 @@ describe("the call log", () => {
       tools: [],
       validation: "ok",
     });
-    // The extra call that folded old chat turns away is in the log too.
-    expect(res.body.filter((call: any) => call.purpose === "compact")).toHaveLength(1);
+    // The extra calls that folded old chat turns away are in the log too (at turn 31 and 42 under VERBATIM_TURNS=20).
+    expect(res.body.filter((call: any) => call.purpose === "compact")).toHaveLength(2);
     const text = JSON.stringify(res.body);
     expect(text).not.toContain("sk-or");
     expect(text).not.toContain("secret message");

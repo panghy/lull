@@ -72,11 +72,11 @@ describe("the daily summary", () => {
     });
   });
 
-  it("includes bottleOz and formatted bottleVolume when volumeUnit is oz", () => {
+  it("includes formatted bottleVolume (without duplicate bottleOz) when volumeUnit is oz", () => {
     const summary = dailySummary(day, "2026-12-07", TZ, "oz");
     expect(summary.bottleMl).toBe(250.5);
-    expect(summary.bottleOz).toBe(8.5);
     expect(summary.bottleVolume).toBe("8.5 oz");
+    expect(summary).not.toHaveProperty("bottleOz");
   });
 
   it("sums an ounce family's bottles one by one: 6 x 118 ml is 24 oz, not 23.9 (LUL-34 R1)", () => {
@@ -87,8 +87,8 @@ describe("the daily summary", () => {
     );
     const summary = dailySummary(six, "2026-12-07", TZ, "oz");
     expect(summary.bottleMl).toBe(708);
-    expect(summary.bottleOz).toBe(24);
     expect(summary.bottleVolume).toBe("24 oz");
+    expect(summary).not.toHaveProperty("bottleOz");
   });
 
   it("is empty for a day without events", () => {

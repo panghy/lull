@@ -211,13 +211,13 @@ export async function listChat(
 
 /* ------------------------------------------------------------------------------------------ */
 
-/** The last turns the model sees word for word (spec 5.7: about 40). */
-export const VERBATIM_TURNS = 40;
+/** The last turns the model sees word for word (LUL-13 Phase 1b: 20, reduced from 40). */
+export const VERBATIM_TURNS = 20;
 /** Compaction runs when this many turns are waiting beyond the verbatim ones. */
 export const COMPACT_SLACK_TURNS = 10;
 /**
  * Hard safety cap on uncompacted turns replayed to the model when compaction has been skipped
- * or failing (well above the >50 compaction trigger so turns 1..50 stay strictly append-only).
+ * or failing (well above the >30 compaction trigger so turns 1..30 stay strictly append-only).
  */
 export const MAX_UNCOMPACTED_TURNS = VERBATIM_TURNS + 2 * COMPACT_SLACK_TURNS;
 /** The stored result of a read tool is cut to this length; the model can read again. */
@@ -266,8 +266,55 @@ export async function latestParentMessage(
   return text.length > 0 ? { text, createdAt: row.createdAt } : null;
 }
 
+/** Plan-mutation tools whose full arguments & totals are superseded by live `currentPlan` on replay. */
+const PLAN_REPLAY_TOOLS: ReadonlySet<string> = new Set([
+  "update_plan",
+  "edit_plan_rows",
+  "set_sleep_gradient",
+]);
+
+function compactPlanCallArguments(name: string, rawArguments: string, timeZone: string): string {
+  const summary = callInBrief(name, rawArguments, timeZone);
+  try {
+    const args = JSON.parse(rawArguments) as Record<string, unknown>;
+    if (name === "set_sleep_gradient") {
+      return JSON.stringify({
+        summary,
+        ...(typeof args.sleepEventId === "string" ? { sleepEventId: args.sleepEventId } : {}),
+      });
+    }
+    return JSON.stringify({
+      summary,
+      ...(typeof args.statusLine === "string" ? { statusLine: cut(args.statusLine, 160) } : {}),
+    });
+  } catch {
+    return JSON.stringify({ summary });
+  }
+}
+
+function compactPlanResultContent(rawContent: string): string {
+  try {
+    const parsed = JSON.parse(rawContent) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return rawContent;
+    // Always preserve error payloads and failed server bounds-check messages verbatim.
+    if ("error" in parsed || parsed.check === "failed") return rawContent;
+    return JSON.stringify({
+      ...(parsed.saved !== undefined ? { saved: parsed.saved } : { saved: true }),
+      ...(Array.isArray(parsed.rows) ? { rows: parsed.rows } : {}),
+      ...(Array.isArray(parsed.changed) ? { changed: parsed.changed } : {}),
+      ...(Array.isArray(parsed.removed) ? { removed: parsed.removed } : {}),
+    });
+  } catch {
+    return rawContent;
+  }
+}
+
 /** One stored row as a message for the model, or undefined for rows the model does not need. */
-function modelMessage(row: ChatRow, timeZone: string): ModelMessage | undefined {
+function modelMessage(
+  row: ChatRow,
+  timeZone: string,
+  planCallIds?: Set<string>,
+): ModelMessage | undefined {
   const content = row.content as Record<string, unknown>;
   const at = clock(row.createdAt, timeZone);
   switch (row.kind) {
@@ -275,13 +322,34 @@ function modelMessage(row: ChatRow, timeZone: string): ModelMessage | undefined 
       return { role: "user", content: `Parent (${at}): ${String(content.text ?? "")}` };
     case "trigger":
       return { role: "user", content: `[${at}] ${String(content.text ?? "")}` };
-    case "tool_call":
-      return content.message as ModelMessage;
+    case "tool_call": {
+      const msg = content.message as ModelMessage;
+      if (!msg.tool_calls || msg.tool_calls.length === 0) return msg;
+      let compactedAny = false;
+      const tool_calls = msg.tool_calls.map((tc) => {
+        if (!PLAN_REPLAY_TOOLS.has(tc.function.name)) return tc;
+        compactedAny = true;
+        planCallIds?.add(tc.id);
+        return {
+          ...tc,
+          function: {
+            ...tc.function,
+            arguments: compactPlanCallArguments(tc.function.name, tc.function.arguments, timeZone),
+          },
+        };
+      });
+      return compactedAny ? { ...msg, tool_calls } : msg;
+    }
     case "tool_result": {
+      const toolCallId = String(content.toolCallId ?? "");
+      const toolName = typeof content.name === "string" ? content.name : "";
+      const raw = String(content.content ?? "");
+      const isPlanResult =
+        PLAN_REPLAY_TOOLS.has(toolName) || (planCallIds?.has(toolCallId) ?? false);
       return {
         role: "tool",
-        tool_call_id: String(content.toolCallId ?? ""),
-        content: String(content.content ?? ""),
+        tool_call_id: toolCallId,
+        content: isPlanResult ? compactPlanResultContent(raw) : raw,
       };
     }
     case "model_text":
@@ -402,7 +470,7 @@ const hasReply = (turn: ChatRow[]) =>
  * The stored turns since the last compaction summary as messages for the model. All turns
  * since `summaryThroughSeq` stay append-only (cut only when compaction runs after
  * `VERBATIM_TURNS + COMPACT_SLACK_TURNS`), so the older record prefix never shifts and
- * invalidates prompt-cache breakpoints between turns 40 and 50.
+ * invalidates prompt-cache breakpoints between turns 20 and 30.
  *
  * The newest `FULL_TURNS` plus the newest parent-initiated chat turn with a model reply stay
  * in full (with tool calls and results), while older turns are replayed as one short record
@@ -448,9 +516,10 @@ export function historyMessagesWithBoundary(
   for (let index = 0; index < turns.length; index += 1) {
     const turn = turns[index]!;
     if (fullIndices.has(index)) {
+      const planCallIds = new Set<string>();
       for (const row of turn) {
         if (!withTools && (row.kind === "tool_call" || row.kind === "tool_result")) continue;
-        const msg = modelMessage(row, timeZone);
+        const msg = modelMessage(row, timeZone, planCallIds);
         if (msg) {
           messages.push(msg);
           if (index < tailFullStart) stablePrefixCount += 1;

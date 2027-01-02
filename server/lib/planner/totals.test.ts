@@ -900,11 +900,12 @@ describe("LUL-34 R1: ounce totals are summed per bottle", () => {
     });
     const bottle = totals.calendarDay.feeds.bottle;
     expect(bottle.loggedMl).toBe(708);
-    expect(bottle.loggedOz).toBe(24);
     expect(bottle.loggedVolume).toBe("24 oz");
-    expect(bottle.plannedOzRange).toEqual({ min: 4, max: 5 });
-    expect(bottle.projectedOzRange).toEqual({ min: 28, max: 29 });
+    expect(bottle.plannedVolume).toBe("4–5 oz");
     expect(bottle.projectedVolume).toBe("28–29 oz");
+    expect(bottle).not.toHaveProperty("loggedOz");
+    expect(bottle).not.toHaveProperty("plannedOzRange");
+    expect(bottle).not.toHaveProperty("projectedOzRange");
   });
 });
 
